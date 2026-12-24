@@ -1,0 +1,387 @@
+namespace looprail.agent.acp
+
+/// A tool call's kinds, as ACP names them.
+pub const KIND_READ: str = "read"
+/// A call that edits.
+pub const KIND_EDIT: str = "edit"
+/// A call that deletes.
+pub const KIND_DELETE: str = "delete"
+/// A call that moves.
+pub const KIND_MOVE: str = "move"
+/// A call that searches.
+pub const KIND_SEARCH: str = "search"
+/// A call that runs a command.
+pub const KIND_EXECUTE: str = "execute"
+/// A call that thinks.
+pub const KIND_THINK: str = "think"
+/// A call that fetches.
+pub const KIND_FETCH: str = "fetch"
+/// A call that switches the mode.
+pub const KIND_SWITCH_MODE: str = "switch_mode"
+/// Any other call.
+pub const KIND_OTHER: str = "other"
+
+/// A tool call's statuses.
+pub const STATUS_PENDING: str = "pending"
+/// A call that runs.
+pub const STATUS_IN_PROGRESS: str = "in_progress"
+/// A call that ended well.
+pub const STATUS_COMPLETED: str = "completed"
+/// A call that failed.
+pub const STATUS_FAILED: str = "failed"
+
+/// The stop reasons of a prompt.
+pub const STOP_END_TURN: str = "end_turn"
+/// The turn hit its token limit.
+pub const STOP_MAX_TOKENS: str = "max_tokens"
+/// The agent refused.
+pub const STOP_REFUSAL: str = "refusal"
+/// The turn was cancelled.
+pub const STOP_CANCELLED: str = "cancelled"
+
+/// The permission option kinds.
+pub const ALLOW_ONCE: str = "allow_once"
+/// Allows every later call too.
+pub const ALLOW_ALWAYS: str = "allow_always"
+/// Rejects this call.
+pub const REJECT_ONCE: str = "reject_once"
+/// Rejects every later call too.
+pub const REJECT_ALWAYS: str = "reject_always"
+
+/// One block of a message: its text when it is of type text, else .None.
+pub struct ContentBlock {
+    pub kind: str
+    pub text: Option<str> = .None
+}
+
+/// One part of what a tool call shows.
+pub enum ToolCallContent {
+    /// A content block.
+    Content { block: ContentBlock },
+    /// A file's change.
+    Diff { path: str, new_text: str, old_text: Option<str> },
+    /// A terminal of the client's.
+    Terminal { id: str },
+}
+
+/// A file a tool call touches.
+pub struct Location {
+    pub path: str
+    pub line: Option<i64> = .None
+}
+
+/// A tool call's announcement or update, or the call a permission request
+/// is for: each field .None where the message has none. An announcement's
+/// title, kind and status are never .None, as Go's are no pointers: they
+/// are "" where it has none.
+pub struct ToolCallUpdate {
+    pub id: str
+    pub title: Option<str> = .None
+    pub kind: Option<str> = .None
+    pub status: Option<str> = .None
+    pub content: Option<Vec<ToolCallContent>> = .None
+    pub locations: Option<Vec<Location>> = .None
+    pub raw_input: Option<std.json.Value> = .None
+    pub raw_output: Option<std.json.Value> = .None
+    pub meta: Option<std.json.Value> = .None
+}
+
+/// One session/update, as Go's SDK decodes it.
+pub enum SessionUpdate {
+    /// A chunk of a message: kind is user_message_chunk,
+    /// agent_message_chunk or agent_thought_chunk.
+    Chunk { kind: str, block: ContentBlock },
+    /// A tool call's announcement.
+    ToolCall { call: ToolCallUpdate },
+    /// An update of a tool call.
+    ToolCallUpdate { call: ToolCallUpdate },
+    /// The context's size and the window's.
+    Usage { used: i64, size: i64 },
+    /// A kind the SDK decodes and looprail reads nothing of.
+    Known { kind: str },
+    /// A kind the SDK does not know, with the update's JSON.
+    Other { kind: str, raw: str },
+}
+
+/// The sessionUpdate kinds acp-go-sdk decodes.
+pub fn sdk_kind(kind: str) -> bool {
+    kind == "user_message_chunk" || kind == "agent_message_chunk" || kind == "agent_thought_chunk"
+        || kind == "tool_call" || kind == "tool_call_update" || kind == "plan" || kind == "plan_update" || kind == "plan_removed"
+        || kind == "available_commands_update" || kind == "current_mode_update" || kind == "config_option_update"
+        || kind == "session_info_update" || kind == "usage_update"
+}
+
+/// Why a field does not decode as Go's json.Unmarshal would.
+@derive(Copy)
+pub struct Bad {}
+
+/// The string at key, .None when it is absent or null.
+pub fn opt_str(v: std.json.Value, key: str) -> Option<str> fails { Bad } {
+    match v.get_view(key) {
+        .None => .None,
+        .Some(x) => {
+            if x.is_null() {
+                return .None
+            }
+            match x.as_str() {
+                .Some(s) => .Some(s),
+                .None => fail Bad {},
+            }
+        },
+    }
+}
+
+/// The string at key, "" when it is absent or null.
+pub fn str_of(v: std.json.Value, key: str) -> str fails { Bad } {
+    opt_str(v, key)? ?? ""
+}
+
+/// The bool at key, false when absent or null.
+pub fn bool_of(v: std.json.Value, key: str) -> bool fails { Bad } {
+    match v.get_view(key) {
+        .None => false,
+        .Some(x) => {
+            if x.is_null() {
+                return false
+            }
+            match x.as_bool() {
+                .Some(b) => b,
+                .None => fail Bad {},
+            }
+        },
+    }
+}
+
+/// The integer at key, as Go decodes a JSON number into an int: .None when
+/// absent or null, Bad for one with a fraction or out of range.
+pub fn opt_int(v: std.json.Value, key: str) -> Option<i64> fails { Bad } {
+    match v.get_view(key) {
+        .None => .None,
+        .Some(x) => {
+            if x.is_null() {
+                return .None
+            }
+            if !x.is_number() {
+                fail Bad {}
+            }
+            match x.as_i64() {
+                .Some(n) => .Some(n),
+                .None => fail Bad {},
+            }
+        },
+    }
+}
+
+/// The integer at key, 0 when absent or null.
+pub fn int_of(v: std.json.Value, key: str) -> i64 fails { Bad } {
+    opt_int(v, key)? ?? 0
+}
+
+/// The value at key, .None when absent or null, as Go decodes an any.
+pub fn any_of(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v.get_view(key) {
+        .None => .None,
+        .Some(x) => if x.is_null() { .None } else { .Some(x.to_owned()) },
+    }
+}
+
+/// The object at key, as Go decodes a map[string]any: .None when absent or
+/// null, Bad for one that is no object.
+pub fn opt_object(v: std.json.Value, key: str) -> Option<std.json.Value> fails { Bad } {
+    match any_of(v, key) {
+        .None => .None,
+        .Some(x) => if x.is_object() { .Some(x) } else { fail Bad {} },
+    }
+}
+
+/// The content block v.
+pub fn content_block(v: std.json.Value) -> ContentBlock fails { Bad } {
+    if !v.is_object() {
+        fail Bad {}
+    }
+    let kind = str_of(v, "type")?
+    if kind == "text" {
+        return ContentBlock { kind, text: .Some(str_of(v, "text")?) }
+    }
+    ContentBlock { kind }
+}
+
+priv fn tool_content(v: std.json.Value) -> ToolCallContent fails { Bad } {
+    if !v.is_object() {
+        fail Bad {}
+    }
+    let kind = str_of(v, "type")?
+    if kind == "diff" {
+        return .Diff { path: str_of(v, "path")?, new_text: str_of(v, "newText")?, old_text: opt_str(v, "oldText")? }
+    }
+    if kind == "terminal" {
+        return .Terminal { id: str_of(v, "terminalId")? }
+    }
+    let block = match v.get_view("content") {
+        .Some(b) => content_block(b)?,
+        .None => ContentBlock { kind: "" },
+    }
+    .Content { block }
+}
+
+priv fn list_of(v: std.json.Value, key: str) -> Option<std.json.Value> fails { Bad } {
+    match any_of(v, key) {
+        .None => .None,
+        .Some(x) => if x.is_array() { .Some(x) } else { fail Bad {} },
+    }
+}
+
+/// The tool call v, an announcement when announced is set.
+pub fn tool_call(v: std.json.Value, announced: bool) -> ToolCallUpdate fails { Bad } {
+    let call = ToolCallUpdate { id: str_of(v, "toolCallId")? }
+    call.title = opt_str(v, "title")?
+    call.kind = opt_str(v, "kind")?
+    call.status = opt_str(v, "status")?
+    if announced {
+        call.title = .Some(call.title.clone() ?? "")
+        call.kind = .Some(call.kind.clone() ?? "")
+        call.status = .Some(call.status.clone() ?? "")
+    }
+    if list_of(v, "content")? is .Some(items) {
+        let out: Vec<ToolCallContent> = []
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(item) {
+                out.push(tool_content(item)?)
+            }
+        }
+        call.content = .Some(out)
+    }
+    if list_of(v, "locations")? is .Some(items) {
+        let out: Vec<Location> = []
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(item) {
+                if !item.is_object() {
+                    fail Bad {}
+                }
+                out.push(Location { path: str_of(item, "path")?, line: opt_int(item, "line")? })
+            }
+        }
+        call.locations = .Some(out)
+    }
+    call.raw_input = any_of(v, "rawInput")
+    call.raw_output = any_of(v, "rawOutput")
+    call.meta = opt_object(v, "_meta")?
+    call
+}
+
+/// The update of a session/update notification's params, with its session
+/// id: .None for params Go's SDK fails to decode, which it logs and drops.
+pub fn session_update(params: str) -> Option<(str, SessionUpdate)> {
+    let parsed = try std.json.Value.parse(params)
+    let v = match move parsed {
+        .Ok(x) => x,
+        .Err(_) => return .None,
+    }
+    let decoded = try { .Some(decode_update(v)?) } catch {
+        Bad {} => .None,
+    }
+    decoded
+}
+
+priv fn decode_update(v: std.json.Value) -> (str, SessionUpdate) fails { Bad } {
+    if !v.is_object() {
+        fail Bad {}
+    }
+    let session = str_of(v, "sessionId")?
+    let u = match v.get_view("update") {
+        .Some(x) => x.to_owned(),
+        .None => fail Bad {},
+    }
+    if !u.is_object() {
+        fail Bad {}
+    }
+    let kind = str_of(u, "sessionUpdate")?
+    if !sdk_kind(kind) {
+        return (session, .Other { kind, raw: u.encode() })
+    }
+    if kind == "user_message_chunk" || kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
+        let block = match u.get_view("content") {
+            .Some(b) => content_block(b)?,
+            .None => fail Bad {},
+        }
+        return (session, .Chunk { kind, block })
+    }
+    if kind == "tool_call" {
+        return (session, .ToolCall { call: tool_call(u, true)? })
+    }
+    if kind == "tool_call_update" {
+        return (session, .ToolCallUpdate { call: tool_call(u, false)? })
+    }
+    if kind == "usage_update" {
+        return (session, .Usage { used: int_of(u, "used")?, size: int_of(u, "size")? })
+    }
+    (session, .Known { kind })
+}
+
+/// One value of a select config option.
+pub struct SelectOption {
+    pub name: str
+    pub value: str
+}
+
+/// A session config option: a select or a boolean.
+pub enum ConfigOption {
+    Select { id: str, name: str, category: Option<str>, current: str, options: Vec<SelectOption> },
+    Boolean { id: str, name: str, current: bool },
+    /// An option of a type looprail does not read.
+    Other,
+}
+
+/// The configOptions at key of v: .None when absent or null.
+pub fn config_options(v: std.json.Value, key: str) -> Option<Vec<ConfigOption>> fails { Bad } {
+    let items = match list_of(v, key)? {
+        .Some(x) => x,
+        .None => return .None,
+    }
+    let out: Vec<ConfigOption> = []
+    for i in 0..items.len() {
+        if items.at_view(i) is .Some(o) {
+            if !o.is_object() {
+                fail Bad {}
+            }
+            let kind = str_of(o, "type")?
+            if kind == "select" {
+                let options: Vec<SelectOption> = []
+                if list_of(o, "options")? is .Some(values) {
+                    for j in 0..values.len() {
+                        if values.at_view(j) is .Some(x) {
+                            if list_of(x, "options")? is .Some(group) {
+                                for k in 0..group.len() {
+                                    if group.at_view(k) is .Some(y) {
+                                        options.push(SelectOption { name: str_of(y, "name")?, value: str_of(y, "value")? })
+                                    }
+                                }
+                            } else {
+                                options.push(SelectOption { name: str_of(x, "name")?, value: str_of(x, "value")? })
+                            }
+                        }
+                    }
+                }
+                out.push(.Select { id: str_of(o, "id")?, name: str_of(o, "name")?, category: opt_str(o, "category")?, current: str_of(o, "currentValue")?, options })
+            } else if kind == "boolean" {
+                out.push(.Boolean { id: str_of(o, "id")?, name: str_of(o, "name")?, current: bool_of(o, "currentValue")? })
+            } else {
+                out.push(.Other)
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// A string list as JSON.
+pub fn strings_json(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(go_quote(items[i]))
+    }
+    out.push("]")
+    out
+}

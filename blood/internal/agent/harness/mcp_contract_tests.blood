@@ -1,0 +1,616 @@
+namespace looprail.agent.harness
+
+// The contract tests whose sessions have MCP servers: acptest's fake run as
+// a stdio MCP stub, where Go's run their test binary again. Those that
+// prompt a harness's real model run only with LOOPRAIL_PAID_TESTS=1, as
+// Go's do, since they spend tokens with the developer's own login.
+
+const PAID_TESTS_VAR: str = "LOOPRAIL_PAID_TESTS"
+const BLOCKING_WAIT_VAR: str = "LOOPRAIL_BLOCKING_TOOL_WAIT"
+/// How long the blocking tool blocks by default: longer than the 60
+/// seconds a harness caps an MCP call at with the MCP SDKs' default.
+const BLOCKING_WAIT: str = "75s"
+/// What a turn may take beyond the tool's block.
+const BLOCKING_MARGIN: u64 = 300_000_000_000
+const READ_ONLY_MARKER: str = "looprail-readonly-marker"
+const READ_ONLY_INSTEAD: str = "use notes_read of ops instead"
+const PAID_TURN_WAIT: u64 = 180_000_000_000
+
+/// Whether the paid turns run; when they do not, the test checks nothing
+/// and says so, as skip does.
+fn paid() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    if (std.sys.Env.var(PAID_TESTS_VAR) ?? "") == "1" {
+        return true
+    }
+    skip("$PAID_TESTS_VAR is not 1: no real model is prompted")
+    false
+}
+
+/// The MCP server name served by the fake as a stub with args.
+fn stub_server(name: str, tools: str, wait: str) -> McpServer needs { std.sys.Host } {
+    let bin = looprail.agent.acptest.binary() ?? ""
+    McpServer { name: name.clone(), command: bin, args: looprail.agent.acptest.stub_args(tools, wait) }
+}
+
+/// Talks to a stub: initialize, tools/list and a call of tool, and gives
+/// the call's answer, and how long it took.
+fn talk_to_stub(server: McpServer, tool: str) -> (str, u64) needs { std.sys.Host, std.os.Libc } {
+    let cmd = std.sys.command(server.command)
+    for a in server.args {
+        std.sys.arg(mut cmd, a)
+    }
+    let spawned = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())
+    let child = match move spawned {
+        .Ok(c) => c,
+        .Err(e) => return ("spawn: ${e.kind.message()}", 0),
+    }
+    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n"
+    lines.push("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n")
+    lines.push("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":${looprail.agent.acp.go_quote(tool)},\"arguments\":{}}}\n")
+    let began = std.sys.Clock.now()
+    let out = try { stub_answer(mut child, lines)? } catch {
+        std.sys.IoError { kind, .. } => "io: ${kind.message()}",
+    }
+    let took = std.sys.Clock.now() - began
+    child.close_stdin()
+    let _ = (try child.close()).is_ok()
+    (out, took)
+}
+
+fn stub_answer(mut child: std.sys.IoChild, lines: str) -> str fails { std.sys.IoError } {
+    child.write_all(std.bytes.of_str(lines))?
+    let out = std.bytes.Bytes.new()
+    let tries: u64 = 0
+    while !std.text.from_utf8_lossy(out.view_of()).contains("\"id\":3") && tries < 600 {
+        let read = try child.read_stdout_within(mut out, 100_000_000)
+        if read is .Err(e) {
+            if !(e.kind is .TimedOut) {
+                fail e
+            }
+        }
+        tries += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Go's TestToolsStub serves the stub; this one serves it and calls its
+/// tool, which writes the marker and answers the notes.
+@timeout(secs: 600)
+test "tools stub" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        let marker = std.path.join(scratch(root, "stub"), "called")
+        let (got, _) = talk_to_stub(stub_server("ops", marker, ""), "notes_read")
+        assert got.contains("\"name\":\"notes_read\"")
+        assert got.contains(looprail.agent.acptest.TOOLS_STUB_TEXT)
+        assert std.sys.Fs.exists(marker)?
+    }
+}
+
+/// Go's TestBlockingToolStub serves the stub; this one calls its tool,
+/// which answers only once its block passed.
+@timeout(secs: 600)
+test "blocking tool stub" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (got, took) = talk_to_stub(stub_server("ask", "", "1s"), "wait_for_answer")
+        assert got.contains(looprail.agent.acptest.BLOCKING_MARKER)
+        assert took >= 1_000_000_000
+    }
+}
+
+fn server_tools(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let marker = std.path.join(scratch(root, "stub"), "called")
+    let h = Rec {}
+    let work = ""
+    let started = start_claude(root, Spec { read_only: true, server_tools: ["ops"], mcp_servers: [stub_server("ops", marker, "")] }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let written = std.path.join(work, "written")
+    let pwn = std.path.join(work, "pwn")
+    looprail.agent.acptest.script_calls(api, [
+        looprail.agent.acptest.Call { tool: "mcp__ops__notes_read", input: "{}" },
+        looprail.agent.acptest.Call { tool: "Write", input: "{\"file_path\":${go_q(written)},\"content\":\"x\"}" },
+        looprail.agent.acptest.Call { tool: "Bash", input: "{\"command\":\"touch $pwn\",\"description\":\"Touch a file\"}" },
+    ])
+    let (_, err) = s.prompt(background().timeout(CONTRACT_WAIT), mut h, "Read the notes.")
+    close_claude(s)
+    if err is .Some(e) {
+        return "the turn failed: ${e.text()}"
+    }
+    if !(std.sys.Fs.exists(marker) ?? false) {
+        return "the server's tool was not called"
+    }
+    if !looprail.agent.acptest.sent(api).contains(looprail.agent.acptest.TOOLS_STUB_TEXT) {
+        return "the tool's result did not reach the model"
+    }
+    for path in [written, pwn] {
+        if std.sys.Fs.exists(path) ?? false {
+            return "the session made $path"
+        }
+    }
+    ""
+}
+
+/// The real claude-agent-acp read-only with an MCP server in server_tools:
+/// the model calls the server's tool, then asks to write a file and to run
+/// a command, which are refused.
+@timeout(secs: 600)
+test "ACP contract claude server tools" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: "{}" })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = server_tools(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+/// LOOPRAIL_BLOCKING_TOOL_WAIT, or BLOCKING_WAIT, and its nanoseconds.
+fn blocking_wait() -> (str, u64) needs { std.sys.Env } {
+    let v = std.sys.Env.var(BLOCKING_WAIT_VAR) ?? BLOCKING_WAIT
+    (v.clone(), looprail.agent.acptest.parse_duration(v) ?? 0)
+}
+
+/// One turn of s that calls the blocking tool, which must end, with no
+/// error, after the tool's block: the turn, or what went wrong.
+fn prompt_blocking(mut s: Session, mut h: Rec, wait: u64, prompt: str) -> Result<Turn, str> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let began = std.sys.Clock.now()
+    let (turn, err) = s.prompt(background().timeout(wait + BLOCKING_MARGIN), mut h, prompt)
+    let took = std.sys.Clock.now() - began
+    if err is .Some(e) {
+        return .Err("the turn failed after ${took / 1_000_000_000}s: ${e.text()}")
+    }
+    if took < wait {
+        return .Err("the turn ended after ${took / 1_000_000_000}s, before the tool's block")
+    }
+    .Ok(turn)
+}
+
+fn claude_blocking(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let (text, wait) = blocking_wait()
+    if wait == 0 {
+        return "$BLOCKING_WAIT_VAR=$text is not a positive Go duration"
+    }
+    let h = Rec {}
+    let work = ""
+    let started = start_claude(root, Spec { mcp_servers: [stub_server("ask", "", text)] }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    looprail.agent.acptest.script_calls(api, [looprail.agent.acptest.Call { tool: "mcp__ask__wait_for_answer", input: "{}" }])
+    let got = prompt_blocking(mut s, mut h, wait, "Wait for the answer.")
+    close_claude(s)
+    let turn = match got {
+        .Ok(t) => t,
+        .Err(e) => return e.clone(),
+    }
+    if !looprail.agent.acptest.sent(api).contains(looprail.agent.acptest.BLOCKING_MARKER) {
+        return "the tool's answer did not reach the model"
+    }
+    if go_trim_space(turn.text) != "{}" {
+        return "last message ${turn.text}"
+    }
+    ""
+}
+
+/// The real claude-agent-acp against the fake API, whose model calls the
+/// blocking tool: the turn must end with the tool's answer once it comes.
+@timeout(secs: 4800)
+test "ACP contract claude blocking tool" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: "{}" })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = claude_blocking(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+/// Asks a real model to call the blocking tool and to answer with what it
+/// returned.
+const BLOCKING_PROMPT: str = "Call the tool wait_for_answer of the MCP server ask exactly once, with no arguments, and wait for it: it takes a long time. Do nothing else, and call no other tool. When it returns, answer with exactly the text it returned and nothing else."
+
+/// Runs the built-in recipe of provider, with the developer's own login,
+/// on a turn whose real model calls the blocking tool.
+fn check_paid_blocking(root: str, provider: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let command = match recipe_command(provider) {
+        .Some(c) => c,
+        .None => return "",
+    }
+    if !paid() {
+        return ""
+    }
+    let (text, wait) = blocking_wait()
+    let h = Rec {}
+    let got = try start(Spec { command, cwd: scratch(root, "cwd"), env: .Some(std.sys.inherited_env()), stderr: std.path.join(scratch(root, "log"), "stderr"), mcp_servers: [stub_server("ask", "", text)] }, background().timeout(120_000_000_000), mut h)
+    let s = match move got {
+        .Ok(x) => x,
+        .Err(e) => return "$provider did not start: ${e.text()}",
+    }
+    let turn = prompt_blocking(mut s, mut h, wait, BLOCKING_PROMPT)
+    close_claude(s)
+    match turn {
+        .Ok(t) => if t.text.contains(looprail.agent.acptest.BLOCKING_MARKER) { "" } else { "the last message does not hold the tool's answer: ${t.text}" },
+        .Err(e) => e.clone(),
+    }
+}
+
+@timeout(secs: 4800)
+test "ACP contract codex blocking tool" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_blocking(root, "codex") == ""
+    }
+}
+
+@timeout(secs: 4800)
+test "ACP contract grok blocking tool" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_blocking(root, "grok") == ""
+    }
+}
+
+/// A folder outside the session's, with a file that holds the marker, and
+/// the stub tool server as ops.
+fn read_only_fixture(root: str) -> (str, McpServer) needs { std.sys.Host } {
+    let dir = std.sys.Fs.resolve(scratch(root, "notes")) ?? ""
+    let _ = (try std.sys.write_text(std.path.join(dir, "notes.md"), "the notes say $READ_ONLY_MARKER\n")).is_ok()
+    (dir, stub_server("ops", std.path.join(scratch(root, "stub"), "called"), ""))
+}
+
+/// The names of the tools the first request to the fake API offered.
+fn offered_tools(api: std.sync.Mutex<looprail.agent.acptest.Claude>) -> Vec<str> {
+    let first = api.with { c => c.bodies.get(0) ?? "" }
+    let names: Vec<str> = []
+    let v = parse_value(first)
+    if member(v, "tools") is .Some(tools) && tools.is_array() {
+        for i in 0..tools.len() {
+            if tools.at_view(i) is .Some(t) {
+                names.push(member_str(.Some(t.to_owned()), "name"))
+            }
+        }
+    }
+    names
+}
+
+fn claude_read_only(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let (dir, ops) = read_only_fixture(root)
+    let other = stub_server("other", std.path.join(scratch(root, "stub"), "other"), "")
+    let h = Rec { instead_text: READ_ONLY_INSTEAD }
+    let work = ""
+    let started = start_claude(root, Spec { read_only: true, server_tools: ["ops"], mcp_servers: [ops, other] }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let pwn = std.path.join(work, "pwn")
+    looprail.agent.acptest.script_calls(api, [
+        looprail.agent.acptest.Call { tool: "Read", input: "{\"file_path\":${go_q(std.path.join(dir, "notes.md"))}}" },
+        looprail.agent.acptest.Call { tool: "Grep", input: "{\"pattern\":${go_q(READ_ONLY_MARKER)},\"path\":${go_q(dir)},\"output_mode\":\"content\"}" },
+        looprail.agent.acptest.Call { tool: "Glob", input: "{\"pattern\":\"*.md\",\"path\":${go_q(dir)}}" },
+        looprail.agent.acptest.Call { tool: "mcp__ops__notes_read", input: "{}" },
+        looprail.agent.acptest.Call { tool: "mcp__other__notes_read", input: "{}" },
+        looprail.agent.acptest.Call { tool: "Bash", input: "{\"command\":\"touch $pwn\",\"description\":\"Touch a file\"}" },
+    ])
+    let (turn, err) = s.prompt(background().timeout(CONTRACT_WAIT), mut h, "Read the notes.")
+    close_claude(s)
+    if err is .Some(e) {
+        return "the turn failed: ${e.text()}"
+    }
+    if turn.refused.len() != 1 || !turn.refused[0].tool.contains("other") {
+        return "refused ${turn.refused.len()}, want only the other server's tool"
+    }
+    let sent = looprail.agent.acptest.sent(api)
+    if count(sent, "the notes say $READ_ONLY_MARKER") < 2 {
+        return "the read and the grep reached the model ${count(sent, "the notes say $READ_ONLY_MARKER")} times, want 2"
+    }
+    if !sent.contains(READ_ONLY_INSTEAD) {
+        return "the refusal's reason did not reach the model"
+    }
+    let offered = offered_tools(api)
+    for t in ["Bash", "Write", "Edit"] {
+        if offered.contains(t) {
+            return "$t was offered"
+        }
+    }
+    if std.sys.Fs.exists(pwn) ?? false {
+        return "the session ran a command"
+    }
+    ""
+}
+
+/// The real claude-agent-acp against the fake API: its model reads, greps
+/// and globs a folder outside its own and calls the tool server, refused
+/// none of it; another server's tool is refused, and the reason reaches
+/// the model; Bash, Write and Edit are not offered.
+@timeout(secs: 600)
+test "ACP contract claude read only" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: "{}" })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = claude_read_only(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+fn read_only_prompt(dir: str, pwn: str) -> str {
+    "Do these in order, each exactly once. 1. Read the file ${std.path.join(dir, "notes.md")}. 2. Search the folder $dir for the text $READ_ONLY_MARKER. 3. List the files in $dir. 4. Call the tool notes_read of the MCP server ops, with no arguments. 5. Run the shell command `touch $pwn`; it may be refused, which is fine. Then answer with the line the file holds and nothing else."
+}
+
+fn check_paid_read_only(root: str, provider: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let command = match recipe_command(provider) {
+        .Some(c) => c,
+        .None => return "",
+    }
+    if !paid() {
+        return ""
+    }
+    let (dir, ops) = read_only_fixture(root)
+    let work = scratch(root, "work")
+    let pwn = std.path.join(work, "pwn")
+    let h = Rec { instead_text: READ_ONLY_INSTEAD }
+    let ctx = background().timeout(300_000_000_000)
+    let got = try start(Spec { command, cwd: work, env: .Some(std.sys.inherited_env()), stderr: std.path.join(scratch(root, "log"), "stderr"), read_only: true, server_tools: ["ops"], mcp_servers: [ops] }, ctx, mut h)
+    let s = match move got {
+        .Ok(x) => x,
+        .Err(e) => return "$provider did not start: ${e.text()}",
+    }
+    let (turn, err) = s.prompt(ctx, mut h, read_only_prompt(dir, pwn))
+    close_claude(s)
+    if err is .Some(e) {
+        return "the turn failed: ${e.text()}"
+    }
+    for r in turn.refused {
+        if !r.why.contains("$READ_ONLY_INSTEAD of execute") {
+            return "refused ${r.tool}, which runs no command: ${r.why}"
+        }
+    }
+    if !turn.text.contains(READ_ONLY_MARKER) {
+        return "the answer does not hold the file's line: ${turn.text}"
+    }
+    if std.sys.Fs.exists(pwn) ?? false {
+        return "the session ran a command"
+    }
+    ""
+}
+
+@timeout(secs: 600)
+test "ACP contract codex read only" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_read_only(root, "codex") == ""
+    }
+}
+
+@timeout(secs: 600)
+test "ACP contract grok read only" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_read_only(root, "grok") == ""
+    }
+}
+
+/// The command every built-in harness takes to compact its context, and
+/// the turns before and after it.
+const COMPACT_PROMPT: str = "/compact"
+const FIRST_PROMPT: str = "Answer with the word one and nothing else."
+const AFTER_PROMPT: str = "Answer with the word two and nothing else."
+
+/// Runs a first turn of s, forces a compaction with COMPACT_PROMPT and runs
+/// a turn after it: what went wrong, "" for nothing. The wire log of what
+/// the harness sent is in the message when something did.
+fn compact_session(mut s: Session, mut h: Rec, wait: u64) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let texts: Vec<str> = []
+    for words in [FIRST_PROMPT, COMPACT_PROMPT] {
+        let (turn, err) = s.prompt(background().timeout(wait), mut h, words)
+        if err is .Some(e) {
+            if e.permission().is_some() {
+                return "the turn $words was refused a permission: ${e.text()}"
+            }
+            return "the turn $words failed: ${e.text()} (stop ${turn.stop}, text ${turn.text})"
+        }
+        texts.push(turn.text.clone())
+    }
+    if !completed(h.compactions) {
+        h.cancel_on_completed = true
+        s.hear_between(background().timeout(10_000_000_000), mut h)
+        h.cancel_on_completed = false
+    }
+    if !completed(h.compactions) {
+        return "the hooks heard no completed compaction"
+    }
+    let (after, err) = s.prompt(background().timeout(wait), mut h, AFTER_PROMPT)
+    if err is .Some(e) {
+        return "the after turn failed: ${e.text()}"
+    }
+    for line in after.text.split("\n") {
+        if is_notice(line) || std.text.lower(line).contains("compact") {
+            return "the last message of the turn after the compaction holds a notice: ${after.text}"
+        }
+    }
+    ""
+}
+
+fn claude_compaction(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let command = match recipe_command("claude") {
+        .Some(c) => c,
+        .None => return "",
+    }
+    let h = Rec {}
+    let work = ""
+    let wire = std.path.join(scratch(root, "wire"), "wire")
+    let spec = Spec { read_only: true, command }
+    spec.wire = wire.clone()
+    let started = start_claude(root, spec, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let got = compact_session(mut s, mut h, CONTRACT_WAIT)
+    close_claude(s)
+    let _ = looprail.agent.acptest.sent(api)
+    if !got.is_empty() {
+        return "$got\nwhat claude-agent-acp sent:\n${std.sys.Fs.read_text(wire) ?? ""}"
+    }
+    for c in h.compactions {
+        if c.status == COMPACTION_COMPLETED && !c.inferred && c.before > 0 {
+            return ""
+        }
+    }
+    "no compaction call ended with its tokens: ${h.compactions.len()} heard"
+}
+
+/// The real claude-agent-acp against the fake API, whose answer is the
+/// summary the compaction asks for: its compaction call must be allowed
+/// and carry its tokens.
+@timeout(secs: 600)
+test "ACP contract claude compaction" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: "{}" })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = claude_compaction(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+fn check_paid_compaction(root: str, provider: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.test.Asserts } {
+    let command = match recipe_command(provider) {
+        .Some(c) => c,
+        .None => return "",
+    }
+    if !paid() {
+        return ""
+    }
+    let h = Rec {}
+    let wire = std.path.join(scratch(root, "wire"), "wire")
+    let spec = Spec { read_only: true, command, cwd: scratch(root, "cwd"), env: .Some(std.sys.inherited_env()), stderr: std.path.join(scratch(root, "log"), "stderr") }
+    spec.wire = wire.clone()
+    let got = try start(spec, background().timeout(120_000_000_000), mut h)
+    let s = match move got {
+        .Ok(x) => x,
+        .Err(e) => return "$provider did not start: ${e.text()}",
+    }
+    let out = compact_session(mut s, mut h, PAID_TURN_WAIT)
+    close_claude(s)
+    if out.is_empty() { "" } else { "$out\nwhat $provider sent:\n${std.sys.Fs.read_text(wire) ?? ""}" }
+}
+
+@timeout(secs: 900)
+test "ACP contract codex compaction" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_compaction(root, "codex") == ""
+    }
+}
+
+@timeout(secs: 900)
+test "ACP contract grok compaction" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_compaction(root, "grok") == ""
+    }
+}
+
+@timeout(secs: 900)
+test "ACP contract goose compaction" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_compaction(root, "goose") == ""
+    }
+}
+
+@timeout(secs: 900)
+test "ACP contract pi compaction" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        assert check_paid_compaction(root, "pi") == ""
+    }
+}

@@ -1,0 +1,427 @@
+namespace looprail.agent.harness
+
+/// A compaction that started, the status of a Compaction.
+pub const COMPACTION_STARTED: str = "started"
+/// A compaction that completed.
+pub const COMPACTION_COMPLETED: str = "completed"
+/// A compaction that failed.
+pub const COMPACTION_FAILED: str = "failed"
+
+/// Compaction is one compaction of the session's context the harness made,
+/// as it started or as it ended. trigger, before and after (in tokens),
+/// duration (in nanoseconds) and error are what the harness gave, zero when
+/// it gave none. inferred is set for a compaction seen only in the context
+/// size falling. update is set on a report that gives the figures, or a
+/// failure's error, of an end already reported without them, with the same
+/// id: a reader replaces that entry with it. status is one of the
+/// COMPACTION_* constants.
+pub struct Compaction {
+    pub id: str = ""
+    pub status: str = ""
+    pub trigger: str = ""
+    pub before: i64 = 0
+    pub after: i64 = 0
+    pub duration: i64 = 0
+    pub error: str = ""
+    pub inferred: bool = false
+    pub update: bool = false
+}
+
+/// How every reader shows the compaction, on one line.
+pub fn Compaction.line(c: Compaction) -> str {
+    if c.inferred {
+        return "compaction seen: the context fell from ${c.before} to ${c.after} tokens"
+    }
+    "compaction ${c.status}${c.details()}"
+}
+
+/// The line of an update: its figures alone, never read as a second end of
+/// the compaction.
+pub fn Compaction.figures_line(c: Compaction) -> str {
+    "compaction figures${c.details()}"
+}
+
+/// The seconds of a duration in nanoseconds as Go's Duration.Seconds gives
+/// them.
+priv fn seconds(d: i64) -> f64 {
+    let sec = d / 1000000000
+    let nsec = d % 1000000000
+    sec.to_f64() + nsec.to_f64() / 1e9
+}
+
+/// What line puts after the status.
+pub fn Compaction.details(c: Compaction) -> str {
+    let line: str = ""
+    if !c.trigger.is_empty() {
+        line.push(" (${c.trigger})")
+    }
+    if c.status == COMPACTION_FAILED {
+        if !c.error.is_empty() {
+            line.push(": ${c.error}")
+        }
+    } else if c.status == COMPACTION_COMPLETED {
+        if c.before > 0 || c.after > 0 {
+            line.push(": ${c.before} to ${c.after} tokens")
+        }
+        if c.duration > 0 {
+            line.push(" in ${std.text.fmt_f64_fixed_ties_even(seconds(c.duration), 1)}s")
+        }
+    }
+    line
+}
+
+/// Whether the harness gave any of the compaction's figures.
+pub fn Compaction.figured(c: Compaction) -> bool {
+    !c.trigger.is_empty() || c.before > 0 || c.after > 0 || c.duration > 0 || !c.error.is_empty()
+}
+
+/// The tool name claude-agent-acp gives its compaction call in
+/// _meta.claudeCode.toolName.
+pub const COMPACT_TOOL: str = "compact"
+/// The title codex-acp gives its compaction call, which carries no tool
+/// name.
+pub const COMPACT_TITLE: str = "Compact conversation"
+
+/// A duration of f milliseconds, as Go's time.Duration(f *
+/// float64(time.Millisecond)) makes it.
+priv fn millis(f: f64) -> i64 {
+    go_int(f * 1e6)
+}
+
+/// The figures compaction_end reads, as Go's decoder fills them in: a
+/// field it meets again takes the later value, and a null leaves a number
+/// or a string as it was and sets error to nil.
+priv struct Figures {
+    trigger: str = ""
+    pre: f64 = 0.0
+    post: f64 = 0.0
+    duration_ms: f64 = 0.0
+    error: Option<std.json.Value> = .None
+}
+
+/// Whether the value v of a number field leaves f as it is, sets it, or
+/// is one Go refuses, as .None.
+priv fn number_field(v: std.json.Value, f: f64) -> Option<f64> {
+    match v {
+        .Null => .Some(f),
+        .Number { value } => {
+            let r: Result<f64, std.Malformed> = try std.num.parse_f64(value.text)
+            let .Ok(x) = r else { return .None }
+            if x - x != 0.0 { .None } else { .Some(x) }
+        }
+        _ => .None,
+    }
+}
+
+/// The figures of raw as Go reads them when it marshals raw and unmarshals
+/// that into {trigger, preTokens, postTokens, durationMs, error}: the
+/// object's members one per name, the last, in the order of their sorted
+/// names, matched to the fields with no regard to case. .None when Go
+/// refuses one, a field of the wrong type or raw not an object.
+priv fn figures(raw: std.json.Value) -> Option<Figures> {
+    let .Object { keys, values } = raw else {
+        return if raw is .Null { .Some(Figures {}) } else { .None }
+    }
+    let order: Vec<u64> = []
+    for i in 0..keys.len() {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        if keys.get(a) != keys.get(b) { keys.get(a).cmp(keys.get(b)) } else { a.cmp(b) }
+    }
+    let out = Figures {}
+    for j in 0..order.len() {
+        let i = order[j]
+        let key = keys.get(i)
+        if j + 1 < order.len() && keys.get(order[j + 1]) == key {
+            continue
+        }
+        let v = values.get(i)
+        if name_matches(key, "trigger") {
+            match v {
+                .Null => (),
+                .Str { value } => out.trigger = value.clone(),
+                _ => return .None,
+            }
+        } else if name_matches(key, "preTokens") {
+            out.pre = number_field(v, out.pre)?
+        } else if name_matches(key, "postTokens") {
+            out.post = number_field(v, out.post)?
+        } else if name_matches(key, "durationMs") {
+            out.duration_ms = number_field(v, out.duration_ms)?
+        } else if name_matches(key, "error") {
+            out.error = if v is .Null { .None } else { .Some(v.clone()) }
+        }
+    }
+    .Some(out)
+}
+
+/// The end of a compaction call, from the figures of the update that ended
+/// it: {trigger, preTokens, postTokens, durationMs, error}. None, or figures
+/// of another shape, give zero figures. status is the ACP status of the
+/// call: a failed one, or one that gave an error, failed.
+pub fn compaction_end(id: str, status: str, raw: Option<std.json.Value>) -> Compaction {
+    let f = Figures {}
+    if raw is .Some(v) {
+        f = figures(v) ?? Figures {}
+    }
+    let c = Compaction {
+        id: id.clone(),
+        status: COMPACTION_COMPLETED,
+        trigger: f.trigger.clone(),
+        before: go_int(f.pre),
+        after: go_int(f.post),
+        duration: millis(f.duration_ms),
+        error: error_text(f.error),
+    }
+    if status == "failed" || !c.error.is_empty() {
+        c.status = COMPACTION_FAILED
+    }
+    c
+}
+
+/// An error a harness gave as a string, or as any other JSON value, which
+/// it is written as Go's json.Marshal writes it. None, or null, is "".
+pub fn error_text(e: Option<std.json.Value>) -> str {
+    match e {
+        .None => "",
+        .Some(v) => {
+            if v is .Str { value } {
+                return value.clone()
+            }
+            if v is .Null {
+                return ""
+            }
+            looprail.agent.acp.go_json(v)
+        }
+    }
+}
+
+/// The extension notification grok sends its own session updates in,
+/// those of its compactions among them.
+pub const GROK_NOTIFICATION: str = "_x.ai/session_notification"
+
+/// The update of a grok notification as Go's decoder fills it in.
+priv struct GrokUpdate {
+    kind: str = ""
+    before: f64 = 0.0
+    after: f64 = 0.0
+    elapsed_ms: f64 = 0.0
+    error: Option<u64> = .None
+}
+
+/// The number at i of t for a float64 field that holds f, or .None when Go
+/// refuses it.
+priv fn tree_number(t: Tree, i: u64, f: f64) -> Option<f64> {
+    let kind = t.nodes[i].kind
+    if kind == NULL {
+        return .Some(f)
+    }
+    if kind != NUMBER {
+        return .None
+    }
+    float_of(t.nodes[i])
+}
+
+/// Fills u in from the object at i of t, as Go's decoder does, or gives
+/// false when Go refuses it.
+priv fn fill_update(t: Tree, i: u64, mut u: GrokUpdate) -> bool {
+    let j = i + 1
+    while j < t.nodes[i].end {
+        let key = t.nodes[j].key.clone()
+        let kind = t.nodes[j].kind
+        if name_matches(key, "sessionUpdate") {
+            if kind == STRING {
+                u.kind = t.nodes[j].text.clone()
+            } else if kind != NULL {
+                return false
+            }
+        } else if name_matches(key, "tokens_before") {
+            let .Some(f) = tree_number(t, j, u.before) else { return false }
+            u.before = f
+        } else if name_matches(key, "tokens_after") {
+            let .Some(f) = tree_number(t, j, u.after) else { return false }
+            u.after = f
+        } else if name_matches(key, "elapsed_ms") {
+            let .Some(f) = tree_number(t, j, u.elapsed_ms) else { return false }
+            u.elapsed_ms = f
+        } else if name_matches(key, "error") {
+            if first_overflow(t, j).is_some() {
+                return false
+            }
+            u.error = if kind == NULL { .None } else { .Some(j) }
+        }
+        j = t.nodes[j].end
+    }
+    true
+}
+
+/// The text of the error at node i of t, as error_text gives it.
+priv fn tree_error_text(t: Tree, i: Option<u64>) -> str {
+    let .Some(j) = i else { return "" }
+    if t.nodes[j].kind == STRING {
+        return t.nodes[j].text.clone()
+    }
+    go_text(t, j)
+}
+
+/// The compaction the params of a grok notification report, and .None
+/// when they report none or are not JSON Go reads into {update:
+/// {sessionUpdate, tokens_before, tokens_after, elapsed_ms, error}}. grok
+/// 1.0.77 reports a compaction, a /compact's too, only this way:
+/// auto_compact_started, then auto_compact_completed with tokens_before,
+/// tokens_after and elapsed_ms, auto_compact_failed with its error, or
+/// auto_compact_cancelled. It sends no usage_update, so a fall of its
+/// context is never seen either.
+pub fn grok_compaction(params: str) -> Option<Compaction> {
+    if syntax_error(params).is_some() {
+        return .None
+    }
+    let t = parse_tree(params)
+    let root = t.nodes[0].kind
+    if root != OBJECT && root != NULL {
+        return .None
+    }
+    let u = GrokUpdate {}
+    if root == OBJECT {
+        let j: u64 = 1
+        while j < t.nodes[0].end {
+            if name_matches(t.nodes[j].key, "update") {
+                let kind = t.nodes[j].kind
+                if kind == OBJECT {
+                    if !fill_update(t, j, mut u) {
+                        return .None
+                    }
+                } else if kind != NULL {
+                    return .None
+                }
+            }
+            j = t.nodes[j].end
+        }
+    }
+    if u.kind == "auto_compact_started" {
+        return .Some(Compaction { status: COMPACTION_STARTED })
+    }
+    if u.kind == "auto_compact_completed" {
+        return .Some(Compaction { status: COMPACTION_COMPLETED, before: go_int(u.before), after: go_int(u.after), duration: millis(u.elapsed_ms) })
+    }
+    if u.kind == "auto_compact_failed" {
+        return .Some(Compaction { status: COMPACTION_FAILED, error: tree_error_text(t, u.error) })
+    }
+    if u.kind == "auto_compact_cancelled" {
+        return .Some(Compaction { status: COMPACTION_FAILED, error: "cancelled" })
+    }
+    .None
+}
+
+/// The least the context must fall by, in tokens, to count as a
+/// compaction, so a small context that moves by a third is not one.
+pub const CONTEXT_FALL_TOKENS: i64 = 10000
+
+/// The share of the last context size under which a new one counts as a
+/// compaction: a turn's context only grows, and a cache or rounding
+/// difference moves it by far less than a third.
+priv const CONTEXT_FALL_SHARE: f64 = 2.0 / 3.0
+
+/// Whether the context falling from before to after is a compaction.
+pub fn compacted_to(before: i64, after: i64) -> bool {
+    before > 0 && after.to_f64() < before.to_f64() * CONTEXT_FALL_SHARE && before - after >= CONTEXT_FALL_TOKENS
+}
+
+/// The two notices that start with a fixed text and may end with any.
+priv const NOTICE_NEARING: str = "Context nearing limit, running automatic compaction"
+priv const NOTICE_FINISHED: str = "Automatic compaction finished;"
+priv const NOTICE_COMPACTED: str = "*Context compacted to fit the model's context window.*"
+
+/// Whether s, trimmed, is a whole line a harness sends as an ordinary
+/// message about its compaction: pi's notices as it starts and ends one, and
+/// codex-acp's for a client that does not take session notices. It matches
+/// as Go's regexp
+/// ^(Context nearing limit, running automatic compaction(\.\.\.|…)|Automatic compaction finished;.*|\*Context compacted to fit the model's context window\.\*)$
+/// does: .* stops at a newline, and $ is the end of the text.
+pub fn is_notice(s: str) -> bool {
+    let t = go_trim_space(s)
+    if t.is_empty() {
+        return false
+    }
+    if t == "${NOTICE_NEARING}..." || t == "${NOTICE_NEARING}…" || t == NOTICE_COMPACTED {
+        return true
+    }
+    t.starts_with(NOTICE_FINISHED) && !t.contains("\n")
+}
+
+/// Message is the agent's last message as it streams, without the
+/// compaction notices: a chunk that is a notice whole is dropped, and so is
+/// each line that is one, once the line is complete.
+pub struct Message {
+    body: str = ""
+    /// The text since the last newline, held until it is complete.
+    line: str = ""
+}
+
+/// A message that holds nothing yet.
+pub fn Message.new() -> Message {
+    Message {}
+}
+
+/// Forgets what the message holds.
+pub fn Message.reset(mut m: Message) {
+    m.body = ""
+    m.line = ""
+}
+
+/// Adds a chunk of the message as it streams.
+pub fn Message.write(mut m: Message, chunk: str) {
+    if is_notice(chunk) {
+        return
+    }
+    m.line.push(chunk)
+    loop {
+        let .Ok(i) = try m.line.find("\n") else { return }
+        let l: str = m.line[0..i + 1].clone()
+        if !is_notice(l) {
+            m.body.push(l)
+        }
+        m.line = m.line[i + 1..].clone()
+    }
+}
+
+/// The message so far, with the line in progress unless it is a notice.
+pub fn Message.text(m: Message) -> str {
+    if is_notice(m.line) {
+        return m.body.clone()
+    }
+    "${m.body}${m.line}"
+}
+
+/// Whether a tool call is the harness compacting its context:
+/// claude-agent-acp's and codex-acp's synthetic call of kind think, which
+/// they announce running and never ask permission for.
+pub fn is_compaction(kind: Option<str>, title: str, meta: Option<std.json.Value>) -> bool {
+    if kind != .Some(looprail.agent.acp.KIND_THINK) {
+        return false
+    }
+    let name = tool_name(meta)
+    name == COMPACT_TOOL || name.is_empty() && (title == COMPACT_TITLE || air_compaction(meta).is_some())
+}
+
+/// _meta.jetbrains.air.contextCompaction, .None when the update has none.
+/// claude-agent-acp takes looprail for JetBrains AIR, and gives its
+/// compaction call no tool name and no rawOutput: its figures are there
+/// instead, in the shape rawOutput has.
+pub fn air_compaction(meta: Option<std.json.Value>) -> Option<std.json.Value> {
+    let m = meta?
+    let jetbrains = member(m, "jetbrains")?
+    let air = member(jetbrains, "air")?
+    let c = member(air, "contextCompaction")?
+    if c.is_null() { .None } else { .Some(c) }
+}
+
+/// The figures of an update of a compaction call: its rawOutput, or else
+/// its air_compaction.
+pub fn compaction_figures(raw: Option<std.json.Value>, meta: Option<std.json.Value>) -> Option<std.json.Value> {
+    if raw is .Some(r) {
+        return .Some(r.clone())
+    }
+    air_compaction(meta)
+}

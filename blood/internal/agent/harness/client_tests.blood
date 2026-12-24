@@ -1,0 +1,699 @@
+namespace looprail.agent.harness
+
+/// The session update of a JSON update object.
+fn upd(json: str) -> looprail.agent.acp.SessionUpdate {
+    match looprail.agent.acp.session_update("{\"sessionId\":\"s\",\"update\":$json}") {
+        .Some((_, u)) => u,
+        .None => looprail.agent.acp.SessionUpdate.Known { kind: "bad $json" },
+    }
+}
+
+fn diff(path: str, new_text: str, old: str) -> str {
+    "{\"type\":\"diff\",\"path\":${looprail.agent.acp.go_quote(path)},\"newText\":${looprail.agent.acp.go_quote(new_text)},\"oldText\":${looprail.agent.acp.go_quote(old)}}"
+}
+
+fn text_content(t: str) -> str {
+    "{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":${looprail.agent.acp.go_quote(t)}}}"
+}
+
+fn same_change(a: Change, b: Change) -> bool {
+    a.added == b.added && a.removed == b.removed && a.edited == b.edited && a.read == b.read && a.commands == b.commands
+}
+
+fn same_changes(a: Vec<Change>, b: Vec<Change>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if !same_change(a[i], b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+@timeout(secs: 600)
+test "tool change counts once when completed" {
+    provide { std.os.Libc } {
+        let c = Client {}
+        let updates = [
+            upd("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"e\",\"kind\":\"edit\",\"status\":\"pending\",\"content\":[${diff("/w/f", "a\nc\nd\n", "a\nb\n")}]}"),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"r","kind":"read","status":"pending"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"r","locations":[{"path":"/w/g"}]}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"r","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"x","kind":"edit","status":"pending","content":[{"type":"diff","path":"/w/h","newText":"z\n"}]}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"x","status":"failed"}"#),
+        ]
+        let got: Vec<Change> = []
+        for u in updates {
+            let e = c.tool_event(u)
+            if e.counts() {
+                got.push(e.change.clone())
+            }
+        }
+        assert same_changes(got, [Change { added: 2, removed: 1, edited: ["/w/f"] }, Change { read: ["/w/g"] }])
+    }
+}
+
+@timeout(secs: 600)
+test "tool event lines and files" {
+    provide { std.os.Libc } {
+        let c = Client {}
+        let long = ""
+        for _ in 0..FILE_EXCERPT + 5 {
+            long.push("x")
+        }
+        let updates = [
+            upd("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"e\",\"title\":\"Edit /w/f\",\"kind\":\"edit\",\"status\":\"pending\",\"content\":[${diff("/w/f", "a\nc\n", "a\n")}]}"),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"r","kind":"read","status":"pending"}"#),
+            upd("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"r\",\"title\":\"Read /w/g\",\"status\":\"completed\",\"locations\":[{\"path\":\"/w/g\"}],\"content\":[${text_content(long)}]}"),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"x","title":"Run make","status":"pending"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"x","status":"failed"}"#),
+        ]
+        let lines: Vec<str> = []
+        let files: Vec<str> = []
+        for u in updates {
+            let e = c.tool_event(u)
+            let l = e.tool.line()
+            if !l.is_empty() {
+                lines.push(l)
+            }
+            for f in e.files {
+                files.push(f.text())
+            }
+        }
+        assert lines == ["call: Edit /w/f", "done: Edit /w/f (+1 -0)", "call: tool call r", "done: Read /w/g", "call: Run make", "failed: Run make"]
+        assert files.len() == 2 && files[0] == "/w/f\na\nc\n" && files[1] == "/w/g\n${long[0..FILE_EXCERPT]}\n…"
+    }
+}
+
+fn same_tool(a: ToolEvent, b: ToolEvent) -> bool {
+    a.id == b.id && a.title == b.title && a.name == b.name && a.state == b.state && a.added == b.added && a.removed == b.removed && a.error == b.error
+}
+
+fn tool(id: str, title: str, name: str, state: str, added: i64, removed: i64) -> ToolEvent {
+    ToolEvent { id: id.clone(), title: title.clone(), name: name.clone(), state: state.clone(), added, removed, error: "" }
+}
+
+@timeout(secs: 600)
+test "session update reports tool and file events" {
+    provide { std.os.Libc } {
+        let c = Client {}
+        let h = Rec {}
+        let updates = [
+            upd("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"e\",\"title\":\"Edit /w/f\",\"kind\":\"edit\",\"status\":\"pending\",\"_meta\":{\"claudeCode\":{\"toolName\":\"Edit\"}},\"content\":[${diff("/w/f", "a\nc\nd\n", "a\nb\n")}]}"),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"in_progress"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"r","title":"Read /w/g","kind":"read","status":"pending","locations":[{"path":"/w/g"}]}"#),
+            upd("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"r\",\"status\":\"completed\",\"content\":[${text_content("text\n")}]}"),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"x","title":"Run make","kind":"execute","status":"pending"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"x","status":"failed"}"#),
+        ]
+        for u in updates {
+            c.session_update(mut h, u)
+        }
+        let want = [tool("e", "Edit /w/f", "Edit", TOOL_STARTED, 0, 0), tool("e", "Edit /w/f", "Edit", TOOL_ENDED, 2, 1), tool("r", "Read /w/g", "read", TOOL_STARTED, 0, 0),
+            tool("r", "Read /w/g", "read", TOOL_ENDED, 0, 0), tool("x", "Run make", "execute", TOOL_STARTED, 0, 0), tool("x", "Run make", "execute", TOOL_FAILED, 0, 0)]
+        assert h.tools.len() == want.len()
+        for i in 0..want.len() {
+            assert same_tool(h.tools[i], want[i])
+        }
+        assert h.files.len() == 2
+        assert h.files[0].path == "/w/f" && h.files[0].excerpt == "a\nc\nd\n" && h.files[0].access == FILE_EDITED
+        assert h.files[1].path == "/w/g" && h.files[1].excerpt == "text\n" && h.files[1].access == FILE_READ
+    }
+}
+
+@timeout(secs: 600)
+test "a failed calls event holds its error text" {
+    let failures: Vec<str> = []
+    provide { std.os.Libc } {
+        let c = Client {}
+        let long = ""
+        for _ in 0..3000 {
+            long.push("é")
+        }
+        let cases: Vec<(str, str, str, str)> = [
+            ("text", "failed", "${text_content("  refused\n")},{\"type\":\"diff\",\"path\":\"/w/f\",\"newText\":\"x\"},${text_content("read-only\n")}", "refused\n\nread-only"),
+            ("long", "failed", text_content(long), long.clone()),
+            ("no content", "failed", "", ""),
+            ("completed", "completed", text_content("fine"), ""),
+        ]
+        for tc in cases {
+            let _ = c.tool_event(upd("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"${tc.0}\",\"title\":\"state_set\",\"status\":\"pending\"}"))
+            let content = if tc.2.is_empty() { "" } else { ",\"content\":[${tc.2}]" }
+            let e = c.tool_event(upd("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"${tc.0}\",\"status\":\"${tc.1}\"$content}"))
+            if e.tool.error != tc.3 {
+                failures.push("${tc.0}: the error is ${e.tool.error}")
+            }
+            if tc.1 == "failed" && e.tool.line() != "failed: state_set" {
+                failures.push("${tc.0}: the line is ${e.tool.line()}")
+            }
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+@timeout(secs: 600)
+test "execute calls report their command" {
+    provide { std.os.Libc } {
+        let c = Client {}
+        let updates = [
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"a","title":"`go test ./...`","kind":"execute","status":"pending","rawInput":{"command":"go test ./...","description":"Run the tests"}}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"b","title":"`make lint`","kind":"execute","status":"pending"}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"b","status":"failed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"c","title":"x","kind":"execute","status":"pending","rawInput":{"command":["ls","-la"]}}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed"}"#),
+            upd(r#"{"sessionUpdate":"tool_call","toolCallId":"d","title":"Search","kind":"search","status":"pending","rawInput":{"command":"not a command"}}"#),
+            upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"d","status":"completed"}"#),
+        ]
+        let got: Vec<Change> = []
+        for u in updates {
+            let e = c.tool_event(u)
+            if e.counts() {
+                got.push(e.change.clone())
+            }
+        }
+        assert same_changes(got, [Change { commands: ["go test ./..."] }, Change { commands: ["make lint"] }, Change { commands: ["ls -la"] }])
+    }
+}
+
+@timeout(secs: 600)
+test "read text file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let path = dir.join("f.txt")?
+        std.sys.write_text(path, "one\ntwo\nthree\nfour\n")?
+        let gone = dir.join("gone.txt")?
+        let cases: Vec<(str, str, Option<i64>, Option<i64>, str, str)> = [
+            ("relative path", "f.txt", .None, .None, "", "path must be absolute: f.txt"),
+            ("missing file", gone.clone(), .None, .None, "", "no such file"),
+            ("a folder", dir.path(), .None, .None, "", "read ${dir.path()}: is a directory"),
+            ("whole file", path.clone(), .None, .None, "one\ntwo\nthree\nfour\n", ""),
+            ("line", path.clone(), .Some(3), .None, "three\nfour\n", ""),
+            ("line one is the start", path.clone(), .Some(1), .None, "one\ntwo\nthree\nfour\n", ""),
+            ("limit", path.clone(), .None, .Some(2), "one\ntwo\n", ""),
+            ("line and limit", path.clone(), .Some(2), .Some(2), "two\nthree\n", ""),
+            ("line past the end", path.clone(), .Some(99), .None, "", ""),
+            ("limit past the end", path.clone(), .None, .Some(99), "one\ntwo\nthree\nfour\n", ""),
+            ("line and limit past the end", path.clone(), .Some(4), .Some(99), "four\n", ""),
+        ]
+        for c in cases {
+            let got = read_text_file(Rec {}, c.1, c.2, c.3)
+            match got {
+                .Ok(content) => {
+                    if !c.5.is_empty() || content != c.4 {
+                        std.r#test.fail_msg("${c.0}: content $content")
+                    }
+                },
+                .Err(e) => {
+                    if c.5.is_empty() || !e.text().contains(c.5) {
+                        std.r#test.fail_msg("${c.0}: err ${e.text()}")
+                    }
+                },
+            }
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "write text file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let cases: Vec<(str, bool, bool, str, bool, str, str, bool, bool, str)> = [
+            ("relative path", false, false, "f.txt", true, "", "path must be absolute: f.txt", false, false, ""),
+            ("creates the folders and the file", false, false, "a/b/f.txt", false, "hello\n", "", false, true, ""),
+            ("overwrites", false, true, "a/b/f.txt", false, "again\n", "", false, true, ""),
+            ("a folder in the way", false, true, "a/b/f.txt/g.txt", false, "", "not a directory", false, false, ""),
+            ("read-only", true, false, "ro/f.txt", false, "no", "ro/f.txt", true, false, "ro"),
+        ]
+        for c in cases {
+            let dir = std.r#test.TempDir.new()?
+            defer dir.close()?
+            if c.2 {
+                std.sys.Fs.make_dir_all(std.path.join(dir.path(), "a/b"))?
+                std.sys.write_text(std.path.join(dir.path(), "a/b/f.txt"), "hello\n")?
+            }
+            let path = if c.4 { c.3.clone() } else { std.path.join(dir.path(), c.3) }
+            let client = Client { read_only: c.1 }
+            let got = client.write_text_file(Rec {}, path, c.5)
+            match got {
+                .Ok(_) => {
+                    if !c.6.is_empty() {
+                        std.r#test.fail_msg("${c.0}: no error, want ${c.6}")
+                    }
+                },
+                .Err(e) => {
+                    if c.6.is_empty() || !e.text().contains(c.6) {
+                        std.r#test.fail_msg("${c.0}: err ${e.text()}")
+                    }
+                    if e.text().contains("permission refused for ") != c.7 {
+                        std.r#test.fail_msg("${c.0}: permission error ${e.text()}")
+                    }
+                },
+            }
+            if c.8 {
+                assert std.sys.Fs.read_text(path)? == c.5
+            }
+            if !c.9.is_empty() {
+                assert !std.sys.Fs.exists(std.path.join(dir.path(), c.9))?
+            }
+        }
+    }
+}
+
+/// A read-only write is an error for the agent and a refused call of the
+/// turn, which ends only once the agent asked for more than it may.
+@timeout(secs: 600)
+test "a read only write is a refused call" {
+    provide { std.sys.Host, std.os.Libc } {
+        for commands in [false, true] {
+            let dir = std.r#test.TempDir.new()?
+            defer dir.close()?
+            let c = Client { read_only: true, commands }
+            c.begin("s")
+            let path = dir.join("f.txt")?
+            for i in 0..GATE_REFUSALS + 1 {
+                let got = c.write_text_file(Rec {}, path, "x")
+                assert got is .Err(e) && e.text().contains("permission refused for ")
+                assert c.cause().is_some() == (i == GATE_REFUSALS)
+            }
+            assert c.cause() is .Some(f) && f.permission() is .Some(perr) && perr.calls.len() == GATE_REFUSALS + 1
+            assert !std.sys.Fs.exists(path)?
+        }
+    }
+}
+
+/// One message a harness sends a read-only session: a session update, or
+/// the tool call of a permission request and whether the gate allows it.
+struct Step {
+    update: str = ""
+    permission: str = ""
+    allowed: bool = false
+}
+
+fn up(json: str) -> Step {
+    Step { update: json.clone() }
+}
+
+fn perm(json: str, allowed: bool) -> Step {
+    Step { permission: json.clone(), allowed }
+}
+
+fn gate_client(explains: bool) -> Client {
+    Client { read_only: true, server_tools: ["looprail-operator"], explains }
+}
+
+/// Feeds steps to a read-only session's client, and returns the turn they
+/// make and the steps whose answer was wrong.
+fn replay(mut c: Client, steps: Vec<Step>) -> (Turn, Vec<u64>) needs { std.os.Libc } {
+    let h = Rec { instead_mark: true }
+    c.begin("s")
+    let wrong: Vec<u64> = []
+    for i in 0..steps.len() {
+        let st = steps[i]
+        if !st.update.is_empty() {
+            c.session_update(mut h, upd(st.update))
+            continue
+        }
+        let tc = match tool_call_of(parse_value("{\"toolCall\":${st.permission}}")) {
+            .Some(t) => t,
+            .None => looprail.agent.acp.ToolCallUpdate { id: "bad" },
+        }
+        let allowed = chosen(c.request_permission(mut h, tc, allow_reject(), 0, 0)) == "allow"
+        if allowed != st.allowed {
+            wrong.push(i)
+        }
+    }
+    (c.end(), wrong)
+}
+
+fn refused_tools(turn: Turn) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in turn.refused {
+        out.push(r.tool.clone())
+    }
+    out
+}
+
+@timeout(secs: 600)
+test "a read only session makes each harnesss read calls" {
+    let failures: Vec<str> = []
+    provide { std.os.Libc } {
+        let cases: Vec<(str, Vec<Step>, Vec<str>)> = [
+            ("claude reads outside its folder, greps, globs, loads a skill and keeps a to-do list", [
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"r","title":"Read /etc/notes.md","kind":"read","status":"pending","rawInput":{"file_path":"/etc/notes.md"},"_meta":{"claudeCode":{"toolName":"Read"}}}"#),
+                perm(r#"{"toolCallId":"r","title":"Read /etc/notes.md","rawInput":{"file_path":"/etc/notes.md"}}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"g","title":"grep -n \"needle\" /etc","kind":"search","status":"pending","_meta":{"claudeCode":{"toolName":"Grep"}}}"#),
+                perm(r#"{"toolCallId":"g","title":"grep -n \"needle\" /etc","rawInput":{"pattern":"needle","path":"/etc"}}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"f","title":"Find /etc *.md","kind":"search","status":"pending","_meta":{"claudeCode":{"toolName":"Glob"}}}"#),
+                perm(r#"{"toolCallId":"f","title":"Find /etc *.md","rawInput":{"pattern":"*.md","path":"/etc"}}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"k","title":"Load skill: review","kind":"other","status":"pending","_meta":{"claudeCode":{"toolName":"Skill"}}}"#),
+                perm(r#"{"toolCallId":"k","title":"Load skill: review","rawInput":{"skill":"review"}}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"t","title":"Update TODOs: read","kind":"think","status":"pending","_meta":{"claudeCode":{"toolName":"TodoWrite"}}}"#),
+                perm(r#"{"toolCallId":"t","title":"Update TODOs: read","rawInput":{"todos":[]}}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"m","title":"mcp__looprail-operator__fs_read","kind":"other","status":"pending","_meta":{"claudeCode":{"toolName":"mcp__looprail-operator__fs_read"}}}"#),
+                perm(r#"{"toolCallId":"m","title":"mcp__looprail-operator__fs_read","_meta":{"claudeCode":{"mcpServer":{"name":"looprail-operator","source":"config"}}}}"#, true),
+            ], []),
+            ("claude is refused a command, a subagent and a write", [
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"b","title":"git log -3","kind":"execute","status":"pending","rawInput":{"command":"git log -3"},"_meta":{"claudeCode":{"toolName":"Bash"}}}"#),
+                perm(r#"{"toolCallId":"b","title":"git log -3","rawInput":{"command":"git log -3","description":"Show commits"}}"#, false),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"a","title":"Explore the code","kind":"think","status":"pending","_meta":{"claudeCode":{"toolName":"Agent"}}}"#),
+                perm(r#"{"toolCallId":"a","title":"Explore the code"}"#, false),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"w","title":"Write /tmp/x","kind":"edit","status":"pending","_meta":{"claudeCode":{"toolName":"Write"}}}"#),
+                perm(r#"{"toolCallId":"w","title":"Write /tmp/x"}"#, false),
+            ], ["\"git log -3\"", "\"Explore the code\"", "\"Write /tmp/x\""]),
+            ("codex runs the commands it classes as reads and calls the tool server", [
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"r","title":"Read file '/etc/notes.md'","kind":"read","status":"in_progress","locations":[{"path":"/etc/notes.md"}]}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"r","status":"completed"}"#),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"s","title":"Search for 'needle' in /etc","kind":"search","status":"in_progress"}"#),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"l","title":"List files in '/etc'","kind":"read","status":"in_progress"}"#),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"p","title":"Read file '/root/x'","kind":"read","status":"pending"}"#),
+                perm(r#"{"toolCallId":"p","title":"Read file '/root/x'","rawInput":{"command":"cat /root/x","cwd":"/w"}}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"m","title":"mcp.looprail-operator.fs_grep","kind":"execute","status":"in_progress","rawInput":{},"_meta":{"is_mcp_tool_call":true}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"m","status":"completed"}"#),
+            ], []),
+            ("codex is refused a command it classes as one to run", [
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"x","title":"git log -3","kind":"execute","status":"in_progress","rawInput":{"command":"git log -3","cwd":"/w"}}"#),
+                perm(r#"{"toolCallId":"y","title":"Search files","kind":"execute","status":"pending","rawInput":{"command":"rg needle; rm -rf /w","cwd":"/w"}}"#, false),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"z","title":"mcp.looprail-operator.fs_grep","kind":"execute","status":"in_progress"}"#),
+            ], ["\"git log -3\"", "\"Search files\"", "\"mcp.looprail-operator.fs_grep\""]),
+            ("grok reads, greps, lists, plans and calls the tool server", [
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"r","title":"read_file","rawInput":{"target_file":"/etc/notes.md"},"_meta":{"x.ai/tool":{"version":1,"name":"read_file","kind":"read","namespace":"grok_build","label":"Read","read_only":true}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"r","kind":"read","title":"Read `/etc/notes.md`","status":"in_progress","_meta":{"x.ai/tool":{"version":1,"name":"read_file","kind":"read","read_only":true}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"r","status":"completed"}"#),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"g","title":"grep","rawInput":{"pattern":"needle"},"_meta":{"x.ai/tool":{"version":1,"name":"grep","kind":"search","read_only":true}}}"#),
+                perm(r#"{"toolCallId":"g","title":"grep"}"#, true),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"l","title":"list_dir","rawInput":{"target_directory":"/etc"},"_meta":{"x.ai/tool":{"version":1,"name":"list_dir","kind":"list","read_only":true}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"l","kind":"other","title":"List `/etc`","status":"in_progress","_meta":{"x.ai/tool":{"version":1,"name":"list_dir","kind":"list","read_only":true}}}"#),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"t","title":"todo_write","rawInput":{"todos":[]},"_meta":{"x.ai/tool":{"version":1,"name":"todo_write","kind":"plan","read_only":false}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"t","kind":"think","title":"Updating plan","status":"in_progress"}"#),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"u","title":"use_tool","rawInput":{},"_meta":{"x.ai/tool":{"version":1,"name":"use_tool","kind":"use_tool","read_only":false}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"u","kind":"other","title":"looprail-operator__fs_read","rawInput":{"variant":"UseTool","tool_name":"looprail-operator__fs_read","tool_input":{}},"_meta":{"x.ai/tool":{"version":1,"name":"use_tool","kind":"use_tool","read_only":false}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"u","status":"completed"}"#),
+            ], []),
+            ("grok is refused a command and another server's tool", [
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"x","title":"run_terminal_command","rawInput":{"command":"ps aux","description":"List processes"},"_meta":{"x.ai/tool":{"version":1,"name":"run_terminal_command","kind":"execute","read_only":false}}}"#),
+                perm(r#"{"toolCallId":"x","title":"run_terminal_command"}"#, false),
+                up(r#"{"sessionUpdate":"tool_call","toolCallId":"u","title":"use_tool","rawInput":{},"_meta":{"x.ai/tool":{"version":1,"name":"use_tool","kind":"use_tool","read_only":false}}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"u","kind":"other","title":"other__write","rawInput":{"variant":"UseTool","tool_name":"other__write"}}"#),
+                up(r#"{"sessionUpdate":"tool_call_update","toolCallId":"u","status":"in_progress"}"#),
+            ], ["\"run_terminal_command\"", "\"other__write\""]),
+        ]
+        for tc in cases {
+            let c = gate_client(false)
+            let (turn, wrong) = replay(mut c, tc.1)
+            if !wrong.is_empty() {
+                failures.push("${tc.0}: steps ${wrong.len()} answered wrong, first ${wrong[0]}")
+            }
+            if refused_tools(turn) != tc.2 {
+                failures.push("${tc.0}: refused ${std.text.join(refused_tools(turn), ", ")}")
+            }
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+/// A refused command says what to use instead, in the refusal the turn
+/// lists and in the error claude-agent-acp gives its model.
+@timeout(secs: 600)
+test "a refused command says what to use instead" {
+    provide { std.os.Libc } {
+        let steps: Vec<Step> = [
+            up(r#"{"sessionUpdate":"tool_call","toolCallId":"b","title":"git log -3","kind":"execute","status":"pending","rawInput":{"command":"git log -3"},"_meta":{"claudeCode":{"toolName":"Bash"}}}"#),
+            perm(r#"{"toolCallId":"b","title":"git log -3","rawInput":{"command":"git log -3"}}"#, false),
+            up(r#"{"sessionUpdate":"tool_call","toolCallId":"x","title":"Execute `ps aux`","kind":"execute","status":"in_progress","rawInput":{"variant":"Bash","command":"ps aux"}}"#),
+        ]
+        let c = gate_client(false)
+        let (turn, _) = replay(mut c, steps)
+        assert turn.refused.len() == 2
+        let wants = ["$INSTEAD_MARK for git log -3", "$INSTEAD_MARK for ps aux"]
+        for i in 0..2u64 {
+            assert turn.refused[i].why.contains("may only read") && turn.refused[i].why.contains(wants[i])
+        }
+        for explains in [false, true] {
+            let g = gate_client(explains)
+            g.begin("s")
+            let h = Rec { instead_mark: true }
+            let tc = looprail.agent.acp.ToolCallUpdate { id: "b", title: .Some("git log -3"), kind: .Some("execute"), raw_input: .Some(parse_value(r#"{"command":"git log -3"}"#)) }
+            let got = g.request_permission(mut h, tc, allow_reject(), 0, 0)
+            if explains {
+                assert got is .Error { error } && error.message.contains("$INSTEAD_MARK for git log -3")
+            } else {
+                assert chosen(got) == "reject"
+            }
+        }
+    }
+}
+
+/// Reading, thinking, loading a skill and the to-do list are never refused,
+/// so a turn of many of them is never ended by the refusal cap.
+@timeout(secs: 600)
+test "harmless calls are not counted" {
+    provide { std.os.Libc } {
+        let steps: Vec<Step> = []
+        let letters = "abcdefghij"
+        for i in 0..GATE_REFUSALS + 3 {
+            let id = letters[i..i + 1].clone()
+            steps.push(up("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"k$id\",\"title\":\"Load skill: x\",\"kind\":\"other\",\"status\":\"in_progress\",\"_meta\":{\"claudeCode\":{\"toolName\":\"Skill\"}}}"))
+            steps.push(up("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t$id\",\"title\":\"Update TODOs\",\"kind\":\"think\",\"status\":\"in_progress\",\"_meta\":{\"claudeCode\":{\"toolName\":\"TodoWrite\"}}}"))
+            steps.push(up("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"h$id\",\"title\":\"Thinking\",\"kind\":\"think\",\"status\":\"in_progress\"}"))
+            steps.push(up("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"r$id\",\"title\":\"Read\",\"kind\":\"other\",\"status\":\"in_progress\",\"_meta\":{\"claudeCode\":{\"toolName\":\"Read\"}}}"))
+        }
+        let c = gate_client(false)
+        let (turn, _) = replay(mut c, steps)
+        assert turn.refused.is_empty()
+    }
+}
+
+/// A permission request that names no kind waits for the call's
+/// announcement: Go's connection hears notifications in a queue, so one
+/// sent first can come after the request; here the request waits.
+@timeout(secs: 600)
+test "permission shape waits for the announcement" {
+    provide { std.os.Libc } {
+        let c = gate_client(false)
+        c.begin("s")
+        let h = Rec {}
+        let tc = looprail.agent.acp.ToolCallUpdate { id: "r", title: .Some("Read /etc/notes.md") }
+        let first = c.request_permission(mut h, tc, allow_reject(), 0, 0)
+        assert first is .Wait { until } && until == ANNOUNCE_WAIT
+        c.session_update(mut h, upd(r#"{"sessionUpdate":"tool_call","toolCallId":"r","title":"Read /etc/notes.md","kind":"read","_meta":{"claudeCode":{"toolName":"Read"}}}"#))
+        let shape = c.shapes.lookup("r") ?? CallShape {}
+        assert shape.kind == "read" && shape.name == "Read"
+        assert chosen(c.request_permission(mut h, tc, allow_reject(), 0, 1)) == "allow"
+    }
+}
+
+@timeout(secs: 600)
+test "claude session meta hides what a read only session cannot use" {
+    let claude: Vec<str> = ["/nix/bin/claude-agent-acp"]
+    let meta = claude_session_meta(Spec { command: claude.clone(), read_only: true })
+    for t in ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"] {
+        assert meta.contains("\"$t\"")
+    }
+    for spec in [Spec { command: claude.clone() }, Spec { command: claude.clone(), read_only: true, commands: true },
+        Spec { command: ["codex-acp"], read_only: true }, Spec { command: ["grok", "agent", "stdio"], read_only: true }] {
+        assert claude_session_meta(spec).is_empty()
+    }
+}
+
+@timeout(secs: 600)
+test "read text file redacts" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let path = dir.join("config.txt")?
+        std.sys.write_text(path, looprail.redact.redacttest.FIXTURE)?
+        let h = Rec { secret: looprail.redact.redacttest.SECRET_VALUE, secret_name: looprail.redact.redacttest.SECRET_NAME }
+        let reqs: Vec<(Option<i64>, Option<i64>)> = [(.None, .None), (.Some(8), .Some(3))]
+        for r in reqs {
+            let got = read_text_file(h, path, r.0, r.1)
+            let content = match got {
+                .Ok(c) => c,
+                .Err(e) => e.text(),
+            }
+            for v in looprail.redact.redacttest.values() {
+                assert !content.contains(v)
+            }
+        }
+        let whole = read_text_file(h, path, .None, .None)
+        assert whole is .Ok(c) && c.contains("[env.${looprail.redact.redacttest.SECRET_NAME}]")
+    }
+}
+
+@timeout(secs: 600)
+test "session new gives codex no servers" {
+    let servers: Vec<McpServer> = [McpServer { name: "ask", command: "/bin/ask" }]
+    assert mcp_servers_json(Spec { command: ["/usr/bin/codex-acp"], mcp_servers: servers.clone() }) == "[]"
+    let grok = mcp_servers_json(Spec { command: ["grok", "agent", "stdio"], mcp_servers: servers.clone() })
+    assert parse_value(grok).len() == 1
+}
+
+@timeout(secs: 600)
+test "MCP servers go to the session" {
+    let env: Map<str, str> = Map.new()
+    env.insert("B", "2")
+    env.insert("A", "1")
+    let got = mcp_servers_json(Spec { mcp_servers: [McpServer { name: "tools", command: "/bin/mcp-tools", args: ["tools"], env }] })
+    assert got == r#"[{"args":["tools"],"command":"/bin/mcp-tools","env":[{"name":"A","value":"1"},{"name":"B","value":"2"}],"name":"tools"}]"#
+    assert mcp_servers_json(Spec {}) == "[]"
+}
+
+const STATE_ERR: str = r#"state approved is true or false: "yes" is not true or false"#
+
+/// A turn ends once the agent makes the same failing call, with the same
+/// arguments and the same error, REPEAT_LIMIT times in a row, and not
+/// before. Any other call or result starts the count again.
+@timeout(secs: 600)
+test "a turn ends on the tenth same failing call in a row" {
+    let failures: Vec<str> = []
+    provide { std.os.Libc } {
+        let yes = r#"{"name":"approved","value":"yes"}"#
+        let same = (yes.clone(), "failed", STATE_ERR)
+        let cases: Vec<(str, Vec<(str, str, str)>, bool)> = []
+        let nine: Vec<(str, str, str)> = []
+        for _ in 0..9 {
+            nine.push(same.clone())
+        }
+        let ten = nine.clone()
+        ten.push(same.clone())
+        cases.push(("nine", nine.clone(), false))
+        cases.push(("ten", ten, true))
+        let other_args = nine.clone()
+        other_args.push((r#"{"name":"approved","value":"no"}"#, "failed", r#"state approved is true or false: "no" is not true or false"#))
+        for x in nine { other_args.push(x.clone()) }
+        cases.push(("other arguments between", other_args, false))
+        let success = nine.clone()
+        success.push((r#"{"name":"approved","value":true}"#, "completed", ""))
+        for x in nine { success.push(x.clone()) }
+        cases.push(("a success between", success, false))
+        let another = nine.clone()
+        another.push((yes, "failed", "the run is gone"))
+        for x in nine { another.push(x.clone()) }
+        cases.push(("another error between", another, false))
+        let none: Vec<(str, str, str)> = []
+        let empty: Vec<(str, str, str)> = []
+        for _ in 0..10 {
+            none.push(("", "failed", STATE_ERR))
+            empty.push(("{}", "failed", STATE_ERR))
+        }
+        cases.push(("no arguments", none, false))
+        cases.push(("empty arguments", empty, false))
+        for tc in cases {
+            let c = Client {}
+            c.begin("s")
+            for i in 0..tc.1.len() {
+                let call = tc.1[i]
+                let input = if call.0.is_empty() { "" } else { ",\"rawInput\":${call.0}" }
+                let _ = c.tool_event(upd("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"$i\",\"title\":\"state_set\",\"status\":\"pending\"$input}"))
+                let content = if call.2.is_empty() { "" } else { ",\"content\":[${text_content(call.2)}]" }
+                let _ = c.tool_event(upd("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"$i\",\"status\":\"${call.1}\"$content}"))
+            }
+            if !tc.2 {
+                if !c.ended.is_empty() {
+                    failures.push("${tc.0}: the turn ended with ${c.ended[0].text()}")
+                }
+                continue
+            }
+            let want = "the agent repeated a failing call to state_set 10 times: $STATE_ERR"
+            if c.ended.len() != 1 || c.ended[0].text() != want {
+                failures.push("${tc.0}: the turn ended ${c.ended.len()} times")
+            }
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+/// A call of a server that reports its own calls is counted from its
+/// reports alone, in each form a harness shows one; a failing call of
+/// another MCP server is counted as the harness shows it.
+@timeout(secs: 600)
+test "the calls of a server that reports are counted from its reports alone" {
+    provide { std.os.Libc } {
+        let input = r#"{"name":"approved","value":"yes"}"#
+        let failed = "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"%s\",\"status\":\"failed\",\"content\":[${text_content(STATE_ERR)}]}"
+        let cases: Vec<(str, Vec<str>)> = [
+            ("claude names the tool", ["{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"%s\",\"title\":\"mcp__looprail-state__state_set\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":$input,\"_meta\":{\"claudeCode\":{\"toolName\":\"mcp__looprail-state__state_set\"}}}"]),
+            ("claude titles the tool", ["{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"%s\",\"title\":\"mcp__looprail-state__state_set\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":$input}"]),
+            ("claude names the server", ["{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"%s\",\"title\":\"state_set\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":$input,\"_meta\":{\"claudeCode\":{\"mcpServer\":{\"name\":\"looprail-state\",\"source\":\"config\"}}}}"]),
+            ("codex", ["{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"%s\",\"title\":\"mcp.looprail-state.state_set\",\"kind\":\"execute\",\"status\":\"in_progress\",\"rawInput\":$input,\"_meta\":{\"is_mcp_tool_call\":true}}"]),
+            ("grok", [r#"{"sessionUpdate":"tool_call","toolCallId":"%s","title":"use_tool","rawInput":{},"_meta":{"x.ai/tool":{"version":1,"name":"use_tool","kind":"use_tool","read_only":false}}}"#,
+                "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"%s\",\"kind\":\"other\",\"title\":\"looprail-state__state_set\",\"rawInput\":{\"variant\":\"UseTool\",\"tool_name\":\"looprail-state__state_set\",\"tool_input\":$input}}"]),
+        ]
+        let want = "the agent repeated a failing call to state_set 10 times: $STATE_ERR"
+        for tc in cases {
+            let c = Client { servers: ["looprail-state"], reports: ["looprail-state"] }
+            c.begin("s")
+            for i in 0..REPEAT_LIMIT.to_u64() {
+                c.answered("state_set", input, STATE_ERR)
+                let shows = tc.1.clone()
+                shows.push(failed.clone())
+                for show in shows {
+                    let _ = c.tool_event(upd(show.replace("%s", "$i")))
+                }
+            }
+            if c.ended.len() != 1 || c.ended[0].text() != want {
+                std.r#test.fail_msg("${tc.0}: the turn ended ${c.ended.len()} times")
+            }
+        }
+        let c = Client { servers: ["looprail-state", "files"], reports: ["looprail-state"] }
+        c.begin("s")
+        for i in 0..REPEAT_LIMIT.to_u64() {
+            let _ = c.tool_event(upd("{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"$i\",\"title\":\"mcp__files__read\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{\"path\":\"a\"}}"))
+            let _ = c.tool_event(upd("{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"$i\",\"status\":\"failed\",\"content\":[${text_content("no such file")}]}"))
+        }
+        assert c.ended.len() == 1 && c.ended[0].text() == "the agent repeated a failing call to read 10 times: no such file"
+    }
+}
+
+/// A harness that is not signed in fails session/new, or the prompt, with
+/// an AuthRequired error; only a start to sign in is offered its terminal
+/// methods, with their arguments; and a sign-in then a logout change what
+/// session/new says.
+@timeout(secs: 600)
+test "a harness that is not signed in" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        // The fake's device sign-in opens its link with $BROWSER, else
+        // xdg-open: the spec's environment sets it, as Go's t.Setenv does.
+        let env = std.sys.inherited_env()
+        env.push("BROWSER=true")
+        let auth_file = dir.join("signed-in")?
+        let methods = "-auth-methods=${looprail.agent.acptest.AUTH_BROWSER},${looprail.agent.acptest.AUTH_TERMINAL}"
+        let h = Rec {}
+        let e = start_error(Spec { command: looprail.agent.acptest.command(["-auth-required", "-auth-file", auth_file.clone(), methods.clone()])?, env: .Some(env.clone()) }) ?? Error.Text { text: "" }
+        assert e.start() is .Some(se) && se.stage == "session/new" && e.is_auth_required()
+
+        let s = start(Spec { command: looprail.agent.acptest.command(["-auth-on-prompt", "-auth-file", auth_file.clone(), methods.clone()])?, env: .Some(env.clone()) }, background(), mut h)?
+        let step_methods = s.auth_methods.clone()
+        let step_logout = s.can_logout
+        let (_, perr) = s.prompt(background(), mut h, "hi")
+        s.close()
+        assert step_methods.len() == 1 && step_methods[0].r#type == AUTH_AGENT && step_logout
+        assert (perr ?? Error.Text { text: "" }).is_auth_required()
+
+        let a = start(Spec { command: looprail.agent.acptest.command(["-auth-required", "-auth-file", auth_file.clone(), methods.clone()])?, env: .Some(env.clone()), auth_only: true }, background(), mut h)?
+        let am = a.auth_methods.clone()
+        let before = a.check_session(background(), mut h)
+        let approved = try looprail.agent.acptest.approve(auth_file)
+        let signed = a.authenticate(background(), mut h, looprail.agent.acptest.AUTH_DEVICE)
+        let after = a.check_session(background(), mut h)
+        let out = a.logout(background(), mut h)
+        let later = a.check_session(background(), mut h)
+        a.close()
+        assert am.len() == 2 && am[1].r#type == AUTH_TERMINAL && !am[1].args.is_empty()
+        assert (before ?? Error.Text { text: "" }).is_auth_required()
+        assert approved.is_ok()
+        assert signed.is_none()
+        assert after.is_none()
+        assert out.is_none()
+        assert (later ?? Error.Text { text: "" }).is_auth_required()
+    }
+}

@@ -1,0 +1,349 @@
+namespace looprail.agent.harness
+
+/// How long the harness has to stop the abandoned tasks, which it is asked
+/// to stop all at once.
+pub const STOP_WAIT: u64 = 5_000_000_000
+
+/// One stop of a task the session gave up on, which the session's reads
+/// move along, as Go's stop runs in a goroutine of its own: phase 0 waits
+/// for the answer to the stop, until stop_deadline, and phase 1 for the
+/// turn's end after session/cancel, until deadline. note says how it went
+/// once done.
+priv struct Stop {
+    task: looprail.bgtask.Task
+    may_cancel: bool
+    /// Set for an autonomous turn stop_dropped stops, whose note is logged
+    /// as it ends.
+    dropped: bool
+    req: i64
+    phase: u8 = 0
+    stop_deadline: u64
+    deadline: u64
+    done: bool = false
+    note: str = ""
+}
+
+/// Starts the stop of task, with deadline as its whole time.
+priv fn Session.start_stop(mut s: Session, task: looprail.bgtask.Task, may_cancel: bool, dropped: bool, deadline: u64) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let now = s.t.now()
+    let cancelling = task.turn() && may_cancel
+    // A turn's stop has half the time, and session/cancel the rest.
+    let stop_deadline = if cancelling && deadline > now { now + (deadline - now) / 2 } else { deadline }
+    s.next_id += 1
+    let req = s.next_id
+    let params = "{\"asyncTaskId\":${looprail.agent.acp.go_quote(task.id)},\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"
+    let st = Stop { task: task.clone(), may_cancel, dropped, req, stop_deadline, deadline }
+    if !s.t.send(looprail.agent.acp.request_line(req, looprail.bgtask.STOP_METHOD, params)) {
+        st.phase = 2
+        s.stops.push(st)
+        s.stop_failed(s.stops.len() - 1, looprail.agent.acp.disconnected_error().text())
+        return
+    }
+    s.stops.push(st)
+}
+
+/// Whether the response with id n answers a stop, which it then moves on.
+fn Session.stop_answered(mut s: Session, n: i64, result: Option<str>, error: Option<looprail.agent.acp.RpcError>) -> bool needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    for i in 0..s.stops.len() {
+        if s.stops[i].req == n && !s.stops[i].done && s.stops[i].phase == 0 {
+            if error is .Some(e) {
+                s.stop_failed(i, e.text())
+                return true
+            }
+            let v = parse_value(result ?? "null")
+            let stopped = match member(v, "stopped") {
+                .Some(b) => b.as_bool() ?? false,
+                .None => false,
+            }
+            if stopped {
+                s.stop_done(i, "stopped")
+            } else {
+                s.stop_failed(i, "the harness did not stop it")
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Ends stop i with note.
+fn Session.stop_done(mut s: Session, i: u64, note: str) needs { std.os.Libc } {
+    s.stops[i].done = true
+    s.stops[i].note = note.clone()
+    let _ = s.client.ends.remove(s.stops[i].task.id)
+    if s.stops[i].dropped {
+        s.client.logf("looprail: abandoned an autonomous turn the agent started after its tasks were stopped: $note\n")
+    }
+}
+
+/// Moves stop i on once the stop itself failed with err: an autonomous
+/// turn is cancelled when it may be and time is left.
+fn Session.stop_failed(mut s: Session, i: u64, err: str) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let cancelling = s.stops[i].task.turn() && s.stops[i].may_cancel
+    if !cancelling || s.t.now() >= s.stops[i].deadline || s.closed {
+        s.stop_done(i, "could not stop it: $err")
+        return
+    }
+    let _ = s.client.ends.insert(s.stops[i].task.id.clone())
+    let _ = s.client.ended_tasks.remove(s.stops[i].task.id)
+    let sent = s.t.send(looprail.agent.acp.notification_line("session/cancel", "{\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"))
+    if !sent {
+        s.stop_done(i, "could not stop it: $err")
+        return
+    }
+    // A harness may read session/cancel after a prompt sent next, and
+    // cancel that prompt instead: it queues notifications but serves each
+    // request at once. The turn's end shows the cancel was read, so it is
+    // waited for.
+    s.stops[i].phase = 1
+}
+
+/// Moves along the stops whose deadline passed, or whose turn ended.
+fn Session.advance_stops<H: Hooks>(mut s: Session, mut h: H) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let now = s.t.now()
+    for i in 0..s.stops.len() {
+        if s.stops[i].done {
+            continue
+        }
+        if s.stops[i].phase == 0 && (now >= s.stops[i].stop_deadline || s.closed) {
+            // Go's SDK cancels the request whose context ended.
+            let req = s.stops[i].req
+            let why = if s.closed { looprail.agent.acp.disconnected_error() } else {
+                let _ = s.t.send(looprail.agent.acp.notification_line("$/cancel_request", "{\"requestId\":$req}"))
+                looprail.agent.acp.deadline_error()
+            }
+            s.stop_failed(i, why.text())
+            continue
+        }
+        if s.stops[i].phase == 1 {
+            if s.client.ended_tasks.contains(s.stops[i].task.id) {
+                s.stop_done(i, "cancelled")
+            } else if now >= s.stops[i].deadline || s.closed {
+                s.stop_done(i, "cancelled, though the harness did not report the turn ended")
+            }
+        }
+    }
+    let _ = h
+}
+
+/// Whether a stop of these is still going.
+fn Session.stopping(s: Session, dropped: bool) -> bool {
+    for st in s.stops {
+        if !st.done && st.dropped == dropped {
+            return true
+        }
+    }
+    false
+}
+
+/// Asks the harness to stop each autonomous turn the agent started after a
+/// turn abandoned its tasks, as a stop's answer: each has its own
+/// STOP_WAIT, and the log says how it went. A stop started once the next
+/// prompt is open does not cancel the turn, which would cancel that
+/// prompt's turn.
+pub fn Session.stop_dropped(mut s: Session, turns: Vec<looprail.bgtask.Task>) needs { std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let may_cancel = !looprail.bgtask.prompting(s.tasks)
+    for task in turns {
+        s.start_stop(task, may_cancel, true, s.t.now() + STOP_WAIT)
+    }
+}
+
+/// Waits for the stops stop_dropped started so far, until ctx ends.
+pub fn Session.wait_dropped<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    while s.stopping(true) && !s.done(ctx) && !s.closed {
+        let _ = s.pump(mut h, ctx.deadline)
+    }
+    s.forget_stops()
+}
+
+/// Forgets the stops that are done.
+fn Session.forget_stops(mut s: Session) {
+    let i: u64 = 0
+    while i < s.stops.len() {
+        if s.stops[i].done {
+            let _ = (try s.stops.remove(i)).is_ok()
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// How many stops are left, done or not.
+pub fn Session.stops_left(s: Session) -> u64 {
+    s.stops.len()
+}
+
+/// Opens a prompt for the tracker, then waits for the stops of dropped
+/// turns started before it: once it is open, no new stop cancels a turn,
+/// and the session/cancel of an earlier one goes out, and is waited for,
+/// before session/prompt does.
+pub fn Session.prompt_started<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.sync()
+    looprail.bgtask.prompt_started(s.tasks)
+    s.tracker_last = s.t.now()
+    s.wait_dropped(mut h, ctx)
+}
+
+/// How a turn that has its answer ended its wait: the tasks it gave up on,
+/// and its last message when it did.
+pub type Abandonment = (Vec<looprail.bgtask.Task>, str) where true
+
+/// Gives up on the live tasks of a turn that has its answer: it forgets
+/// them all, so no later turn waits for them, stopped or not, then asks the
+/// harness to stop each, all at once and within one STOP_WAIT. The agent's
+/// own turn is stopped too, with session/cancel when the harness does not
+/// stop it as a task. The log names each task, and whether it stopped. It
+/// returns once the stops of autonomous turns dropped meanwhile are done,
+/// all within the one STOP_WAIT.
+pub fn Session.abandon<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, live: Vec<looprail.bgtask.Task>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let ids: Vec<str> = []
+    for task in live {
+        ids.push(task.id.clone())
+    }
+    s.sync()
+    looprail.bgtask.abandon(s.tasks, ids)
+    let deadline = std.num.min(ctx.deadline, s.t.now() + STOP_WAIT)
+    let stop_ctx = Ctx { deadline, cancel: ctx.cancel }
+    let first = s.stops.len()
+    for task in live {
+        // No prompt is open: abandon runs after session/prompt returned.
+        s.start_stop(task, true, false, deadline)
+    }
+    while s.stopping(false) && !s.closed {
+        let _ = s.pump(mut h, deadline)
+    }
+    for i in 0..live.len() {
+        let task = live[i]
+        let name = if task.turn() { task.label() } else { "background task ${go_q(task.label())}" }
+        let note = s.stops[first + i].note.clone()
+        s.client.logf("looprail: abandoned $name: $note\n")
+    }
+    s.wait_dropped(mut h, stop_ctx)
+}
+
+/// Keeps the session's turn going after session/prompt returned while a
+/// background task or an autonomous turn is live, so their updates and the
+/// autonomous turns' messages are heard. When the last message is not
+/// final, it waits for a task that is yet to be reported until a deadline:
+/// the grace from the wait's start, or from the last time something was
+/// live. A wait that goes the idle limit with no update is an Idle error,
+/// unless the last message is final: the turn has its answer, so the tasks
+/// still live, the agent's own turn among them, are stopped and returned,
+/// with that answer.
+pub fn Session.wait_tasks<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.set_waiting(mut h, true)
+    let out = s.wait_loop(mut h, ctx)
+    s.set_waiting(mut h, false)
+    out
+}
+
+fn Session.wait_loop<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<Option<(Vec<looprail.bgtask.Task>, str)>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let deadline = s.t.now() + grace_of(s.spec).to_u64()
+    loop {
+        // A task reported between this look and the wait's own is waited
+        // for with the deadline left as it was.
+        s.sync()
+        let busy = looprail.bgtask.busy(s.tasks)
+        match s.wait_idle(mut h, ctx) {
+            .Ok(()) => (),
+            .Err(e) => {
+                if e.idle() is .Some(idle) {
+                    let text = s.client.text.text()
+                    if h.is_final(text) == .Some(true) {
+                        s.abandon(mut h, ctx, idle.live)
+                        return .Ok(.Some((idle.live.clone(), text)))
+                    }
+                }
+                return .Err(e)
+            },
+        }
+        if busy {
+            deadline = s.t.now() + grace_of(s.spec).to_u64()
+        }
+        s.report_waiting(mut h)
+        let fin = h.is_final(s.client.text.text())
+        if fin != .Some(false) || !s.background_tasks() {
+            return .Ok(.None)
+        }
+        match s.settle(mut h, ctx, deadline) {
+            .Ok(true) => (),
+            .Ok(false) => return .Ok(.None),
+            .Err(e) => return .Err(e.clone()),
+        }
+    }
+}
+
+/// Why a wait for background tasks ended with the harness gone.
+fn Session.wait_gone(mut s: Session) -> Error needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.wait_exit(std.sys.Clock.now() + CLOSE_WAIT) {
+        return .Text { text: "the harness exited (${s.state()}) while looprail waited for its background tasks" }
+    }
+    .Text { text: "the harness closed its connection while looprail waited for its background tasks" }
+}
+
+/// The error a wait ends with once ctx or the turn ended: the turn's cause
+/// as it is, and the caller's cancel or deadline wrapped.
+fn Session.wait_ended(s: Session) -> Error {
+    let cause = s.cause()
+    if s.client.cause().is_some() {
+        return cause
+    }
+    .Wrap { prefix: "waiting for background tasks", inner: cause }
+}
+
+/// Waits while the turn is live, as bgtask's Wait does, reading the
+/// harness meanwhile: it returns once nothing is live, and fails with Idle
+/// when the idle limit passes with no update, never when it is 0.
+fn Session.wait_idle<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx) -> Result<(), Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let limit = s.spec.idle_limit
+    loop {
+        s.sync()
+        if !looprail.bgtask.busy(s.tasks) {
+            return .Ok(())
+        }
+        let now = s.t.now()
+        if limit > 0 && now >= s.tracker_last + limit.to_u64() {
+            let live = looprail.bgtask.live(s.tasks)
+            return .Err(.Idle { error: looprail.bgtask.IdleError { limit, r#for: looprail.bgtask.waiting(s.tasks), live } })
+        }
+        if s.done(ctx) {
+            return .Err(s.wait_ended())
+        }
+        if s.closed || s.exited() {
+            return .Err(s.wait_gone())
+        }
+        let until = if limit > 0 { std.num.min(ctx.deadline, s.tracker_last + limit.to_u64()) } else { ctx.deadline }
+        // The tracker's own deadline for a task's turn passes with no
+        // message: look again at least each grace.
+        until = std.num.min(until, now + std.num.min(grace_of(s.spec), quiet_of(s.spec)).to_u64())
+        let _ = s.pump(mut h, until)
+    }
+}
+
+/// Waits until deadline for a background task to be reported, and says
+/// whether one was. Any task update applied counts, also one whose task has
+/// already ended. At the deadline, a task that is live counts though no
+/// update woke the wait.
+pub fn Session.settle<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, deadline: u64) -> Result<bool, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.sync()
+    if looprail.bgtask.busy(s.tasks) {
+        return .Ok(true)
+    }
+    loop {
+        if s.client.applied {
+            s.client.applied = false
+            return .Ok(true)
+        }
+        if s.t.now() >= deadline {
+            s.sync()
+            return .Ok(looprail.bgtask.busy(s.tasks))
+        }
+        if s.done(ctx) {
+            return .Err(s.wait_ended())
+        }
+        if s.closed {
+            return .Err(s.wait_gone())
+        }
+        let _ = s.pump(mut h, std.num.min(deadline, ctx.deadline))
+    }
+}

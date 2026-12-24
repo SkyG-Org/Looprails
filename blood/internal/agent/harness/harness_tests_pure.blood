@@ -1,0 +1,761 @@
+namespace looprail.agent.harness
+
+test "line diff" {
+    let cases: Vec<(str, str, i64, i64)> = [
+        ("", "a\nb\n", 2, 0),
+        ("a\nb\n", "", 0, 2),
+        ("a\nb\nc\n", "a\nb\nc\n", 0, 0),
+        ("a\nb\nc\n", "a\nx\nc\n", 1, 1),
+        ("a\nb\nc\nd\n", "a\nc\nd\ne\nf\n", 2, 1),
+        ("a\nb", "a\nb\n", 0, 0),
+        ("x\ny\nx\ny\n", "y\nx\ny\nx\n", 1, 1),
+    ]
+    for c in cases {
+        let (added, removed) = line_diff(c.0, c.1)
+        assert added == c.2
+        assert removed == c.3
+    }
+}
+
+/// s n times over.
+priv fn repeat_text(s: str, n: u64) -> str {
+    let out: str = ""
+    for _ in 0..n {
+        out.push(s)
+    }
+    out
+}
+
+test "line diff past the cap" {
+    let before = repeat_text("a\n", 3000)
+    let after = repeat_text("b\n", 3000)
+    let (added, removed) = line_diff("x\n${before}y\n", "x\n${after}y\n")
+    assert added == 3000
+    assert removed == 3000
+}
+
+test "compaction line" {
+    let lines: Vec<(Compaction, str)> = [
+        (Compaction { status: COMPACTION_STARTED, trigger: "auto" }, "compaction started (auto)"),
+        (Compaction { status: COMPACTION_STARTED }, "compaction started"),
+        (Compaction { status: COMPACTION_COMPLETED, trigger: "auto", before: 182000, after: 41000, duration: 12300000000 }, "compaction completed (auto): 182000 to 41000 tokens in 12.3s"),
+        (Compaction { status: COMPACTION_COMPLETED, before: 182000, after: 41000 }, "compaction completed: 182000 to 41000 tokens"),
+        (Compaction { status: COMPACTION_COMPLETED, trigger: "manual", duration: 2000000000 }, "compaction completed (manual) in 2.0s"),
+        (Compaction { status: COMPACTION_FAILED, trigger: "auto", error: "boom" }, "compaction failed (auto): boom"),
+        (Compaction { status: COMPACTION_FAILED }, "compaction failed"),
+        (Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000, inferred: true }, "compaction seen: the context fell from 150000 to 40000 tokens"),
+    ]
+    for l in lines {
+        assert l.0.line() == l.1
+    }
+    let figures: Vec<(Compaction, str)> = [
+        (Compaction { status: COMPACTION_COMPLETED, trigger: "manual", before: 15, after: 2903, update: true }, "compaction figures (manual): 15 to 2903 tokens"),
+        (Compaction { status: COMPACTION_FAILED, error: "the prompt is too long", update: true }, "compaction figures: the prompt is too long"),
+    ]
+    for f in figures {
+        assert f.0.figures_line() == f.1
+    }
+}
+
+test "message drops notice lines" {
+    let cases: Vec<(Vec<str>, str)> = [
+        (["a\n", "Automatic compaction finished; x\n", "b"], "a\nb"),
+        (["a\nAutomatic compaction ", "finished; x\nb"], "a\nb"),
+        (["a\n", "Automatic compaction finished; x"], "a\n"),
+        (["Automatic compaction finished;"], ""),
+        (["say Automatic compaction finished; x\n"], "say Automatic compaction finished; x\n"),
+        (["a", "\n\n", "b"], "a\n\nb"),
+    ]
+    for c in cases {
+        let m = Message.new()
+        for chunk in c.0 {
+            m.write(chunk)
+        }
+        assert m.text() == c.1
+    }
+}
+
+test "parse claude model" {
+    let cases: Vec<(str, str, str)> = [
+        ("claude-opus-5-5", "opus", "claude-opus-5-5"),
+        ("opus-5-5", "opus", "claude-opus-5-5"),
+        ("claude-haiku-4-5-20251001", "haiku", "claude-haiku-4-5-20251001"),
+        ("sonnet", "sonnet", ""),
+        ("default", "default", ""),
+        ("", "", ""),
+    ]
+    for c in cases {
+        let m = parse_claude_model(c.0)?
+        assert m.alias == c.1
+        assert m.id == c.2
+    }
+    let family = try { parse_claude_model("claude-foo-1-0")?.alias } catch { UnknownFamilyError { family, .. } => "unknown $family" }
+    assert family == "unknown foo"
+}
+
+test "claude model pin" {
+    let m = parse_claude_model("opus-5-5")?
+    let want: Map<str, str> = Map.new()
+    want.insert("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-5")
+    assert m.env() == want
+    assert m.text(Map.new()) == "claude-opus-5-5 (alias opus)"
+    let step: Map<str, str> = Map.new()
+    step.insert("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-1")
+    assert m.text(step) == "claude-opus-5-1 (alias opus)"
+    let alias = parse_claude_model("sonnet")?
+    assert alias.env().len() == 0
+    assert alias.text(Map.new()) == "sonnet"
+    assert is_claude("claude", [])
+    assert is_claude("x", ["/bin/claude-agent-acp"])
+    assert !is_claude("claude", ["codex-acp"])
+    assert !is_claude("codex", [])
+}
+
+test "start env turns claudes tool idle timeout off" {
+    let cases: Vec<(Vec<str>, Option<Vec<str>>, Option<Vec<str>>)> = [
+        (["/nix/bin/claude-agent-acp"], .Some(["A=1"]), .Some(["A=1", "$CLAUDE_TOOL_IDLE=0"])),
+        (["claude-agent-acp"], .Some(["$CLAUDE_TOOL_IDLE=60000"]), .Some(["$CLAUDE_TOOL_IDLE=60000"])),
+        (["codex-acp"], .Some(["A=1"]), .Some(["A=1"])),
+        (["codex-acp"], .None, .None),
+    ]
+    provide { std.sys.Host, std.sys.ProcSys } {
+        for c in cases {
+            assert claude_env(c.0, c.1) == c.2
+        }
+        let own = std.sys.inherited_env()
+        let set = false
+        for kv in own {
+            if kv.starts_with("$CLAUDE_TOOL_IDLE=") {
+                set = true
+            }
+        }
+        let want = own.clone()
+        if !set {
+            want.push("$CLAUDE_TOOL_IDLE=0")
+        }
+        assert claude_env(["claude-agent-acp"], .None) == .Some(want)
+    }
+}
+
+/// The servers of the codex env test.
+priv fn codex_servers() -> Vec<McpServer> {
+    let env: Map<str, str> = Map.new()
+    env.insert("K", "v")
+    [McpServer { name: "ask", command: "/bin/ask", args: ["-v"], env }, McpServer { name: "ops", command: "/bin/ops" }]
+}
+
+test "codex env puts the servers in codex config" {
+    let servers = codex_servers()
+    let tables = r#""ask":{"args":["-v"],"command":"/bin/ask","env":{"K":"v"},"tool_timeout_sec":604800},"ops":{"args":[],"command":"/bin/ops","tool_timeout_sec":604800}"#
+    let cases: Vec<(Vec<str>, str)> = [
+        (["A=1"], "{\"mcp_servers\":{$tables}}"),
+        (["A=1", "CODEX_CONFIG="], "{\"mcp_servers\":{$tables}}"),
+        (["A=1", r#"CODEX_CONFIG={"model":"gpt","mcp_servers":{"docs":{"command":"/bin/docs"},"ask":{"command":"/bin/old"}}}"#],
+            r#"{"mcp_servers":{"ask":{"args":["-v"],"command":"/bin/ask","env":{"K":"v"},"tool_timeout_sec":604800},"docs":{"command":"/bin/docs"},"ops":{"args":[],"command":"/bin/ops","tool_timeout_sec":604800}},"model":"gpt"}"#),
+    ]
+    for c in cases {
+        assert codex_env(c.0, servers)? == ["A=1", "CODEX_CONFIG=${c.1}"]
+    }
+    let env: Vec<str> = ["A=1", "CODEX_CONFIG=not json"]
+    assert codex_env(env, [])? == env
+    let text = try { std.text.join(codex_env(["CODEX_CONFIG=not json"], servers)?, "") } catch { CodexConfigError { message } => CodexConfigError { message }.error() }
+    assert text == "CODEX_CONFIG is not a JSON object: invalid character 'o' in literal null (expecting 'u')"
+}
+
+test "resolve command" {
+    let extra: Map<str, Vec<str>> = Map.new()
+    extra.insert("mine", ["my-acp", "--stdio"])
+    extra.insert("codex", ["codex-acp", "--beta"])
+    let none: Map<str, Vec<str>> = Map.new()
+    let cases: Vec<(str, Vec<str>, bool, Vec<str>)> = [
+        ("claude", [], false, ["claude-agent-acp"]),
+        ("codex", [], false, ["codex-acp"]),
+        ("grok", [], false, ["grok", "agent", "stdio"]),
+        ("goose", [], false, ["goose", "acp"]),
+        ("pi", [], false, ["pi-acp"]),
+        ("mine", [], true, ["my-acp", "--stdio"]),
+        ("codex", [], true, ["codex-acp", "--beta"]),
+        ("grok", ["fake-acp", "-x"], true, ["fake-acp", "-x"]),
+    ]
+    for c in cases {
+        let got = if c.2 { resolve_command(c.0, c.1, extra)? } else { resolve_command(c.0, c.1, none)? }
+        assert got == c.3
+    }
+    let text = try { std.text.join(resolve_command("nosuch", [], extra)?, " ") } catch { NoHarnessError { provider } => NoHarnessError { provider }.error() }
+    assert text == "provider \"nosuch\" has no harness: use one of claude, codex, grok, goose, pi, or add [harnesses.nosuch] with a command"
+}
+
+test "resolve command does not share recipes" {
+    let none: Map<str, Vec<str>> = Map.new()
+    let got = resolve_command("grok", [], none)?
+    got[0] = "changed"
+    assert got[0] == "changed"
+    let rs = recipes()
+    rs[0].command[0] = "changed"
+    assert rs[0].command[0] == "changed"
+    assert resolve_command("grok", [], none)?[0] == "grok"
+    assert recipes()[0].command[0] == "claude-agent-acp"
+}
+
+test "providers are a copy" {
+    let got = providers()
+    assert got.len() == recipes().len()
+    assert got[0] == recipes()[0].provider
+    got[0] = "changed"
+    assert providers()[0] == recipes()[0].provider
+}
+
+test "limit text" {
+    let cases: Vec<(str, bool)> = [
+        ("You've hit your limit · resets 5pm (UTC)", true),
+        ("Working on it.\nYou've reached your usage limit.", true),
+        ("Claude AI usage limit reached|1794089495", true),
+        ("API Error: 429 {\"type\":\"error\"}", true),
+        ("API Error: 529 Overloaded. This is a server-side issue", true),
+        ("Done. The tests hit HTTP 429 twice; I added a backoff.", false),
+        ("I checked the quota code and it is fine.", false),
+        ("error: exit status 429", false),
+    ]
+    for c in cases {
+        assert is_limit_text(c.0) == c.1
+    }
+}
+
+// The tests below hold cases picked from tens of thousands generated and run
+// through Go 1.27's own code, so the port gives Go's results for them.
+
+/// A compaction as the parity cases write it: its fields and its line.
+priv fn cm_line(c: Compaction) -> str {
+    "${c.id}|${c.status}|${c.trigger}|${c.before}|${c.after}|${c.duration}|${c.error}|${c.line()}"
+}
+
+/// The servers the codex parity cases ran with.
+priv fn codex_parity_servers() -> Vec<McpServer> {
+    let env: Map<str, str> = Map.new()
+    env.insert("K", "v")
+    env.insert("A", "\u{2028}")
+    [McpServer { name: "ask", command: "/bin/ask", args: ["-v", "<&>"], env }, McpServer { name: "ops", command: "/bin/ops" }, McpServer { name: "a", command: "x" }]
+}
+
+test "codex config reads as Go reads it" {
+    let servers = codex_parity_servers()
+    for c in codex_parity_cases() {
+        let got = try {
+            std.text.join(codex_env(["A=1", "CODEX_CONFIG=${c.0}", "B=2"], servers)?, "\n")
+        } catch {
+            CodexConfigError { message } => "ERR:${CodexConfigError { message }.error()}",
+        }
+        assert got == c.1
+    }
+}
+
+test "grok compactions read as Go reads them" {
+    for c in grok_parity_cases() {
+        let got = if grok_compaction(c.0) is .Some(m) { cm_line(m) } else { "NONE" }
+        assert got == c.1
+    }
+}
+
+test "compaction ends read as Go reads them" {
+    for c in end_parity_cases() {
+        assert cm_line(compaction_end("id1", c.1, .Some(std.json.Value.parse(c.0)?))) == c.2
+    }
+    assert cm_line(compaction_end("id2", "completed", .None)) == "id2|completed||0|0|0||compaction completed"
+}
+
+test "claude models parse as Go parses them" {
+    for c in claude_parity_cases() {
+        let got = try {
+            let m = parse_claude_model(c.0)?
+            "${m.alias}|${m.id}"
+        } catch {
+            UnknownFamilyError { model, family } => "ERR:${UnknownFamilyError { model, family }.error()}",
+        }
+        assert got == c.1
+    }
+}
+
+test "limit texts match as Go matches them" {
+    for c in limit_parity_cases() {
+        assert "${is_limit_text(c.0)}" == c.1
+        assert "${api_status_text(c.0)}" == c.2
+        assert last_line(c.0) == c.3
+    }
+}
+
+test "durations round as Go rounds them" {
+    for c in duration_parity_cases() {
+        let d = std.num.parse_i64(c.0) ?? 0
+        assert Compaction { status: COMPACTION_COMPLETED, duration: d, trigger: c.1.clone() }.line() == c.2
+    }
+}
+
+test "messages drop notices as Go drops them" {
+    for c in message_parity_cases() {
+        let chunks = std.json.Value.parse(c.0)?
+        let m = Message.new()
+        let all: str = ""
+        for i in 0..chunks.len() {
+            let chunk = chunks.at(i)?.as_str() ?? ""
+            m.write(chunk)
+            all.push(chunk)
+        }
+        assert m.text() == c.1
+        assert "${is_notice(all)}" == c.2
+    }
+}
+
+test "line diffs count as Go counts them" {
+    for c in diff_parity_cases() {
+        let (added, removed) = line_diff(c.0, c.1)
+        assert "$added" == c.2
+        assert "$removed" == c.3
+    }
+}
+
+test "context falls count as Go counts them" {
+    for c in fall_parity_cases() {
+        assert "${compacted_to(std.num.parse_i64(c.0) ?? 0, std.num.parse_i64(c.1) ?? 0)}" == c.2
+    }
+}
+
+test "excerpts cut as Go cuts them" {
+    assert excerpt("short") == "short"
+    let exact = repeat_text("a", 3000)
+    assert excerpt(exact) == exact
+    let ascii = repeat_text("a", 3001)
+    assert excerpt(ascii) == "${repeat_text("a", 3000)}\n…"
+    let euro = "a${repeat_text("€", 1000)}"
+    assert excerpt(euro) == "a${repeat_text("€", 999)}\n…"
+    let smile = "aa${repeat_text("😀", 750)}"
+    assert excerpt(smile) == "aa${repeat_text("😀", 749)}\n…"
+}
+
+test "merge env sorts over after base" {
+    let over: Map<str, str> = Map.new()
+    over.insert("Z", "1")
+    over.insert("B", "2")
+    assert merge_env(["A=1", "B=old", "C", "Z"], over) == ["A=1", "C", "B=2", "Z=1"]
+    assert merge_env(["A=1", "A=2"], Map.new()) == ["A=1", "A=2"]
+}
+
+test "repeats end the turn at the limit" {
+    let r = Repeats.new()
+    for _ in 0..9 {
+        assert r.answered("t", "{\"a\":1}", "boom").is_none()
+    }
+    let err = r.answered("t", "{\"a\":1}", "boom")
+    assert err.is_some()
+    if err is .Some(e) {
+        assert e.error() == "the agent repeated a failing call to t 10 times: boom"
+    }
+    assert r.answered("t", "{\"a\":1}", "boom").is_none()
+    for _ in 0..8 {
+        assert r.answered("t", "x", "boom").is_none()
+    }
+    assert r.answered("t", "x", "").is_none()
+    assert r.answered("t", "x", "boom").is_none()
+    assert RepeatError { tool: "t", message: "", times: 10 }.error() == "the agent repeated a failing call to t 10 times: it returned no error text"
+    assert no_args("") && no_args("null") && no_args("{}") && no_args("[]") && no_args("\"\"")
+    assert !no_args("{\"a\":1}")
+}
+
+test "tool events and caps read as Go writes them" {
+    assert ToolEvent { state: TOOL_FAILED, title: "t" }.line() == "failed: t"
+    assert ToolEvent { state: TOOL_ENDED, title: "t", added: 2 }.line() == "done: t (+2 -0)"
+    assert ToolEvent { state: TOOL_ENDED, title: "t" }.line() == "done: t"
+    assert ToolEvent { state: TOOL_STARTED, title: "t" }.line() == "call: t"
+    assert ToolEvent {}.line() == ""
+    assert FileEvent { path: "p", excerpt: "x" }.text() == "p\nx"
+    assert Change {}.empty()
+    assert !Change { read: ["a"] }.empty()
+    assert tool_call_cap(["/usr/bin/grok", "agent"]) == 6000000000000
+    assert tool_call_cap(["claude-agent-acp"]) == 0
+    assert tool_call_cap([]) == 0
+    assert is_codex(["/usr/bin/codex-acp"])
+    assert !is_codex(["codex"])
+    assert !is_codex([])
+}
+
+/// Inputs of codex_env's CODEX_CONFIG and what Go 1.27 gives for them,
+/// with the servers of codex_parity_servers, picked from generated cases.
+priv fn codex_parity_cases() -> Vec<(str, str)> {
+    [
+        ("{\"k\":n+u,ll,\"mcp_servers\":{\"ask\":1.0882743564906886e+132}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '+' in literal null (expecting 'u')"),
+        ("tue", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'u' in literal true (expecting 'r')"),
+        ("{\"a\":[1,1e400]}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1e400 into .a.1 of type float64"),
+        ("{\"k\":true,\"mcp_servers\":{\"ask\":23e25522621922629996}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 23e25522621922629996 into Go struct field .mcp_servers.ask of type float64"),
+        ("{}", "A=1\nB=2\nCODEX_CONFIG={\"mcp_servers\":{\"a\":{\"args\":[],\"command\":\"x\",\"tool_timeout_sec\":604800},\"ask\":{\"args\":[\"-v\",\"\\u003c\\u0026\\u003e\"],\"command\":\"/bin/ask\",\"env\":{\"A\":\"\\u2028\",\"K\":\"v\"},\"tool_timeout_sec\":604800},\"ops\":{\"args\":[],\"command\":\"/bin/ops\",\"tool_timeout_sec\":604800}}}"),
+        ("838447871660158", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number into Go value of type map[string]interface {}"),
+        ("{\"k\":nul,\"mcp_servers\":{\"ask\":true}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character ',' in literal null (expecting 'l')"),
+        ("{\"k\":1.381751896793683e-111,\"mcp_servers\":{\"ask\":[{\"b\":1.298e-25,\"a\":856892404679E5499509,\"a\":2494},\"\u{5e9d4}\",285e2]}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 856892404679E5499509 into Go struct field .mcp_servers.ask.0.a of type float64"),
+        ("{\"k\":\"\u{771cd}\u{ffff}\\u003e\",\"mcp_servers\":{\"ask\":[2.07780941507568", "ERR:CODEX_CONFIG is not a JSON object: unexpected end of JSON input"),
+        ("t870", "ERR:CODEX_CONFIG is not a JSON object: invalid character '8' in literal true (expecting 'r')"),
+        ("{\"k:t-6.973144820269234e-52,\"mcp_servers\":{\"ask\":619944}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'm' after object key"),
+        ("{\"k\":363e-18,\"[mcp_servers\":{\"ask\":1531E6988640}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1531E6988640 into Go struct field .[mcp_servers.ask of type float64"),
+        ("{\"k\":[\"\",4,1e082952796843],\"m+cp_servers\":{\"ask\":null}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1e082952796843 into .k.2 of type float64"),
+        ("{\"k\":null,\"mcp_\u{7f}servers\":{\"ask\":6273816e58384248}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 6273816e58384248 into Go struct field .mcp_\u{7f}servers.ask of type float64"),
+        ("{\"k\":[],\"mcp_", "ERR:CODEX_CONFIG is not a JSON object: unexpected end of JSON input"),
+        ("{\"k\":tru\u{2028}e,\"mcp_server\u{7f}s\":{\"as", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\\u2028' in literal true (expecting 'e')"),
+        ("k\":1.09", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'k' looking for beginning of value"),
+        ("{\"k\":[],\"mcp_ser9vEers\":{\"ask\":8559E36443980429385}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 8559E36443980429385 into Go struct field .mcp_ser9vEers.ask of type float64"),
+        ("{\"k\":-4.232417\u{1}11547064e-298,\"mcp_servers\":{\"ask\":390629}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\\x01' after object key:value pair"),
+        ("{\"k\":true,\"cp_srvers\":{\"ask\":20222e2260199}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 20222e2260199 into Go struct field .cp_srvers.ask of type float64"),
+        ("{\"a\":1e400,\"b\":2e400}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1e400 into Go struct field .a of type float64"),
+        ("{\"a\":88214851870078e+307}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 88214851870078e+307 into Go struct field .a of type float64"),
+        ("{\"k\":[3.037955200756389e-233,1.0276237425135507e+2589],\"mcp_servers\":{\"ask\":true}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1.0276237425135507e+2589 into .k.1 of type float64"),
+        ("{\"k\":\"\\u2x028\",\"mcp_servers\":{\"ask\":871.58173e-10}}", "ERR:CODEX_CONFIG is not a JSON object: invalid escape sequence `\\u2x02` in string"),
+        ("{\"k\":3599e25857028961919,\"mcp_servers\":{\"ask\":true}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 3599e25857028961919 into Go struct field .k of type float64"),
+        ("{\"k\":{\"a\":-.0040509574766228e-305,\"b\":+23887662},\"mcp_servers\"{\"ask\":[]}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '.' in numeric literal"),
+        ("{\"k\":[18975.542289308985],\"mc_servers\":{\"ask\":-8.941615043729546e+2403}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number -8.941615043729546e+2403 into Go struct field .mc_servers.ask of type float64"),
+        ("nul0", "ERR:CODEX_CONFIG is not a JSON object: invalid character '0' in literal null (expecting 'l')"),
+        ("{\"k\":6.374544842173346e+57,\"mc\tp_servers\":\"ask\":108}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\\t' in string"),
+        ("[-981]", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal array into Go value of type map[string]interface {}"),
+        ("{\"_\":0.43386828163e417945348}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 0.43386828163e417945348 into Go struct field ._ of type float64"),
+        ("\"/\u{10550c}u0031e\u{579}\u{d8209}\"", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal string into Go value of type map[string]interface {}"),
+        ("{\"k\":[\"\u{258}\\u003e\u{8f9c4}WVu002\n6\",{\"b\":\"\u{b18f3}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\\n' in string"),
+        ("{\"k\":{\"\":236.12e509},\"mcp_servers\":{\"ask\":1.2297994e+21}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 236.12e509 into Go struct field .k. of type float64"),
+        ("{k\":[],\"mcp_:s", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'k' looking for beginning of object key string"),
+        ("{}", "A=1\nB=2\nCODEX_CONFIG={\"mcp_servers\":{\"a\":{\"args\":[],\"command\":\"x\",\"tool_timeout_sec\":604800},\"ask\":{\"args\":[\"-v\",\"\\u003c\\u0026\\u003e\"],\"command\":\"/bin/ask\",\"env\":{\"A\":\"\\u2028\",\"K\":\"v\"},\"tool_timeout_sec\":604800},\"ops\":{\"args\":[],\"command\":\"/bin/ops\",\"tool_timeout_sec\":604800}}}"),
+        ("-991.:63347e29", "ERR:CODEX_CONFIG is not a JSON object: invalid character ':' in numeric literal"),
+        ("true", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal bool into Go value of type map[string]interface {}"),
+        ("{\"k\":fa lse,\"mcp_servers\":{\"ask\":{\"b\":1078668169}}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character ' ' in literal false (expecting 'l')"),
+        ("{\"k\":[1,\"b\u{ffff}\u{713bf}L\"],\"mcp_servers\":{\"ask\":[\"\",3.1574055032443113e+308]}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 3.1574055032443113e+308 into .mcp_servers.ask.1 of type float64"),
+        ("{\"k\":538382,\"mcp_servers\":{\"ask\":[[f295456417040716506],3.561682685\u{7f}965592e+144]}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '2' in literal false (expecting 'a')"),
+        ("[977.48920,\"\u{4ea}\u{771}\u{d180}\u{74708}mb\",[-0509e-23]]", "ERR:CODEX_CONFIG is not a JSON object: invalid character '5' after array element"),
+        ("{\"k\":treue,\"mcp_", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'e' in literal true (expecting 'u')"),
+        ("{\"k\":510.58702e24,\"\\mcp_servers\":{\"ask\":88", "ERR:CODEX_CONFIG is not a JSON object: invalid escape sequence `\\m` in string"),
+        ("n\"u", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\"' in literal null (expecting 'u')"),
+        ("{\"_\":2.67f0596674370453\u{1}e+1", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'f' after object key:value pair"),
+        ("{\"_\":\"\"}", "A=1\nB=2\nCODEX_CONFIG={\"_\":\"\",\"mcp_servers\":{\"a\":{\"args\":[],\"command\":\"x\",\"tool_timeout_sec\":604800},\"ask\":{\"args\":[\"-v\",\"\\u003c\\u0026\\u003e\"],\"command\":\"/bin/ask\",\"env\":{\"A\":\"\\u2028\",\"K\":\"v\"},\"tool_timeout_sec\":604800},\"ops\":{\"args\":[],\"command\":\"/bin/ops\",\"tool_timeout_sec\":604800}}}"),
+        ("{\"k\":3e3693960069728,\"mcp_servers\":{\"ask\":3.8731775206e-20}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 3e3693960069728 into Go struct field .k of type float64"),
+        ("{\"k\":{\"\\u2029l\":fa[lse},\"mcp_servers\":{\"ask\":-925.9344e-19}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '[' in literal false (expecting 'l')"),
+        ("{\"k\":8.15415746399666e-267,\"mcp_servers\":{\"ask\":tue}}a", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'u' in literal true (expecting 'r')"),
+        ("{\"k\":[-6\u{a0}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\\u00a0' after array element"),
+        ("{\"k\":1.7327746837979867e+138,\"mcp_servers\":{\"ask\":[{\"\":16290952217136266e+302,\"b\":678051696097},{},71e-14]}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 16290952217136266e+302 into Go struct field .mcp_servers.ask.0. of type float64"),
+        ("{\"a\":1e400}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1e400 into Go struct field .a of type float64"),
+        ("{x\"k\":14561540,", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'x' looking for beginning of object key string"),
+        ("-249974092459509e+3", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number into Go value of type map[string]interface {}"),
+        ("{\"a\":[1,1e400]}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1e400 into .a.1 of type float64"),
+        ("{\"k\":ftalse,\"mc\u{2028}p/_servers\":{\"ask\":37703}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character 't' in literal false (expecting 'a')"),
+        ("{\"a/b~c\":{\"0\":1e400}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 1e400 into .a~1b~0c.0 of type float64"),
+        ("{\"k\":{\"a\":{\"B\":548.48670},\"_\":3.4729256182708322e-177,\"\":875.35937e-11},\"mcp_severs\":{\"ask\":6.799839380354078e+1990}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 6.799839380354078e+1990 into Go struct field .mcp_severs.ask of type float64"),
+        ("e237.86454515", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'e' looking for beginning of value"),
+        ("false", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal bool into Go value of type map[string]interface {}"),
+        ("\"d~\u{59c}\"", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal string into Go value of type map[string]interface {}"),
+        ("{\"k\":752e-26,\"mcp_servers\":{:\"ask\":nul\\l}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character ':' looking for beginning of object key string"),
+        ("[\"\",2069\n9r69236609]", "ERR:CODEX_CONFIG is not a JSON object: invalid character '9' after array element"),
+        ("{\"k\":618.51/18,\"mcp_servers\"", "ERR:CODEX_CONFIG is not a JSON object: invalid character '/' after object key:value pair"),
+        ("{\"k\":nu-l", "ERR:CODEX_CONFIG is not a JSON object: invalid character '-' in literal null (expecting 'l')"),
+        ("{\"k\":{},\"mcp_servers\":{\"ask\":\u{1f600}\"\u{6d4a6}x\u{56a}98\u{7b1}\"}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\u{1f600}' looking for beginning of value"),
+        ("-374.71040x", "ERR:CODEX_CONFIG is not a JSON object: invalid character 'x' after top-level value"),
+        ("{\"k\":1,\"mcp_servers\":{\"ask\":n\u{7f}ull}}", "ERR:CODEX_CONFIG is not a JSON object: invalid character '\\x7f' in literal null (expecting 'u')"),
+        ("{\"k\":2.4787686e-22,\"mcp_servers\":{\"sk\":{\"\u{e9}\":1.15141853215108e-09,\"a\":-1.7247113901451829e-81,\"_\":22e399346602471}}}", "ERR:CODEX_CONFIG is not a JSON object: json: cannot unmarshal number 22e399346602471 into Go struct field .mcp_servers.sk._ of type float64"),
+    ]
+}
+
+/// grok_compaction's params and what Go gives, as cm_line writes it.
+priv fn grok_parity_cases() -> Vec<(str, str)> {
+    [
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_completed\",\"tokens_after\":null,\"x\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "|completed||0|0|0||compaction completed"),
+        ("{\"update\":{\"SESSIONUPDATE\":0,\"ToKEnsbeFoRe\":\"auto_compact_cancelled\",\"toKensBefore\":\"auto_compact_failed\",\"error\":\"auto\"},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"uPDaTE\":{\"error\":182000.7,\"toKEns_BefOre\":\"auto_compact_failed\",\"elapsed_ms\":true,\"x\":\"auto_compact_completed\"},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"updATe\":{\"toKenS_befORe\":1e300},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"updatE\":{\"TOkeNs_bEfOre\":{\"b\":1,\"a\":[2,\"<\"]}},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"SESSIONUPDATE\":\"auto_compact_completed\"},\"sessionId\":\"s\"}", "|completed||0|0|0||compaction completed"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_completed\",\"TokensbEfoRe\":[\"e\"]},\"sessionId\":\"s\"}", "|completed||0|0|0||compaction completed"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_completed\"},\"sessionId\":\"s\"}", "|completed||0|0|0||compaction completed"),
+        ("[]", "NONE"),
+        ("{\"UpdatE\":{\"tokensbefore\":5,\"SESSIONUPDATE\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "|failed||0|0|0|cancelled|compaction failed: cancelled"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"},\"update\":{\"tokens_after\":3}}}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"}}", "|started||0|0|0||compaction started"),
+        ("{\"UPdaTe\":{\"tokensbefore\":\"auto_compact_failed\",\"tokens_after\":12345.678,\"SESSIONUPDATE\":[\"e\"],\"TokEns_after\":[\"e\"]},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"Update\":{\"ELApsed_Ms\":\"auto_compact_cancelled\",\"sessionUpdate\":\"other\",\"tokens_after\":-0},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":\"x\",\"sessionId\":\"s\"}", "NONE"),
+        ("{\"uPdAte\":{\"token\u{17f}BefOre\":null,\"x\":\"other\",\"SESSIONUPDATE\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "|failed||0|0|0|cancelled|compaction failed: cancelled"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_cancelled\",\"x\":0},\"sessionId\":\"s\"}", "|failed||0|0|0|cancelled|compaction failed: cancelled"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"}}", "|started||0|0|0||compaction started"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "|failed||0|0|0|cancelled|compaction failed: cancelled"),
+        ("{\"update\":{},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"}}", "|started||0|0|0||compaction started"),
+        ("{\"uPDAte\":{\"x\":{\"a\":1e400},\"SE\u{17f}\u{17f}IONUPDATE\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "|failed||0|0|0|cancelled|compaction failed: cancelled"),
+        ("{\"update\":{},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"},\"q\":1e400}}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "|failed||0|0|0|cancelled|compaction failed: cancelled"),
+        ("{\"update\":{\"sessionUpdate\":5,\"tokeN\u{17f}_befOre\":0,\"elapsed_ms\":1e300,\"tokeNsbEfore\":\"auto_compact_failed\"},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":5,\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"sEssioNUpdate\":5,\"sEssiONUpdatE\":\"auto_compact_failed\",\"ToKensBefOrE\":1e400,\"error\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"},\"update\":null}}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"}}", "|started||0|0|0||compaction started"),
+        ("{\"update\":[],\"sessionId\":\"s\"}", "NONE"),
+        ("{\"uPdATe\":{\"SESSIONUPDATE\":\"auto_compact_started\",\"tokensbefore\":\"auto_compact_failed\",\"error\":1e300},\"sessionId\":\"s\"}", "|started||0|0|0||compaction started"),
+        ("{\"update\":{\"sEssIonUpdATE\":\"auto_compact_completed\"},\"sessionId\":\"s\"}", "|completed||0|0|0||compaction completed"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_completed\"},\"sessionId\":\"s\"}", "|completed||0|0|0||compaction completed"),
+        ("{\"update\":{\"SESSIONUPDATE\":\"other\",\"SESSIONUPDATE\":1e400},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"errOR\":null,\"tokens_after\":5,\"SES\u{17f}IONUPDATE\":0},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"}}", "|started||0|0|0||compaction started"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\",\"toKEns_BefORe\":1e300},\"sessionId\":\"s\"}", "|started||0|0|0||compaction started"),
+        ("{\"upDaTE\":{\"X\":\"auto_compact_started\",\"tokens_before\":\"auto_compact_cancelled\"},\"sessionId\":\"s\"}", "NONE"),
+        ("{\"update\":{\"sessionUpdate\":\"auto_compact_started\"}}", "|started||0|0|0||compaction started"),
+    ]
+}
+
+/// compaction_end's raw figures and status, and what Go gives.
+priv fn end_parity_cases() -> Vec<(str, str, str)> {
+    [
+        ("{\"pretokens\":182000.7}", "failed", "id1|failed||182000|0|0||compaction failed"),
+        ("null", "failed", "id1|failed||0|0|0||compaction failed"),
+        ("{\"PRETOKEN\u{17f}\":1.5e-7}", "completed", "id1|completed||0|0|0||compaction completed"),
+        ("{\"ErroR\":-1e300,\"pre_toKEns\":0}", "completed", "id1|failed||0|0|0|-1e+300|compaction failed: -1e+300"),
+        ("{\"pretokenS\":-5.5,\"pre_To\u{212a}ens\":1,\"Trigger\":\"auto\"}", "failed", "id1|failed|auto|-5|0|0||compaction failed (auto)"),
+        ("{\"duraTioNMs\":1,\"errOr\":[\"e\"]}", "completed", "id1|failed||0|0|1000000|[\"e\"]|compaction failed: [\"e\"]"),
+        ("{\"PRETOKENS\":1}", "failed", "id1|failed||1|0|0||compaction failed"),
+        ("{\"preTokens\":-5.5,\"pre_tokens\":\"auto\",\"error\":{\"b\":1,\"a\":[2,\"<\"]}}", "failed", "id1|failed||-5|0|0|{\"a\":[2,\"\\u003c\"],\"b\":1}|compaction failed: {\"a\":[2,\"\\u003c\"],\"b\":1}"),
+        ("{\"PRe_to\u{212a}eNs\":1e300,\"Trigger\":-0,\"PRETOKENS\":-5.5,\"trigger\":12345.678}", "completed", "id1|completed||0|0|0||compaction completed"),
+        ("{}", "completed", "id1|completed||0|0|0||compaction completed"),
+        ("{\"other\":[],\"PRETOKENS\":12345.678,\"eRror\":9.3e18}", "completed", "id1|failed||12345|0|0|9300000000000000000|compaction failed: 9300000000000000000"),
+        ("{}", "failed", "id1|failed||0|0|0||compaction failed"),
+        ("{\"Error\":-0,\"OtHer\":182000.7,\"durationMs\":null}", "failed", "id1|failed||0|0|0|-0|compaction failed: -0"),
+        ("{\"error\":[]}", "completed", "id1|failed||0|0|0|[]|compaction failed: []"),
+        ("{\"pRetoKEns\":-1e300}", "completed", "id1|completed||-9223372036854775808|0|0||compaction completed"),
+        ("{\"error\":-0,\"PRETOKENS\":1e300,\"trigger\":null,\"other\":9.3e18}", "completed", "id1|failed||-9223372036854775808|0|0|-0|compaction failed: -0"),
+        ("{\"PreToken\u{17f}\":-5.5,\"error\":[\"e\"],\"postTokens\":true,\"eRror\":-5.5}", "failed", "id1|failed||0|0|0||compaction failed"),
+        ("{\"pretokens\":9.3e18,\"pRE_tOkEn\u{17f}\":12345.678}", "completed", "id1|completed||-9223372036854775808|0|0||compaction completed"),
+        ("{\"pOStTOKens\":9.3e18,\"pReToKens\":12345.678,\"pRetokenS\":12345.678}", "failed", "id1|failed||12345|-9223372036854775808|0||compaction failed"),
+        ("{\"durationMs\":0,\"preTokens\":1e300}", "completed", "id1|completed||-9223372036854775808|0|0||compaction completed"),
+        ("{\"Trigger\":\"auto\",\"pre_tokens\":-5.5,\"error\":true,\"preTokens\":-5.5}", "failed", "id1|failed|auto|-5|0|0|true|compaction failed (auto): true"),
+        ("{\"pretokens\":-5.5}", "completed", "id1|completed||-5|0|0||compaction completed"),
+        ("{\"PRETOKEN\u{17f}\":-0,\"postTokens\":1,\"otHer\":182000.7,\"pretokens\":182000.7}", "failed", "id1|failed||182000|1|0||compaction failed"),
+        ("{\"postTokens\":1e300,\"postTokens\":true}", "completed", "id1|completed||0|0|0||compaction completed"),
+        ("{\"pre_tokens\":true,\"dUratIOnMs\":182000.7,\"pre_to\u{212a}EnS\":-5.5,\"durationMs\":-5.5}", "failed", "id1|failed||0|0|-5500000||compaction failed"),
+        ("-5.5", "completed", "id1|completed||0|0|0||compaction completed"),
+        ("{\"PRETOKENS\":-1e300}", "completed", "id1|completed||-9223372036854775808|0|0||compaction completed"),
+        ("{\"durationMs\":null,\"error\":{\"b\":1,\"a\":[2,\"<\"]},\"PRETOKENS\":1}", "failed", "id1|failed||1|0|0|{\"a\":[2,\"\\u003c\"],\"b\":1}|compaction failed: {\"a\":[2,\"\\u003c\"],\"b\":1}"),
+        ("{\"pretokens\":-1e300,\"ERRoR\":\"x\"}", "completed", "id1|failed||-9223372036854775808|0|0|x|compaction failed: x"),
+        ("{\"pretoKens\":182000.7}", "completed", "id1|completed||182000|0|0||compaction completed: 182000 to 0 tokens"),
+        ("{\"postTokens\":1.5e-7,\"erROR\":1e300,\"postTokens\":1.5e-7}", "completed", "id1|failed||0|0|0|1e+300|compaction failed: 1e+300"),
+        ("{\"pre_tokens\":1e300,\"durationMs\":9.3e18,\"pRe_tOkens\":{\"b\":1,\"a\":[2,\"<\"]}}", "failed", "id1|failed||0|0|-9223372036854775808||compaction failed"),
+        ("{\"erROr\":1.5e-7,\"PRETOKENS\":-0}", "completed", "id1|failed||0|0|0|1.5e-7|compaction failed: 1.5e-7"),
+        ("{\"duRatIonM\u{17f}\":9.3e18,\"postTOkenS\":-5.5}", "failed", "id1|failed||0|-5|-9223372036854775808||compaction failed"),
+        ("{}", "completed", "id1|completed||0|0|0||compaction completed"),
+        ("{\"PRETOKENS\":12345.678}", "failed", "id1|failed||12345|0|0||compaction failed"),
+    ]
+}
+
+/// Models parse_claude_model reads, and what Go gives.
+priv fn claude_parity_cases() -> Vec<(str, str)> {
+    [
+        ("opus", "opus|"),
+        ("opushaiku-20251001", "ERR:model opushaiku-20251001 is of the family opushaiku, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("202510011", "202510011|"),
+        ("claudesonnet-10", "ERR:model claudesonnet-10 is of the family claudesonnet, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("opusfoo-5", "ERR:model opusfoo-5 is of the family opusfoo, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("claude-20251001551", "ERR:model claude-20251001551 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("asonnetasonnetx9", "asonnetasonnetx9|"),
+        ("claude-0", "ERR:model claude-0 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("claude-5", "ERR:model claude-5 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("aclaude-1", "ERR:model aclaude-1 is of the family aclaude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("\u{e9}--", "\u{e9}--|"),
+        ("20251001-sonnet", "20251001-sonnet|"),
+        ("foo-Z5", "foo-Z5|"),
+        ("opus20251001", "opus20251001|"),
+        ("claude-0", "ERR:model claude-0 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("opusclaude-0", "ERR:model opusclaude-0 is of the family opusclaude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("claude-5", "ERR:model claude-5 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("foo", "foo|"),
+        ("claude-1foo", "claude-1foo|"),
+        ("sonnet", "sonnet|"),
+        ("-", "-|"),
+        ("claude-1", "ERR:model claude-1 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("Z--Z", "Z--Z|"),
+        ("claude-20251001", "ERR:model claude-20251001 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("opusfoo-520251001", "ERR:model opusfoo-520251001 is of the family opusfoo, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("claude-claude-2025100111", "ERR:model claude-claude-2025100111 is of the family claude, which claude-agent-acp has no alias for; use one of opus, sonnet, haiku"),
+        ("x9Zsonnet20251001--", "x9Zsonnet20251001--|"),
+        ("haiku\u{e9}", "haiku\u{e9}|"),
+    ]
+}
+
+/// Texts and whether Go reads a limit in them, the status it reads and their last line.
+priv fn limit_parity_cases() -> Vec<(str, str, str, str)> {
+    [
+        ("\taPi errOr: 429 |1794\u{d}\n", "true", "429", "aPi errOr: 429 |1794"),
+        ("ok.\napi er|1794\n", "false", "0", "api er|1794"),
+        ("\u{a0}intErnal errOr: apI erRor: 529 \n\u{3000}", "false", "529", "intErnal errOr: apI erRor: 529"),
+        ("\u{d}\nApi erRoR: 404 \n\u{d}\n", "false", "404", "Api erRoR: 404"),
+        ("\u{3000}INtErNAl errOR: toO mAny reque\u{17f}ts\u{2028}", "true", "0", "INtErNAl errOR: toO mAny reque\u{17f}ts"),
+        ("\nApi errOr: 529 9", "true", "529", "Api errOr: 529 9"),
+        ("\u{85}apI eRRor: 404\u{e9}|1794x\n", "false", "404", "apI eRRor: 404\u{e9}|1794x"),
+        ("\u{d}\naPi error: 404\u{212a}|1794\u{85}", "false", "404", "aPi error: 404\u{212a}|1794"),
+        ("\u{d}\nyou'Re OUT Of USAge|1794\u{a0}", "true", "0", "you'Re OUT Of USAge|1794"),
+        ("\u{85}api erRor|1794\t", "false", "0", "api erRor|1794"),
+        ("\u{85}raTe limItEd now\u{3000}", "true", "0", "raTe limItEd now"),
+        ("\u{a0}apI ErRor: 429  now\u{3000}", "true", "429", "apI ErRor: 429  now"),
+        ("\u{3000}too many rEqueStS|1794\u{d}\n", "true", "0", "too many rEqueStS|1794"),
+        ("\u{2028}interNal erroR: apI ERror: 429 9\n", "true", "429", "interNal erroR: apI ERror: 429 9"),
+        ("\u{2028}apI erroR: 529 ok.\n", "true", "529", "apI erroR: 529 ok."),
+        ("\ninterNal eRror: your org is out oF usAge\n\n", "true", "0", "interNal eRror: your org is out oF usAge"),
+        ("\tapi\n\u{a0}", "false", "0", "api"),
+        (" uSage lImit\t", "false", "0", "uSage lImit"),
+        ("\u{85}InterNAl Error: api erROr: 50|1794 ", "false", "0", "InterNAl Error: api erROr: 50|1794"),
+        ("api ErrOR: 404\u{212a}\n\u{2028}", "false", "404", "api ErrOR: 404\u{212a}"),
+        ("\tintErNal eRrOr: ClAUdE aI usaGe limit REacHeD|1794 ", "true", "0", "intErNal eRrOr: ClAUdE aI usaGe limit REacHeD|1794"),
+        ("\u{d}\napI error: 404_|1794\t", "false", "0", "apI error: 404_|1794"),
+        ("\u{a0}InterNal erRor: Api Error: 429  now\u{a0}", "true", "429", "InterNal erRor: Api Error: 429  now"),
+        ("\u{2028}apI erroR: 429 |1794", "true", "429", "apI erroR: 429 |1794"),
+        ("\tiNternal errOr: apI nowx\n", "false", "0", "iNternal errOr: apI nowx"),
+        ("\tClaUDe AI uSaGe Limit rEached9\u{d}\n", "true", "0", "ClaUDe AI uSaGe Limit rEached9"),
+        ("\u{3000}aPi erRor: 404\u{e9}\nx\n", "false", "404", "x"),
+        ("x\nyou're out Of usage now\u{d}\n", "true", "0", "you're out Of usage now"),
+        ("\u{85}Api erROR: 529 \n\u{3000}", "false", "529", "Api erROR: 529"),
+        ("\u{a0}iNterNal ErroR: apI error: 404_ now\n", "false", "0", "iNterNal ErroR: apI error: 404_ now"),
+        ("\u{d}\naPi ErROr: 429 \u{d}\n", "false", "429", "aPi ErROr: 429"),
+        ("ok.\nApi erRor: 404\u{e9}\t", "false", "0", "Api erRor: 404\u{e9}"),
+        ("ok.\naPI erROr: 529 |1794\u{3000}", "true", "0", "aPI erROr: 529 |1794"),
+        ("\u{2028}YoU'vE hIT YouR9ok.\n", "true", "0", "YoU'vE hIT YouR9ok."),
+        ("\u{3000}api eRRoR: 500 now\u{85}", "false", "500", "api eRRoR: 500 now"),
+        (" uSage limIt now\u{2028}", "false", "0", "uSage limIt now"),
+        ("\ninTernal eRror: api erroR: 500\u{d}\n", "false", "500", "inTernal eRror: api erroR: 500"),
+        (" aPi eRroR: 429  now", "true", "429", "aPi eRroR: 429  now"),
+        ("\u{3000}Internal error: apI error: 429 9\u{3000}", "true", "429", "Internal error: apI error: 429 9"),
+        ("\u{2028}apI errOR: 529 |1794\u{d}\n", "true", "529", "apI errOR: 529 |1794"),
+    ]
+}
+
+/// Durations in nanoseconds, triggers and the lines Go writes.
+priv fn duration_parity_cases() -> Vec<(str, str, str)> {
+    [
+        ("956723147492309607", "", "compaction completed in 956723147.5s"),
+        ("3743465503940", "auto", "compaction completed (auto) in 3743.5s"),
+        ("9778837506035", "auto", "compaction completed (auto) in 9778.8s"),
+        ("4707349318313862787", "auto", "compaction completed (auto) in 4707349318.3s"),
+        ("80774728342124509", "", "compaction completed in 80774728.3s"),
+        ("4306171911245574990", "auto", "compaction completed (auto) in 4306171911.2s"),
+        ("4222743693491742", "auto", "compaction completed (auto) in 4222743.7s"),
+        ("54818911913843768", "auto", "compaction completed (auto) in 54818911.9s"),
+        ("8046853", "auto", "compaction completed (auto) in 0.0s"),
+        ("1000000000", "", "compaction completed in 1.0s"),
+        ("550000000", "auto", "compaction completed (auto) in 0.6s"),
+        ("0", "auto", "compaction completed (auto)"),
+        ("0", "auto", "compaction completed (auto)"),
+        ("50000000", "", "compaction completed in 0.1s"),
+        ("34692625", "auto", "compaction completed (auto) in 0.0s"),
+        ("0", "", "compaction completed"),
+        ("150000000", "", "compaction completed in 0.1s"),
+        ("4006570728560082570", "auto", "compaction completed (auto) in 4006570728.6s"),
+        ("10833707", "auto", "compaction completed (auto) in 0.0s"),
+        ("47611900938716416", "", "compaction completed in 47611900.9s"),
+        ("21622007836", "", "compaction completed in 21.6s"),
+        ("9219711791552", "", "compaction completed in 9219.7s"),
+        ("0", "", "compaction completed"),
+        ("5316453302288", "auto", "compaction completed (auto) in 5316.5s"),
+    ]
+}
+
+/// Chunks as JSON, the message Go keeps of them and whether they are one notice.
+priv fn message_parity_cases() -> Vec<(str, str, str)> {
+    [
+        ("[\"  *Context compacted to fit the model's context window.*\",\"*Context compacted to fit the model's context window.*\"]", "", "false"),
+        ("[\"Automatic compaction finished;\",\"*Context compacted to fit the model's context window.*\"]", "", "true"),
+        ("[\"Automatic compaction finished;\"]", "", "true"),
+        ("[\"*Context compacted to fit the model's context window.*\",\"Automatic compaction finished;\"]", "", "false"),
+        ("[\"say \",\"...\u{2026}\",\"...\u{2026}\",\"Context nearing limit, running automatic compaction\"]", "say ...\u{2026}...\u{2026}Context nearing limit, running automatic compaction", "false"),
+        ("[\"..\",\"\u{2026}\",\"say \",\"*Context compacted to fit the model's context window.*\"]", "..\u{2026}say ", "false"),
+        ("[\"Automatic compaction finished;\"]", "", "true"),
+        ("[\"Automatic compaction finished;\"]", "", "true"),
+        ("[\"..\",\"Automatic compaction finished;\"]", "..", "false"),
+        ("[\"Automatic compaction finished;\",\"  \"]", "  ", "true"),
+        ("[\"\u{2026}\",\"b\\n\",\"\u{a0}\",\"\\n\",\"Automatic compaction finished;\"]", "\u{2026}b\n\u{a0}\n", "false"),
+        ("[\"Automatic compaction finished;\"]", "", "true"),
+        ("[\"...\",\"\u{2026}a\",\"\u{a0}\"]", "...\u{2026}a\u{a0}", "false"),
+        ("[\"Automatic compaction finished;\u{a0}\",\"\u{2026}\",\"Automatic compaction finished;\"]", "\u{2026}", "true"),
+        ("[\"*Context compacted to fit the model's context window.*\",\"Automatic compaction finished;\"]", "", "false"),
+        ("[\"Automatic compaction finished;say \"]", "", "true"),
+        ("[\"*Context compacted to fit the model's context window.*\",\"  \",\"\\n\"]", "  \n", "true"),
+        ("[\"Context nearing limit, running automatic compaction\",\"\u{2026}\",\"Automatic compaction finished;\"]", "", "false"),
+        ("[\"\\n\\n\",\"Automatic compaction finished;Automatic compaction finished;\",\"...\",\"\u{a0}\"]", "\n\n...\u{a0}", "true"),
+        ("[\"Automatic compaction finished;\",\"\\n\"]", "\n", "true"),
+        ("[\"a\u{a0}\",\"b\\n\",\"Automatic compaction finished;...\",\"  \",\"a\",\"\\n\\n\"]", "a\u{a0}b\n  a\n\n", "false"),
+        ("[\"\\n\\n\",\"Automatic compaction finished;\"]", "\n\n", "true"),
+        ("[\"  \",\"a\"]", "  a", "false"),
+        ("[\"Automatic compaction finished;\u{a0}\",\"  \",\"a\"]", "  a", "true"),
+        ("[\"Context nearing limit, running automatic compaction...\",\"Automatic compaction finished;say \"]", "", "false"),
+        ("[\"b\\n\",\"Context nearing limit, running automatic compaction\",\"Automatic compaction finished;a\",\"...\"]", "b\n", "false"),
+        ("[\"Context nearing limit, running automatic compaction...\"]", "", "true"),
+        ("[\"*Context compacted to fit the model's context window.*\",\"*Context compacted to fit the model's context window.*\"]", "", "false"),
+        ("[\"Automatic compaction finished;\",\"\\n\\n\",\"\\n\"]", "\n\n\n", "true"),
+        ("[\"Automatic compaction finished;\"]", "", "true"),
+    ]
+}
+
+/// Texts and the lines Go's lineDiff counts added and removed.
+priv fn diff_parity_cases() -> Vec<(str, str, str, str)> {
+    [
+        ("\nc\na\n", "c\nb\n", "1", "2"),
+        ("\nc", "c\nb\nb\na\nc\nc\n", "5", "1"),
+        ("a\nc\nc\n\n\n\n", "a\n\nc\n\nc\nb\nb", "4", "3"),
+        ("b\nc\na\n", "", "0", "3"),
+        ("b\n", "c\nb\n", "1", "0"),
+        ("c\na\na\nc\n\n", "b\na\n\n\na\nb\na", "5", "3"),
+        ("c\nb\nb\n", "\nc\na\nc\na\nc", "5", "2"),
+        ("\n\n\nb\nc\n\nb\n", "a\n\na\na\na\nb", "4", "5"),
+        ("b\n\nb\nb\nc\na\nc\n", "a\nb\nb\n", "1", "5"),
+        ("a\nb\na\na\n\n", "b\nb\n", "1", "4"),
+        ("a\n\nc\n", "\n\na\n", "2", "2"),
+        ("", "", "0", "0"),
+        ("c\n\nc\nc\na\n", "c\na\nc\na\na\na\n", "3", "2"),
+        ("", "\nb\nb\nc\na\na\n\n", "7", "0"),
+        ("b\nb\na\na\na\n", "b\na\n\nc", "2", "3"),
+        ("b\n\nc\na\na\nc\n", "b\nb\nb\nb\nb\n", "4", "5"),
+        ("", "\n\na\nb\na\n", "5", "0"),
+        ("c\n", "a\na\n", "2", "1"),
+        ("c\nb\nc\nb\nc\nb\nc\n", "\na\n\nb", "3", "6"),
+        ("a\na\nb\nb\na\n", "\na\nc\nc\nc\nc\nc", "6", "4"),
+        ("b\nb\nb\n\nc\n", "c\na\na\n", "2", "4"),
+        ("c\nb\nc\n", "b\n", "0", "2"),
+        ("c\nc\n\nb\nb\n", "a\nb\na\n\n", "3", "4"),
+        ("\n\n\na\nb\nb\nb\n", "", "0", "7"),
+        ("c", "a\n\nb\nc\na\n", "4", "0"),
+        ("c\nb\nc\nb\na\nc\nc\n", "a\nc\na\n\nb\nc\n\n", "4", "4"),
+        ("c\n", "\nb\nc\n", "2", "0"),
+        ("b\nb\n", "c\na\n\na\nc\n\n", "6", "2"),
+        ("b\nc\na\n", "\na\nb\na\nc\n", "3", "1"),
+        ("b\nb\na\nc\n", "a\nc\n\n", "1", "2"),
+    ]
+}
+
+/// Context sizes and whether Go's compactedTo calls the fall a compaction.
+priv fn fall_parity_cases() -> Vec<(str, str, str)> {
+    [
+        ("34148", "22764", "true"),
+        ("53270", "20822", "true"),
+        ("88383", "58922", "false"),
+        ("31109", "20737", "true"),
+        ("9223372036854775799", "4386032359767607067", "true"),
+        ("9223372036854775804", "7343947485498471768", "false"),
+        ("9223372036854775806", "6606372819979426561", "false"),
+        ("61018", "40678", "true"),
+        ("9223372036854775806", "8726319496916747994", "false"),
+        ("9223372036854775806", "1580388219904046132", "true"),
+        ("9223372036854775806", "2525218371334567268", "true"),
+        ("13985", "70002", "false"),
+        ("49795", "33197", "false"),
+        ("18358", "12237", "false"),
+        ("83926", "3238", "true"),
+        ("8430", "88651", "false"),
+        ("10221", "6814", "false"),
+        ("85699", "57130", "true"),
+        ("15723", "10483", "false"),
+        ("64781", "39990", "true"),
+        ("19800", "1967", "true"),
+        ("8453", "63300", "false"),
+        ("17995", "29543", "false"),
+        ("9223372036854775803", "7986555291723578529", "false"),
+        ("45152", "19125", "true"),
+        ("68091", "178", "true"),
+        ("89112", "51893", "true"),
+        ("9223372036854775805", "2982176284846090576", "true"),
+        ("25856", "19693", "false"),
+        ("81255", "54170", "false"),
+    ]
+}

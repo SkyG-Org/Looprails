@@ -1,0 +1,5 @@
+namespace looprail.agent.acptest.fake
+
+test "the fake is a binary of acptest" {
+    assert looprail.agent.acptest.MARKER == "looprail-fake-agent"
+}

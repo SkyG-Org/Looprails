@@ -1,0 +1,104 @@
+namespace looprail.agent.harness
+
+// Sessions of harnesses that are sh scripts, for what the fake agent cannot
+// do: flood looprail while reading nothing, and leave a child of their own.
+
+/// The script's lines that answer initialize and session/new.
+const SH_OPEN: str = r#"read -r l
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r l
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+"#
+
+fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    let got: Option<str> = try std.sys.Fs.read_text(path)
+    got ?? ""
+}
+
+/// A harness that, between session/new and the prompt, writes far more
+/// than a pipe holds and reads nothing until it has, cannot stall
+/// looprail's write of a prompt longer than a pipe holds either: looprail
+/// reads it while it writes, as Go's SDK does in a goroutine of its own.
+@timeout(secs: 120)
+test "a harness that floods between calls cannot stall the next" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let chunk = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}}}"#
+        let script = SH_OPEN.clone()
+        // The flood starts once the prompt is being written: a second after
+        // session/new, when the prompt's drain has found nothing.
+        script.push("sleep 1\ni=0\nwhile [ $$i -lt 4000 ]; do printf '%s\\n' '$chunk'; i=$$((i+1)); done\n")
+        script.push("read -r l\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}'\ncat >/dev/null\n")
+        let h = Rec {}
+        let s = start(Spec { command: ["sh", "-c", script] }, background(), mut h)?
+        let prompt = ""
+        for _ in 0u64..32768u64 {
+            prompt.push("0123456789abcdef")
+        }
+        let (_, err) = s.prompt(background().timeout(60_000_000_000), mut h, prompt)
+        s.close()
+        assert err.is_none()
+        // Every chunk was read, each heard once.
+        assert h.thoughts.len() == 4000 * 103
+    }
+}
+
+/// A turn cancelled while its prompt runs ends at once, and kill then ends
+/// the harness and every process of its group, a child of its own too,
+/// though it ignores session/cancel, SIGTERM and the end of its stdin. The
+/// harness runs in the group whose guard kills it when looprail dies.
+@timeout(secs: 120)
+test "kill after a cancel mid prompt leaves no process of the harness" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let pidfile = dir.join("child")?
+        let script = "trap '' TERM\nsleep 1000 &\necho $$! > ${go_q(pidfile)}\n"
+        script.push(SH_OPEN)
+        script.push("read -r l\nexec sleep 1000\n")
+        let h = Rec {}
+        let s = start(Spec { command: ["sh", "-c", script] }, background(), mut h)?
+        let pid = s.pid()
+        let pgid = s.group_id()
+        let stat = read_or_empty("/proc/$pid/stat")
+        let fields: Vec<str> = []
+        for f in stat.split(" ") {
+            fields.push(f.clone())
+        }
+        // The harness is in the guarded group: procgroup's guard kills the
+        // group when looprail dies, SIGKILL included.
+        assert fields.len() > 4 && fields[4] == "$pgid"
+        let c = Canceller.new()
+        let began = std.sys.Clock.now()
+        let w = c.raw()
+        let got = scope {
+            let t = fork {
+                std.sys.Clock.sleep(std.time.millis(300))
+                let _ = (try std.os.write_raw_all(w, std.bytes.of_str("x").view_of())).is_ok()
+            }
+            let r = s.prompt(c.ctx(background()), mut h, "x")
+            t.join_ok()
+            r
+        }
+        c.close()
+        let ended = std.sys.Clock.now()
+        let (_, err) = got
+        let text = match err {
+            .Some(e) => e.text(),
+            .None => "",
+        }
+        assert text == r#"session/prompt: {"code":-32800,"message":"Request cancelled","data":{"error":"context canceled"}}"#
+        assert ended - began < CLOSE_WAIT
+        let child_text = read_or_empty(pidfile)
+        let child: Option<i64> = try std.num.parse_i64(child_text.trim())
+        s.kill()
+        assert std.sys.Clock.now() - ended < CLOSE_WAIT
+        let harness_gone = try std.sys.ProcSys.send_signal(pid, 0)
+        assert harness_gone.is_err()
+        // The harness's own child is reaped by whoever adopted it, so it
+        // and the group go once that has happened, as Go's tests wait.
+        let n = (child ?? 0).to_i32()
+        assert n > 0
+        assert looprail.waitfor.until { => looprail.waitfor.exited(n.to_u32()) }
+        assert looprail.waitfor.until { => looprail.waitfor.gone(0 - pgid) }
+    }
+}

@@ -1,0 +1,203 @@
+namespace looprail.agent.harness
+
+/// spec with a short grace unless it sets one, as Go's waits.spec gives.
+fn waits(spec: Spec) -> Spec {
+    let out = spec.clone()
+    if out.grace == 0 {
+        out.grace = 50_000_000
+    }
+    out
+}
+
+const MINUTE: i64 = 60_000_000_000
+
+@timeout(secs: 600)
+test "the client declares async tasks" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec {}
+        let s = start(fake(Spec {}, dir.path(), ["-air", "-reply", "{}"])?, background(), mut h)?
+        assert s.background_tasks()
+        s.close()
+        let s2 = start(fake(Spec {}, dir.path(), ["-reply", "{}"])?, background(), mut h)?
+        assert !s2.background_tasks()
+        s2.close()
+    }
+}
+
+/// The session waits on the tracker after end_turn, returns the autonomous
+/// turn's text instead of the first reply's, and reports the task to the
+/// hooks.
+@timeout(secs: 600)
+test "the turn waits for a background task and its autonomous turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec { json_final: true }
+        let s = start(fake(waits(Spec { idle_limit: MINUTE, grace: MINUTE }), dir.path(), ["-air",
+            "-before", script(["spawn:b1:shell:looprail-dev test affected"]),
+            "-reply", "I'll wait for the background notification.",
+            "-after", script(["state:b1:completed", "turn:1", "say:The tests pass.\n", r#"say:{"ok":"#, "say:true}", "turn-end:1"])])?, background(), mut h)?
+        let (turn, err) = s.prompt(background(), mut h, "x")
+        let tasks = s.tasks()
+        s.close()
+        assert err.is_none()
+        assert turn.text == "The tests pass.\n{\"ok\":true}"
+        assert h.updates.len() == 4 && h.updates[0].kind == looprail.bgtask.KIND_SPAWNED && h.updates[0].tool_call_id == "tc-b1"
+        assert tasks.len() == 2 && tasks[0].terminal() && tasks[1].turn()
+    }
+}
+
+/// The task is heard of only after end_turn, and the autonomous turn's
+/// message comes before the task's end; the long grace is never sat out.
+@timeout(secs: 600)
+test "the turn waits for a task reported after end turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec { json_final: true }
+        let s = start(fake(waits(Spec { idle_limit: MINUTE, grace: MINUTE }), dir.path(), ["-air",
+            "-reply", "I'm waiting for the six repeated test runs.",
+            "-after", script(["spawn:b1:shell:go test -count=6", "say:All six passed.\n", r#"say:{"ok":true}"#, "state:b1:completed", "turn:1", "turn-end:1"])])?, background(), mut h)?
+        let began = std.sys.Clock.now()
+        let (turn, err) = s.prompt(background(), mut h, "x")
+        let took = std.sys.Clock.now() - began
+        s.close()
+        assert err.is_none()
+        assert took <= (MINUTE / 6).to_u64()
+        assert turn.text.ends_with("All six passed.\n{\"ok\":true}")
+    }
+}
+
+@timeout(secs: 600)
+test "a task that never ends fails after the idle limit" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec { json_final: true }
+        let s = start(fake(waits(Spec { idle_limit: 300_000_000 }), dir.path(), ["-air",
+            "-before", script(["spawn:b1:shell:sleep 600", "spawn:b2:monitor:watch the CI run"]), "-reply", "I'll wait."])?, background(), mut h)?
+        let began = std.sys.Clock.now()
+        let (_, err) = s.prompt(background(), mut h, "x")
+        let took = std.sys.Clock.now() - began
+        s.close()
+        let e = err ?? Error.Text { text: "" }
+        assert e.idle().is_some()
+        assert e.text() == "waited 300ms with no update for 2 background tasks: sleep 600, watch the CI run"
+        assert took < 10_000_000_000
+        assert h.waiting.len() == 2 && h.waiting[0] == "2 background tasks: sleep 600, watch the CI run" && h.waiting[1] == ""
+    }
+}
+
+/// A Final reply with the agent's own turn live too: the turn ends with no
+/// error at the idle limit, asks the harness to stop both tasks and the
+/// agent's turn, names them in the log and in abandoned, and the next prompt
+/// does not wait for them.
+@timeout(secs: 600)
+test "an answered turn abandons its tasks after the idle limit" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let cases: Vec<(str, Vec<str>, str, str, u64)> = [
+            ("stopped", [], "stopped", "stopped", 0),
+            ("not stopped", ["-keep-tasks"], "could not stop it: the harness did not stop it", "cancelled", 0),
+            ("a turn for each stop", ["-stop-turn"], "stopped", "stopped", 2),
+        ]
+        for c in cases {
+            let dir = std.r#test.TempDir.new()?
+            defer dir.close()?
+            let flags: Vec<str> = ["-air", "-before", script(["spawn:b1:shell:sleep 600", "spawn:b2:monitor:watch the CI run", "turn:1"]), "-reply", r#"Done. {"ok":true}"#]
+            for f in c.1 {
+                flags.push(f.clone())
+            }
+            let h = Rec { json_final: true }
+            let s = start(fake(waits(Spec { idle_limit: 300_000_000 }), dir.path(), flags)?, background(), mut h)?
+            let began = std.sys.Clock.now()
+            let (turn, err) = s.prompt(background(), mut h, "x")
+            let took = std.sys.Clock.now() - began
+            let live = s.live()
+            let began2 = std.sys.Clock.now()
+            let (next, err2) = s.prompt(background(), mut h, "y")
+            let took2 = std.sys.Clock.now() - began2
+            s.close()
+            let stderr = stderr_of(dir.path())
+            assert err.is_none()
+            assert took >= 300_000_000 && took < 10_000_000_000
+            if turn.abandoned.len() != 3 || turn.abandoned[0].id != "b1" || turn.abandoned[1].id != "b2" || !turn.abandoned[2].turn() {
+                std.r#test.fail_msg("${c.0}: abandoned ${turn.abandoned.len()}")
+            }
+            assert turn.text.ends_with(r#"Done. {"ok":true}"#)
+            let lines: Vec<str> = ["looprail: abandoned the agent's own turn: ${c.3}\n"]
+            for task in ["sleep 600", "watch the CI run"] {
+                lines.push("looprail: abandoned background task ${go_q(task)}: ${c.2}\n")
+            }
+            for line in lines {
+                if !stderr.contains(line) {
+                    std.r#test.fail_msg("${c.0}: stderr has no $line: $stderr")
+                }
+            }
+            let dropped = "looprail: abandoned an autonomous turn the agent started after its tasks were stopped: stopped\n"
+            if count(stderr, dropped) != c.4 {
+                std.r#test.fail_msg("${c.0}: stderr has ${count(stderr, dropped)} of the dropped line, want ${c.4}: $stderr")
+            }
+            assert live.is_empty()
+            assert err2.is_none() && next.abandoned.is_empty()
+            assert took2 < 300_000_000
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "an unlimited wait does not fail on time" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec { json_final: true }
+        let s = start(fake(waits(Spec {}), dir.path(), ["-air", "-before", script(["spawn:b1:shell:sleep 600"]), "-reply", "I'll wait."])?, background(), mut h)?
+        let (_, err) = s.prompt(background().timeout(500_000_000), mut h, "x")
+        s.close()
+        let e = err ?? Error.Text { text: "" }
+        assert e.idle().is_none() && e.is_deadline()
+    }
+}
+
+@timeout(secs: 600)
+test "cancelling ends the wait at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec { json_final: true, cancel_on_waiting: true }
+        let s = start(fake(waits(Spec { idle_limit: 3600_000_000_000 }), dir.path(), ["-air", "-before", script(["spawn:b1:shell:sleep 600"]), "-reply", "I'll wait."])?, background(), mut h)?
+        let began = std.sys.Clock.now()
+        let (_, err) = s.prompt(background(), mut h, "x")
+        let took = std.sys.Clock.now() - began
+        s.close()
+        assert (err ?? Error.Text { text: "" }).is_canceled()
+        assert took < 10_000_000_000
+    }
+}
+
+@timeout(secs: 600)
+test "no JSON and nothing live ends the turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let (turn, err, _) = turn_of(waits(Spec { idle_limit: 3600_000_000_000 }), ["-air", "-reply", "I give up."], "x", mut Rec { json_final: true })?
+        assert err.is_none() && turn.text.ends_with("I give up.")
+    }
+}
+
+/// Updates of kinds the SDK does not know would otherwise decode as a tool
+/// call update: one that names a call the gate refused, in progress, would
+/// fail the step, and any would start a new message.
+@timeout(secs: 600)
+test "unknown updates change nothing" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let before = script(["say:First, ",
+            r#"raw:{"sessionUpdate":"goal_update","toolCallId":"t-1-0","status":"in_progress","goal":"x"}"#,
+            r#"raw:{"sessionUpdate":"prompt_suggestion","toolCallId":"t-1-0","status":"in_progress","title":"y"}"#,
+            "spawn:b1:shell:make",
+            r#"raw:{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed","toolCallId":"t-1-0","status":"in_progress"}"#])
+        let (turn, err, _) = turn_of(waits(Spec { idle_limit: MINUTE, read_only: true }), ["-air", "-ask", "execute", "-before", before, "-reply", r#"{"verdict":"ok"}"#], "x", mut Rec { json_final: true })?
+        assert err.is_none()
+        // A task's end during the prompt is no message boundary either.
+        assert turn.text.starts_with("First, ") && turn.text.ends_with(r#"{"verdict":"ok"}"#)
+    }
+}

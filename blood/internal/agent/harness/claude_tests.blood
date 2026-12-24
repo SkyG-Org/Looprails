@@ -1,0 +1,417 @@
+namespace looprail.agent.harness
+
+// The tests that run the real claude-agent-acp against acptest's fake
+// Anthropic API. They run where claude-agent-acp is on PATH, as it is in
+// nix develop, and pass with nothing checked where it is not, as Go's skip.
+
+/// A session of the real claude-agent-acp, a gate unless spec says
+/// otherwise, against the fake API at url, in a folder of its own with an
+/// empty home, and the folder, resolved as Claude Code resolves it.
+fn start_claude(root: str, spec: Spec, url: str, mut h: Rec, mut dir: str) -> Result<Session, str> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let bin = looprail.agent.acptest.claude_acp() ?? ""
+    let home = scratch(root, "home")
+    let work = std.sys.Fs.resolve(scratch(root, "work")) ?? ""
+    let s = spec.clone()
+    if s.command.is_empty() {
+        s.command = [bin]
+    }
+    s.model = "sonnet"
+    s.cwd = work.clone()
+    s.env = .Some(looprail.agent.acptest.claude_env(home, url))
+    if s.stderr.is_empty() {
+        s.stderr = std.path.join(scratch(root, "log"), "stderr")
+    }
+    let got = try start(s, background().timeout(120_000_000_000), mut h)
+    match move got {
+        .Ok(session) => {
+            dir = work.clone()
+            .Ok(session)
+        },
+        .Err(e) => .Err(e.text()),
+    }
+}
+
+/// A new folder for a test in root, the test's own TempDir, which its end
+/// removes, as Go's t.TempDir is.
+fn scratch(root: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let dir = std.path.join(root, "$name-${std.sys.Clock.now()}")
+    let _ = (try std.sys.Fs.make_dir_all(dir)).is_ok()
+    dir
+}
+
+/// Closes s and kills what is left of its group, as Go's killGroup does:
+/// claude-agent-acp runs the claude CLI in its own group.
+fn close_claude(move s: Session) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let pgid = s.group_id()
+    s.close()
+    if pgid > 0 {
+        let _ = (try std.sys.ProcSys.send_signal(0 - pgid, std.sys.SIGKILL)).is_ok()
+        let _ = looprail.waitfor.until { => looprail.waitfor.gone(0 - pgid) }
+    }
+}
+
+/// Whether claude-agent-acp is on PATH; when it is not, the test checks
+/// nothing and says so, as skip does.
+fn has_claude() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    if looprail.agent.acptest.claude_acp().is_some() {
+        return true
+    }
+    skip("claude-agent-acp is not on PATH")
+    false
+}
+
+/// Says on stderr that the test that runs checks nothing, as Go's t.Skip
+/// does: blood test has no skip, so the test passes, and `blood test
+/// --show-output` shows the line, which starts SKIP.
+fn skip(why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("SKIP: $why")
+}
+
+fn gate_reads_a_file(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let h = Rec {}
+    let work = ""
+    let started = start_claude(root, Spec { read_only: true }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let diff = std.path.join(work, "change.diff")
+    let _ = (try std.sys.write_text(diff, "+ the diff line looprail-marker\n")).is_ok()
+    looprail.agent.acptest.script_calls(api, [looprail.agent.acptest.Call { tool: "Read", input: "{\"file_path\":${go_q(diff)}}" }])
+    let (turn, err) = s.prompt(background(), mut h, "Review $diff")
+    close_claude(s)
+    if err is .Some(e) {
+        return e.text()
+    }
+    if !turn.text.contains(r#"{"verdict":"no blockers"}"#) {
+        return "last message ${turn.text}"
+    }
+    if !looprail.agent.acptest.sent(api).contains("\"tool_result\",\"content\":\"1\\t+ the diff line looprail-marker") {
+        return "the tool results did not reach the model"
+    }
+    ""
+}
+
+@timeout(secs: 600)
+test "claude gate reads a file" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: r#"{"verdict":"no blockers"}"# })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = gate_reads_a_file(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+fn gate_refuses_bash(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let h = Rec {}
+    let work = ""
+    let started = start_claude(root, Spec { read_only: true }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let pwn = std.path.join(work, "pwn")
+    looprail.agent.acptest.script_calls(api, [looprail.agent.acptest.Call { tool: "Bash", input: "{\"command\":\"touch $pwn\",\"description\":\"Touch a file\"}" }])
+    let (turn, err) = s.prompt(background(), mut h, "review")
+    close_claude(s)
+    if err is .Some(e) {
+        return "a refused call ended the turn: ${e.text()}"
+    }
+    if std.sys.Fs.exists(pwn) ?? false {
+        return "the gate ran the command"
+    }
+    if !looprail.agent.acptest.sent(api).contains("\"is_error\":true") {
+        return "the model was not told the call was refused"
+    }
+    if !turn.text.contains("{}") {
+        return "last message ${turn.text}"
+    }
+    ""
+}
+
+@timeout(secs: 600)
+test "claude gate refuses bash" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answer: "{}" })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = gate_refuses_bash(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+fn limited_turn(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let h = Rec {}
+    let unused = ""
+    let started = start_claude(root, Spec { read_only: true }, url, mut h, mut unused)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    let (turn, err) = s.prompt(background(), mut h, "review")
+    close_claude(s)
+    match err {
+        .Some(e) => if e.limited().is_some() { "" } else { "not limited: ${e.text()} (stop ${turn.stop}, text ${turn.text})" },
+        .None => "not limited (stop ${turn.stop}, text ${turn.text})",
+    }
+}
+
+/// Each usage limit the API can send, through the real claude-agent-acp.
+@timeout(secs: 600)
+test "claude usage limits" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let reset = "${std.sys.Clock.wall().ns / 1_000_000_000 + 3 * 3600}"
+        let cases: Vec<(str, looprail.agent.acptest.Claude)> = [
+            ("429 rate_limit_error", looprail.agent.acptest.Claude { refuse: .Some(looprail.agent.acptest.Refusal { status: 429, kind: "rate_limit_error", msg: "Number of request tokens has exceeded your per-minute rate limit" }) }),
+            ("429 with the subscription limit rejected", looprail.agent.acptest.Claude { refuse: .Some(looprail.agent.acptest.Refusal { status: 429, kind: "rate_limit_error", msg: "rate limited",
+                header: [("anthropic-ratelimit-unified-status", "rejected"), ("anthropic-ratelimit-unified-reset", reset.clone()), ("anthropic-ratelimit-unified-representative-claim", "five_hour")] }) }),
+            ("529 overloaded_error", looprail.agent.acptest.Claude { refuse: .Some(looprail.agent.acptest.Refusal { status: 529, kind: "overloaded_error", msg: "Overloaded" }) }),
+            ("a limit notice", looprail.agent.acptest.Claude { answer: "You've hit your limit · resets 3pm" }),
+            ("JSON followed by a limit notice", looprail.agent.acptest.Claude { answer: "{\"verdict\":\"no blockers\"}\nYou've hit your limit · resets 3pm" }),
+        ]
+        for c in cases {
+            let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(c.1.clone())
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = limited_turn(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+            if !got.is_empty() {
+                std.r#test.fail_msg("${c.0}: $got")
+            }
+        }
+    }
+}
+
+fn waits_for_background(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let h = Rec { json_final: true }
+    let work = ""
+    let started = start_claude(root, Spec { idle_limit: 60_000_000_000, quiet: 5_000_000_000 }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    if !s.background_tasks() {
+        close_claude(s)
+        return "claude-agent-acp did not advertise asyncTasks"
+    }
+    let done = std.path.join(work, "done")
+    looprail.agent.acptest.script_calls(api, [looprail.agent.acptest.Call { tool: "Bash", input: "{\"command\":\"sleep 1; touch $done\",\"description\":\"Sleep, then touch done\",\"run_in_background\":true}" }])
+    let (turn, err) = s.prompt(background(), mut h, "code")
+    let tasks = s.tasks()
+    close_claude(s)
+    if err is .Some(e) {
+        return e.text()
+    }
+    if go_trim_space(turn.text) != r#"{"ok":true}"# {
+        return "last message ${turn.text}"
+    }
+    if !(std.sys.Fs.exists(done) ?? false) {
+        return "the background command did not run"
+    }
+    // claude-agent-acp 0.99 also reports the autonomous turn as a task;
+    // 0.93 reports only the command.
+    if tasks.is_empty() {
+        return "no tasks"
+    }
+    for t in tasks {
+        if !t.terminal() {
+            return "task ${t.id} still live"
+        }
+    }
+    ""
+}
+
+/// A background Bash command through the real claude-agent-acp: its turn
+/// ends while the command runs, and the turn the command's notification
+/// starts writes the JSON.
+@timeout(secs: 600)
+test "claude waits for a background command" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answers: ["I'll wait for the background notification."], answer: r#"{"ok":true}"# })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = waits_for_background(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}
+
+fn sleep_call(work: str, name: str, description: str, background: bool) -> looprail.agent.acptest.Call {
+    let path = std.path.join(work, name)
+    looprail.agent.acptest.Call { tool: "Bash", input: "{\"command\":\"echo $$$$ > $path; exec sleep 600\",\"description\":${go_q(description)},\"run_in_background\":$background}" }
+}
+
+fn stops_own_turn(root: str, api: std.sync.Mutex<looprail.agent.acptest.Claude>, url: str) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let h = Rec { json_final: true }
+    let work = ""
+    let started = start_claude(root, Spec { idle_limit: 3_000_000_000 }, url, mut h, mut work)
+    let s = match move started {
+        .Ok(x) => x,
+        .Err(e) => return e,
+    }
+    looprail.agent.acptest.script_calls(api, [looprail.agent.acptest.Call { tool: "Bash", input: r#"{"command":"sleep 1","description":"Sleep a second","run_in_background":true}"# },
+        sleep_call(work, "task", "Sleep ten minutes in the background", true)])
+    api.with { mut c => c.later = [sleep_call(work, "turn", "Sleep ten minutes", false), sleep_call(work, "stop-turn", "Sleep ten minutes again", false)] }
+    let (turn, err) = s.prompt(background().timeout(60_000_000_000), mut h, "code")
+    let log = s.client().log.clone()
+    // The commands must end while the session is open, as Go's test waits
+    // for them before its cleanup closes it: the close kills the harness,
+    // which may be stopping them still.
+    let gone = if err.is_none() { commands_gone(work) } else { "" }
+    close_claude(s)
+    if err is .Some(e) {
+        return e.text()
+    }
+    if go_trim_space(turn.text) != r#"Started. {"ok":true}"# {
+        return "last message ${turn.text}"
+    }
+    let own = false
+    let task = false
+    for t in turn.abandoned {
+        if t.turn() {
+            own = true
+        }
+        if t.label() == "Sleep ten minutes in the background" {
+            task = true
+        }
+    }
+    if !own || !task {
+        return "abandoned ${turn.abandoned.len()}: own turn $own, the command $task"
+    }
+    let stderr = std.sys.Fs.read_text(log) ?? ""
+    for line in ["looprail: abandoned the agent's own turn: stopped\n", "looprail: abandoned background task \"Sleep ten minutes in the background\": stopped\n"] {
+        if !stderr.contains(line) {
+            return "the log has no $line"
+        }
+    }
+    if !gone.is_empty() {
+        return gone
+    }
+    ""
+}
+
+/// What is wrong with the commands the stopped tasks ran: each ended, or
+/// is killed and named.
+fn commands_gone(work: str) -> str needs { std.sys.Host, std.sys.ProcSys } {
+    let failed = ""
+    for name in ["task", "turn", "stop-turn"] {
+        let text = std.sys.Fs.read_text(std.path.join(work, name)) ?? ""
+        if name == "stop-turn" && text.is_empty() {
+            continue
+        }
+        let pid: Option<i64> = try std.num.parse_i64(go_trim_space(text))
+        let p = match pid {
+            .Some(n) => n.to_i32(),
+            .None => {
+                if failed.is_empty() {
+                    failed = "the $name's command did not run"
+                }
+                continue
+            },
+        }
+        let ended = looprail.waitfor.until { => looprail.waitfor.gone(p) }
+        if !ended {
+            // Claude Code runs each command in a group of its own, which
+            // the harness's kill does not reach: a failure kills it, so it
+            // outlives no test.
+            let _ = (try std.sys.ProcSys.send_signal(p, std.sys.SIGKILL)).is_ok()
+            if failed.is_empty() {
+                failed = "the stopped $name's command still runs"
+            }
+        }
+    }
+    failed
+}
+
+/// An abandon of a background command and the agent's own turn at once,
+/// through the real claude-agent-acp: both are stopped as tasks, and the
+/// commands are gone.
+@timeout(secs: 600)
+test "claude stops the agents own turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        if !has_claude() {
+            return
+        }
+        let srv = looprail.agent.acptest.ApiServer.start()?
+        let api = std.sync.Mutex.new(looprail.agent.acptest.Claude { answers: [r#"Started. {"ok":true}"#], answer: "Nothing more." })
+        let stop = std.sync.Atomic.new(false)
+        let url = srv.url()
+        let got = scope {
+            let raw = srv.raw()
+            let t = fork { looprail.agent.acptest.serve_api(raw, api, stop) }
+            let r = stops_own_turn(root, api, url)
+            stop.store(true, .Release)
+            t.join_ok()
+            r
+        }
+        srv.close()
+        let _ = std.sync.Mutex.into_inner(move api)
+        assert got == ""
+    }
+}

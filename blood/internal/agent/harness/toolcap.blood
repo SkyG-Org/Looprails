@@ -1,0 +1,19 @@
+namespace looprail.agent.harness
+
+/// grok's cap on one MCP tool call, in nanoseconds: the default of its
+/// tool_timeout_sec, 6000 seconds, which looprail cannot set for a
+/// session's servers.
+pub const GROK_TOOL_CAP: i64 = 6000000000000
+
+/// How long one MCP tool call of a session of command may run before its
+/// harness fails it, in nanoseconds, when looprail cannot lift that cap, and
+/// 0 when it can or the harness has none. Only grok has one:
+/// claude-agent-acp's idle cap is turned off by Start, and codex-acp's
+/// servers go to Codex with a cap of a week, as "A tool call that waits for
+/// a person" in site/mds/agent-setup.md says.
+pub fn tool_call_cap(command: Vec<str>) -> i64 {
+    if !command.is_empty() && base(command[0]) == "grok" {
+        return GROK_TOOL_CAP
+    }
+    0
+}

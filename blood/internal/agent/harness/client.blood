@@ -1,0 +1,857 @@
+namespace looprail.agent.harness
+
+/// A tool call a gate may not make: its title, its kind, "none" when the
+/// harness gave none, the tool's own name when the harness sent one, and
+/// the command a call of kind execute runs.
+pub struct RefusedCall {
+    pub tool: str = ""
+    pub kind: str = ""
+    pub name: str = ""
+    pub command: str = ""
+}
+
+/// What a person decided about a refused call.
+@derive(Copy, std.Eq)
+pub enum Allowance {
+    Refuse,
+    /// Allows this one call.
+    AllowOnce,
+    /// Allows this call and every later one of its kind in the session.
+    AllowKind,
+}
+
+/// A call the session asked for and may not make.
+pub struct Refusal {
+    /// Names the call, as the harness announced it.
+    pub tool: str
+    /// Says what the session may do instead.
+    pub why: str
+    /// Set when the call ran although it was rejected.
+    pub ran: bool = false
+}
+
+/// What the harness reported a turn used. The figures are a lower bound: a
+/// harness may leave work out of them. unknown is set for a turn that was
+/// cut off, whose spend the harness did not report: the figures leave that
+/// turn out.
+@derive(std.Eq, Copy)
+pub struct Usage {
+    pub input_tokens: i64 = 0
+    pub output_tokens: i64 = 0
+    pub total_tokens: i64 = 0
+    pub cached_read: i64 = 0
+    pub cached_write: i64 = 0
+    pub thought: i64 = 0
+    pub context_used: i64 = 0
+    pub lower_bound: bool = false
+    pub unknown: bool = false
+}
+
+/// The usage of two turns of one session together.
+pub fn Usage.add(u: Usage, v: Usage) -> Usage {
+    Usage {
+        input_tokens: u.input_tokens + v.input_tokens, output_tokens: u.output_tokens + v.output_tokens, total_tokens: u.total_tokens + v.total_tokens,
+        cached_read: u.cached_read + v.cached_read, cached_write: u.cached_write + v.cached_write, thought: u.thought + v.thought,
+        context_used: v.context_used, lower_bound: u.lower_bound || v.lower_bound, unknown: u.unknown || v.unknown,
+    }
+}
+
+/// The end of one prompt turn.
+pub struct Turn {
+    /// The last assistant message.
+    pub text: str = ""
+    pub stop: str = ""
+    pub usage: Usage = Usage {}
+    /// The calls the session was refused in the turn, in the order it asked
+    /// for them. The agent saw each as a failed call and went on.
+    pub refused: Vec<Refusal> = []
+    /// The background tasks still live when the turn, its last message
+    /// final, went the idle limit with no update, the agent's own
+    /// autonomous turn among them: looprail stopped them, or tried to, and
+    /// no later turn waits for them. text is then that final message.
+    pub abandoned: Vec<looprail.bgtask.Task> = []
+}
+
+/// What a caller hears of a session as it runs, and decides for it: Go's
+/// Spec has a func field for each. Blood stores no closure and its traits
+/// are pure, so a caller passes a value of its own type that implements
+/// Hooks to each call that reads the harness, and each method has a
+/// default that does what Go's nil func does. A hook that would do I/O,
+/// such as asking a person, answers from what the caller already holds.
+pub trait Hooks {
+    /// Whether a ReadOnly session may make a call it would refuse. Refuse
+    /// refuses it, as Go's nil Override does.
+    fn override(mut h: Self, call: RefusedCall) -> Allowance { .Refuse }
+    /// What a ReadOnly session may use instead of a call it is refused,
+    /// added to the refusal's why. "" adds nothing.
+    fn instead(h: Self, call: RefusedCall) -> str { "" }
+    /// The text of a file the harness reads through the client, rewritten.
+    fn redact(h: Self, text: str) -> str { text.clone() }
+    /// Each size of the running turn's context the harness reports, in
+    /// tokens: used, and size, the whole window, 0 when it does not say.
+    fn on_context(mut h: Self, used: i64, size: i64) { }
+    /// Each compaction of the context, as Spec.OnCompaction hears it.
+    fn on_compaction(mut h: Self, c: Compaction) { }
+    /// What each tool call that changed or read files did, once completed.
+    fn on_change(mut h: Self, c: Change) { }
+    /// Each chunk of the agent's thinking, as it streams.
+    fn on_thought(mut h: Self, text: str) { }
+    /// Each chunk of what the agent says, as it streams.
+    fn on_message(mut h: Self, text: str) { }
+    /// Each tool call as it starts and as it ends.
+    fn on_tool(mut h: Self, e: ToolEvent) { }
+    /// Each file a finished call wrote or read.
+    fn on_file(mut h: Self, f: FileEvent) { }
+    /// What the turn waits for, each time it changes after session/prompt
+    /// returned, and "" once the wait ends.
+    fn on_waiting(mut h: Self, text: str) { }
+    /// Each background task update.
+    fn on_task(mut h: Self, u: looprail.bgtask.Update) { }
+    /// Whether a last message ends the turn once nothing is live, .None
+    /// where Go's Final is nil, which takes every message as final.
+    fn is_final(h: Self, text: str) -> Option<bool> { .None }
+    /// Whether the call that runs is to be cancelled now, as a Go hook
+    /// that calls the context's cancel: asked after each message heard.
+    fn cancel(h: Self) -> bool { false }
+}
+
+/// Hooks that hear nothing and decide as Go's nil funcs do.
+@derive(Copy)
+pub struct NoHooks {}
+
+impl Hooks for NoHooks {}
+
+/// How many calls a session may be refused in one turn and go on.
+pub const GATE_REFUSALS: u64 = 5
+
+/// What the session heard of a tool call so far: an update replaces only
+/// the fields it holds.
+pub struct ToolCall {
+    pub title: str = ""
+    pub name: str = ""
+    pub kind: str = ""
+    pub content: Vec<looprail.agent.acp.ToolCallContent> = []
+    pub locations: Vec<looprail.agent.acp.Location> = []
+    pub raw_input: Option<std.json.Value> = .None
+    /// The call as a gate sees it, which says the MCP server its tool is of.
+    pub shape: CallShape = CallShape {}
+}
+
+/// What one session update said that session_update passes on: the
+/// context size and the window's when it reported them, and the
+/// compactions.
+priv struct Heard {
+    context: bool = false
+    used: i64 = 0
+    size: i64 = 0
+    compactions: Vec<Compaction> = []
+}
+
+/// What one session update says about a tool call, with what it did once
+/// it ended and the start of each file it wrote or read. An empty state
+/// says the update was about no tool call.
+pub struct ToolUpdate {
+    pub tool: ToolEvent
+    pub change: Change
+    pub files: Vec<FileEvent> = []
+}
+
+/// Whether the call ended having changed or read files or run a command.
+pub fn ToolUpdate.counts(e: ToolUpdate) -> bool {
+    !e.tool.state.is_empty() && e.tool.state != TOOL_STARTED && !e.change.empty()
+}
+
+priv fn empty_event() -> ToolEvent {
+    ToolEvent { id: "", title: "", name: "", state: "", added: 0, removed: 0, error: "" }
+}
+
+priv fn empty_change() -> Change {
+    Change { added: 0, removed: 0, edited: [], read: [], commands: [] }
+}
+
+/// What looprail answers what the harness asks of it during a turn, and
+/// what it heard: the state Go's client keeps behind its mutex. The
+/// session's own loop is the only one that reads the harness, so it needs
+/// no lock.
+pub struct Client {
+    pub read_only: bool = false
+    pub commands: bool = false
+    pub server_tools: Vec<str> = []
+    /// Set for a harness that gives its model the message of an error
+    /// answering a permission request, as claude-agent-acp does.
+    pub explains: bool = false
+    /// The file each call a gate was refused, and each compaction, is
+    /// logged to, "" for none.
+    pub log: str = ""
+    /// Set while session/load replays an earlier session's history, which
+    /// the hooks do not hear.
+    pub replaying: bool = false
+    pub id: str = ""
+    /// Set between begin and end: a turn is open.
+    pub open: bool = false
+    /// The errors that end the turn, each time one did: the first is the
+    /// cause the prompt returns.
+    pub ended: Vec<Error> = []
+    pub text: Message = Message.new()
+    /// Set after a tool call, so the next text starts a new message.
+    pub fresh: bool = false
+    pub usage: Usage = Usage {}
+    pub refused: Vec<Refusal> = []
+    pub counted: Map<str, u64> = Map.new()
+    pub banned: Set<str> = Set.new()
+    pub failing: Repeats = Repeats.new()
+    pub servers: Vec<str> = []
+    pub reports: Vec<str> = []
+    pub allowed: Set<str> = Set.new()
+    pub permitted: Set<str> = Set.new()
+    pub shapes: Map<str, CallShape> = Map.new()
+    /// Counts the calls announced, as Go's heard channel is closed at each.
+    pub heard: u64 = 0
+    pub waiting: bool = false
+    pub waiting_for: str = ""
+    pub calls: Map<str, ToolCall> = Map.new()
+    pub compacting: Set<str> = Set.new()
+    pub unfigured: Map<str, str> = Map.new()
+    pub grok_compacting: bool = false
+    pub covered: bool = false
+    pub last_used: i64 = 0
+    /// Counts the task updates applied, and applied holds Go's channel of
+    /// one: whether one was applied since the last look.
+    pub applies: u64 = 0
+    pub applied: bool = false
+    /// The task ids whose end is awaited, and those whose end came.
+    pub ends: Set<str> = Set.new()
+    pub ended_tasks: Set<str> = Set.new()
+    /// The autonomous turns the tracker dropped, whose stops are yet to
+    /// start.
+    pub dropped: Vec<looprail.bgtask.Task> = []
+}
+
+/// Appends text to the file at path.
+priv fn append_to(path: str, text: str) needs { std.os.Libc } {
+    if path.is_empty() {
+        return
+    }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_APPEND | std.os.O_CLOEXEC
+    let opened = try std.os.Libc.open(path, flags, 420u32)
+    if opened is .Ok(raw) {
+        let _ = (try std.os.write_raw_all(raw, std.bytes.of_str(text).view_of())).is_ok()
+        std.os.close_quiet(std.os.from_raw(raw))
+    }
+}
+
+/// Writes text to the client's log.
+pub fn Client.logf(c: Client, text: str) needs { std.os.Libc } {
+    append_to(c.log, text)
+}
+
+/// Opens a turn of the session id.
+pub fn Client.begin(mut c: Client, id: str) {
+    c.id = id.clone()
+    c.open = true
+    c.ended = []
+    c.text.reset()
+    c.fresh = false
+    c.refused = []
+    c.counted = Map.new()
+    c.banned = Set.new()
+    c.shapes = Map.new()
+    c.failing.reset()
+}
+
+/// Ends the turn, and gives what it heard.
+pub fn Client.end(mut c: Client) -> Turn {
+    c.open = false
+    Turn { text: c.text.text(), usage: c.usage, refused: c.refused.clone() }
+}
+
+/// Ends the turn with err, as Go's refuse cancels its context: only while a
+/// turn is open.
+pub fn Client.fail(mut c: Client, move err: Error) {
+    if c.open {
+        c.ended.push(err)
+    }
+}
+
+/// The error that ends the open turn, if one did.
+pub fn Client.cause(c: Client) -> Option<Error> {
+    if c.ended.is_empty() { .None } else { .Some(c.ended[0].clone()) }
+}
+
+/// Records a call the session was refused, once per id (a call with no id
+/// is always new), and logs it. It returns the PermissionError that ends
+/// the turn when the call is the one past GATE_REFUSALS. ran marks a call
+/// that ran although it was rejected.
+pub fn Client.refusal(mut c: Client, id: str, tool: str, why: str, ran: bool) -> Option<Error> needs { std.os.Libc } {
+    if !id.is_empty() && c.counted.lookup(id) is .Some(i) {
+        if ran && !c.refused[i].ran {
+            c.refused[i].ran = true
+            c.refused[i].why.push(", and it ran without being allowed")
+            c.logf("looprail: ${c.refused[i].tool} ran although it was refused\n")
+        }
+        return .None
+    }
+    if !id.is_empty() {
+        c.counted.insert(id.clone(), c.refused.len())
+    }
+    c.refused.push(Refusal { tool: tool.clone(), why: why.clone(), ran })
+    let n = c.refused.len()
+    if n <= GATE_REFUSALS {
+        c.logf("looprail: refused $tool: $why; the agent goes on without it\n")
+        return .None
+    }
+    c.logf("looprail: refused $tool: $why; that is $n refused calls, so the turn ends\n")
+    if n > GATE_REFUSALS + 1 {
+        return .None
+    }
+    .Some(.Permission { error: PermissionError { tool: tool.clone(), why: "$why, and the agent asked for $n calls it may not make", calls: c.refused.clone() } })
+}
+
+/// Whether a tool call of this kind is one a gate may make: only reading,
+/// searching and fetching; any other kind, a missing one included, might
+/// change something.
+pub fn read_only_kind(kind: Option<str>) -> bool {
+    match kind {
+        .Some(k) => k == looprail.agent.acp.KIND_READ || k == looprail.agent.acp.KIND_SEARCH || k == looprail.agent.acp.KIND_FETCH,
+        .None => false,
+    }
+}
+
+/// Claude Code's tool that loads the definitions of tools it has not
+/// loaded yet, which changes nothing.
+pub const TOOL_SEARCH: str = "ToolSearch"
+
+/// The kind's name, "none" for none.
+pub fn kind_name(kind: Option<str>) -> str {
+    match kind {
+        .Some(k) => if k.is_empty() { "none" } else { k.clone() },
+        .None => "none",
+    }
+}
+
+/// Whether a gate may make a tool call announced with these fields alone.
+pub fn Client.gate_may(c: Client, kind: Option<str>, title: str, meta: Option<std.json.Value>) -> bool {
+    let s = CallShape {}
+    s.merge(kind, .Some(title.clone()), meta, .None)
+    c.may(s)
+}
+
+/// The call's title, quoted as Go's %q does, or "tool call <id>".
+pub fn title_of(tc: looprail.agent.acp.ToolCallUpdate) -> str {
+    if tc.title is .Some(t) && !t.is_empty() {
+        return go_q(t)
+    }
+    "tool call ${tc.id}"
+}
+
+/// s quoted as Go's %q quotes it.
+pub fn go_q(s: str) -> str {
+    quote(s)
+}
+
+/// What a permission request is answered: the result, raw JSON, or an
+/// error; or, for a request whose call is yet to be announced, the time
+/// to give up waiting for the announcement.
+pub enum Permission {
+    Answer { result: str },
+    Error { error: looprail.agent.acp.RpcError },
+    Wait { until: u64 },
+}
+
+/// The time a permission request that names no kind waits for the call's
+/// announcement.
+pub const ANNOUNCE_WAIT: u64 = 2_000_000_000
+
+/// Answers a permission request at now, as Go's RequestPermission does.
+/// since is when the request came. A request that names no kind and whose
+/// call is not announced yet waits up to ANNOUNCE_WAIT: Wait says until
+/// when, and the caller asks again once a call is announced or then.
+pub fn Client.request_permission<H: Hooks>(mut c: Client, mut h: H, tc: looprail.agent.acp.ToolCallUpdate, options: Vec<PermissionOption>, since: u64, now: u64) -> Permission needs { std.os.Libc } {
+    let refused = false
+    let call = RefusedCall {}
+    if c.read_only {
+        let known = c.shapes.lookup(tc.id)
+        let kinded = tc.kind is .Some(k) && !k.is_empty()
+        if known.is_none() && !kinded && now < since + ANNOUNCE_WAIT {
+            return .Wait { until: since + ANNOUNCE_WAIT }
+        }
+        let s = known ?? CallShape {}
+        s.merge(tc.kind, tc.title, tc.meta, tc.raw_input)
+        refused = !c.may(s)
+        call = refused_call(s, title_of(tc))
+    }
+    if refused && c.person_allows(mut h, call) {
+        refused = false
+    }
+    let why = "the harness offered no option that allows it"
+    if refused {
+        why = c.refused_why(h, call, "")
+    } else {
+        for kind in [looprail.agent.acp.ALLOW_ONCE, looprail.agent.acp.ALLOW_ALWAYS] {
+            for o in options {
+                if o.kind == kind {
+                    c.permit(tc.id)
+                    return .Answer { result: selected(o.id) }
+                }
+            }
+        }
+    }
+    // A call that is refused fails for the agent only: it gets the
+    // rejection and goes on, until it has been refused more calls than a
+    // turn allows.
+    if refused {
+        let _ = c.banned.insert(tc.id.clone())
+    }
+    let err = c.refusal(tc.id, title_of(tc), why, false)
+    let reject: Option<str> = .None
+    for o in options {
+        if reject.is_none() && (o.kind == looprail.agent.acp.REJECT_ONCE || o.kind == looprail.agent.acp.REJECT_ALWAYS) {
+            reject = .Some(o.id.clone())
+        }
+    }
+    let reject_id = match reject {
+        .Some(r) => r,
+        .None => {
+            // With no way to reject it, the call can only cancel the turn.
+            let e = err ?? Error.Permission { error: PermissionError { tool: title_of(tc), why } }
+            c.fail(e)
+            return .Answer { result: "{\"outcome\":{\"outcome\":\"cancelled\"}}" }
+        },
+    }
+    if err is .Some(e) {
+        c.fail(e.clone())
+    }
+    if refused && c.explains {
+        // Claude Code gives its model "Tool permission request failed:
+        // Error: <message>" and goes on, where the reject option gives it
+        // no reason.
+        return .Error { error: looprail.agent.acp.RpcError { code: -32603, message: why } }
+    }
+    .Answer { result: selected(reject_id) }
+}
+
+/// A permission option the harness offers.
+pub struct PermissionOption {
+    pub id: str
+    pub name: str = ""
+    pub kind: str
+}
+
+priv fn selected(id: str) -> str {
+    "{\"outcome\":{\"optionId\":${looprail.agent.acp.go_quote(id)},\"outcome\":\"selected\"}}"
+}
+
+/// Records that a call was allowed: its announcement may have come with a
+/// kind a gate may not make, or come late, so it is never banned.
+pub fn Client.permit(mut c: Client, id: str) {
+    let _ = c.banned.remove(id)
+    let _ = c.permitted.insert(id.clone())
+}
+
+/// Asks the person, through the hooks, whether the gate may make a call it
+/// would refuse.
+pub fn Client.person_allows<H: Hooks>(mut c: Client, mut h: H, call: RefusedCall) -> bool needs { std.os.Libc } {
+    let a = h.override(call)
+    if a == .Refuse {
+        return false
+    }
+    if a == .AllowKind {
+        let _ = c.allowed.insert(call.kind.clone())
+    }
+    c.logf("looprail: a person allowed ${call.tool} (kind ${call.kind})\n")
+    true
+}
+
+/// What a gate may do, for a refusal's why.
+pub fn Client.gate_only(c: Client) -> str {
+    if c.commands {
+        return "a gate may only read, search, fetch and run commands"
+    }
+    if !c.server_tools.is_empty() {
+        return "this session may only read, search, fetch and call the tools of ${std.text.join(c.server_tools, ", ")}"
+    }
+    "a gate may only read, search and fetch"
+}
+
+/// Whether a tool call's status says it runs or ran.
+pub fn running(s: str) -> bool {
+    s == looprail.agent.acp.STATUS_IN_PROGRESS || s == looprail.agent.acp.STATUS_COMPLETED
+}
+
+/// Whether a tool call's status says it ended.
+pub fn terminal(s: str) -> bool {
+    s == looprail.agent.acp.STATUS_COMPLETED || s == looprail.agent.acp.STATUS_FAILED
+}
+
+/// Hears one session update, as Go's SessionUpdate does, telling the
+/// hooks. It touches the tracker, through work, which the caller passes on.
+pub fn Client.session_update<H: Hooks>(mut c: Client, mut h: H, u: looprail.agent.acp.SessionUpdate) needs { std.os.Libc } {
+    if c.replaying {
+        return
+    }
+    let heard = c.update(h, u)
+    if heard.context {
+        h.on_context(heard.used, heard.size)
+    }
+    for cp in heard.compactions {
+        c.compacted(mut h, cp)
+    }
+    let te = c.tool_event(u)
+    if te.counts() {
+        h.on_change(te.change)
+    }
+    if !te.tool.state.is_empty() {
+        h.on_tool(te.tool)
+    }
+    for f in te.files {
+        h.on_file(f)
+    }
+    if u is .Chunk { kind, block } {
+        if block.text is .Some(t) {
+            if kind == "agent_thought_chunk" {
+                h.on_thought(t)
+            } else if kind == "agent_message_chunk" {
+                h.on_message(t)
+            }
+        }
+    }
+}
+
+/// Whether an update is one the model itself sends, which bgtask's working
+/// counts: a message, a thought or a tool call.
+pub fn model_work(u: looprail.agent.acp.SessionUpdate) -> bool {
+    match u {
+        .Chunk { kind, .. } => kind == "agent_message_chunk" || kind == "agent_thought_chunk",
+        .ToolCall { .. } | .ToolCallUpdate { .. } => true,
+        _ => false,
+    }
+}
+
+/// Passes on a compaction the harness reported: to the log and to the
+/// hooks. The log is append-only, so an update is a figures line of its own
+/// after the end it updates.
+pub fn Client.compacted<H: Hooks>(c: Client, mut h: H, cp: Compaction) needs { std.os.Libc } {
+    let line = if cp.update { cp.figures_line() } else { cp.line() }
+    c.logf("looprail: $line\n")
+    h.on_compaction(cp)
+}
+
+/// Records a session update, and returns what session_update passes on.
+fn Client.update<H: Hooks>(mut c: Client, h: H, u: looprail.agent.acp.SessionUpdate) -> Heard needs { std.os.Libc } {
+    let heard = Heard {}
+    match u {
+        .Chunk { kind, block } => {
+            if kind == "agent_message_chunk" && block.text is .Some(t) {
+                if c.fresh {
+                    c.text.reset()
+                    c.fresh = false
+                }
+                c.text.write(t)
+            }
+        },
+        .ToolCall { call } => {
+            c.fresh = true
+            let title = call.title ?? ""
+            if is_compaction(call.kind, title, call.meta) {
+                heard.compactions = c.compaction_call(call.id, call.status ?? "", compaction_figures(call.raw_output, call.meta), true)
+            }
+            // A call is announced before its permission is asked. It counts
+            // as refused once it runs: a refused one is rejected and never
+            // does.
+            if c.read_only {
+                let s = c.announced(call.id, call.kind, call.title, call.meta, call.raw_input)
+                if !c.permitted.contains(call.id) && !c.may(s) {
+                    let _ = c.banned.insert(call.id.clone())
+                    if running(call.status ?? "") {
+                        c.refused_ran(h, call.id, s)
+                    }
+                }
+            }
+        },
+        .ToolCallUpdate { call } => {
+            c.fresh = true
+            let figures = compaction_figures(call.raw_output, call.meta)
+            if c.compacting.contains(call.id) && call.status.is_some() {
+                heard.compactions = c.compaction_call(call.id, call.status ?? "", figures, false)
+            } else if c.unfigured.lookup(call.id) is .Some(ended) {
+                let status = call.status ?? ""
+                heard.compactions = c.late_figures(call.id, if status.is_empty() { ended } else { status }, figures)
+            }
+            if c.read_only {
+                // An update can name what the announcement did not: grok
+                // gives a call's kind only in its first update.
+                let s = c.announced(call.id, call.kind, call.title, call.meta, call.raw_input)
+                if c.banned.contains(call.id) && c.may(s) {
+                    let _ = c.banned.remove(call.id)
+                }
+                if c.banned.contains(call.id) && call.status is .Some(st) && running(st) {
+                    c.refused_ran(h, call.id, s)
+                }
+            }
+        },
+        .Usage { used, size } => {
+            if !c.covered && compacted_to(c.last_used, used) {
+                heard.compactions = [Compaction { id: "", status: COMPACTION_COMPLETED, trigger: "", before: c.last_used, after: used, duration: 0, error: "", inferred: true, update: false }]
+            }
+            c.last_used = used
+            c.covered = !c.compacting.is_empty() || c.grok_compacting
+            c.usage.context_used = used
+            heard.context = true
+            heard.used = used
+            heard.size = size
+        },
+        _ => (),
+    }
+    heard
+}
+
+/// Records a call a gate may not make that ran, which cannot be taken
+/// back, as refused: the turn goes on until it has too many.
+fn Client.refused_ran<H: Hooks>(mut c: Client, h: H, id: str, s: CallShape) needs { std.os.Libc } {
+    let tool = if s.title.is_empty() { "tool call $id" } else { go_q(s.title) }
+    let why = c.refused_why(h, refused_call(s, tool), ", and it ran without being allowed")
+    if c.refusal(id, tool, why, true) is .Some(err) {
+        c.fail(err)
+    }
+}
+
+/// Records an update of a compaction call: its announcement, when announced
+/// is set, or a later update, and returns the compactions it started or
+/// ended.
+fn Client.compaction_call(mut c: Client, id: str, status: str, raw: Option<std.json.Value>, announced: bool) -> Vec<Compaction> {
+    c.covered = true
+    if terminal(status) {
+        let _ = c.compacting.remove(id)
+        let end = compaction_end(id, status, raw)
+        if !end.figured() {
+            c.unfigured.insert(id.clone(), status.clone())
+        }
+        return [end]
+    }
+    if !announced || c.compacting.contains(id) {
+        return []
+    }
+    let _ = c.compacting.insert(id.clone())
+    [Compaction { id: id.clone(), status: COMPACTION_STARTED, trigger: "", before: 0, after: 0, duration: 0, error: "", inferred: false, update: false }]
+}
+
+/// Records an update of a compaction call that ended with no figures: when
+/// it gives figures, it returns an Update of that end.
+fn Client.late_figures(mut c: Client, id: str, status: str, raw: Option<std.json.Value>) -> Vec<Compaction> {
+    let st = status.clone()
+    if !terminal(st) {
+        st = c.unfigured.lookup(id) ?? ""
+    }
+    let end = compaction_end(id, st, raw)
+    if !end.figured() {
+        return []
+    }
+    let _ = c.unfigured.shift_remove(id)
+    end.update = true
+    [end]
+}
+
+/// Records a tool call's announcement or update. A call ends once, when its
+/// status turns completed or failed; a failed call changed and read
+/// nothing, though a command it ran still counts.
+pub fn Client.tool_event(mut c: Client, u: looprail.agent.acp.SessionUpdate) -> ToolUpdate needs { std.os.Libc } {
+    let none = ToolUpdate { tool: empty_event(), change: empty_change() }
+    let (call, is_update) = match u {
+        .ToolCall { call } => (call.clone(), false),
+        .ToolCallUpdate { call } => (call.clone(), true),
+        _ => return none,
+    }
+    let id = call.id.clone()
+    let status = call.status ?? ""
+    let is_terminal = call.status.is_some() && terminal(status)
+    let known = c.calls.lookup(id)
+    if known.is_none() && is_update && is_terminal {
+        // The call already ended: a repeated end says nothing new.
+        return none
+    }
+    let fresh = known.is_none()
+    let tc = known ?? ToolCall {}
+    if call.title is .Some(t) && !t.is_empty() {
+        tc.title = t.clone()
+    }
+    if call.kind is .Some(k) && !k.is_empty() {
+        tc.kind = k.clone()
+    }
+    let name = tool_name(call.meta)
+    if !name.is_empty() {
+        tc.name = name
+    }
+    if call.content is .Some(content) {
+        tc.content = content.clone()
+    }
+    if call.locations is .Some(locations) {
+        tc.locations = locations.clone()
+    }
+    if call.raw_input is .Some(input) {
+        tc.raw_input = .Some(input.clone())
+    }
+    tc.shape.merge(call.kind, call.title, call.meta, call.raw_input)
+    let e = ToolUpdate { tool: empty_event(), change: empty_change() }
+    e.tool.id = id.clone()
+    e.tool.state = TOOL_STARTED
+    e.tool.title = if tc.title.is_empty() { "tool call $id" } else { tc.title.clone() }
+    e.tool.name = if tc.name.is_empty() { tc.kind.clone() } else { tc.name.clone() }
+    if !is_terminal {
+        c.calls.insert(id.clone(), move tc)
+        if !fresh {
+            // A call that already started says nothing new until it ends.
+            return none
+        }
+        return e
+    }
+    let _ = c.calls.shift_remove(id)
+    if status == looprail.agent.acp.STATUS_FAILED {
+        e.tool.state = TOOL_FAILED
+        e.tool.error = error_text_of(tc)
+        e.change.commands = commands_of(tc)
+    } else {
+        e.tool.state = TOOL_ENDED
+        e.change = change_of(tc)
+        e.files = files_of(tc)
+        e.tool.added = e.change.added
+        e.tool.removed = e.change.removed
+    }
+    if c.repeated(tc, e.tool) is .Some(err) {
+        c.logf("looprail: ${err.error()}, so the turn ends\n")
+        c.fail(.Repeat { error: err })
+    }
+    e
+}
+
+/// The tool's own name, from the metadata a harness such as Claude Code's
+/// adapter sends with a call.
+pub fn tool_name(meta: Option<std.json.Value>) -> str {
+    let m = match meta {
+        .Some(v) => v,
+        .None => return "",
+    }
+    if m.get_view("claudeCode") is .Some(cc) && cc.is_object() {
+        if cc.get_view("toolName") is .Some(n) {
+            return n.as_str() ?? ""
+        }
+    }
+    ""
+}
+
+priv fn change_of(tc: ToolCall) -> Change {
+    let ch = empty_change()
+    for ct in tc.content {
+        if ct is .Diff { path, new_text, old_text } {
+            let old = old_text ?? ""
+            let (added, removed) = line_diff(old, new_text)
+            ch.added += added
+            ch.removed += removed
+            if !path.is_empty() {
+                ch.edited.push(path.clone())
+            }
+        }
+    }
+    if tc.kind == looprail.agent.acp.KIND_READ {
+        for l in tc.locations {
+            if !l.path.is_empty() {
+                ch.read.push(l.path.clone())
+            }
+        }
+    }
+    ch.commands = commands_of(tc)
+    ch
+}
+
+/// The command an execute call ran, from its raw input when the agent
+/// sends one there and from its title otherwise.
+priv fn commands_of(tc: ToolCall) -> Vec<str> {
+    if tc.kind != looprail.agent.acp.KIND_EXECUTE {
+        return []
+    }
+    let cmd = command_text(tc.raw_input, tc.title, true)
+    if cmd.is_empty() {
+        return []
+    }
+    [cmd]
+}
+
+/// The path and start of each file the call wrote, and of the text a read
+/// returned.
+priv fn files_of(tc: ToolCall) -> Vec<FileEvent> {
+    let out: Vec<FileEvent> = []
+    for ct in tc.content {
+        match ct {
+            .Diff { path, new_text, .. } => out.push(FileEvent { path: path.clone(), excerpt: excerpt(new_text), access: FILE_EDITED }),
+            .Content { block } => {
+                if block.text is .Some(t) && tc.kind == looprail.agent.acp.KIND_READ {
+                    let path = tc.title.clone()
+                    if !tc.locations.is_empty() && !tc.locations[0].path.is_empty() {
+                        path = tc.locations[0].path.clone()
+                    }
+                    out.push(FileEvent { path, excerpt: excerpt(t), access: FILE_READ })
+                }
+            },
+            _ => (),
+        }
+    }
+    out
+}
+
+/// The text a failed call returned: its text parts, joined by newlines and
+/// trimmed.
+priv fn error_text_of(tc: ToolCall) -> str {
+    let parts: Vec<str> = []
+    for ct in tc.content {
+        if ct is .Content { block } {
+            if block.text is .Some(t) {
+                parts.push(t.clone())
+            }
+        }
+    }
+    go_trim_space(std.text.join(parts, "\n"))
+}
+
+/// Records the end of a call as the harness shows it, and returns the
+/// RepeatError that ends the turn once the same call failed with the same
+/// error REPEAT_LIMIT times in a row. A call of a server of Spec.reports is
+/// counted by answered alone. A call whose arguments the harness did not
+/// send, or sent empty, is never the same call.
+fn Client.repeated(mut c: Client, tc: ToolCall, e: ToolEvent) -> Option<RepeatError> {
+    let (server, tool) = tc.shape.mcp_tool(c.servers)
+    if !server.is_empty() && c.reports.contains(server) {
+        return .None
+    }
+    let args = match tc.raw_input {
+        .Some(v) => looprail.agent.acp.go_json(v),
+        .None => "null",
+    }
+    if e.state != TOOL_FAILED || no_args(args) {
+        c.failing.reset()
+        return .None
+    }
+    let name = if !tool.is_empty() { tool } else if !tc.name.is_empty() { tc.name.clone() } else { e.title.clone() }
+    c.failing.answered(name, "${e.title}\n$args", e.error)
+}
+
+/// Records the end of a call to tool, one of a server of Spec.reports, as
+/// Go's Session.Answered does: once the same call failed the same way
+/// REPEAT_LIMIT times in a row, it ends the open turn with a RepeatError.
+/// It records nothing between turns.
+pub fn Client.answered(mut c: Client, tool: str, args: str, msg: str) needs { std.os.Libc } {
+    if !c.open {
+        return
+    }
+    if c.failing.answered(tool, args, msg) is .Some(err) {
+        c.logf("looprail: ${err.error()}, so the turn ends\n")
+        c.fail(.Repeat { error: err })
+    }
+}
+
+/// The names of servers.
+pub fn server_names(servers: Vec<McpServer>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in servers {
+        out.push(s.name.clone())
+    }
+    out
+}

@@ -1,0 +1,276 @@
+namespace looprail.agent.harness
+
+/// What a gate knows of one tool call, from its announcement, its updates
+/// and its permission request, each field as last given. name is the
+/// tool's own name: Claude Code's toolName or grok's x.ai/tool name; server
+/// the MCP server claude-agent-acp names. grok is set once grok's x.ai/tool
+/// metadata was seen, with its own kind of the tool and whether it calls it
+/// read-only; mcp when codex-acp marks the call as an MCP tool's.
+pub struct CallShape {
+    pub kind: str = ""
+    pub title: str = ""
+    pub name: str = ""
+    pub server: str = ""
+    pub input: Option<std.json.Value> = .None
+    pub grok: bool = false
+    pub grok_kind: str = ""
+    pub grok_read_only: bool = false
+    pub mcp: bool = false
+}
+
+priv fn member(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if !v.is_object() {
+        return .None
+    }
+    match v.get_view(key) {
+        .Some(x) => .Some(x.to_owned()),
+        .None => .None,
+    }
+}
+
+priv fn member_str(v: Option<std.json.Value>, key: str) -> str {
+    match v {
+        .Some(o) => match member(o, key) {
+            .Some(x) => x.as_str() ?? "",
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+/// Takes in what one message says of the call.
+pub fn CallShape.merge(mut s: CallShape, kind: Option<str>, title: Option<str>, meta: Option<std.json.Value>, input: Option<std.json.Value>) {
+    if kind is .Some(k) && !k.is_empty() {
+        s.kind = k.clone()
+    }
+    if title is .Some(t) && !t.is_empty() {
+        s.title = t.clone()
+    }
+    if input is .Some(i) {
+        s.input = .Some(i.clone())
+    }
+    let name = tool_name(meta)
+    if !name.is_empty() {
+        s.name = name
+    }
+    let m = match meta {
+        .Some(v) => v,
+        .None => return,
+    }
+    let cc = member(m, "claudeCode")
+    let server: Option<std.json.Value> = match cc {
+        .Some(c) => member(c, "mcpServer"),
+        .None => .None,
+    }
+    let named = member_str(server, "name")
+    if !named.is_empty() {
+        s.server = named
+    }
+    if member(m, "is_mcp_tool_call") is .Some(b) && b.as_bool() == .Some(true) {
+        s.mcp = true
+    }
+    if member(m, "x.ai/tool") is .Some(tool) && tool.is_object() {
+        s.grok = true
+        let n = member_str(.Some(tool.clone()), "name")
+        if !n.is_empty() {
+            s.name = n
+        }
+        s.grok_kind = member_str(.Some(tool.clone()), "kind")
+        s.grok_read_only = match member(tool, "read_only") {
+            .Some(b) => b.as_bool() ?? false,
+            .None => false,
+        }
+    }
+}
+
+/// The shape of a permission request's call alone.
+pub fn shape_of(tc: looprail.agent.acp.ToolCallUpdate) -> CallShape {
+    let s = CallShape {}
+    s.merge(tc.kind, tc.title, tc.meta, tc.raw_input)
+    s
+}
+
+/// Whether the harness gave the call no kind that says what it does, so
+/// its tool's name decides.
+pub fn CallShape.unnamed_kind(s: CallShape) -> bool {
+    s.kind.is_empty() || s.kind == looprail.agent.acp.KIND_OTHER || s.thinks()
+}
+
+/// The tools a harness reads with, by their own names: Claude Code's.
+pub const HARNESS_READS: [str; 5] = ["Read", "Grep", "Glob", "LS", "NotebookRead"]
+
+/// grok's own kinds of the tools it marks read-only.
+pub const GROK_READ_KINDS: [str; 3] = ["read", "search", "list"]
+
+/// The tools that change nothing outside the session.
+pub const HARMLESS_TOOLS: [str; 5] = ["Skill", "TodoWrite", "ToolSearch", "todo_write", "search_tool"]
+
+/// Claude Code's tools that start a subagent.
+pub const SUBAGENTS: [str; 2] = ["Agent", "Task"]
+
+priv fn among(list: [str], s: str) -> bool {
+    for x in list {
+        if x == s {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the call is of a tool the harness reads, searches or lists
+/// files with.
+pub fn CallShape.harness_read(s: CallShape) -> bool {
+    if !s.unnamed_kind() {
+        return false
+    }
+    if among(HARNESS_READS, s.name) {
+        return true
+    }
+    s.grok && s.grok_read_only && among(GROK_READ_KINDS, s.grok_kind)
+}
+
+/// Whether the call is of a tool that changes nothing outside the session.
+pub fn CallShape.harmless(s: CallShape) -> bool {
+    if !s.unnamed_kind() {
+        return false
+    }
+    if among(HARMLESS_TOOLS, s.name) {
+        return true
+    }
+    s.name.is_empty() && s.title == TOOL_SEARCH
+}
+
+/// Whether the call thinks, a subagent's start aside.
+pub fn CallShape.thinks(s: CallShape) -> bool {
+    s.kind == looprail.agent.acp.KIND_THINK && !among(SUBAGENTS, s.name)
+}
+
+/// Whether a gate may make the call. Reading, searching and fetching, the
+/// harness's read tools, thinking but a subagent, the harmless tools, the
+/// tools of ServerTools and, with Commands, commands are allowed, and kinds
+/// a person allowed.
+pub fn Client.may(c: Client, s: CallShape) -> bool {
+    let kind: Option<str> = .Some(s.kind.clone())
+    if read_only_kind(kind) || s.thinks() || s.harness_read() || s.harmless() || c.server_tool(s) {
+        return true
+    }
+    if c.commands && s.kind == looprail.agent.acp.KIND_EXECUTE {
+        return true
+    }
+    c.allowed.contains(kind_name(kind))
+}
+
+/// Whether the call is of a tool of one of ServerTools' servers.
+pub fn Client.server_tool(c: Client, s: CallShape) -> bool {
+    let (server, _) = s.mcp_tool(c.server_tools)
+    !server.is_empty()
+}
+
+/// Which of servers the call's tool is of, and the tool's own name on it;
+/// "" and "" when it is of none of them. Claude Code names an MCP tool
+/// mcp__<server>__<tool>, and its adapter names the server of a permission
+/// it asks for in the metadata; codex-acp titles one mcp.<server>.<tool> and
+/// marks it an MCP call; grok calls one through its use_tool, titled
+/// <server>__<tool>.
+pub fn CallShape.mcp_tool(s: CallShape, servers: Vec<str>) -> (str, str) {
+    for server in servers {
+        let claude = "mcp__${server}__"
+        if s.name.starts_with(claude) {
+            return (server.clone(), s.name[claude.len()..].clone())
+        }
+        if s.server == server {
+            return (server.clone(), if s.name.is_empty() { s.title.clone() } else { s.name.clone() })
+        }
+        if s.kind == looprail.agent.acp.KIND_OTHER && s.title.starts_with(claude) {
+            return (server.clone(), s.title[claude.len()..].clone())
+        }
+        let dotted = "mcp.$server."
+        if s.mcp && s.title.starts_with(dotted) {
+            return (server.clone(), s.title[dotted.len()..].clone())
+        }
+        if s.grok && s.name == "use_tool" {
+            let prefix = "${server}__"
+            for name in [s.title.clone(), grok_tool_name(s.input)] {
+                if name.starts_with(prefix) {
+                    return (server.clone(), name[prefix.len()..].clone())
+                }
+            }
+        }
+    }
+    ("", "")
+}
+
+priv fn grok_tool_name(input: Option<std.json.Value>) -> str {
+    member_str(input, "tool_name")
+}
+
+/// Records a call's announcement or update for the gate, and returns its
+/// shape so far.
+pub fn Client.announced(mut c: Client, id: str, kind: Option<str>, title: Option<str>, meta: Option<std.json.Value>, input: Option<std.json.Value>) -> CallShape {
+    let s = match c.shapes.lookup(id) {
+        .Some(known) => known,
+        .None => {
+            c.heard += 1
+            CallShape {}
+        },
+    }
+    s.merge(kind, title, meta, input)
+    c.shapes.insert(id.clone(), s.clone())
+    s
+}
+
+/// What a refused call is to the hooks' override and instead.
+pub fn refused_call(s: CallShape, tool: str) -> RefusedCall {
+    let kind: Option<str> = .Some(s.kind.clone())
+    RefusedCall { tool: tool.clone(), kind: kind_name(kind), name: s.name.clone(), command: command_text(s.input, s.title, s.kind == looprail.agent.acp.KIND_EXECUTE) }
+}
+
+/// Why the call is refused, with more after it, and, when the hooks say
+/// it, what to use instead.
+pub fn Client.refused_why<H: Hooks>(c: Client, h: H, call: RefusedCall, more: str) -> str {
+    let why = "${c.gate_only()}$more"
+    let instead = h.instead(call)
+    if !instead.is_empty() {
+        why.push("; $instead")
+    }
+    why
+}
+
+/// The command a call runs, from its raw input when the agent sends one
+/// there, and from its title otherwise when titled is set.
+pub fn command_text(raw_input: Option<std.json.Value>, title: str, titled: bool) -> str {
+    let cmd = ""
+    if raw_input is .Some(input) && input.is_object() {
+        if input.get_view("command") is .Some(v) {
+            if v.is_str() {
+                cmd = v.as_str() ?? ""
+            } else if v.is_array() {
+                let parts: Vec<str> = []
+                for i in 0..v.len() {
+                    if v.at_view(i) is .Some(p) && p.is_str() {
+                        parts.push(p.as_str() ?? "")
+                    }
+                }
+                cmd = std.text.join(parts, " ")
+            }
+        }
+    }
+    cmd = go_trim_space(cmd)
+    if cmd.is_empty() && titled {
+        cmd = go_trim_space(trim_ticks(title))
+    }
+    cmd
+}
+
+/// s without the backticks at its two ends, as Go's strings.Trim(s, "`").
+priv fn trim_ticks(s: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && s.byte(a) == '`' {
+        a += 1
+    }
+    while b > a && s.byte(b - 1) == '`' {
+        b -= 1
+    }
+    s[a..b].clone()
+}

@@ -1,0 +1,699 @@
+namespace looprail.agent.harness
+
+/// What a test's hooks heard, and how they decide.
+struct Rec {
+    messages: str = ""
+    thoughts: str = ""
+    contexts: Vec<(i64, i64)> = []
+    compactions: Vec<Compaction> = []
+    tools: Vec<ToolEvent> = []
+    files: Vec<FileEvent> = []
+    changes: Vec<Change> = []
+    waiting: Vec<str> = []
+    updates: Vec<looprail.bgtask.Update> = []
+    asked: Vec<RefusedCall> = []
+    answer: Allowance = .Refuse
+    /// Final as Go's endsWithJSON when set, nil when not.
+    json_final: bool = false
+    /// The instead text of gateClient, when set.
+    instead_mark: bool = false
+    /// The secret redact replaces, "" for none.
+    secret: str = ""
+    secret_name: str = ""
+    /// Cancels the call once the context size was heard, when set.
+    cancel_on_context: bool = false
+    /// Cancels the call once this many compactions were heard, 0 never.
+    cancel_after_compactions: u64 = 0
+    /// Final as the last JSON object of the message parsing, when set.
+    last_json_final: bool = false
+    /// Cancels the call once the turn waits for something, when set.
+    cancel_on_waiting: bool = false
+    /// Cancels the call once a completed compaction was heard, when set.
+    cancel_on_completed: bool = false
+    /// The instead of Go's readOnlyInsteadOf: this text, " of " and the
+    /// call's kind, when set.
+    instead_text: str = ""
+}
+
+impl Hooks for Rec {
+    fn override(mut h: Self, call: RefusedCall) -> Allowance {
+        h.asked.push(call.clone())
+        h.answer
+    }
+    fn instead(h: Self, call: RefusedCall) -> str {
+        if !h.instead_text.is_empty() {
+            return "${h.instead_text} of ${call.kind}"
+        }
+        if !h.instead_mark || call.kind != "execute" {
+            return ""
+        }
+        "$INSTEAD_MARK for ${call.command}"
+    }
+    fn redact(h: Self, text: str) -> str {
+        if h.secret.is_empty() {
+            return text.clone()
+        }
+        let label = "[env.${h.secret_name}]"
+        looprail.redact.text(text) { s => s.replace(h.secret, label) }
+    }
+    fn on_context(mut h: Self, used: i64, size: i64) { h.contexts.push((used, size)) }
+    fn on_compaction(mut h: Self, c: Compaction) { h.compactions.push(c.clone()) }
+    fn on_change(mut h: Self, c: Change) { h.changes.push(c.clone()) }
+    fn on_thought(mut h: Self, text: str) { h.thoughts.push(text) }
+    fn on_message(mut h: Self, text: str) { h.messages.push(text) }
+    fn on_tool(mut h: Self, e: ToolEvent) { h.tools.push(e.clone()) }
+    fn on_file(mut h: Self, f: FileEvent) { h.files.push(f.clone()) }
+    fn on_waiting(mut h: Self, text: str) { h.waiting.push(text.clone()) }
+    fn on_task(mut h: Self, u: looprail.bgtask.Update) { h.updates.push(u.clone()) }
+    fn cancel(h: Self) -> bool {
+        (h.cancel_on_context && !h.contexts.is_empty()) || (h.cancel_after_compactions > 0 && h.compactions.len() >= h.cancel_after_compactions) || (h.cancel_on_waiting && !h.waiting.is_empty()) || (h.cancel_on_completed && completed(h.compactions))
+    }
+    fn is_final(h: Self, text: str) -> Option<bool> {
+        if h.last_json_final {
+            return .Some(last_json(text).is_some())
+        }
+        if !h.json_final {
+            return .None
+        }
+        .Some(ends_with_json(text))
+    }
+}
+
+const INSTEAD_MARK: str = "use the marked tool"
+
+fn ends_with_json(text: str) -> bool {
+    go_trim_space(text).ends_with("}")
+}
+
+/// A spec of the fake started with flags, in dir, its stderr in
+/// dir/stderr.
+fn fake(spec: Spec, dir: str, flags: Vec<str>) -> Spec needs { std.sys.Host } fails { looprail.agent.acptest.BuildError } {
+    let out = spec.clone()
+    out.command = looprail.agent.acptest.command(flags)?
+    out.cwd = dir.clone()
+    out.stderr = std.path.join(dir, "stderr")
+    out
+}
+
+/// What the session's stderr file holds.
+fn stderr_of(dir: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(std.path.join(dir, "stderr")) ?? ""
+}
+
+fn count(hay: str, needle: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while (try hay.find_from(needle, at)) is .Ok(i) {
+        n += 1
+        at = i + needle.len()
+    }
+    n
+}
+
+fn starts(spec: Spec, ctx: Ctx, mut h: Rec) -> Result<Session, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let got = try start(spec, ctx, mut h)
+    match move got {
+        .Ok(s) => .Ok(s),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// The error a start fails with, closing a session that started.
+fn start_error(spec: Spec) -> Option<Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let h = Rec {}
+    match starts(spec, background(), mut h) {
+        .Ok(s) => {
+            s.close()
+            .None
+        },
+        .Err(e) => .Some(e.clone()),
+    }
+}
+
+fn err_text(e: Option<Error>) -> str {
+    match e {
+        .Some(x) => x.text(),
+        .None => "<nil>",
+    }
+}
+
+@timeout(secs: 600)
+test "fake agent" {
+    provide { std.sys.Host } {
+        let argv = looprail.agent.acptest.command(["-reply", "x"])?
+        assert argv[1] == looprail.agent.acptest.MARKER
+        assert std.sys.Fs.exists(argv[0])?
+    }
+}
+
+@timeout(secs: 600)
+test "opaque argv" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let want: str = "spaces 'quotes' \"double\" ; $$(echo expanded) $$HOME * \\ backslash\nsecond line"
+        let h = Rec {}
+        let s = start(fake(Spec {}, dir.path(), ["-reply", want.clone()])?, background(), mut h)?
+        let (turn, err) = s.prompt(background().timeout(10_000_000_000), mut h, "hello")
+        s.close()
+        assert err.is_none()
+        assert go_trim_space(turn.text) == "Done.\n$want"
+    }
+}
+
+@timeout(secs: 600)
+test "model applied" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec {}
+        let s = start(fake(Spec { model: "big" }, dir.path(), ["-models", "small,big", "-reply", r#"{"a":1}"#])?, background(), mut h)?
+        let (turn, err) = s.prompt(background(), mut h, "hello")
+        s.close()
+        assert err.is_none()
+        assert go_trim_space(turn.text) == "Done.\n{\"a\":1}"
+        assert turn.usage.total_tokens == 115 && turn.usage.cached_read == 100 && turn.usage.lower_bound
+        assert stderr_of(dir.path()).contains("fake agent: started")
+    }
+}
+
+@timeout(secs: 600)
+test "model not offered" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let e = err_text(start_error(fake(Spec { model: "huge" }, dir.path(), ["-models", "small,big"])?))
+        assert e.contains("model huge is not offered") && e.contains("small, big")
+    }
+}
+
+@timeout(secs: 600)
+test "a start error names the stage" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let e = start_error(fake(Spec {}, dir.path(), ["-auth-required"])?) ?? Error.Text { text: "" }
+        let se = e.start() ?? StartError { stage: "", agent: "", version: "", protocol: -1, inner: .Text { text: "" } }
+        assert se.stage == "session/new" && se.agent == "fake" && se.version == "1" && se.protocol == looprail.agent.acp.PROTOCOL_VERSION
+        assert e.rpc() is .Some(re) && re.code == looprail.agent.acp.auth_required().code
+        assert e.text().starts_with("session/new: ")
+
+        let e2 = start_error(Spec { command: ["/bin/sh", "-c", "exit 3"], cwd: dir.path() }) ?? Error.Text { text: "" }
+        assert e2.start() is .Some(s2) && s2.stage == "initialize" && s2.protocol == 0 && s2.agent.is_empty()
+
+        let e3 = start_error(fake(Spec { model: "huge" }, dir.path(), ["-models", "small,big"])?) ?? Error.Text { text: "" }
+        assert e3.model_not_offered() is .Some(bad) && bad.model == "huge"
+        assert e3.start() is .Some(s3) && s3.stage == "model"
+
+        let config: Map<str, str> = Map.new()
+        config.insert("mode", "fast")
+        let e4 = start_error(fake(Spec { config }, dir.path(), [])?) ?? Error.Text { text: "" }
+        assert e4.config_not_offered().is_some()
+        assert e4.start() is .Some(s4) && s4.stage == "config"
+    }
+}
+
+@timeout(secs: 600)
+test "model not applied" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        assert err_text(start_error(fake(Spec { model: "big" }, dir.path(), ["-models", "small,big", "-no-apply"])?)).contains("model big was not applied")
+    }
+}
+
+@timeout(secs: 600)
+test "no model option" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        assert err_text(start_error(fake(Spec { model: "big" }, dir.path(), [])?)).contains("offers no model option")
+    }
+}
+
+/// Runs one prompt of the fake with flags and spec, and gives the turn,
+/// its error, the stderr and what the hooks heard.
+fn turn_of(spec: Spec, flags: Vec<str>, prompt: str, mut h: Rec) -> (Turn, Option<Error>, str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } fails { std.sys.IoError, looprail.agent.acptest.BuildError, Error } {
+    let dir = std.r#test.TempDir.new()?
+    defer dir.close()?
+    let s = start(fake(spec, dir.path(), flags)?, background().timeout(30_000_000_000), mut h)?
+    let (turn, err) = s.prompt(background().timeout(30_000_000_000), mut h, prompt)
+    s.close()
+    (turn, err, stderr_of(dir.path()))
+}
+
+@timeout(secs: 600)
+test "edit allowed outside gate" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let (_, err, _) = turn_of(Spec {}, ["-edit", "-reply", "{}"], "code", mut Rec {})?
+        assert err.is_none()
+    }
+}
+
+/// passed, limited or crash, as Go's test's outcome says of err.
+fn outcome(err: Option<Error>) -> str {
+    match err {
+        .None => "passed",
+        .Some(e) => if e.limited().is_some() { "limited" } else { "crash" },
+    }
+}
+
+@timeout(secs: 600)
+test "usage limit" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let cases: Vec<(str, Vec<str>, str)> = [
+            ("usage limit message", ["-limit"], "limited"),
+            ("rate limit kind", ["-error-kind", "rate_limit", "-error", "API Error"], "limited"),
+            ("overloaded kind", ["-error-kind", "overloaded", "-error", "API Error"], "limited"),
+            ("billing kind", ["-error-kind", "billing_error"], "limited"),
+            ("529 sent as server_error", ["-error-kind", "server_error", "-error", "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment."], "limited"),
+            ("end_turn with a limit notice", ["-reply", "You've hit your limit · resets 3pm"], "limited"),
+            ("end_turn with JSON then a limit notice", ["-reply", "{\"verdict\":\"no blockers\"}\nYou've hit your limit · resets 3pm"], "limited"),
+            ("end_turn mentioning a limit", ["-reply", "The tests hit HTTP 429 and a rate limit.\n{}"], "passed"),
+            ("crash mentioning 429", ["-error", "upstream answered 429 while replaying the log"], "crash"),
+            ("crash mentioning quota", ["-error", "disk quota exceeded writing the transcript"], "crash"),
+            ("crash mentioning a rate limit", ["-error", "failed to parse the rate limit header"], "crash"),
+            ("server_error mentioning 529", ["-error-kind", "server_error", "-error", "upstream answered 529 while replaying the log"], "crash"),
+            ("server_error with a 500 in the message", ["-error-kind", "server_error", "-error", "API Error: 500 quota service down"], "limited"),
+            ("kind wins over text", ["-error-kind", "server_error", "-error", "You've hit your limit"], "crash"),
+            ("GLM paused, status 500 in data", ["-error-status", "500", "-error", "Failed after 3 attempts. Last error: GLM 5.3 Flash is temporarily paused. Please retry after the interval in the Retry-After header."], "limited"),
+            ("status 503 in data", ["-error-status", "503", "-error", "upstream unavailable"], "limited"),
+            ("status 429 in data", ["-error-status", "429", "-error", "slow down"], "limited"),
+            ("status 400 in the message", ["-error", "API Error: 400 {\"type\":\"invalid_request_error\"}"], "limited"),
+            ("status in data wins over kind", ["-error-kind", "server_error", "-error-status", "502", "-error", "bad gateway"], "limited"),
+            ("no status", ["-error", "upstream unavailable"], "crash"),
+            ("status 200 in data", ["-error-status", "200", "-error", "upstream unavailable"], "crash"),
+            ("status 302 in data", ["-error-status", "302", "-error", "moved"], "crash"),
+        ]
+        for c in cases {
+            let (_, err, _) = turn_of(Spec {}, c.1, "x", mut Rec {})?
+            let got = outcome(err)
+            if got != c.2 {
+                std.r#test.fail_msg("${c.0}: $got, want ${c.2}: ${err_text(err)}")
+            }
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "crash" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let (_, err, _) = turn_of(Spec {}, ["-crash"], "x", mut Rec {})?
+        assert err_text(err).contains("the harness exited")
+        assert outcome(err) != "limited"
+    }
+}
+
+@timeout(secs: 600)
+test "on context hears the context size" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let h = Rec {}
+        let (turn, err, _) = turn_of(Spec {}, ["-context", "4321", "-reply", "{}"], "go", mut h)?
+        assert err.is_none()
+        assert h.contexts.len() > 0 && h.contexts[0] == (4321i64, 200000i64) && turn.usage.context_used == 4321
+    }
+}
+
+@timeout(secs: 600)
+test "on thought hears the thinking" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let h = Rec {}
+        let thought = "First I read the code.\nThen I change it."
+        let (_, err, _) = turn_of(Spec {}, ["-think", thought.clone(), "-reply", "{}"], "go", mut h)?
+        assert err.is_none()
+        assert h.thoughts == thought
+    }
+}
+
+@timeout(secs: 600)
+test "on message hears what the agent says" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let h = Rec {}
+        let (_, err, _) = turn_of(Spec {}, ["-reply", r#"{"ok":true}"#], "go", mut h)?
+        assert err.is_none()
+        assert h.messages == "Working on it.\nDone.\n{\"ok\":true}"
+    }
+}
+
+@timeout(secs: 600)
+test "commands allowed outside gate" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let (_, err, _) = turn_of(Spec {}, ["-ask", "execute", "-reply", "{}"], "code", mut Rec {})?
+        assert err.is_none()
+    }
+}
+
+@timeout(secs: 600)
+test "a harness that exits at once fails to start" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        for _ in 0..20 {
+            assert start_error(Spec { command: ["/bin/sh", "-c", "exit 3"], cwd: dir.path() }).is_some()
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "a cancelled prompt has unknown usage" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let play = dir.join("play.json")?
+        looprail.agent.acptest.write_plays(play, looprail.agent.acptest.Plays { plays: [
+            looprail.agent.acptest.Play { when: "hang-none", context: 4321, hang: true, cancelled: "none" },
+            looprail.agent.acptest.Play { when: "hang-zero", context: 4321, hang: true, cancelled: "zero" },
+            looprail.agent.acptest.Play { when: "replies-none", context: 4321, cancelled: "none" },
+            looprail.agent.acptest.Play { when: "replies-zero", context: 4321, cancelled: "zero" },
+            looprail.agent.acptest.Play { when: "ends", context: 4321, reply: "done" },
+        ] })?
+        // Each case has a session of its own: a harness may read the
+        // session/cancel of one prompt after the next one came.
+        let cases: Vec<(str, bool, bool)> = [("hang-none", true, true), ("hang-zero", true, true), ("replies-none", false, true), ("replies-zero", false, true), ("ends", false, false)]
+        for c in cases {
+            let h = Rec { cancel_on_context: c.1 }
+            let s = start(fake(Spec {}, dir.path(), ["-play", play.clone()])?, background(), mut h)?
+            let (turn, _) = s.prompt(background().timeout(10_000_000_000), mut h, c.0)
+            s.close()
+            assert !h.contexts.is_empty()
+            if turn.usage.unknown != c.2 || turn.usage.context_used != 4321 {
+                std.r#test.fail_msg("${c.0}: unknown ${turn.usage.unknown}, context ${turn.usage.context_used}; want unknown ${c.2} and context 4321")
+            }
+            if !c.2 && turn.usage.input_tokens != 10 {
+                std.r#test.fail_msg("${c.0}: input ${turn.usage.input_tokens}, want the reported tokens")
+            }
+        }
+    }
+}
+
+/// A call a read-only session may not make is rejected, and the agent goes
+/// on and answers: up to GATE_REFUSALS of them, each listed in the turn.
+@timeout(secs: 600)
+test "read only refuses all but reading" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        for times in [1u64, 3, GATE_REFUSALS] {
+            let (turn, err, stderr) = turn_of(Spec { read_only: true }, ["-edit", "-ask-times", "$times", "-reply", "{}"], "review", mut Rec {})?
+            assert err.is_none()
+            assert turn.text.contains("{}")
+            assert count(stderr, "looprail: refused \"Edit main.go\": a gate may only read, search and fetch") == times
+            assert turn.refused.len() == times && turn.refused[0].tool == "\"Edit main.go\"" && turn.refused[0].why.contains("may only read, search and fetch")
+        }
+    }
+}
+
+/// An agent that keeps asking for refused calls ends the turn once it asked
+/// for more than GATE_REFUSALS, with an error that lists them.
+@timeout(secs: 600)
+test "read only ends the turn past the refusal limit" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let began = std.sys.Clock.now()
+        let (turn, err, stderr) = turn_of(Spec { read_only: true }, ["-edit", "-ask-times", "${GATE_REFUSALS + 1}", "-reply", "{}"], "review", mut Rec {})?
+        let e = err ?? Error.Text { text: "" }
+        assert e.permission() is .Some(perr) && perr.calls.len() == GATE_REFUSALS + 1
+        assert e.text().contains("may only read, search and fetch")
+        assert turn.refused.len() == GATE_REFUSALS + 1 && stderr.contains("so the turn ends")
+        assert std.sys.Clock.now() - began < 20_000_000_000
+    }
+}
+
+/// A call that runs although it was rejected, or that was never asked for,
+/// cannot be taken back, and counts as a refused one.
+@timeout(secs: 600)
+test "read only counts a call that ran anyway" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let cases: Vec<(str, Vec<str>)> = [("started without asking", ["-call", "edit", "-reply", "{}"]), ("run although refused", ["-edit", "-run-anyway", "-reply", "{}"])]
+        for c in cases {
+            let (turn, err, _) = turn_of(Spec { read_only: true }, c.1, "review", mut Rec {})?
+            assert err.is_none() && turn.text.contains("{}")
+            if turn.refused.len() != 1 || !turn.refused[0].ran || !turn.refused[0].why.contains("ran without being allowed") {
+                std.r#test.fail_msg("${c.0}: the turn lists ${turn.refused.len()} calls")
+            }
+        }
+        let (_, err, _) = turn_of(Spec { read_only: true }, ["-edit", "-run-anyway", "-ask-times", "${GATE_REFUSALS + 1}", "-reply", "{}"], "review", mut Rec {})?
+        assert (err ?? Error.Text { text: "" }).permission().is_some()
+    }
+}
+
+/// A refused write is an error for the agent, which goes on, and the file
+/// is never written.
+@timeout(secs: 600)
+test "read only write does not end the turn" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let path = dir.join("f")?
+        let (turn, err, _) = turn_of(Spec { read_only: true }, ["-write", path.clone(), "-reply", "{}"], "review", mut Rec {})?
+        assert err.is_none() && turn.text.contains("{}")
+        assert turn.refused.len() == 1 && turn.refused[0].tool == "writing $path"
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+@timeout(secs: 600)
+test "gate with commands runs a command announced as another kind" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let (_, err, stderr) = turn_of(Spec { read_only: true, commands: true }, ["-ask", "execute", "-announce-as", "other", "-reply", "{}"], "review", mut Rec {})?
+        assert err.is_none()
+        assert !stderr.contains("refused")
+    }
+}
+
+@timeout(secs: 600)
+test "person overrides a refusal" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let h = Rec { answer: .AllowKind }
+        let (_, err, stderr) = turn_of(Spec { read_only: true }, ["-ask", "execute", "-ask-times", "3", "-reply", "{}"], "review", mut h)?
+        assert err.is_none()
+        assert h.asked.len() == 1 && h.asked[0].kind == "execute" && h.asked[0].tool == "\"Use execute\""
+        assert !stderr.contains("looprail: refused") && stderr.contains("looprail: a person allowed")
+    }
+}
+
+@timeout(secs: 600)
+test "gate may" {
+    let kinds: Vec<(Option<str>, bool)> = [(.Some("read"), true), (.Some("search"), true), (.Some("fetch"), true), (.Some("execute"), false), (.Some("edit"), false),
+        (.Some("delete"), false), (.Some("move"), false), (.Some("other"), false), (.Some("switch_mode"), false), (.Some(""), false), (.None, false)]
+    for k in kinds {
+        let c = Client {}
+        assert read_only_kind(k.0) == k.1
+        assert c.gate_may(k.0, "Use ${kind_name(k.0)}", .None) == k.1
+    }
+    let gate = Client {}
+    let commands = Client { commands: true }
+    let allowed = Client {}
+    let _ = allowed.allowed.insert("execute")
+    let _ = allowed.allowed.insert("none")
+    let cases: Vec<(str, Option<str>, str, bool)> = [
+        ("gate", .Some("other"), "ToolSearch", true), ("gate", .None, "ToolSearch", true), ("gate", .Some("execute"), "ToolSearch", false),
+        ("gate", .Some("edit"), "ToolSearch", false), ("gate", .Some("other"), "toolsearch", false), ("gate", .Some("other"), "mcp__x__ToolSearch", false),
+        ("gate", .Some("other"), "Skill", false), ("gate", .Some("think"), "Use think", true),
+        ("commands", .Some("execute"), "Bash", true), ("commands", .Some("edit"), "Edit main.go", false), ("commands", .Some("other"), "Use other", false), ("commands", .None, "Use none", false),
+        ("allowed", .Some("execute"), "Bash", true), ("allowed", .None, "Use none", true), ("allowed", .Some(""), "Use none", true), ("allowed", .Some("edit"), "Edit main.go", false),
+    ]
+    for c in cases {
+        let got = if c.0 == "gate" { gate.gate_may(c.1, c.2, .None) } else if c.0 == "commands" { commands.gate_may(c.1, c.2, .None) } else { allowed.gate_may(c.1, c.2, .None) }
+        if got != c.3 {
+            std.r#test.fail_msg("${c.0} gate_may(${kind_name(c.1)}, ${c.2}) = $got")
+        }
+    }
+    assert commands.gate_only() == "a gate may only read, search, fetch and run commands"
+}
+
+fn allow_reject() -> Vec<PermissionOption> {
+    [PermissionOption { id: "allow", kind: "allow_once" }, PermissionOption { id: "reject", kind: "reject_once" }]
+}
+
+/// The option a permission's answer selected, "" for none.
+fn chosen(p: Permission) -> str {
+    match p {
+        .Answer { result } => {
+            let v = parse_value(result)
+            match member(v, "outcome") {
+                .Some(o) => member_str(.Some(o), "optionId"),
+                .None => "",
+            }
+        },
+        _ => "",
+    }
+}
+
+@timeout(secs: 600)
+test "a gate asks the person only what it would refuse" {
+    provide { std.os.Libc } {
+        let cases: Vec<(Allowance, str, u64, u64)> = [(.AllowOnce, "execute", 3, 0), (.AllowKind, "execute", 1, 0), (.Refuse, "execute", 3, 3), (.Refuse, "read", 0, 0)]
+        for tt in cases {
+            let c = Client { read_only: true }
+            let h = Rec { answer: tt.0 }
+            let refused: u64 = 0
+            for i in 0..3u64 {
+                let tc = looprail.agent.acp.ToolCallUpdate { id: "$i", title: .Some("Use ${tt.1}"), kind: .Some(tt.1.clone()) }
+                let got = c.request_permission(mut h, tc, allow_reject(), 0, 0)
+                let o = chosen(got)
+                assert !o.is_empty()
+                if o == "reject" {
+                    refused += 1
+                }
+            }
+            if h.asked.len() != tt.2 || refused != tt.3 {
+                std.r#test.fail_msg("${tt.1}: asked ${h.asked.len()} times, $refused refused")
+            }
+        }
+    }
+}
+
+fn named(tool: str) -> Option<std.json.Value> {
+    .Some(parse_value("{\"claudeCode\":{\"toolName\":${looprail.agent.acp.go_quote(tool)}}}"))
+}
+
+fn served(server: str) -> Option<std.json.Value> {
+    .Some(parse_value("{\"claudeCode\":{\"mcpServer\":{\"name\":${looprail.agent.acp.go_quote(server)},\"source\":\"config\"}}}"))
+}
+
+@timeout(secs: 600)
+test "gate may call the tools of its servers" {
+    let cases: Vec<(str, str, Option<std.json.Value>, bool)> = [
+        ("by the tool name in the metadata", "notes_read", named("mcp__ops__notes_read"), true),
+        ("by the server of a permission", "Notes read", served("ops"), true),
+        ("by the title", "mcp__ops__notes_read", .None, true),
+        ("another server's tool", "mcp__other__notes_read", named("mcp__other__notes_read"), false),
+        ("another server's permission", "Notes read", served("other"), false),
+        ("a server whose name only starts the same", "mcp__opsx__notes_read", .None, false),
+        ("a tool that is no MCP tool", "Write", named("Write"), false),
+    ]
+    let c = Client { server_tools: ["ops"] }
+    for k in cases {
+        if c.gate_may(.Some("other"), k.1, k.2) != k.3 {
+            std.r#test.fail_msg("${k.0}")
+        }
+    }
+    assert !(Client {}).gate_may(.Some("other"), "mcp__ops__notes_read", named("mcp__ops__notes_read"))
+}
+
+/// Kill ends a harness that ignores session/cancel and the end of its stdin
+/// at once, with no CLOSE_WAIT, and the turn it was in ends with it.
+@timeout(secs: 600)
+test "kill ends a hanging harness at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec {}
+        let s = start(fake(Spec {}, dir.path(), ["-hang"])?, background(), mut h)?
+        // Go's Kill comes from another goroutine while the prompt runs.
+        // Blood's takes the session, so another task cancels the prompt
+        // while it runs, and kill follows at once.
+        let c = Canceller.new()
+        let w = c.raw()
+        let began = std.sys.Clock.now()
+        let got = scope {
+            let t = fork {
+                std.sys.Clock.sleep(std.time.millis(200))
+                let _ = (try std.os.write_raw_all(w, std.bytes.of_str("x").view_of())).is_ok()
+            }
+            let r = s.prompt(c.ctx(background()), mut h, "x")
+            t.join_ok()
+            r
+        }
+        let (_, err) = got
+        c.close()
+        assert err.is_some()
+        let pid = s.pid()
+        let killed = std.sys.Clock.now()
+        s.kill()
+        assert std.sys.Clock.now() - killed < CLOSE_WAIT
+        assert std.sys.Clock.now() - began < CLOSE_WAIT + KILL_WAIT
+        let gone = try std.sys.ProcSys.send_signal(pid, 0)
+        assert gone.is_err()
+    }
+}
+
+@timeout(secs: 600)
+test "a read only session calls its servers tools and nothing else" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let called = dir.join("called")?
+        let edited = dir.join("edited")?
+        let play = dir.join("play.json")?
+        looprail.agent.acptest.write_plays(play, looprail.agent.acptest.Plays { plays: [looprail.agent.acptest.Play { when: "go", reply: "done", calls: [
+            looprail.agent.acptest.PlayCall { tool: "mcp__ops__notes_read", append: called.clone(), line: "notes" },
+            looprail.agent.acptest.PlayCall { tool: "Edit main.go", kind: "edit", append: edited.clone(), line: "edit" },
+            looprail.agent.acptest.PlayCall { tool: "mcp__other__notes_write", append: edited.clone(), line: "other" },
+        ] }] })?
+        let (_, err, stderr) = turn_of(Spec { read_only: true, server_tools: ["ops"] }, ["-play", play.clone()], "go", mut Rec {})?
+        assert err.is_none()
+        assert std.sys.Fs.exists(called)?
+        assert !std.sys.Fs.exists(edited)?
+        assert count(stderr, "looprail: refused") == 2 && stderr.contains("call the tools of ops")
+    }
+}
+
+@timeout(secs: 600)
+test "a session to load continues or opens anew" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let sessions = dir.join("sessions")?
+        let h0 = Rec {}
+        let first = start(fake(Spec { model: "big" }, dir.path(), ["-models", "small,big", "-sessions", sessions.clone()])?, background(), mut h0)?
+        let id = first.id()
+        first.close()
+        let cases: Vec<(str, str, Vec<str>, str)> = [
+            ("loaded", id.clone(), ["-sessions", sessions.clone()], ""),
+            ("unknown to the harness", "s-0", ["-sessions", sessions.clone()], "session/load: Resource not found: s-0"),
+            ("not offered", id.clone(), [], "the harness does not offer session/load"),
+        ]
+        for c in cases {
+            let log = std.path.join(dir.path(), "calls-${c.0}")
+            let flags: Vec<str> = ["-models", "small,big", "-reply", "ok", "-log", log.clone()]
+            for f in c.2 {
+                flags.push(f.clone())
+            }
+            let h = Rec {}
+            let s = start(fake(Spec { model: "big", load: c.1.clone() }, dir.path(), flags)?, background(), mut h)?
+            let not_loaded = s.not_loaded()
+            let sid = s.id()
+            let want: Vec<str> = ["session/new", "session/set_config_option model=big"]
+            if c.3.is_empty() {
+                want = ["session/load $id", "session/set_config_option model=big"]
+            } else if !c.2.is_empty() {
+                want = ["session/load ${c.1}", "session/new", "session/set_config_option model=big"]
+            }
+            let got: Vec<str> = looprail.agent.acptest.calls(log) ?? []
+            let (_, err) = s.prompt(background().timeout(10_000_000_000), mut h, "go on")
+            s.close()
+            if not_loaded != c.3 || c.3.is_empty() != (sid == c.1) {
+                std.r#test.fail_msg("${c.0}: not loaded $not_loaded, id $sid; want ${c.3}")
+            }
+            if got != want {
+                std.r#test.fail_msg("${c.0}: calls ${std.text.join(got, "; ")}, want ${std.text.join(want, "; ")}")
+            }
+            assert err.is_none()
+            assert !h.messages.contains("replayed")
+        }
+    }
+}
+
+/// The last JSON object of text, as a step's Final parses it.
+fn last_json(text: str) -> Option<std.json.Value> {
+    let i = text.len()
+    while i > 0 {
+        i -= 1
+        if text.byte(i) == '{' {
+            let v = try std.json.Value.parse(text[i..].clone())
+            if v is .Ok(x) && x.is_object() {
+                return .Some(x.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Whether cs holds a completed compaction.
+fn completed(cs: Vec<Compaction>) -> bool {
+    for c in cs {
+        if c.status == COMPACTION_COMPLETED {
+            return true
+        }
+    }
+    false
+}

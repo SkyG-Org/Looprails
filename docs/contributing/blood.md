@@ -12,6 +12,8 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/cmd/looprail/` | The `looprail` binary, package `looprail`, entry `looprail.main`. It has only `version` so far |
 | `blood/internal/<pkg>/` | The port of `looprail/internal/<pkg>`, package and namespace `looprail.<pkg>`, with dots for nested folders, such as `looprail.front.model` |
 | `blood/vendor/<pkg>/` | A package of Blood's own, copied in, package and namespace `<pkg>`, as [Vendored packages](#vendored-packages) says |
+| `blood/internal/agent/acp/` | The ACP wire types and connection that Go's harness takes from acp-go-sdk, which has no Blood port |
+| `blood/internal/agent/acptest/fake/` | The binary of `acptest`'s fake agent, which its tests build |
 | `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
 | `blood/PARITY.md` | Each Go package's test count beside its Blood package's, which `looprail-dev blood parity` writes |
 
@@ -31,12 +33,13 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | ------- | ------- | ---- |
 | `regex` | `internal/spec/schema`, for `pattern` and `patternProperties` | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
 | `toml` | the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
+| `jsonrpc` | `internal/agent/acp`, the ACP connection of `internal/agent/harness` and `acptest` | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.
 - Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree.
 - `blood lint` lints every member, and reads `blood-lint.json` only at the workspace's root, so no rule can be allowed for one package. `blood/vendor/regex-lint.patch` holds the changes that clear `regex`'s findings, none of which changes what it does.
-- `toml` has no finding and no change.
+- `toml` and `jsonrpc` have no finding and no change.
 - `looprail-dev blood parity` lists each as a Blood package with no Go one, and counts it as ported in the total.
 
 To update one, after a toolchain bump:

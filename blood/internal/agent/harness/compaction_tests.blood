@@ -1,0 +1,317 @@
+namespace looprail.agent.harness
+
+fn cp(id: str, status: str) -> Compaction {
+    Compaction { id: id.clone(), status: status.clone() }
+}
+
+fn same_compactions(a: Vec<Compaction>, b: Vec<Compaction>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        let x = a[i]
+        let y = b[i]
+        if x.id != y.id || x.status != y.status || x.trigger != y.trigger || x.before != y.before || x.after != y.after
+            || x.duration != y.duration || x.error != y.error || x.inferred != y.inferred || x.update != y.update {
+            return false
+        }
+    }
+    true
+}
+
+fn show(cs: Vec<Compaction>) -> str {
+    let out: Vec<str> = []
+    for c in cs {
+        out.push("{${c.id} ${c.status} ${c.trigger} ${c.before} ${c.after} ${c.duration} ${c.error} ${c.inferred} ${c.update}}")
+    }
+    std.text.join(out, ", ")
+}
+
+/// One turn of a fake started with flags: the turn, its stderr, the
+/// compactions heard and its error.
+fn compact_turn(read_only: bool, reply: str, flags: Vec<str>) -> (Turn, str, Vec<Compaction>, Option<Error>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } fails { std.sys.IoError, looprail.agent.acptest.BuildError, Error } {
+    let all = flags.clone()
+    all.push("-reply")
+    all.push(reply.clone())
+    let h = Rec {}
+    let (turn, err, stderr) = turn_of(Spec { read_only }, all, "review", mut h)?
+    (turn, stderr, h.compactions.clone(), err)
+}
+
+const COMPACTED_OUTPUT: str = r#"{"trigger":"auto","preTokens":182000,"postTokens":41000,"durationMs":12300}"#
+
+fn script(parts: Vec<str>) -> str {
+    looprail.agent.acptest.script(parts)
+}
+
+@timeout(secs: 600)
+test "a read only session compacts" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        for shape in ["claude", "codex"] {
+            let before = script(["compact:$shape:c-1", "compacted:c-1:in_progress", "compacted:c-1:completed:$COMPACTED_OUTPUT"])
+            let (turn, stderr, heard, err) = compact_turn(true, r#"{"ok":true}"#, ["-before", before])?
+            assert err.is_none()
+            assert turn.text == "Done.\n{\"ok\":true}"
+            assert !stderr.contains("looprail: refused")
+            let want: Vec<Compaction> = [cp("c-1", COMPACTION_STARTED), Compaction { id: "c-1", status: COMPACTION_COMPLETED, trigger: "auto", before: 182000, after: 41000, duration: 12_300_000_000 }]
+            if !same_compactions(heard, want) {
+                std.r#test.fail_msg("$shape: heard ${show(heard)}")
+            }
+            assert stderr.contains("looprail: compaction completed (auto): 182000 to 41000 tokens in 12.3s\n")
+        }
+    }
+}
+
+/// An update of claude-agent-acp's compaction call as it sends it to an AIR
+/// client.
+fn air_update(kind: str, status: str, figures: str) -> str {
+    let u = "{\"sessionUpdate\":\"$kind\",\"toolCallId\":\"c-1\""
+    if kind == "tool_call" {
+        u.push(",\"title\":\"Compact conversation\",\"kind\":\"think\"")
+    }
+    if !status.is_empty() {
+        u.push(",\"status\":\"$status\"")
+    }
+    "raw:$u,\"_meta\":{\"jetbrains\":{\"air\":{\"version\":1,\"contextCompaction\":{\"version\":1$figures}}}}}"
+}
+
+/// The looprail lines of stderr about a compaction's end, or its figures,
+/// without "looprail: ".
+fn end_lines(stderr: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in stderr.lines() {
+        if l.starts_with("looprail: compaction ") {
+            let rest = l["looprail: compaction ".len()..].clone()
+            if !rest.starts_with("started") {
+                out.push("compaction $rest")
+            }
+        }
+    }
+    out
+}
+
+@timeout(secs: 600)
+test "an AIR compaction carries its figures" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let figures = r#","trigger":"manual","preTokens":15,"postTokens":2903,"durationMs":46"#
+        let started = cp("c-1", COMPACTION_STARTED)
+        let bare = cp("c-1", COMPACTION_COMPLETED)
+        let figured = Compaction { id: "c-1", status: COMPACTION_COMPLETED, trigger: "manual", before: 15, after: 2903, duration: 46_000_000 }
+        let update = figured.clone()
+        update.update = true
+        let cases: Vec<(str, Vec<str>, Vec<Compaction>, Vec<str>)> = [
+            ("the figures after the end", [air_update("tool_call", "in_progress", ""), "compacted:c-1:completed", air_update("tool_call_update", "", figures)],
+                [started.clone(), bare.clone(), update.clone()], ["compaction completed", "compaction figures (manual): 15 to 2903 tokens in 0.0s"]),
+            ("two figured updates after the end", [air_update("tool_call", "in_progress", ""), "compacted:c-1:completed", air_update("tool_call_update", "", figures), air_update("tool_call_update", "", figures)],
+                [started.clone(), bare.clone(), update.clone()], ["compaction completed", "compaction figures (manual): 15 to 2903 tokens in 0.0s"]),
+            ("the figures in the end", [air_update("tool_call", "in_progress", ""), air_update("tool_call_update", "completed", figures)],
+                [started.clone(), figured.clone()], ["compaction completed (manual): 15 to 2903 tokens in 0.0s"]),
+            ("an end with its figures, then one without", [air_update("tool_call", "in_progress", ""), air_update("tool_call_update", "completed", figures), "compacted:c-1:completed"],
+                [started.clone(), figured.clone()], ["compaction completed (manual): 15 to 2903 tokens in 0.0s"]),
+            ("an update after the end with no figures", [air_update("tool_call", "in_progress", ""), "compacted:c-1:completed", air_update("tool_call_update", "", "")],
+                [started.clone(), bare.clone()], ["compaction completed"]),
+            ("a failure's error after the end", [air_update("tool_call", "in_progress", ""), "compacted:c-1:failed", air_update("tool_call_update", "", r#","error":"the prompt is too long""#)],
+                [started.clone(), cp("c-1", COMPACTION_FAILED), Compaction { id: "c-1", status: COMPACTION_FAILED, error: "the prompt is too long", update: true }],
+                ["compaction failed", "compaction figures: the prompt is too long"]),
+            ("a first report that ends it", [air_update("tool_call", "completed", figures)], [figured.clone()], ["compaction completed (manual): 15 to 2903 tokens in 0.0s"]),
+        ]
+        for c in cases {
+            let (turn, stderr, heard, err) = compact_turn(true, "{}", ["-before", script(c.1)])?
+            assert err.is_none()
+            assert !stderr.contains("looprail: refused")
+            assert turn.text == "Done.\n{}"
+            if !same_compactions(heard, c.2) {
+                std.r#test.fail_msg("${c.0}: heard ${show(heard)}")
+            }
+            if end_lines(stderr) != c.3 {
+                std.r#test.fail_msg("${c.0}: end lines ${std.text.join(end_lines(stderr), "; ")}")
+            }
+        }
+    }
+}
+
+fn grok_update(update: str) -> str {
+    "notify:$GROK_NOTIFICATION:{\"sessionId\":\"s\",\"update\":$update,\"_meta\":{\"eventId\":\"e-1\"}}"
+}
+
+@timeout(secs: 600)
+test "grok compactions are heard" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let started = grok_update(r#"{"sessionUpdate":"auto_compact_started","tokens_used":230000,"context_window":256000,"percentage":89}"#)
+        let cases: Vec<(str, Vec<str>, Vec<Compaction>)> = [
+            ("a /compact, as it was sent", [grok_update(r#"{"sessionUpdate":"auto_compact_completed","tokens_before":18734,"tokens_after":18734,"summary_preview":null}"#)],
+                [Compaction { status: COMPACTION_COMPLETED, before: 18734, after: 18734 }]),
+            ("an automatic one", [started.clone(), grok_update(r#"{"sessionUpdate":"auto_compact_completed","tokens_before":230000,"tokens_after":40000,"elapsed_ms":9100}"#)],
+                [Compaction { status: COMPACTION_STARTED }, Compaction { status: COMPACTION_COMPLETED, before: 230000, after: 40000, duration: 9_100_000_000 }]),
+            ("a failed one", [started.clone(), grok_update(r#"{"sessionUpdate":"auto_compact_failed","error":"the summary is too long"}"#)],
+                [Compaction { status: COMPACTION_STARTED }, Compaction { status: COMPACTION_FAILED, error: "the summary is too long" }]),
+            ("a cancelled one", [started.clone(), grok_update(r#"{"sessionUpdate":"auto_compact_cancelled"}"#)],
+                [Compaction { status: COMPACTION_STARTED }, Compaction { status: COMPACTION_FAILED, error: "cancelled" }]),
+            ("another update", [grok_update(r#"{"sessionUpdate":"turn_completed","stop_reason":"end_turn"}"#)], []),
+            ("a fall after one is not another", ["usage:150000:200000", grok_update(r#"{"sessionUpdate":"auto_compact_completed","tokens_before":150000,"tokens_after":40000}"#), "usage:40000:200000"],
+                [Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000 }]),
+            ("a fall after one's end and a usage is another", ["usage:150000:200000", grok_update(r#"{"sessionUpdate":"auto_compact_completed","tokens_before":150000,"tokens_after":40000}"#),
+                "usage:40000:200000", "usage:160000:200000", "usage:30000:200000"],
+                [Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000 }, Compaction { status: COMPACTION_COMPLETED, before: 160000, after: 30000, inferred: true }]),
+            ("a fall while one runs is not another", ["usage:150000:200000", started.clone(), "usage:40000:200000",
+                grok_update(r#"{"sessionUpdate":"auto_compact_completed","tokens_before":150000,"tokens_after":40000}"#)],
+                [Compaction { status: COMPACTION_STARTED }, Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000 }]),
+        ]
+        for c in cases {
+            let (_, _, heard, err) = compact_turn(true, "{}", ["-before", script(c.1)])?
+            assert err.is_none()
+            if !same_compactions(heard, c.2) {
+                std.r#test.fail_msg("${c.0}: heard ${show(heard)}")
+            }
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "a compaction ends" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let cases: Vec<(str, str, Compaction, str)> = [
+            ("failed with an error", r#"compacted:c-1:failed:{"trigger":"manual","error":"the prompt is too long"}"#,
+                Compaction { id: "c-1", status: COMPACTION_FAILED, trigger: "manual", error: "the prompt is too long" }, "compaction failed (manual): the prompt is too long"),
+            ("completed with an error", r#"compacted:c-1:completed:{"error":"no summary"}"#, Compaction { id: "c-1", status: COMPACTION_FAILED, error: "no summary" }, "compaction failed: no summary"),
+            ("no rawOutput", "compacted:c-1:completed", cp("c-1", COMPACTION_COMPLETED), "compaction completed"),
+            ("a rawOutput of another shape", r#"compacted:c-1:completed:{"preTokens":"many"}"#, cp("c-1", COMPACTION_COMPLETED), "compaction completed"),
+            ("a rawOutput that is no object", r#"compacted:c-1:completed:"done""#, cp("c-1", COMPACTION_COMPLETED), "compaction completed"),
+        ]
+        for c in cases {
+            let (_, stderr, heard, err) = compact_turn(true, "{}", ["-before", script(["compact:claude:c-1", c.1.clone()])])?
+            assert err.is_none()
+            if !same_compactions(heard, [cp("c-1", COMPACTION_STARTED), c.2.clone()]) {
+                std.r#test.fail_msg("${c.0}: heard ${show(heard)}")
+            }
+            if !stderr.contains("looprail: ${c.3}\n") {
+                std.r#test.fail_msg("${c.0}: stderr has no ${c.3}: $stderr")
+            }
+        }
+    }
+}
+
+/// Go hears what the harness sends between turns on its own; a Blood
+/// session hears it once a call reads it, here hear_between.
+@timeout(secs: 600)
+test "a compaction between turns is heard" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close()?
+        let h = Rec { cancel_after_compactions: 2 }
+        let s = start(fake(Spec { read_only: true }, dir.path(), ["-reply", "{}", "-after", script(["compact:claude:idle", "compacted:idle:completed:$COMPACTED_OUTPUT"])])?, background(), mut h)?
+        let (_, err) = s.prompt(background(), mut h, "go")
+        s.hear_between(background().timeout(5_000_000_000), mut h)
+        s.close()
+        assert err.is_none()
+        assert h.compactions.len() == 2 && h.compactions[1].status == COMPACTION_COMPLETED && h.compactions[1].before == 182000
+    }
+}
+
+@timeout(secs: 600)
+test "a falling context is a compaction" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let cases: Vec<(str, Vec<str>, Vec<Compaction>)> = [
+            ("a sharp fall", ["usage:150000:200000", "usage:40000:200000"], [Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000, inferred: true }]),
+            ("a small fall", ["usage:150000:200000", "usage:140000:200000"], []),
+            ("a third of a small context", ["usage:12000:200000", "usage:3000:200000"], []),
+            ("a growing context", ["usage:40000:200000", "usage:150000:200000"], []),
+            ("after a compaction call", ["usage:150000:200000", "compact:codex:c-1", "compacted:c-1:completed:$COMPACTED_OUTPUT", "usage:40000:200000"],
+                [cp("c-1", COMPACTION_STARTED), Compaction { id: "c-1", status: COMPACTION_COMPLETED, trigger: "auto", before: 182000, after: 41000, duration: 12_300_000_000 }]),
+            ("during a compaction call", ["usage:150000:200000", "compact:codex:c-1", "usage:40000:200000", "compacted:c-1:completed"],
+                [cp("c-1", COMPACTION_STARTED), cp("c-1", COMPACTION_COMPLETED)]),
+            ("a call, then an automatic one with none", ["usage:150000:200000", "compact:codex:c-1", "compacted:c-1:completed", "usage:40000:200000", "usage:160000:200000", "usage:30000:200000"],
+                [cp("c-1", COMPACTION_STARTED), cp("c-1", COMPACTION_COMPLETED), Compaction { status: COMPACTION_COMPLETED, before: 160000, after: 30000, inferred: true }]),
+            ("a call with no fall, then an automatic one with none", ["usage:150000:200000", "compact:codex:c-1", "compacted:c-1:completed", "usage:150000:200000", "usage:40000:200000"],
+                [cp("c-1", COMPACTION_STARTED), cp("c-1", COMPACTION_COMPLETED), Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000, inferred: true }]),
+            ("an automatic one with none, then a call", ["usage:150000:200000", "usage:40000:200000", "usage:160000:200000", "compact:codex:c-1", "compacted:c-1:completed", "usage:30000:200000"],
+                [Compaction { status: COMPACTION_COMPLETED, before: 150000, after: 40000, inferred: true }, cp("c-1", COMPACTION_STARTED), cp("c-1", COMPACTION_COMPLETED)]),
+        ]
+        for c in cases {
+            let (_, stderr, heard, err) = compact_turn(false, "{}", ["-before", script(c.1)])?
+            assert err.is_none()
+            if !same_compactions(heard, c.2) {
+                std.r#test.fail_msg("${c.0}: heard ${show(heard)}")
+            }
+            if c.0 == "a sharp fall" {
+                assert stderr.contains("looprail: compaction seen: the context fell from 150000 to 40000 tokens\n")
+            }
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "gate may compact" {
+    let failures: Vec<str> = []
+    let air = parse_value(r#"{"jetbrains":{"air":{"version":1,"contextCompaction":{"version":1}}}}"#)
+    let cases: Vec<(str, Option<str>, str, Option<std.json.Value>, bool)> = [
+        ("claude's shape", .Some("think"), "Compact conversation", named("compact"), true),
+        ("codex's shape", .Some("think"), "Compact conversation", .None, true),
+        ("claude's shape for AIR", .Some("think"), "Compact conversation", .Some(air.clone()), true),
+        ("AIR's compaction under another title", .Some("think"), "Compacting", .Some(air.clone()), true),
+        ("AIR's compaction of another kind", .Some("execute"), "Compact conversation", .Some(air.clone()), false),
+        ("a think call named Agent", .Some("think"), "Explore the code", named("Agent"), false),
+        ("a task tool, which only thinks", .Some("think"), "Compact conversation", named("TaskCreate"), true),
+        ("another kind", .Some("execute"), "Compact conversation", .None, false),
+        ("another kind named compact", .Some("execute"), "Compact conversation", named("compact"), false),
+        ("titled so but named Agent", .Some("think"), "Compact conversation", named("Agent"), false),
+        ("a think call in another case", .Some("think"), "compact conversation", .None, true),
+        ("a think call of another title with no name", .Some("think"), "Compact the conversation", .None, true),
+        ("no kind", .None, "Compact conversation", .None, false),
+    ]
+    for c in cases {
+        if (Client {}).gate_may(c.1, c.2, c.3) != c.4 {
+            failures.push(c.0.clone())
+        }
+    }
+    assert std.text.join(failures, "\n") == ""
+}
+
+@timeout(secs: 600)
+test "compaction notices are not the last message" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let reply = r#"{"verdict":"ok"}"#
+        let pi_start = "Context nearing limit, running automatic compaction..."
+        let pi_end = "Automatic compaction finished; the context was summarized."
+        let codex = "*Context compacted to fit the model's context window.*"
+        let cases: Vec<(str, Vec<str>)> = [
+            ("pi starting, before the reply", ["-before", script(["say:\n\n$pi_start\n\n"])]),
+            ("pi finished, before the reply", ["-before", script(["say:$pi_end\n\n"])]),
+            ("codex, before the reply", ["-before", script(["say:$codex\n\n"])]),
+            ("a notice with no newline", ["-before", script(["say:$codex"])]),
+            ("split over chunks", ["-before", script(["say:Context nearing limit, ", "say:running automatic", "say: compaction...\n"])]),
+            ("pi's two, before the reply", ["-before", script(["say:$pi_start\n", "say:$pi_end\n"])]),
+            ("between the reply's chunks", ["-between", script(["say:$codex\n\n"])]),
+        ]
+        for c in cases {
+            let dir = std.r#test.TempDir.new()?
+            defer dir.close()?
+            let flags = c.1.clone()
+            flags.push("-reply")
+            flags.push(reply.clone())
+            let h = Rec { last_json_final: true }
+            let s = start(fake(Spec {}, dir.path(), flags)?, background(), mut h)?
+            let (turn, err) = s.prompt(background(), mut h, "go")
+            let last = s.client().text.text()
+            s.close()
+            assert err.is_none()
+            let want = "Done.\n$reply"
+            if turn.text != want || last != want {
+                std.r#test.fail_msg("${c.0}: last message ${turn.text}")
+            }
+            assert last_json(last) is .Some(v) && member_str(.Some(v), "verdict") == "ok"
+            assert h.compactions.is_empty()
+        }
+    }
+}
+
+@timeout(secs: 600)
+test "a reply that mentions compaction is kept" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        for reply in ["The Automatic compaction finished; step is fine.\n{}", "I saw *Context compacted to fit the model's context window.* in the log.\n{}", "Note: Context nearing limit, running automatic compaction... was logged."] {
+            let (turn, _, _, err) = compact_turn(false, reply, [])?
+            assert err.is_none()
+            assert turn.text == "Done.\n$reply"
+        }
+    }
+}

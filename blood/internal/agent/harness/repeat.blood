@@ -1,0 +1,68 @@
+namespace looprail.agent.harness
+
+/// How many times in a row an agent may make the same tool call and get the
+/// same error before its turn ends. A small model can send one failing call
+/// again for as long as its harness lets the turn go on, and is never idle
+/// while it does.
+pub const REPEAT_LIMIT: i64 = 10
+
+/// RepeatError ends a turn whose agent made the same tool call, with the
+/// same arguments, and got the same error REPEAT_LIMIT times in a row. tool
+/// is the tool's own name, without its MCP server's prefix.
+pub struct RepeatError {
+    pub tool: str
+    pub message: str
+    pub times: i64
+}
+
+/// The error's text, as Go's Error gives it.
+pub fn RepeatError.error(e: RepeatError) -> str {
+    let message = if e.message.is_empty() { "it returned no error text" } else { e.message.clone() }
+    "the agent repeated a failing call to ${e.tool} ${e.times} times: $message"
+}
+
+/// Repeats counts how many times in a row the same call failed the same
+/// way. Repeats.new() has counted nothing.
+pub struct Repeats {
+    key: str = ""
+    times: i64 = 0
+}
+
+/// Repeats that have counted nothing.
+pub fn Repeats.new() -> Repeats {
+    Repeats {}
+}
+
+/// Records the end of a call to tool, with args, that failed with msg, or
+/// succeeded when msg is "". It returns the RepeatError that ends the turn
+/// once the same call failed the same way REPEAT_LIMIT times in a row, and
+/// then counts from 0 again; else .None. Any other call or result starts the
+/// count again.
+pub fn Repeats.answered(mut r: Repeats, tool: str, args: str, msg: str) -> Option<RepeatError> {
+    if msg.is_empty() {
+        r.reset()
+        return .None
+    }
+    let key = looprail.agent.acp.go_json_strings([tool.clone(), args.clone(), msg.clone()])
+    if key != r.key {
+        r.key = key
+        r.times = 0
+    }
+    r.times += 1
+    if r.times < REPEAT_LIMIT {
+        return .None
+    }
+    r.reset()
+    .Some(RepeatError { tool: tool.clone(), message: msg.clone(), times: REPEAT_LIMIT })
+}
+
+/// Starts the count again.
+pub fn Repeats.reset(mut r: Repeats) {
+    r.key = ""
+    r.times = 0
+}
+
+/// Whether the JSON of a call's raw input holds no arguments.
+pub fn no_args(args: str) -> bool {
+    args == "" || args == "null" || args == "{}" || args == "[]" || args == "\"\""
+}

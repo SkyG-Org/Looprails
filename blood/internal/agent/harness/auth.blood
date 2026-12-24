@@ -1,0 +1,242 @@
+namespace looprail.agent.harness
+
+/// One way a harness offers to sign in, as initialize advertises it: of
+/// type agent, where authenticate signs in, or terminal, where the client
+/// runs the harness's own command with args and env. Methods of type
+/// env_var, which would have looprail hold a key, are left out.
+pub struct AuthMethod {
+    pub id: str = ""
+    pub name: str = ""
+    pub description: str = ""
+    pub r#type: str = ""
+    pub args: Vec<str> = []
+    pub env: Map<str, str> = Map.new()
+}
+
+/// The type of a method authenticate signs in with.
+pub const AUTH_AGENT: str = "agent"
+/// The type of a method the client runs as a command.
+pub const AUTH_TERMINAL: str = "terminal"
+
+/// The methods of initialize's authMethods.
+pub fn auth_methods_of(list: Option<std.json.Value>) -> Vec<AuthMethod> {
+    let out: Vec<AuthMethod> = []
+    let l = match list {
+        .Some(v) => v,
+        .None => return out,
+    }
+    if !l.is_array() {
+        return out
+    }
+    for i in 0..l.len() {
+        if l.at_view(i) is .Some(mv) {
+            let m = mv.to_owned()
+            if !m.is_object() {
+                continue
+            }
+            let kind = member_str(.Some(m.clone()), "type")
+            let base = AuthMethod { id: member_str(.Some(m.clone()), "id"), name: member_str(.Some(m.clone()), "name"), description: member_str(.Some(m.clone()), "description") }
+            if kind.is_empty() || kind == "agent" {
+                base.r#type = AUTH_AGENT
+                out.push(base)
+            } else if kind == AUTH_TERMINAL {
+                base.r#type = AUTH_TERMINAL
+                if member(m, "args") is .Some(a) && a.is_array() {
+                    for j in 0..a.len() {
+                        if a.at_view(j) is .Some(x) {
+                            base.args.push(x.as_str() ?? "")
+                        }
+                    }
+                }
+                if member(m, "env") is .Some(e) && e.is_object() {
+                    if e is .Object { keys, values } {
+                        for j in 0..keys.len() {
+                            // Go writes each value with %v.
+                            let v = values[j]
+                            let text = if v.is_str() { v.as_str() ?? "" } else { looprail.agent.acp.go_json(v) }
+                            base.env.insert(keys[j].clone(), text)
+                        }
+                    }
+                }
+                out.push(base)
+            }
+        }
+    }
+    out
+}
+
+/// The command a terminal method runs: the harness's first word with the
+/// method's arguments.
+pub fn AuthMethod.terminal_argv(m: AuthMethod, command: Vec<str>) -> Vec<str> {
+    if command.is_empty() {
+        return []
+    }
+    let out: Vec<str> = [command[0].clone()]
+    for a in m.args {
+        out.push(a.clone())
+    }
+    out
+}
+
+/// env with the method's variables on top.
+pub fn AuthMethod.terminal_env(m: AuthMethod, env: Vec<str>) -> Vec<str> {
+    merge_env(env, m.env)
+}
+
+/// Signs in with the method id, on a session Spec.auth_only started. An
+/// agent method may open a browser and wait for it, so it ends with ctx.
+pub fn Session.authenticate<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, id: str) -> Option<Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.cancelled = false
+    s.drain(mut h)
+    let got = s.call(mut h, ctx, "authenticate", "authenticate", "{\"methodId\":${looprail.agent.acp.go_quote(id)}}")
+    got.err()
+}
+
+/// Signs the harness out, when it advertised logout.
+pub fn Session.logout<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H) -> Option<Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if !s.can_logout {
+        return .Some(.Text { text: "the harness offers no logout" })
+    }
+    s.cancelled = false
+    s.drain(mut h)
+    let got = s.call(mut h, ctx, "logout", "logout", "{}")
+    got.err()
+}
+
+/// Opens a session with no MCP servers, to see whether the harness takes
+/// one: .None when it does, an AuthRequired error when it wants a sign-in.
+/// The session is left to the harness, which ends it as it closes.
+pub fn Session.check_session<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H) -> Option<Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.cancelled = false
+    s.drain(mut h)
+    let cwd = abs_dir(s.spec.cwd)
+    let got = s.call(mut h, ctx, "session/new", "session/new", "{\"cwd\":${looprail.agent.acp.go_quote(cwd)},\"mcpServers\":[]}")
+    match move got {
+        .Ok(_) => .None,
+        .Err(e) => .Some(auth_required(e)),
+    }
+}
+
+/// Why kind failed, as Go's error for its errno says it.
+pub fn io_reason(kind: std.sys.IoKind) -> str {
+    let code = match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .Invalid => std.os.EINVAL,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .WouldBlock => std.os.EAGAIN,
+        .UnexpectedEof => std.os.EIO,
+        .Other { code } => code,
+    }
+    errno_reason(code)
+}
+
+/// The text Go's error for errno code says, the C library's in lower case
+/// at its start.
+pub fn errno_reason(code: i32) -> str {
+    let text = std.os.Errno { code }.message()
+    if text.is_empty() {
+        return text
+    }
+    let first = text.byte(0)
+    if first < 'A' || first > 'Z' {
+        return text
+    }
+    let out = ""
+    let lower = first + 32
+    if lower < 128 {
+        std.text.push_byte(mut out, lower)
+    }
+    out.push(text[1..])
+    out
+}
+
+/// Reads a file for the harness, as Go's ReadTextFile does: the whole file
+/// redacted, then the lines from line, at most limit of them.
+pub fn read_text_file<H: Hooks>(h: H, path: str, line: Option<i64>, limit: Option<i64>) -> Result<str, looprail.agent.acp.RpcError> needs { std.sys.Fs } {
+    if !path.starts_with("/") {
+        return .Err(looprail.agent.acp.handler_error("path must be absolute: $path"))
+    }
+    let read = try std.sys.Fs.read(path)
+    let bytes = match move read {
+        .Ok(b) => b,
+        .Err(e) => {
+            // Go's os.ReadFile opens a folder, and fails as it reads it.
+            let op = if e.kind is .IsDir { "read" } else { "open" }
+            return .Err(looprail.agent.acp.handler_error("$op $path: ${io_reason(e.kind)}"))
+        },
+    }
+    // The whole file, before its lines are cut: a secret that spans lines
+    // is found whole.
+    let content = h.redact(std.text.from_utf8_lossy(bytes.view_of()))
+    if line.is_none() && limit.is_none() {
+        return .Ok(content)
+    }
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..content.len() {
+        if content.byte(i) == '\n' {
+            lines.push(content[start..i + 1].clone())
+            start = i + 1
+        }
+    }
+    lines.push(content[start..].clone())
+    let from: u64 = 0
+    if line is .Some(l) && l > 1 {
+        from = std.num.min((l - 1).to_u64(), lines.len())
+    }
+    let end = lines.len()
+    if limit is .Some(n) && n > 0 {
+        end = std.num.min(from + n.to_u64(), end)
+    }
+    let out = ""
+    for i in from..end {
+        out.push(lines[i])
+    }
+    .Ok(out)
+}
+
+/// Writes a file for the harness, as Go's WriteTextFile does. A read-only
+/// session refuses it: the agent gets an error for the write and goes on,
+/// as it does for a rejected call.
+pub fn Client.write_text_file<H: Hooks>(mut c: Client, h: H, path: str, content: str) -> Result<str, looprail.agent.acp.RpcError> needs { std.sys.Fs, std.os.Libc } {
+    if c.read_only {
+        let tool = "writing $path"
+        let why = c.refused_why(h, RefusedCall { tool: tool.clone(), kind: looprail.agent.acp.KIND_EDIT }, "")
+        if c.refusal("", tool, why, false) is .Some(err) {
+            c.fail(err)
+        }
+        return .Err(looprail.agent.acp.handler_error(PermissionError { tool, why }.error()))
+    }
+    if !path.starts_with("/") {
+        return .Err(looprail.agent.acp.handler_error("path must be absolute: $path"))
+    }
+    let dir = std.path.parent(path) ?? "/"
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(dir))
+    if st is .Ok(info) && !(info.kind is .Dir) {
+        return .Err(looprail.agent.acp.handler_error("mkdir $dir: not a directory"))
+    }
+    let made = try std.sys.Fs.make_dir_all(dir)
+    if made is .Err(e) {
+        return .Err(looprail.agent.acp.handler_error("mkdir $dir: ${io_reason(e.kind)}"))
+    }
+    // As Go's os.WriteFile: the file opened, through a symlink too, and
+    // truncated in place, so it keeps its mode, or created 0644.
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC
+    let opened = try std.os.Libc.open(path, flags, 420u32)
+    let raw = match opened {
+        .Ok(fd) => fd,
+        .Err(e) => return .Err(looprail.agent.acp.handler_error("open $path: ${errno_reason(e.code)}")),
+    }
+    let wrote = try std.os.write_raw_all(raw, std.bytes.of_str(content).view_of())
+    std.os.close_quiet(std.os.from_raw(raw))
+    if wrote is .Err(e) {
+        return .Err(looprail.agent.acp.handler_error("write $path: ${errno_reason(e.code)}"))
+    }
+    .Ok("{}")
+}

@@ -1,0 +1,1417 @@
+/// Package harness drives an agent harness over the Agent Client Protocol:
+/// it spawns the harness, opens a session, applies the model through the
+/// session's config options and runs one prompt turn. It also starts a
+/// harness to sign it in, with the methods it advertises, and tells a
+/// refusal for want of a sign-in apart from other errors.
+///
+/// Go's session reads the harness in goroutines of its own, between calls
+/// too. Blood has no task that outlives the function that starts it, so a
+/// Session is read by the call that runs: start, prompt, authenticate,
+/// logout and check_session each read and answer what the harness sends
+/// until their answer comes, in the order it came, and what the harness
+/// sends between calls is read, and heard, by the next. Go's func fields of
+/// Spec are a Hooks value each such call takes, and Go's context is a Ctx,
+/// a deadline and a descriptor that cancels. Spec.Stderr is a file the
+/// harness's stderr and looprail's log lines are appended to.
+///
+/// It uses no package of looprail but bgtask, procgroup and the local acp,
+/// as Go's imports bgtask, procgroup and acp-go-sdk.
+namespace looprail.agent.harness
+
+/// How long Close waits for the harness to exit, and a call for its exit
+/// status once its connection closed.
+pub const CLOSE_WAIT: u64 = 5_000_000_000
+/// How long Close waits once it killed the group.
+pub const KILL_WAIT: u64 = 5_000_000_000
+/// How often a call looks whether the harness exited.
+priv const EXIT_POLL: u64 = 20_000_000
+
+/// Says which harness to start and how.
+pub struct Spec {
+    /// The argument vector to spawn.
+    pub command: Vec<str> = []
+    pub model: str = ""
+    /// Session config options to set after the model, by option id: a value
+    /// of a select option, or true or false for a boolean one.
+    pub config: Map<str, str> = Map.new()
+    /// Where the harness runs and the session's directory. Empty means the
+    /// current directory.
+    pub cwd: str = ""
+    /// The environment, .None for looprail's own.
+    pub env: Option<Vec<str>> = .None
+    /// The file the harness's own output, and looprail's log of the
+    /// session, are appended to; "" discards both.
+    pub stderr: str = ""
+    /// Allows only tool calls of kind read, search, fetch and think, the
+    /// harness's own read tools and the tools that change nothing outside
+    /// the session, as Client.may says, and refuses file writes through the
+    /// client. Without commands, claude-agent-acp is not offered the tools
+    /// that run commands or edit files at all.
+    pub read_only: bool = false
+    /// Lets a read_only session run commands too.
+    pub commands: bool = false
+    /// Lets a read_only session call the tools of these MCP servers, by
+    /// their names in mcp_servers.
+    pub server_tools: Vec<str> = []
+    /// The stdio MCP servers the session gets.
+    pub mcp_servers: Vec<McpServer> = []
+    /// The servers of mcp_servers that report each end of a call of theirs
+    /// through Session.answered.
+    pub reports: Vec<str> = []
+    /// The id of an earlier session to continue with session/load, "" for a
+    /// new one.
+    pub load: str = ""
+    /// How long the turn may wait for its background tasks with no update
+    /// before it fails, in nanoseconds. Zero waits without limit.
+    pub idle_limit: i64 = 0
+    /// How long the turn waits for an autonomous turn after a background
+    /// task ends, or for a task to be reported once nothing is live. Zero
+    /// is bgtask's DEFAULT_GRACE.
+    pub grace: i64 = 0
+    /// How long an autonomous turn the harness does not announce may go
+    /// silent before it is taken to have ended. Zero is bgtask's
+    /// DEFAULT_QUIET.
+    pub quiet: i64 = 0
+    /// Starts the harness to sign it in: initialize tells it the client
+    /// runs terminal sign-ins, and no session is opened.
+    pub auth_only: bool = false
+    /// The file every line the harness writes to stdout is appended to, for
+    /// the contract tests to name what a harness sent.
+    priv wire: str = ""
+}
+
+/// The MCP server looprail itself serves, started by self, the command
+/// that starts looprail, with args after any arguments self holds.
+pub fn self_server(name: str, self_cmd: Vec<str>, args: Vec<str>) -> McpServer {
+    let all: Vec<str> = []
+    for i in 1..self_cmd.len() {
+        all.push(self_cmd[i].clone())
+    }
+    for a in args {
+        all.push(a.clone())
+    }
+    McpServer { name: name.clone(), command: self_cmd[0].clone(), args: all }
+}
+
+/// What a call reads by: a deadline on the session's clock, and a
+/// descriptor that cancels it once readable, as Go's context.
+@derive(Copy)
+pub struct Ctx {
+    pub deadline: u64 = 18446744073709551615
+    pub cancel: i32 = -1
+}
+
+/// A Ctx that never ends.
+pub fn background() -> Ctx {
+    Ctx {}
+}
+
+/// ctx with a deadline d nanoseconds from now, or ctx's own when sooner.
+pub fn Ctx.timeout(ctx: Ctx, d: u64) -> Ctx needs { std.sys.Clock } {
+    let at = std.sys.Clock.now() + d
+    Ctx { deadline: std.num.min(ctx.deadline, at), cancel: ctx.cancel }
+}
+
+/// What cancels a Ctx, as Go's cancel func: a pipe, which cancel makes
+/// readable. Another task may call cancel while a call reads.
+pub linear struct Canceller {
+    priv r: i32
+    priv w: i32
+}
+
+/// A new canceller.
+pub fn Canceller.new() -> Canceller needs { std.sys.ProcSys } {
+    let pair = std.sys.PipePair { read: -1, write: -1 }
+    let _ = (try std.sys.ProcSys.pipe2(mut pair, std.os.O_CLOEXEC)).is_ok()
+    Canceller { r: pair.read, w: pair.write }
+}
+
+/// ctx, cancelled by c too.
+pub fn Canceller.ctx(c: Canceller, ctx: Ctx) -> Ctx {
+    Ctx { deadline: ctx.deadline, cancel: c.r }
+}
+
+/// Cancels every Ctx of c.
+pub fn Canceller.cancel(c: Canceller) needs { std.os.Libc } {
+    if c.w >= 0 {
+        let _ = (try std.os.write_raw_all(c.w, std.bytes.of_str("x").view_of())).is_ok()
+    }
+}
+
+/// The descriptor whose write cancels c, for a task that cancels from
+/// elsewhere: a fork takes a plain value, not the canceller.
+pub fn Canceller.raw(c: Canceller) -> i32 {
+    c.w
+}
+
+/// Frees c.
+pub fn Canceller.close(move c: Canceller) needs { std.os.Libc } {
+    let Canceller { r, w } = move c
+    if r >= 0 {
+        std.os.close_quiet(std.os.from_raw(r))
+    }
+    if w >= 0 {
+        std.os.close_quiet(std.os.from_raw(w))
+    }
+}
+
+/// One value of a session's model option.
+pub struct Model {
+    pub id: str
+    pub name: str
+}
+
+/// A permission request waiting for its call's announcement.
+priv struct Parked {
+    id: str
+    call: looprail.agent.acp.ToolCallUpdate
+    options: Vec<PermissionOption>
+    since: u64
+    /// Set once the harness cancelled the request with $/cancel_request:
+    /// it waits no more for the announcement, as Go's ends with its
+    /// context.
+    cancelled: bool = false
+}
+
+/// A started harness with one open session.
+pub linear struct Session {
+    priv spec: Spec
+    priv t: looprail.agent.acp.Transport
+    priv member: Option<looprail.procgroup.Member> = .None
+    priv group: Option<std.sync.Mutex<looprail.procgroup.Group>> = .None
+    priv exit: Option<std.sys.Exit> = .None
+    priv pid: i32 = 0
+    priv pgid: i32 = 0
+    priv client: Client
+    priv tasks: std.sync.Mutex<looprail.bgtask.Tracker>
+    /// Set for a session on a simulated peer, whose tracker runs on the
+    /// transport's virtual clock, last synced at clock_at.
+    priv manual: bool = false
+    priv clock_at: u64 = 0
+    /// When the tracker last heard something, as its idle limit counts.
+    priv tracker_last: u64 = 0
+    priv id: str = ""
+    /// Set when the harness advertised the AIR asyncTasks capability.
+    priv async: bool = false
+    priv next_id: i64 = 0
+    priv responses: Vec<(i64, Option<str>, Option<looprail.agent.acp.RpcError>)> = []
+    priv parked: Vec<Parked> = []
+    priv stops: Vec<Stop> = []
+    priv closed: bool = false
+    priv cancelled: bool = false
+    /// The name and version the harness gave in initialize.
+    pub agent: str = ""
+    pub version: str = ""
+    /// The ACP version the harness agreed to in initialize.
+    pub protocol: i64 = 0
+    /// The ways to sign in the harness advertised in initialize; its
+    /// terminal ones only on a session Spec.auth_only started. can_logout
+    /// says it advertised logout.
+    pub auth_methods: Vec<AuthMethod> = []
+    pub can_logout: bool = false
+    /// What the session's model option offers, and the one it held before
+    /// any was applied. Both are empty when the harness has no model
+    /// option.
+    pub models: Vec<Model> = []
+    pub default_model: str = ""
+    priv not_loaded: str = ""
+}
+
+/// The session's ACP id.
+pub fn Session.id(s: Session) -> str {
+    s.id.clone()
+}
+
+/// Why the session Spec.load named was not continued: empty when it was,
+/// or when the spec named none.
+pub fn Session.not_loaded(s: Session) -> str {
+    s.not_loaded.clone()
+}
+
+/// The pid of the harness, 0 for none.
+pub fn Session.pid(s: Session) -> i32 {
+    s.pid
+}
+
+/// The process group of the harness, 0 for none.
+pub fn Session.group_id(s: Session) -> i32 {
+    s.pgid
+}
+
+priv fn grace_of(spec: Spec) -> i64 {
+    if spec.grace > 0 { spec.grace } else { looprail.bgtask.DEFAULT_GRACE }
+}
+
+priv fn quiet_of(spec: Spec) -> i64 {
+    if spec.quiet > 0 { spec.quiet } else { looprail.bgtask.DEFAULT_QUIET }
+}
+
+priv fn new_client(spec: Spec) -> Client {
+    Client {
+        read_only: spec.read_only, commands: spec.commands, server_tools: spec.server_tools.clone(), servers: server_names(spec.mcp_servers),
+        reports: spec.reports.clone(), explains: is_claude("", spec.command), log: spec.stderr.clone(),
+    }
+}
+
+/// A session over a simulated peer, for a test: no process, its session id
+/// s1, the AIR capability advertised and its tracker on the peer's virtual
+/// clock, as Go's tests make one in a synctest bubble.
+pub fn sim_session(spec: Spec, move t: looprail.agent.acp.Transport) -> Session needs { std.sys.Clock } {
+    let options = looprail.bgtask.Options { grace: grace_of(spec), quiet: quiet_of(spec), clock: .Some(0) }
+    Session { spec: spec.clone(), t, client: new_client(spec), tasks: looprail.bgtask.new(options), manual: true, id: "s1", async: true }
+}
+
+/// The client of a session, for a test to look at.
+pub fn Session.client(s: Session) -> Client {
+    s.client.clone()
+}
+
+/// The lines a session on a simulated peer sent it.
+pub fn Session.sent(s: Session) -> Vec<str> {
+    s.t.sent()
+}
+
+/// Has the simulated peer do e at the virtual time at.
+pub fn Session.at(mut s: Session, at: u64, move e: looprail.agent.acp.SimEvent) {
+    s.t.at(at, e)
+}
+
+/// The session's clock.
+pub fn Session.now(s: Session) -> u64 needs { std.sys.Clock } {
+    s.t.now()
+}
+
+/// The environment Start gives the harness: Spec.env, or the process's own
+/// when it is .None, with what claude_env adds, and for codex-acp the MCP
+/// servers, as codex_env says.
+pub fn harness_env(spec: Spec) -> Option<Vec<str>> needs { std.sys.ProcSys } fails { CodexConfigError } {
+    let env = claude_env(spec.command, spec.env)
+    if !is_codex(spec.command) || spec.mcp_servers.is_empty() {
+        return env
+    }
+    let base = env ?? std.sys.inherited_env()
+    .Some(codex_env(base, spec.mcp_servers)?)
+}
+
+/// The MCP servers session/new gives the harness, as JSON: none for
+/// codex-acp, which gets them in its environment.
+pub fn mcp_servers_json(spec: Spec) -> str {
+    if is_codex(spec.command) {
+        return "[]"
+    }
+    let out: Vec<str> = []
+    for m in spec.mcp_servers {
+        let keys: Vec<str> = []
+        m.env.for_each { k, _ => keys.push(k.clone()) }
+        keys.sort()
+        let env: Vec<str> = []
+        for k in keys {
+            env.push("{\"name\":${looprail.agent.acp.go_quote(k)},\"value\":${looprail.agent.acp.go_quote(m.env.lookup(k) ?? "")}}")
+        }
+        out.push("{\"args\":${looprail.agent.acp.strings_json(m.args)},\"command\":${looprail.agent.acp.go_quote(m.command)},\"env\":[${std.text.join(env, ",")}],\"name\":${looprail.agent.acp.go_quote(m.name)}}")
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// dir made absolute against looprail's folder, as Go's filepath.Abs does.
+priv fn abs_dir(dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let d = if dir.is_empty() { "." } else { dir.clone() }
+    if d.starts_with("/") {
+        return std.path.normalize(d)
+    }
+    let cwd = std.sys.Env.var("PWD") ?? ""
+    let here = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))
+    let there = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(cwd))
+    let same = cwd.starts_with("/") && here is .Ok(a) && there is .Ok(b) && a.file_id() is .Some(x) && b.file_id() is .Some(y) && x == y
+    if !same {
+        cwd = std.sys.Fs.resolve(".") ?? "/"
+    }
+    std.path.normalize("$cwd/$d")
+}
+
+/// Spawns the harness, initializes it, opens a session in the spec's
+/// directory and applies the model. A model that is not offered, or not
+/// applied, is an error naming the model. A harness that refuses the
+/// session for want of a sign-in fails with an AuthRequired error. With
+/// Spec.auth_only it opens no session. Every failure past the spawn is a
+/// StartError.
+pub fn start<H: Hooks>(spec: Spec, ctx: Ctx, mut h: H) -> Session needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } fails { Error } {
+    if spec.command.is_empty() {
+        fail .Text { text: "the agent has no command" }
+    }
+    let cwd = abs_dir(spec.cwd)
+    let env = try { harness_env(spec)? } catch {
+        CodexConfigError { message } => fail .Text { text: (CodexConfigError { message }).error() },
+    }
+    let cmd = std.sys.command(spec.command[0])
+    for i in 1..spec.command.len() {
+        std.sys.arg(mut cmd, spec.command[i])
+    }
+    cmd.cwd = cwd.clone()
+    cmd.env = env
+    cmd.stdout = .Capture
+    cmd.stderr = if spec.stderr.is_empty() { .Null } else { .File { path: spec.stderr.clone(), append: true } }
+    let made = try looprail.procgroup.new()
+    let group = match move made {
+        .Ok(g) => g,
+        .Err(e) => fail .Text { text: e.text() },
+    }
+    let joined = try looprail.procgroup.join(group, cmd, .Pipe)
+    let member = match move joined {
+        .Ok(m) => m,
+        .Err(e) => {
+            looprail.procgroup.close(move group)
+            fail .Text { text: "starting ${spec.command[0]}: ${e.text()}" }
+        },
+    }
+    let win = member.take_stdin()
+    let rout = member.take_stdout()
+    let w = match move win {
+        .Some(fd) => std.os.into_raw(move fd),
+        .None => -1,
+    }
+    let r = match move rout {
+        .Some(fd) => std.os.into_raw(move fd),
+        .None => -1,
+    }
+    let options = looprail.bgtask.Options { grace: grace_of(spec), quiet: quiet_of(spec) }
+    let s = Session {
+        pid: member.pid(), pgid: looprail.procgroup.id(group),
+        spec: spec.clone(), t: looprail.agent.acp.Transport.pipe(r, w), member: .Some(member), group: .Some(group),
+        client: new_client(spec), tasks: looprail.bgtask.new(options),
+    }
+    s.tracker_last = s.t.now()
+    let opened = s.open(ctx, mut h, cwd)
+    if opened is .Err((stage, err)) {
+        let agent = s.agent.clone()
+        let version = s.version.clone()
+        let protocol = s.protocol
+        s.close()
+        fail .Start { error: StartError { stage, agent, version, protocol, inner: err } }
+    }
+    s
+}
+
+/// Initializes the harness and opens the session, and says at which stage
+/// it failed.
+fn Session.open<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, cwd: str) -> Result<(), (str, Error)> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let caps = "{\"_meta\":${looprail.agent.acp.go_json(looprail.bgtask.client_meta(std.json.Value.Null))},\"auth\":{"
+    if s.spec.auth_only {
+        caps.push("\"terminal\":true")
+    }
+    caps.push("},\"fs\":{\"readTextFile\":true")
+    if !s.spec.read_only {
+        caps.push(",\"writeTextFile\":true")
+    }
+    caps.push("}}")
+    let params = "{\"clientCapabilities\":$caps,\"clientInfo\":{\"name\":\"looprail\",\"version\":\"1\"},\"protocolVersion\":1}"
+    let init = match s.call(mut h, ctx, "initialize", "initialize", params) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(("initialize", e)),
+    }
+    let v = parse_value(init)
+    let info = member(v, "agentInfo")
+    if info is .Some(i) && i.is_object() {
+        s.agent = member_str(.Some(i.clone()), "name")
+        s.version = member_str(.Some(i.clone()), "version")
+    }
+    s.protocol = match member(v, "protocolVersion") {
+        .Some(n) => n.as_i64() ?? 0,
+        .None => 0,
+    }
+    s.async = looprail.bgtask.advertised(member(v, "_meta") ?? std.json.Value.Null)
+    s.auth_methods = auth_methods_of(member(v, "authMethods"))
+    let agent_caps = member(v, "agentCapabilities")
+    let auth_caps: Option<std.json.Value> = match agent_caps {
+        .Some(c) => member(c, "auth"),
+        .None => .None,
+    }
+    s.can_logout = match auth_caps {
+        .Some(a) => match member(a, "logout") {
+            .Some(l) => !l.is_null(),
+            .None => false,
+        },
+        .None => false,
+    }
+    if s.spec.auth_only {
+        return .Ok(())
+    }
+    let offered = match agent_caps {
+        .Some(c) => match member(c, "loadSession") {
+            .Some(b) => b.as_bool() ?? false,
+            .None => false,
+        },
+        .None => false,
+    }
+    let options: Vec<looprail.agent.acp.ConfigOption> = []
+    let loaded = s.load(ctx, mut h, cwd, offered, mut options)
+    if !loaded {
+        let meta = claude_session_meta(s.spec)
+        let params = "{${meta}\"cwd\":${looprail.agent.acp.go_quote(cwd)},\"mcpServers\":${mcp_servers_json(s.spec)}}"
+        let sess = match s.call(mut h, ctx, "session/new", "session/new", params) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(("session/new", auth_required(e))),
+        }
+        let sv = parse_value(sess)
+        s.id = member_str(.Some(sv.clone()), "sessionId")
+        options = config_list(sv)
+    }
+    if model_option(options) is .Some((_, current, values)) {
+        s.models = values.clone()
+        s.default_model = current.clone()
+    }
+    if !s.spec.model.is_empty() {
+        let set = s.set_model(ctx, mut h, options)
+        match move set {
+            .Ok(o) => options = o,
+            .Err(e) => return .Err(("model", e)),
+        }
+    }
+    let config = claude_config(s.spec, options)
+    if s.set_config(ctx, mut h, config, options) is .Some(e) {
+        return .Err(("config", e))
+    }
+    .Ok(())
+}
+
+/// The value of a JSON text, Null for one that is none.
+pub fn parse_value(text: str) -> std.json.Value {
+    let v = try std.json.Value.parse(text)
+    match move v {
+        .Ok(x) => x,
+        .Err(_) => std.json.Value.Null,
+    }
+}
+
+priv fn config_list(v: std.json.Value) -> Vec<looprail.agent.acp.ConfigOption> {
+    let got = try looprail.agent.acp.config_options(v, "configOptions")
+    match move got {
+        .Ok(o) => o ?? [],
+        .Err(_) => [],
+    }
+}
+
+/// Continues the session Spec.load names, when the harness offers
+/// session/load, and says whether it did, else why in not_loaded. The
+/// history the harness replays reaches none of the hooks.
+fn Session.load<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, cwd: str, offered: bool, mut options: Vec<looprail.agent.acp.ConfigOption>) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.spec.load.is_empty() {
+        return false
+    }
+    if !offered {
+        s.not_loaded = "the harness does not offer session/load"
+        return false
+    }
+    s.client.replaying = true
+    let meta = claude_session_meta(s.spec)
+    let params = "{${meta}\"cwd\":${looprail.agent.acp.go_quote(cwd)},\"mcpServers\":${mcp_servers_json(s.spec)},\"sessionId\":${looprail.agent.acp.go_quote(s.spec.load)}}"
+    let got = s.call(mut h, ctx, "session/load", "session/load", params)
+    s.client.replaying = false
+    match got {
+        .Ok(r) => {
+            s.id = s.spec.load.clone()
+            options = config_list(parse_value(r))
+            true
+        },
+        .Err(e) => {
+            s.not_loaded = match e.rpc() {
+                .Some(re) => "session/load: ${re.message}",
+                .None => e.text(),
+            }
+            false
+        },
+    }
+}
+
+fn Session.set_config<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, config: Map<str, str>, options: Vec<looprail.agent.acp.ConfigOption>) -> Option<Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let ids: Vec<str> = []
+    config.for_each { k, _ => ids.push(k.clone()) }
+    ids.sort()
+    let current = options.clone()
+    for id in ids {
+        let value = config.lookup(id) ?? ""
+        let req = match config_request(s.id, current, id, value) {
+            .Ok(r) => r,
+            .Err(e) => return .Some(e),
+        }
+        match s.call(mut h, ctx, "session/set_config_option", "session/set_config_option", req) {
+            .Ok(r) => {
+                let v = parse_value(r)
+                let got = try looprail.agent.acp.config_options(v, "configOptions")
+                if got is .Ok(.Some(o)) {
+                    current = o.clone()
+                }
+            },
+            .Err(e) => return .Some(.Wrap { prefix: "config $id=$value", inner: e }),
+        }
+    }
+    .None
+}
+
+/// The params of session/set_config_option that sets id to value, or the
+/// ConfigNotOffered error of an option or a value the session lacks.
+pub fn config_request(session: str, options: Vec<looprail.agent.acp.ConfigOption>, id: str, value: str) -> Result<str, Error> {
+    let ids: Vec<str> = []
+    for o in options {
+        match o {
+            .Select { id: oid, options: values, .. } => {
+                if oid == id {
+                    let vals: Vec<str> = []
+                    for v in values {
+                        vals.push(v.value.clone())
+                    }
+                    if !vals.contains(value) {
+                        return .Err(.ConfigNotOffered { error: ConfigNotOfferedError { option: id.clone(), value: value.clone(), offered: vals } })
+                    }
+                    return .Ok("{\"configId\":${looprail.agent.acp.go_quote(oid)},\"sessionId\":${looprail.agent.acp.go_quote(session)},\"value\":${looprail.agent.acp.go_quote(value)}}")
+                }
+                ids.push(oid.clone())
+            },
+            .Boolean { id: oid, .. } => {
+                if oid == id {
+                    if value != "true" && value != "false" {
+                        return .Err(.ConfigNotOffered { error: ConfigNotOfferedError { option: id.clone(), value: value.clone(), offered: ["true", "false"] } })
+                    }
+                    return .Ok("{\"configId\":${looprail.agent.acp.go_quote(oid)},\"sessionId\":${looprail.agent.acp.go_quote(session)},\"type\":\"boolean\",\"value\":$value}")
+                }
+                ids.push(oid.clone())
+            },
+            .Other => (),
+        }
+    }
+    .Err(.ConfigNotOffered { error: ConfigNotOfferedError { option: id.clone(), value: "", offered: ids } })
+}
+
+/// The session's model option: its id, its current value and its values.
+pub fn model_option(options: Vec<looprail.agent.acp.ConfigOption>) -> Option<(str, str, Vec<Model>)> {
+    for o in options {
+        if o is .Select { id, category, current, options: values, .. } {
+            if category == .Some("model") {
+                return .Some((id.clone(), current.clone(), models_of(values)))
+            }
+        }
+    }
+    for o in options {
+        if o is .Select { id, current, options: values, .. } {
+            if id == "model" {
+                return .Some((id.clone(), current.clone(), models_of(values)))
+            }
+        }
+    }
+    .None
+}
+
+priv fn models_of(values: Vec<looprail.agent.acp.SelectOption>) -> Vec<Model> {
+    let out: Vec<Model> = []
+    for v in values {
+        out.push(Model { id: v.value.clone(), name: v.name.clone() })
+    }
+    out
+}
+
+fn Session.set_model<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, options: Vec<looprail.agent.acp.ConfigOption>) -> Result<Vec<looprail.agent.acp.ConfigOption>, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let model = s.spec.model.clone()
+    let (opt_id, _, values) = match model_option(options) {
+        .Some(o) => o,
+        .None => return .Err(.Text { text: "model $model: the harness offers no model option in its session configOptions" }),
+    }
+    let ids: Vec<str> = []
+    for v in values {
+        ids.push(v.id.clone())
+    }
+    if !ids.contains(model) {
+        return .Err(.ModelNotOffered { error: ModelNotOfferedError { model: model.clone(), offered: ids } })
+    }
+    let params = "{\"configId\":${looprail.agent.acp.go_quote(opt_id)},\"sessionId\":${looprail.agent.acp.go_quote(s.id)},\"value\":${looprail.agent.acp.go_quote(model)}}"
+    let r = match s.call(mut h, ctx, "session/set_config_option", "session/set_config_option", params) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(.Wrap { prefix: "model $model", inner: e }),
+    }
+    let after = config_list(parse_value(r))
+    let current = match model_option(after) {
+        .Some((_, cur, _)) => cur,
+        .None => "nothing",
+    }
+    if model_option(after).is_none() || current != model {
+        return .Err(.Text { text: "model $model was not applied; the session's model is $current" })
+    }
+    .Ok(after)
+}
+
+/// The _meta member of session/new for a claude-agent-acp session that is
+/// read_only with no commands: the tools of CLAUDE_UNUSABLE as
+/// claudeCode.options.disallowedTools, so the model is not offered them;
+/// "" otherwise. It ends with a comma.
+pub fn claude_session_meta(spec: Spec) -> str {
+    if !spec.read_only || spec.commands || !is_claude("", spec.command) {
+        return ""
+    }
+    "\"_meta\":{\"claudeCode\":{\"options\":{\"disallowedTools\":${looprail.agent.acp.strings_json(claude_unusable())}}}},"
+}
+
+/// The config session/set_config_option sets for spec, given the session's
+/// options: spec.config, with mode=CLAUDE_MODE added for a claude-agent-acp
+/// session whose config sets no mode, when its mode option offers
+/// CLAUDE_MODE and is not on it already.
+pub fn claude_config(spec: Spec, options: Vec<looprail.agent.acp.ConfigOption>) -> Map<str, str> {
+    if !is_claude("", spec.command) || spec.config.contains("mode") {
+        return spec.config.clone()
+    }
+    for o in options {
+        if o is .Select { id, current, options: values, .. } {
+            if id == "mode" {
+                let offered = false
+                for v in values {
+                    if v.value == CLAUDE_MODE {
+                        offered = true
+                    }
+                }
+                if current == CLAUDE_MODE || !offered {
+                    return spec.config.clone()
+                }
+                let config = spec.config.clone()
+                config.insert("mode", CLAUDE_MODE.clone())
+                return config
+            }
+        }
+    }
+    spec.config.clone()
+}
+
+/// Whether the harness process has exited.
+pub fn Session.exited(mut s: Session) -> bool needs { std.sys.ProcSys, std.os.Libc } {
+    if s.exit.is_some() {
+        return true
+    }
+    let taken = std.mem.replace(mut s.member, .None)
+    match move taken {
+        .Some(m) => {
+            let got = try m.try_wait()
+            if got is .Ok(.Some(e)) {
+                s.exit = .Some(e)
+            }
+            let back = std.mem.replace(mut s.member, .Some(m))
+            match move back {
+                .Some(x) => {
+                    let _ = (try x.wait()).is_ok()
+                },
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    s.exit.is_some()
+}
+
+/// The harness's exit, as Go's ProcessState writes it.
+pub fn Session.state(s: Session) -> str {
+    match s.exit {
+        .Some(e) => exit_text(e),
+        .None => "<nil>",
+    }
+}
+
+/// How a process ended, as Go's os.ProcessState.String writes it on Linux.
+pub fn exit_text(e: std.sys.Exit) -> str {
+    match e {
+        .Code { code } => "exit status $code",
+        .Signal { number } => "signal: ${signal_name(number)}",
+        .Unknown => "exit status -1",
+    }
+}
+
+/// A signal's name, as Go's syscall.Signal.String gives it on Linux.
+priv fn signal_name(n: u8) -> str {
+    let names: [str; 32] = ["", "hangup", "interrupt", "quit", "illegal instruction", "trace/breakpoint trap", "aborted", "bus error",
+        "floating point exception", "killed", "user defined signal 1", "segmentation fault", "user defined signal 2", "broken pipe",
+        "alarm clock", "terminated", "stack fault", "child exited", "continued", "stopped (signal)", "stopped", "stopped (tty input)",
+        "stopped (tty output)", "urgent I/O condition", "CPU time limit exceeded", "file size limit exceeded", "virtual timer expired",
+        "profiling timer expired", "window changed", "I/O possible", "power failure", "bad system call"]
+    let i = n.to_u64()
+    if i > 0 && i < 32 { names[i].clone() } else { "signal $n" }
+}
+
+/// Changes Spec.idle_limit for the turns to come, for a session that
+/// serves more than one step.
+pub fn Session.set_idle_limit(mut s: Session, d: i64) {
+    s.spec.idle_limit = d
+}
+
+/// Moves the tracker's virtual clock to the transport's, for a session on a
+/// simulated peer.
+fn Session.sync(mut s: Session) needs { std.sys.Clock } {
+    if !s.manual {
+        return
+    }
+    let now = s.t.now()
+    if now > s.clock_at {
+        looprail.bgtask.advance(s.tasks, (now - s.clock_at).to_i64())
+        s.clock_at = now
+    }
+}
+
+/// Waits for the harness to exit until deadline, and says whether it did.
+fn Session.wait_exit(mut s: Session, deadline: u64) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    loop {
+        if s.exited() {
+            return true
+        }
+        if s.member.is_none() || std.sys.Clock.now() >= deadline {
+            return false
+        }
+        // What the harness still writes is read and dropped, as Go's SDK
+        // reads on: a harness that flushes more than a pipe holds as it
+        // ends would otherwise block, and be killed.
+        if s.manual || s.t.closed() {
+            std.sys.Clock.sleep(std.time.millis(10))
+        } else {
+            let _ = s.t.recv(std.sys.Clock.now() + 10_000_000)
+        }
+    }
+}
+
+/// Ends the session and stops the harness: it closes stdin, waits a moment
+/// for the harness to exit, then kills its process group.
+pub fn Session.close(move s: Session) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.t.close_write()
+    if !s.wait_exit(std.sys.Clock.now() + CLOSE_WAIT) {
+        s.kill_group()
+        let _ = s.wait_exit(std.sys.Clock.now() + KILL_WAIT)
+    }
+    s.finish()
+}
+
+/// Ends the session at once: it kills the harness's process group with no
+/// wait for the harness to exit by itself, for a run a person killed.
+pub fn Session.kill(move s: Session) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.t.close_write()
+    s.kill_group()
+    let _ = s.wait_exit(std.sys.Clock.now() + KILL_WAIT)
+    s.finish()
+}
+
+/// Releases the group, reaps the harness and frees what the session holds.
+fn Session.finish(move s: Session) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let Session { t, member, group, tasks, .. } = move s
+    match move group {
+        .Some(g) => looprail.procgroup.close(move g),
+        .None => (),
+    }
+    match move member {
+        .Some(m) => {
+            let _ = (try m.wait()).is_ok()
+        },
+        .None => (),
+    }
+    t.close()
+    looprail.bgtask.close(move tasks)
+}
+
+/// The tracker of a session's background tasks.
+fn Session.touch(mut s: Session, model: bool) needs { std.sys.Clock } {
+    s.sync()
+    if model {
+        looprail.bgtask.working(s.tasks)
+    } else {
+        looprail.bgtask.touch(s.tasks)
+    }
+    s.tracker_last = s.t.now()
+}
+
+/// Sends a request and waits for its answer, reading the harness
+/// meanwhile, as Go's call does: it fails once the harness exits or closes
+/// its connection first, once ctx ends, and once the open turn ended.
+fn Session.call<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, what: str, method: str, params: str) -> Result<str, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.next_id += 1
+    let id = s.next_id
+    s.t.set_cancel(ctx.cancel)
+    // The write reads the harness meanwhile, and gives up once ctx is
+    // cancelled: a harness that reads nothing cannot hold the call.
+    let sent = s.t.write_line(looprail.agent.acp.request_line(id, method, params), true, 0)
+    let out = match sent {
+        .Done => s.await_response(mut h, ctx, what, method, id),
+        .Cancelled => {
+            s.cancelled = true
+            .Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: request_error_of(s.cause()) } })
+        },
+        .Failed => s.gone(what),
+    }
+    s.t.set_cancel(-1)
+    out
+}
+
+/// How long a cancel's notifications wait for a harness that takes
+/// nothing, in milliseconds.
+priv const CANCEL_PATIENCE: i32 = 5000
+
+/// The error of a call whose harness went: exited, or closed its
+/// connection with no exit within CLOSE_WAIT.
+fn Session.gone(mut s: Session, what: str) -> Result<str, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.wait_exit(std.sys.Clock.now() + CLOSE_WAIT) {
+        return .Err(.Text { text: "$what: the harness exited (${s.state()})" })
+    }
+    .Err(.Text { text: "$what: the harness closed its connection" })
+}
+
+/// Whether ctx, or the open turn, has ended.
+fn Session.done(mut s: Session, ctx: Ctx) -> bool needs { std.sys.Clock } {
+    s.cancelled || s.client.cause().is_some() || s.t.now() >= ctx.deadline
+}
+
+/// Why ctx, or the open turn, ended: the turn's cause, Canceled or
+/// DeadlineExceeded.
+fn Session.cause(s: Session) -> Error {
+    if s.client.cause() is .Some(e) {
+        return e
+    }
+    if s.cancelled { .Canceled } else { .DeadlineExceeded }
+}
+
+/// The error Go's SDK fails a request whose context ended with, as toReqErr
+/// makes it of the cause.
+priv fn request_error_of(cause: Error) -> looprail.agent.acp.RpcError {
+    if cause is .Rpc { error } {
+        return error.clone()
+    }
+    if cause.is_canceled() {
+        return looprail.agent.acp.cancelled_error()
+    }
+    looprail.agent.acp.handler_error(cause.text())
+}
+
+fn Session.await_response<H: Hooks>(mut s: Session, mut h: H, ctx: Ctx, what: str, method: str, id: i64) -> Result<str, Error> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    loop {
+        for i in 0..s.responses.len() {
+            if s.responses[i].0 == id {
+                let (_, result, error) = s.responses.remove(i) ?? (0i64, Option.None, Option.None)
+                if error is .Some(e) {
+                    if s.closed || s.exited() {
+                        return s.gone(what)
+                    }
+                    return .Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: e } })
+                }
+                return .Ok(result ?? "null")
+            }
+        }
+        if s.done(ctx) {
+            if s.closed {
+                return s.gone(what)
+            }
+            // The SDK cancels the request, and a prompt's turn.
+            let line = looprail.agent.acp.notification_line("$/cancel_request", "{\"requestId\":$id}")
+            if s.t.write_line(line, false, CANCEL_PATIENCE) == .Done && method == "session/prompt" {
+                let _ = s.t.write_line(looprail.agent.acp.notification_line("session/cancel", "{\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"), false, CANCEL_PATIENCE)
+            }
+            return .Err(.Wrap { prefix: what.clone(), inner: .Rpc { error: request_error_of(s.cause()) } })
+        }
+        if s.closed || s.exited() {
+            return s.gone(what)
+        }
+        let _ = s.pump(mut h, ctx.deadline)
+    }
+}
+
+/// What one read of the harness gave.
+@derive(Copy, std.Eq)
+priv enum Got {
+    Line,
+    Timeout,
+    Closed,
+    Cancelled,
+}
+
+/// Reads one message the harness sent, by deadline, and handles it: a
+/// response is kept for the call that waits on it, a request answered and a
+/// notification heard. It also answers the permission requests whose wait
+/// for an announcement ended, and moves the stops of tasks along.
+fn Session.pump<H: Hooks>(mut s: Session, mut h: H, deadline: u64) -> Got needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if h.cancel() {
+        s.cancelled = true
+        return .Cancelled
+    }
+    let now = s.t.now()
+    let until = deadline
+    for p in s.parked {
+        until = std.num.min(until, p.since + ANNOUNCE_WAIT)
+    }
+    for st in s.stops {
+        if !st.done {
+            until = std.num.min(until, if st.phase == 0 { st.stop_deadline } else { st.deadline })
+        }
+    }
+    if !s.manual {
+        until = std.num.min(until, now + EXIT_POLL)
+    }
+    let got = s.t.recv(until)
+    s.sync()
+    let out = match got {
+        .Line { line } => {
+            if !s.spec.wire.is_empty() {
+                append_to(s.spec.wire, "$line\n")
+            }
+            s.dispatch(mut h, line)
+            Got.Line
+        },
+        .Timeout => Got.Timeout,
+        .Closed => {
+            s.closed = true
+            Got.Closed
+        },
+        .Cancelled => {
+            s.cancelled = true
+            Got.Cancelled
+        },
+    }
+    s.serve_parked(mut h)
+    s.advance_stops(mut h)
+    if h.cancel() {
+        s.cancelled = true
+    }
+    out
+}
+
+fn Session.dispatch<H: Hooks>(mut s: Session, mut h: H, line: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let msg = match looprail.agent.acp.parse(line) {
+        .Some(m) => m,
+        .None => {
+            s.client.logf("looprail: failed to parse incoming message: $line\n")
+            return
+        },
+    }
+    match msg {
+        .Response { id, result, error } => {
+            let n = looprail.agent.acp.id_int(id) ?? -1
+            if !s.stop_answered(n, result, error) {
+                s.responses.push((n, result.clone(), error.clone()))
+            }
+        },
+        .Request { id, method, params } => s.request(mut h, id, method, params ?? "null"),
+        .Notification { method, params } => s.notification(mut h, method, params ?? "null"),
+    }
+}
+
+fn Session.reply(mut s: Session, id: str, answer: Result<str, looprail.agent.acp.RpcError>) needs { std.os.Libc, std.sys.Process } {
+    let line = match answer {
+        .Ok(r) => looprail.agent.acp.result_line(id, r),
+        .Err(e) => looprail.agent.acp.error_line(id, e),
+    }
+    let _ = s.t.send(line)
+}
+
+fn Session.request<H: Hooks>(mut s: Session, mut h: H, id: str, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let p = parse_value(params)
+    if method == "session/request_permission" || method == "fs/read_text_file" || method == "fs/write_text_file" {
+        // Go's SDK decodes the params and validates them before its client
+        // sees them: one that fails either is answered Invalid params.
+        let bad = invalid_params_of(method, p)
+        if !bad.is_empty() {
+            s.reply(id, .Err(looprail.agent.acp.invalid_params(.Some(looprail.agent.acp.object1("error", .Str { value: bad })))))
+            return
+        }
+    }
+    if method == "session/request_permission" {
+        let call = match tool_call_of(p) {
+            .Some(c) => c,
+            .None => {
+                s.reply(id, .Err(looprail.agent.acp.invalid_params(.Some(looprail.agent.acp.object1("error", .Str { value: "the toolCall does not decode" })))))
+                return
+            },
+        }
+        s.parked.push(Parked { id: id.clone(), call, options: options_of(p), since: s.t.now() })
+        s.serve_parked(mut h)
+        return
+    }
+    if method == "fs/read_text_file" {
+        // The result is a ReadTextFileResponse, the text a JSON string in
+        // it, as Go's SDK marshals it: raw, the text would end the line
+        // early and could be read as messages of looprail's.
+        let answer: Result<str, looprail.agent.acp.RpcError> = match read_text_file(h, member_str(.Some(p.clone()), "path"), opt_int(p, "line"), opt_int(p, "limit")) {
+            .Ok(text) => .Ok(read_result(text)),
+            .Err(e) => .Err(e),
+        }
+        s.reply(id, answer)
+        return
+    }
+    if method == "fs/write_text_file" {
+        let answer = s.client.write_text_file(h, member_str(.Some(p.clone()), "path"), member_str(.Some(p.clone()), "content"))
+        s.reply(id, answer)
+        return
+    }
+    if method.starts_with("terminal/") {
+        s.reply(id, .Err(looprail.agent.acp.handler_error("looprail offers no terminal")))
+        return
+    }
+    if method == GROK_NOTIFICATION {
+        s.extension(mut h, method, params)
+        s.reply(id, .Ok("null"))
+        return
+    }
+    s.reply(id, .Err(looprail.agent.acp.method_not_found(method)))
+}
+
+/// The result of fs/read_text_file for text, as Go's SDK marshals a
+/// ReadTextFileResponse.
+pub fn read_result(text: str) -> str {
+    "{\"content\":${looprail.agent.acp.go_quote(text)}}"
+}
+
+/// The JSON type of v as Go's json errors name it.
+priv fn go_json_type(v: std.json.Value) -> str {
+    if v.is_str() { "string" } else if v.is_number() { "number" } else if v.is_bool() { "bool" } else if v.is_array() { "array" } else if v.is_object() { "object" } else { "null" }
+}
+
+/// Why Go's SDK refuses the params of a client method as Invalid params,
+/// "" when it takes them: a member of the wrong type, as json.Unmarshal
+/// says it, or a required one missing, as Validate says it.
+pub fn invalid_params_of(method: str, p: std.json.Value) -> str {
+    let strukt = if method == "fs/read_text_file" { "ReadTextFileRequest" } else if method == "fs/write_text_file" { "WriteTextFileRequest" } else { "RequestPermissionRequest" }
+    if !p.is_null() && !p.is_object() {
+        return "json: cannot unmarshal ${go_json_type(p)} into Go value of type acp.$strukt"
+    }
+    let strings: Vec<str> = if method == "session/request_permission" { ["sessionId"] } else if method == "fs/read_text_file" { ["path", "sessionId"] } else { ["content", "path", "sessionId"] }
+    for k in strings {
+        if member(p, k) is .Some(v) && !v.is_null() && !v.is_str() {
+            return "json: cannot unmarshal ${go_json_type(v)} into Go struct field $strukt.$k of type string"
+        }
+    }
+    if method == "fs/read_text_file" {
+        for k in ["line", "limit"] {
+            if member(p, k) is .Some(v) && !v.is_null() && v.as_i64().is_none() {
+                let what = if v.is_number() { "number ${v.encode()}" } else { go_json_type(v) }
+                return "json: cannot unmarshal $what into Go struct field $strukt.$k of type int"
+            }
+        }
+        if member_str(.Some(p.clone()), "path").is_empty() {
+            return "path is required"
+        }
+        return ""
+    }
+    if method == "fs/write_text_file" {
+        if member_str(.Some(p.clone()), "content").is_empty() {
+            return "content is required"
+        }
+        if member_str(.Some(p.clone()), "path").is_empty() {
+            return "path is required"
+        }
+        return ""
+    }
+    let options = member(p, "options")
+    if options is .Some(o) && !o.is_null() && !o.is_array() {
+        return "json: cannot unmarshal ${go_json_type(o)} into Go struct field $strukt.options of type []acp.PermissionOption"
+    }
+    if options.is_none() || (options is .Some(o) && o.is_null()) {
+        return "options is required"
+    }
+    ""
+}
+
+priv fn opt_int(v: std.json.Value, key: str) -> Option<i64> {
+    match member(v, key) {
+        .Some(n) => n.as_i64(),
+        .None => .None,
+    }
+}
+
+/// The toolCall of a permission request.
+priv fn tool_call_of(p: std.json.Value) -> Option<looprail.agent.acp.ToolCallUpdate> {
+    let tc = match member(p, "toolCall") {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    let got = try looprail.agent.acp.tool_call(tc, false)
+    match move got {
+        .Ok(c) => .Some(c),
+        .Err(_) => .None,
+    }
+}
+
+priv fn options_of(p: std.json.Value) -> Vec<PermissionOption> {
+    let out: Vec<PermissionOption> = []
+    if member(p, "options") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(o) {
+                let ov = o.to_owned()
+                out.push(PermissionOption { id: member_str(.Some(ov.clone()), "optionId"), name: member_str(.Some(ov.clone()), "name"), kind: member_str(.Some(ov), "kind") })
+            }
+        }
+    }
+    out
+}
+
+/// Answers the permission requests that can be answered now.
+fn Session.serve_parked<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    let i: u64 = 0
+    while i < s.parked.len() {
+        let p = s.parked[i].clone()
+        let now = if p.cancelled { p.since + ANNOUNCE_WAIT } else { s.t.now() }
+        match s.client.request_permission(mut h, p.call, p.options, p.since, now) {
+            .Wait { .. } => i += 1,
+            .Answer { result } => {
+                let _ = (try s.parked.remove(i)).is_ok()
+                s.reply(p.id, .Ok(result))
+            },
+            .Error { error } => {
+                let _ = (try s.parked.remove(i)).is_ok()
+                s.reply(p.id, .Err(error))
+            },
+        }
+    }
+}
+
+fn Session.notification<H: Hooks>(mut s: Session, mut h: H, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if method == "session/update" {
+        match looprail.agent.acp.session_update(params) {
+            .Some((_, .Other { raw, .. })) => s.task_update(mut h, raw),
+            .Some((_, u)) => {
+                if s.client.replaying {
+                    return
+                }
+                s.touch(model_work(u))
+                s.client.session_update(mut h, u)
+            },
+            .None => s.client.logf("looprail: failed to handle notification session/update\n"),
+        }
+        return
+    }
+    if method == "$$/cancel_request" {
+        // Go's SDK cancels the context of the request it names, which ends
+        // a permission request's wait for its call's announcement.
+        let target = match member(parse_value(params), "requestId") {
+            .Some(r) => looprail.agent.acp.id_key(r.encode()),
+            .None => return,
+        }
+        for i in 0..s.parked.len() {
+            if looprail.agent.acp.id_key(s.parked[i].id) == target {
+                s.parked[i].cancelled = true
+            }
+        }
+        s.serve_parked(mut h)
+        return
+    }
+    if method.starts_with("_") {
+        s.extension(mut h, method, params)
+        return
+    }
+    s.client.logf("looprail: failed to handle notification $method\n")
+}
+
+/// Hears grok's notifications, which carry its compactions.
+fn Session.extension<H: Hooks>(mut s: Session, mut h: H, method: str, params: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if method != GROK_NOTIFICATION {
+        return
+    }
+    s.touch(false)
+    if grok_compaction(params) is .Some(cp) {
+        s.client.grok_compacting = cp.status == COMPACTION_STARTED
+        s.client.covered = true
+        s.client.compacted(mut h, cp)
+    }
+}
+
+/// Hears a session update of a kind the SDK does not know: a background
+/// task update goes to the tracker, any other is ignored.
+fn Session.task_update<H: Hooks>(mut s: Session, mut h: H, raw: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    if s.client.replaying {
+        return
+    }
+    s.touch(false)
+    let u = match looprail.bgtask.parse(raw) {
+        .Some(x) => x,
+        .None => return,
+    }
+    s.sync()
+    let started = looprail.bgtask.apply(s.tasks, u)
+    s.tracker_last = s.t.now()
+    let ended = u.kind == looprail.bgtask.KIND_STATE && (looprail.bgtask.Task { id: "", state: u.state.clone() }).terminal()
+    if ended && s.client.ends.contains(u.id) {
+        let _ = s.client.ends.remove(u.id)
+        let _ = s.client.ended_tasks.insert(u.id.clone())
+    }
+    if started || (ended && !looprail.bgtask.prompting(s.tasks)) {
+        // After the prompt, what the agent says next answers the task's
+        // notification. During the prompt a task's end is no boundary.
+        s.client.fresh = true
+    }
+    let dropped = looprail.bgtask.dropped(s.tasks)
+    if !dropped.is_empty() {
+        s.stop_dropped(dropped)
+    }
+    h.on_task(u)
+    s.client.applied = true
+    s.client.applies += 1
+    s.report_waiting(mut h)
+}
+
+/// Feeds the session a task update as the harness sends it, raw JSON, as
+/// Go's tests call HandleExtensionMethod.
+pub fn Session.hear<H: Hooks>(mut s: Session, mut h: H, update: str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.task_update(mut h, update)
+}
+
+/// Applies a task update to the tracker directly, as Go's tests do.
+pub fn Session.apply(mut s: Session, u: looprail.bgtask.Update) needs { std.sys.Clock } {
+    s.sync()
+    let _ = looprail.bgtask.apply(s.tasks, u)
+    s.tracker_last = s.t.now()
+}
+
+/// The tasks still live.
+pub fn Session.live(s: Session) -> Vec<looprail.bgtask.Task> {
+    looprail.bgtask.live(s.tasks)
+}
+
+/// Whether the harness speaks the AIR asyncTasks extension: it advertised
+/// it, or sent a task update.
+pub fn Session.background_tasks(s: Session) -> bool {
+    s.async || looprail.bgtask.seen(s.tasks)
+}
+
+/// Every background task the harness reported.
+pub fn Session.tasks(s: Session) -> Vec<looprail.bgtask.Task> {
+    looprail.bgtask.tasks(s.tasks)
+}
+
+/// Records the end of a call to tool, one of a server of Spec.reports, as
+/// Client.answered says.
+pub fn Session.answered(mut s: Session, tool: str, args: str, msg: str) needs { std.os.Libc } {
+    s.client.answered(tool, args, msg)
+}
+
+/// Tells the hooks what the turn waits for, when a wait is on and it
+/// changed.
+fn Session.report_waiting<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Clock } {
+    if !s.client.waiting {
+        return
+    }
+    s.sync()
+    let now = looprail.bgtask.waiting(s.tasks)
+    if now != s.client.waiting_for {
+        s.client.waiting_for = now.clone()
+        h.on_waiting(now)
+    }
+}
+
+fn Session.set_waiting<H: Hooks>(mut s: Session, mut h: H, on: bool) needs { std.sys.Clock } {
+    s.client.waiting = on
+    if on {
+        s.report_waiting(mut h)
+        return
+    }
+    let was = std.mem.replace(mut s.client.waiting_for, "")
+    if !was.is_empty() {
+        h.on_waiting("")
+    }
+}
+
+/// Runs one turn and returns its last assistant message, with the error
+/// that ended it, as Go's Prompt does. When session/prompt ends with
+/// end_turn while a background task or an autonomous turn is live, the turn
+/// goes on until nothing is, and the last autonomous turn's message is the
+/// last message; a wait that goes the idle limit with no update is an Idle
+/// error, unless the last message is final: then the tasks still live are
+/// stopped, forgotten and in Turn.abandoned. A permission the session is
+/// refused fails that call and lets the agent go on, and the turn's refused
+/// lists them. An agent that asks for more than GATE_REFUSALS refused calls
+/// ends the turn with a Permission error, and one that makes the same
+/// failing call REPEAT_LIMIT times in a row ends it with a Repeat error. A
+/// usage limit is a Limited error, also when the turn ends with end_turn and
+/// its last line is a limit notice.
+pub fn Session.prompt<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H, text: str) -> (Turn, Option<Error>) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.cancelled = false
+    // What the harness sent since the last call belongs to the time
+    // between the turns, not to this one.
+    s.drain(mut h)
+    s.client.begin(s.id)
+    s.prompt_started(mut h, ctx)
+    let params = "{\"prompt\":[{\"text\":${looprail.agent.acp.go_quote(text)},\"type\":\"text\"}],\"sessionId\":${looprail.agent.acp.go_quote(s.id)}}"
+    let got = s.call(mut h, ctx, "session/prompt", "session/prompt", params)
+    looprail.bgtask.prompt_ended(s.tasks)
+    let resp = match got {
+        .Ok(r) => parse_value(r),
+        .Err(_) => std.json.Value.Null,
+    }
+    let stop = member_str(.Some(resp.clone()), "stopReason")
+    let err: Option<Error> = match got {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+    let abandoned: Option<(Vec<looprail.bgtask.Task>, str)> = .None
+    if err.is_none() && stop == looprail.agent.acp.STOP_END_TURN && !s.done(ctx) && !is_limit_text(s.client.text.text()) {
+        match s.wait_tasks(mut h, ctx) {
+            .Ok(a) => abandoned = a,
+            .Err(e) => err = .Some(e),
+        }
+    }
+    let ctx_ended = s.done(ctx)
+    let cause: Option<Error> = if ctx_ended { .Some(s.cause()) } else { .None }
+    let turn = s.client.end()
+    if abandoned is .Some((tasks, last)) {
+        turn.abandoned = tasks.clone()
+        turn.text = last.clone()
+    }
+    if member(resp, "usage") is .Some(u) && u.is_object() {
+        turn.usage = Usage {
+            input_tokens: opt_int(u, "inputTokens") ?? 0, output_tokens: opt_int(u, "outputTokens") ?? 0, total_tokens: opt_int(u, "totalTokens") ?? 0,
+            cached_read: opt_int(u, "cachedReadTokens") ?? 0, cached_write: opt_int(u, "cachedWriteTokens") ?? 0, thought: opt_int(u, "thoughtTokens") ?? 0,
+            context_used: turn.usage.context_used,
+        }
+    }
+    turn.usage.lower_bound = true
+    turn.stop = stop.clone()
+    // A cancelled turn's usage is never reported: the SDK drops the response
+    // once the context ends, and the harnesses answer session/cancel with no
+    // usage or with zeros.
+    let cut_off = ctx_ended || stop == looprail.agent.acp.STOP_CANCELLED
+    if cut_off && turn.usage.input_tokens == 0 && turn.usage.output_tokens == 0 {
+        turn.usage.unknown = true
+    }
+    if cause is .Some(c) && !c.is_canceled() {
+        return (turn, .Some(c.clone()))
+    }
+    if err is .Some(e) {
+        if is_limit_error(e) {
+            return (turn, .Some(.Limited { msg: e.text() }))
+        }
+        return (turn, .Some(auth_required(e.clone())))
+    }
+    if turn.stop == looprail.agent.acp.STOP_REFUSAL {
+        return (turn, .Some(.Text { text: "the harness refused the prompt" }))
+    }
+    if is_limit_text(turn.text) {
+        let msg = "${turn.stop}: ${last_line(turn.text)}"
+        return (turn, .Some(.Limited { msg }))
+    }
+    if turn.stop == looprail.agent.acp.STOP_END_TURN {
+        return (turn, .None)
+    }
+    let reason = "the turn ended with ${turn.stop}, not end_turn"
+    (turn, .Some(.Text { text: reason }))
+}
+
+/// Reads what the harness already sent, without waiting.
+fn Session.drain<H: Hooks>(mut s: Session, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    loop {
+        let got = s.pump(mut h, 0)
+        if got != .Line {
+            break
+        }
+    }
+}
+
+/// Sends SIGKILL to the harness's process group.
+fn Session.kill_group(mut s: Session) needs { std.sys.ProcSys } {
+    if s.pgid > 0 {
+        let _ = (try std.sys.ProcSys.send_signal(0 - s.pgid, std.sys.SIGKILL)).is_ok()
+    }
+}
+
+/// Reads and hears what the harness sends between calls, until ctx ends or
+/// the hooks cancel: Go's session hears it on its own, as it comes.
+pub fn Session.hear_between<H: Hooks>(mut s: Session, ctx: Ctx, mut h: H) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+    s.cancelled = false
+    s.t.set_cancel(ctx.cancel)
+    while !s.done(ctx) && !s.closed {
+        let _ = s.pump(mut h, ctx.deadline)
+    }
+    s.t.set_cancel(-1)
+}

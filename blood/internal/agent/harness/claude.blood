@@ -1,0 +1,177 @@
+namespace looprail.agent.harness
+
+/// The argv[0] of the Claude harness.
+pub const CLAUDE_COMMAND: str = "claude-agent-acp"
+
+/// The variable of Claude Code's idle timeout on an MCP tool call: a call
+/// with no response and no progress notification for that many
+/// milliseconds fails, 30 minutes for a stdio server. 0 turns it off. A tool
+/// that waits for a person blocks longer, and its server sends nothing while
+/// it waits.
+pub const CLAUDE_TOOL_IDLE: str = "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"
+
+/// env as it is, unless command starts claude-agent-acp. Then it is env, or
+/// the process's own environment when env is .None, with
+/// CLAUDE_TOOL_IDLE=0 added when it does not set it. Claude Code's limit on
+/// a whole tool call, MCP_TOOL_TIMEOUT, is almost 28 hours by default, and
+/// stays as it is.
+pub fn claude_env(command: Vec<str>, env: Option<Vec<str>>) -> Option<Vec<str>> needs { std.sys.ProcSys } {
+    if command.is_empty() || base(command[0]) != CLAUDE_COMMAND {
+        return env.clone()
+    }
+    let out = if env is .Some(e) { e.clone() } else { std.sys.inherited_env() }
+    for kv in out {
+        if kv.starts_with("$CLAUDE_TOOL_IDLE=") {
+            return .Some(out.clone())
+        }
+    }
+    out.push("$CLAUDE_TOOL_IDLE=0")
+    .Some(out)
+}
+
+/// The Claude Code tools that run commands or edit files, which a
+/// read-only session with no Commands is refused every call of.
+pub const CLAUDE_UNUSABLE: [str; 9] = ["Bash", "BashOutput", "KillShell", "KillBash", "PowerShell", "Edit", "MultiEdit", "Write", "NotebookEdit"]
+
+/// The mode a claude-agent-acp session starts in unless its config sets
+/// one: default, in which Claude Code asks the client before a tool call its
+/// rules do not allow. With no mode set, claude-agent-acp starts a session in
+/// auto, which settles those calls with a check of its own instead of asking
+/// looprail, so a read-only session's refusals do not reach the model.
+pub const CLAUDE_MODE: str = "default"
+
+/// The model families claude-agent-acp offers an alias for whose version
+/// Claude Code reads from ANTHROPIC_DEFAULT_<FAMILY>_MODEL, a fresh list
+/// each call.
+pub fn claude_families() -> Vec<str> {
+    ["opus", "sonnet", "haiku"]
+}
+
+/// Whether an llm row starts claude-agent-acp: its provider is claude and
+/// it has no command, or its command starts claude-agent-acp.
+pub fn is_claude(provider: str, command: Vec<str>) -> bool {
+    if !command.is_empty() {
+        return base(command[0]) == CLAUDE_COMMAND
+    }
+    provider == "claude"
+}
+
+/// The model of a claude-agent-acp session. alias is the value the
+/// session's model option selects. id, set when the model names a version,
+/// is the versioned id the alias is pinned to.
+pub struct ClaudeModel {
+    pub alias: str = ""
+    pub id: str = ""
+}
+
+/// A versioned Claude model id of a family with no alias to select.
+pub struct UnknownFamilyError {
+    pub model: str
+    pub family: str
+}
+
+/// The error's text, as Go's Error gives it.
+pub fn UnknownFamilyError.error(e: UnknownFamilyError) -> str {
+    "model ${e.model} is of the family ${e.family}, which claude-agent-acp has no alias for; use one of ${std.text.join(claude_families(), ", ")}"
+}
+
+/// Whether s[from..to] is a version, [0-9]+(?:-[0-9]+)*: runs of ASCII
+/// digits joined by single dashes.
+priv fn is_version(s: str, from: u64, to: u64) -> bool {
+    if from >= to {
+        return false
+    }
+    let digit = false
+    for i in from..to {
+        let b = s.byte(i)
+        if b >= '0' && b <= '9' {
+            digit = true
+        } else if b == '-' && digit {
+            digit = false
+        } else {
+            return false
+        }
+    }
+    digit
+}
+
+/// The family and version of s[from..] as ([a-z]+)-([0-9]+(?:-[0-9]+)*)$
+/// matches it, or .None.
+priv fn family_version(s: str, from: u64) -> Option<(str, str)> {
+    let i = from
+    while i < s.len() && s.byte(i) >= 'a' && s.byte(i) <= 'z' {
+        i += 1
+    }
+    if i == from || i >= s.len() || s.byte(i) != '-' || !is_version(s, i + 1, s.len()) {
+        return .None
+    }
+    .Some((s[from..i].clone(), s[i + 1..].clone()))
+}
+
+/// Reads the model of a claude-agent-acp row. A versioned id,
+/// claude-<family>-<version> or <family>-<version>, selects its family's
+/// alias and pins it to claude-<family>-<version>. Any other model is the
+/// alias itself. It matches as Go's regexp
+/// ^(?:claude-)?([a-z]+)-([0-9]+(?:-[0-9]+)*)$ does: with the prefix first,
+/// so claude-5 alone is of the family claude.
+pub fn parse_claude_model(model: str) -> ClaudeModel fails { UnknownFamilyError } {
+    let m: Option<(str, str)> = if model.starts_with("claude-") { family_version(model, 7) } else { .None }
+    if m.is_none() {
+        m = family_version(model, 0)
+    }
+    let .Some((family, version)) = m else { return ClaudeModel { alias: model.clone() } }
+    if !claude_families().contains(family) {
+        fail UnknownFamilyError { model: model.clone(), family }
+    }
+    ClaudeModel { alias: family.clone(), id: "claude-$family-$version" }
+}
+
+/// The variable that pins the alias, or "" for an alias with none.
+pub fn ClaudeModel.env_name(m: ClaudeModel) -> str {
+    if !claude_families().contains(m.alias) {
+        return ""
+    }
+    "ANTHROPIC_DEFAULT_${std.text.upper(m.alias)}_MODEL"
+}
+
+/// What the row adds to its harness's environment: the pin, when the model
+/// names a version, and nothing otherwise.
+pub fn ClaudeModel.env(m: ClaudeModel) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    if !m.id.is_empty() {
+        out.insert(m.env_name(), m.id.clone())
+    }
+    out
+}
+
+/// The version the session runs on with the step's env on top of the
+/// row's: the step's pin wins. It is "" when nothing pins the alias.
+pub fn ClaudeModel.pinned(m: ClaudeModel, env: Map<str, str>) -> str {
+    let name = m.env_name()
+    if !name.is_empty() {
+        let v = env.lookup(name) ?? ""
+        if !v.is_empty() {
+            return v
+        }
+    }
+    m.id.clone()
+}
+
+/// Says the model for a person: the pinned version and its alias, or the
+/// alias alone.
+pub fn ClaudeModel.text(m: ClaudeModel, env: Map<str, str>) -> str {
+    let pinned = m.pinned(env)
+    if pinned.is_empty() {
+        return m.alias.clone()
+    }
+    "$pinned (alias ${m.alias})"
+}
+
+/// CLAUDE_UNUSABLE as a list.
+pub fn claude_unusable() -> Vec<str> {
+    let out: Vec<str> = []
+    for t in CLAUDE_UNUSABLE {
+        out.push(t.clone())
+    }
+    out
+}

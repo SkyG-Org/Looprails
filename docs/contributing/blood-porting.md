@@ -32,6 +32,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `lrp` reads a file that is not UTF-8 with U+FFFD in place of each part that is not, where Go keeps the bytes, and an error quotes such a value with U+FFFD where Go writes `\xHH`. Every embedded file is UTF-8, as a test holds them, so no reader sees it. Go's `Proposal.Type` is `Proposal.kind`, since `type` is a word of Blood.
 - `tsbuild.fresh` finds the module only from the folder the test runs in, so run outside the checkout it checks nothing. Go's also finds it from the path its source was compiled at, so its test still fails on stale scripts from a folder outside the checkout. Blood's test holds `fresh_in` to checking nothing there instead.
 - `stamp` writes the same `ts_gen.go` as Go, and a `scripts.pack` of the same records in other bytes. It takes its folder from `std.sys.cwd`, the real path, where Go's `os.Getwd` keeps `$PWD` when it names the same folder.
+- `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
 ### System One
 
@@ -91,11 +92,20 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - A value `get_view` gives is a `view T`: `.to_owned()` copies it, and `.clone()` keeps the view. A value bound by `x is .V(y)` is a plain `T`: `.clone()` copies it, and `.to_owned()` is refused.
 - A `try` of a call that names two failures, such as `std.num.parse_i64`, is refused: write `let n: Option<i64> = try f()`.
 - `$name` in a string interpolates, in a key such as `"$ref"` too: write `$$` for a `$`. A raw string, `r#"…"#`, interpolates nothing.
+- A trait method cannot declare `needs`: traits are pure. Make variants that need I/O one struct or enum, as `internal/agent/acp`'s `Transport` is, and keep a trait for pure decisions, as `harness.Hooks`.
+- A `priv` item is private to its file, not its package: a `fn` with neither `pub` nor `priv` is reachable from the package's other files, and is public API.
+- Matching a field of an enum through a `mut` borrow gives a read-only binding: an enum whose variants must change in place is better a struct with a mode field.
+- A `match` arm that destructures a tuple holding a linear value is refused as `linear_copy`. Return the linear value alone, and other results through a `mut` parameter.
+- A closure passed to a helper that runs it beside a `fork` is refused once it needs `std.sys.Signals`, which `std.sys.Host` holds. Write the `scope` inline in the test.
+- A fork shares no `std.os.Fd`: pass its raw descriptor and rebuild it with `std.os.from_raw`, then `std.os.into_raw` it back unclosed.
+- A test case times out after 30 seconds, and 60 under `--tsan`: give a slow one `@timeout(secs: N)`.
+- `blood lint` refuses `let _ = try f()`: write `let _ = (try f()).is_ok()`, or use the result. It also flags `Vec.remove(0)` in a loop, where `v.slice(1, v.len())` passes.
 - `blood lint` refuses a discarded `try` and a `catch` arm that gives `()`. To drop a failure as Go does, return a `bool` that says whether it worked, and `let _ =` it.
 - `unicode.IsSpace` has no proven equal: `trim` and `split_whitespace` may be ASCII-only. `internal/text` holds a port of it.
 - `std.text.is_alphabetic` is not Go's `unicode.IsLetter`: it adds `Nl` and `Other_Alphabetic`. `internal/procpty` holds Go's letters and digits as a table.
 - Go strings hold any bytes and a Blood `str` only UTF-8. Keep bytes that may not be text, such as a line a backspace cut, in a `Vec<u8>`, and turn each byte that is no character into U+FFFD, as Go's `range` does, where it becomes text.
 - `std.sys.cwd` needs `std.sys.FsSys`, which `std.sys.Host` does not provide. `internal/procgroup` ports Go's `os.Getwd` on `Fs` and `Env`.
+- `std.sys.write_text` and `std.sys.Fs.write` replace the file through a rename: a symlink becomes a plain file, and the file loses its mode. Go's `os.WriteFile` writes through the link and keeps the mode: open with `O_TRUNC`, as `harness`'s `write_text_file` does.
 - `std.sys.Fs.stat` is `lstat`: a link answers `Symlink`. Go's `os.Stat` follows links, as `std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))` does.
 - `std.text.lower` and `upper` map case as Go's `strings.ToLower` and `ToUpper` do.
 - `std.text.push_quoted` is not Go's `%q`. `internal/feature` holds a port of `strconv.Quote`, with Go's `IsPrint` tables, and `internal/spec/schema` a copy, since it may use no other package of looprail.
@@ -125,6 +135,10 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - An `IoError` keeps a kind, not the errno: `Denied` stands for `EPERM` and `EACCES` both, and `TimedOut` reads as `Operation timed out` where Linux says `Connection timed out`. For Go's text, map the kind back to its errno and read `Errno.message`, as `internal/procpty` does.
 - `pkg/pty`'s child resets every signal to its default. Go's child keeps `SIGHUP` and `SIGINT` ignored when looprail started with them ignored, as under `nohup`, so a terminal's hangup ends a Blood child where it leaves a Go one.
 - `pkg/pty`'s `ExitStatus` does not say whether a signal dumped core, which Go's error does. Peek with `std.sys.ProcSys.waitid` and `WNOWAIT`, which leaves the child unreaped, before `try_wait` reaps it, as `internal/procpty` does.
+- A Go type that serves a peer in goroutines, as acp-go-sdk does, becomes one loop that reads the peer's lines with `std.os.Libc.poll`, as `internal/agent/acp`'s `Transport` does. It handles each message in order, and tracks its own deadlines.
+- `std.sys.IoChild.read_stdout_within` fails `TimedOut` when nothing came in time: catch that kind and read again.
+- A blocking write to a peer that writes back can deadlock: the peer stops reading once its own output fills the pipe. Read while you write, as `internal/agent/acp`'s `Transport.send` does with `poll`.
+- A test can build a binary of the workspace with `blood build` and run it, as `acptest.command` does. Serialize the builds with a lock file, as several tests run at once.
 - `std.sys.Stat.mode` is the whole `st_mode`, file type bits too. `IoKind.message` and `Errno.message` are the C library's texts, and Go's are the same in lower case at their start.
 
 ## Formats

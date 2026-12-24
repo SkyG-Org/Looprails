@@ -1,0 +1,145 @@
+namespace looprail.agent.harness
+
+// The usage limit texts of harness.go, whose regular expressions are
+// matched by hand here as Go's regexp matches them: anchored at the start,
+// leftmost first, and with (?i) folding k to the Kelvin sign and s to the
+// long s.
+
+/// The Kelvin sign and the long s, which Go's (?i) folds to k and s.
+priv const KELVIN: u32 = 0x212A
+priv const LONG_S: u32 = 0x17F
+
+/// s without the white space at either end, as Go's strings.TrimSpace
+/// trims Unicode White_Space.
+priv fn go_trim_space(s: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !is_go_space(d.c) {
+            break
+        }
+        start += d.len
+    }
+    let end = s.len()
+    while end > start {
+        let at = end - 1
+        while at > start && (s.byte(at) & 0xC0) == 0x80 {
+            at -= 1
+        }
+        if !is_go_space(std.text.decode_char(s, at).c) {
+            break
+        }
+        end = at
+    }
+    s[start..end].clone()
+}
+
+/// The last line of s once it is trimmed as Go's strings.TrimSpace trims.
+pub fn last_line(s: str) -> str {
+    let t = go_trim_space(s)
+    let at: u64 = 0
+    for i in 0..t.len() {
+        if t.byte(i) == '\n' {
+            at = i + 1
+        }
+    }
+    t[at..].clone()
+}
+
+/// The end of lit at s[at], matched as Go's (?i) matches a literal of ASCII
+/// text, or .None.
+priv fn fold_prefix(s: str, at: u64, lit: str) -> Option<u64> {
+    let n = at
+    for i in 0..lit.len() {
+        if n >= s.len() {
+            return .None
+        }
+        let d = std.text.decode_char(s, n)
+        let want = lit.byte(i)
+        let lower = if want >= 'A' && want <= 'Z' { want + 32 } else { want }
+        let ok = if d.c < 0x80 {
+            let b = d.c.to_u8()
+            (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) == lower
+        } else {
+            (d.c == KELVIN && lower == 'k') || (d.c == LONG_S && lower == 's')
+        }
+        if !ok {
+            return .None
+        }
+        n += d.len
+    }
+    .Some(n)
+}
+
+/// The starts of a usage limit message after its optional "internal error: ".
+priv const LIMIT_STARTS: [str; 14] = [
+    "you've hit your", "you've reached your", "you're out of usage", "your org is out of usage",
+    "claude ai usage limit reached", "claude ai usage limit exceeded", "usage limit reached", "usage limit exceeded",
+    "rate limited", "rate limit reached", "rate limit exceeded", "too many requests", "api error: 429 ", "api error: 529 ",
+]
+
+/// Whether s[at..] starts as a usage limit message does after its prefix.
+priv fn limit_start(s: str, at: u64) -> bool {
+    for lit in LIMIT_STARTS {
+        if fold_prefix(s, at, lit).is_some() {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether text, a reply or the message of an error, starts its last line
+/// as a usage or rate limit refusal does: the phrasings claude-agent-acp's
+/// SDK uses (USAGE_LIMIT_ERROR_PREFIXES), Claude Code's own message for an
+/// API error it gave up retrying with a 429 or a 529, and a few plain ones.
+/// It is anchored, so an error that merely mentions a 429 or a quota is
+/// still a crash.
+pub fn is_limit_text(text: str) -> bool {
+    let line = go_trim_space(last_line(text))
+    if fold_prefix(line, 0, "internal error: ") is .Some(at) {
+        if limit_start(line, at) {
+            return true
+        }
+    }
+    limit_start(line, 0)
+}
+
+/// Whether the byte b is an ASCII word character, as \b has it.
+priv fn is_word(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+/// The status of "api error: NNN" at s[at], three ASCII digits followed by
+/// a word boundary, or 0.
+priv fn status_at(s: str, at: u64) -> i64 {
+    let .Some(n) = fold_prefix(s, at, "api error: ") else { return 0 }
+    if n + 3 > s.len() {
+        return 0
+    }
+    let status: i64 = 0
+    for k in 0..3 {
+        let b = s.byte(n + k)
+        if b < '0' || b > '9' {
+            return 0
+        }
+        status = status * 10 + (b - '0').to_i64()
+    }
+    if n + 3 < s.len() && is_word(s.byte(n + 3)) {
+        return 0
+    }
+    status
+}
+
+/// The API status at the start of Claude Code's message for an API error,
+/// as in API Error: 500, once the message is trimmed as Go's
+/// strings.TrimSpace trims, or 0 when it starts with none.
+pub fn api_status_text(message: str) -> i64 {
+    let m = go_trim_space(message)
+    if fold_prefix(m, 0, "internal error: ") is .Some(at) {
+        let s = status_at(m, at)
+        if s != 0 {
+            return s
+        }
+    }
+    status_at(m, 0)
+}
