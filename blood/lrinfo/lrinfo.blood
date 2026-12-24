@@ -1,0 +1,329 @@
+/// Package lrinfo is what another program reads about looprails without
+/// running looprail: the pages of the spec `looprail spec` prints and a
+/// file's static inputs. It sits outside internal/ so that program can import
+/// it, and it only passes on what looprail's own code produces, so the two
+/// can't drift apart. It also holds the one Markdown renderer, MD, which the
+/// site builds on.
+///
+/// The site's pages and the Spec page render through MD: sitegen/guide passes
+/// its own link closure, which turns a link into the page's anchor and
+/// records each that goes nowhere. MD names each heading with the one slug,
+/// looprail.anchor's, which specdoc writes its links with too, so a link the
+/// spec checks goes to an id the page has.
+///
+/// Where Blood has no equivalent of Go's mechanism, the simpler design:
+///
+/// - Go builds the spec's pages once per process with sync.OnceValues. Blood
+///   has no package variable, so each of spec, spec_page_text and spec_all
+///   builds them on its call, about half a second, and migrations builds them
+///   once for all its guides. A caller that serves several pages holds them:
+///   load_spec builds them once into a Spec, whose methods give the same
+///   texts with no build.
+/// - Go's MD is a struct of options with two func fields, Link and Rewrite.
+///   Blood stores no closure, so MD is looprail.mdx.Options, Blood's one
+///   Markdown layer over the vendored md, and its html_with, sections_with
+///   and inline_with take the two as closures. md() is Go's MD{}.
+/// - The spec's pages load each invalid example for the error they show, so
+///   building them needs looprail.scriptworker.Check, as loading a file does.
+/// - Go's types are encoded by encoding/json through their tags.
+///   Looprail.json writes the same fields with std.json, which leaves `<`,
+///   `>` and `&` as they are, where json.Marshal escapes them.
+///
+/// docs/contributing/blood-lrinfo.md says how it is held to Go and what
+/// differs.
+namespace looprail.lrinfo
+
+/// SPEC_URI is the MCP resource of the spec's index, and SPEC_URI/<name> the
+/// resource of each other page, so a program that serves the spec uses the
+/// same URIs as looprail mcp.
+pub const SPEC_URI: str = looprail.docgen.specdoc.RESOURCE_URI
+
+/// The spec version this looprail reads.
+pub const SPEC_VERSION: str = looprail.spec.VERSION
+
+/// Names the index of the looprail file format among its pages.
+pub const SPEC_INDEX: str = looprail.docgen.specdoc.INDEX_NAME
+
+/// The guide that moves a file to a breaking spec version. from is the
+/// version it moves from, page the spec page that holds it and text that
+/// page, byte for byte what `looprail spec <page>` prints.
+@derive(Eq, Show)
+pub struct Migration {
+    /// The version the guide moves a file from.
+    pub from: str
+    /// The breaking version the guide moves a file to.
+    pub to: str
+    /// The LRPs that version implemented.
+    pub lrps: Vec<i64>
+    /// The spec page that holds the guide.
+    pub page: str
+    /// That page's text.
+    pub text: str
+}
+
+/// The spec page of the guide to version to.
+pub fn migration_page(to: str) -> str {
+    "migrations/$to"
+}
+
+/// One page of the looprail file format. name is what `looprail spec
+/// <name>` takes, and path where the page is in docs/LRPS of the repo.
+@derive(Eq, Show)
+pub struct SpecPage {
+    /// What `looprail spec <name>` takes.
+    pub name: str
+    /// Where the page is in docs/LRPS of the repo.
+    pub path: str
+    /// The page's title.
+    pub title: str
+    /// One sentence of what the page holds.
+    pub summary: str
+}
+
+/// Lists every page of the format, the index first, in the order the index
+/// lists them. It builds no page.
+pub fn spec_pages() -> Vec<SpecPage> {
+    let out: Vec<SpecPage> = []
+    for p in looprail.docgen.specdoc.list() {
+        out.push(SpecPage { name: p.name.clone(), path: p.path.clone(), title: p.title.clone(), summary: p.summary.clone() })
+    }
+    out
+}
+
+/// The page s names: the name of a page, or its path in docs/LRPS, with or
+/// without .md, and the index for none.
+pub fn spec_page_name(s: str) -> str {
+    looprail.docgen.specdoc.page_name(s)
+}
+
+/// Every page of the format, built once, which Go keeps in a package
+/// variable. Its methods give what the functions of the same name give, with
+/// no build.
+pub struct Spec {
+    priv pages: Vec<looprail.docgen.specdoc.Page>
+}
+
+/// Builds every page of the format once, about half a second, for a caller
+/// that serves more than one.
+pub fn load_spec() -> Spec needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.docgen.specdoc.Failed } {
+    Spec { pages: looprail.docgen.specdoc.pages()? }
+}
+
+/// One page, byte for byte what `looprail spec <name>` prints. A name the
+/// format has no page for fails with NoPage, which lists them.
+pub fn Spec.page_text(s: Spec, name: str) -> str fails { looprail.docgen.specdoc.NoPage } {
+    let want = looprail.docgen.specdoc.page_name(name)
+    for p in s.pages {
+        if p.name == want {
+            return p.text.clone()
+        }
+    }
+    fail looprail.docgen.specdoc.NoPage { name: want }
+}
+
+/// The index of the looprail file format, byte for byte what `looprail spec`
+/// prints. It names every page.
+pub fn Spec.index(s: Spec) -> str {
+    for p in s.pages {
+        if p.name == SPEC_INDEX {
+            return p.text.clone()
+        }
+    }
+    ""
+}
+
+/// Every page as one document, what `looprail spec --all` prints.
+pub fn Spec.all(s: Spec) -> str {
+    looprail.docgen.specdoc.combine(s.pages)
+}
+
+/// Lists every guide, by the version it goes to, each with its page.
+pub fn Spec.migrations(s: Spec) -> Vec<Migration> fails { looprail.lrp.Failed, looprail.docgen.specdoc.NoPage } {
+    let all = looprail.lrp.migrations()?
+    let out: Vec<Migration> = Vec.with_capacity<Migration>(all.len())
+    for m in all {
+        let page = migration_page(m.to)
+        let text = s.page_text(page)?
+        out.push(Migration { from: m.from.clone(), to: m.to.clone(), lrps: m.lrps.clone(), page, text })
+    }
+    out
+}
+
+/// The index of the looprail file format, byte for byte what `looprail spec`
+/// prints. It names every page. It builds every page.
+pub fn spec() -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.docgen.specdoc.Failed, looprail.docgen.specdoc.NoPage } {
+    spec_page_text(SPEC_INDEX)?
+}
+
+/// One page, byte for byte what `looprail spec <name>` prints. A name the
+/// format has no page for fails with NoPage, which lists them. It builds
+/// every page first, as Go's does once.
+pub fn spec_page_text(name: str) -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.docgen.specdoc.Failed, looprail.docgen.specdoc.NoPage } {
+    load_spec()?.page_text(name)?
+}
+
+/// Every page as one document, what `looprail spec --all` prints. It builds
+/// every page.
+pub fn spec_all() -> str needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.docgen.specdoc.Failed } {
+    load_spec()?.all()
+}
+
+/// Lists every guide, by the version it goes to. It builds the pages once,
+/// and not at all when there is no guide.
+pub fn migrations() -> Vec<Migration> needs { std.sys.Fs, std.sys.Env, looprail.scriptworker.Check } fails { looprail.lrp.Failed, looprail.docgen.specdoc.Failed, looprail.docgen.specdoc.NoPage } {
+    if looprail.lrp.migrations()?.is_empty() {
+        return []
+    }
+    load_spec()?.migrations()?
+}
+
+/// One static input. required is true when it has no default.
+pub struct Input {
+    /// The input's name.
+    pub name: str
+    /// What the input is for, or "".
+    pub description: str
+    /// Whether the input has no default.
+    pub required: bool
+    /// The input's default, .None for none.
+    pub default: Option<looprail.spec.schema.Value>
+    /// The input's JSON Schema, as the file writes it.
+    pub schema: Map<str, looprail.spec.schema.Value>
+}
+
+/// A limit key the file sets or one of its steps counts against, with its
+/// max_parallel, or 0 when the file sets none.
+@derive(Eq, Show)
+pub struct Limit {
+    /// The limit key, such as shell or agent.<command>.
+    pub key: str
+    /// Its max_parallel, or 0 when the file sets none.
+    pub max: i64
+}
+
+/// What a looprail file says about itself.
+pub struct Looprail {
+    /// The file's [metadata] name.
+    pub name: str
+    /// The file's [metadata] description.
+    pub description: str
+    /// Its static inputs, in the order the file declares them.
+    pub inputs: Vec<Input>
+    /// Its limit keys, sorted.
+    pub limits: Vec<Limit>
+}
+
+/// Loads and validates a looprail file as looprail does, without the files
+/// its looprail steps name, which looprail finds from where it runs.
+pub fn describe(path: str) -> Looprail needs { std.sys.Fs, looprail.scriptworker.Check } fails { looprail.spec.Errors } {
+    let f = looprail.spec.load(path)?
+    described(f)
+}
+
+/// What the loaded file f says about itself.
+priv fn described(f: looprail.spec.File) -> Looprail {
+    let inputs: Vec<Input> = []
+    for i in f.static {
+        let default: Option<looprail.spec.schema.Value> = .None
+        if i.decl.default is .Some(given) {
+            default = .Some(looprail.spec.to_schema(given))
+        }
+        let schema: Map<str, looprail.spec.schema.Value> = Map.new()
+        if i.decl.schema is .Some(s) {
+            schema = s.table().to_owned()
+        }
+        inputs.push(Input { name: i.name.clone(), description: i.decl.description.clone(), required: i.decl.default.is_none(), default, schema })
+    }
+    Looprail { name: f.name.clone(), description: f.description.clone(), inputs, limits: limits(f) }
+}
+
+/// The file's limit keys and those its own steps count against, sorted.
+/// The files its looprail steps name aren't loaded, so theirs are left out.
+priv fn limits(f: looprail.spec.File) -> Vec<Limit> {
+    let keys: Set<str> = Set.new()
+    for k in f.limits.keys_view() {
+        let _ = keys.insert(k.clone())
+    }
+    for s in f.steps {
+        let k = s.limit_key()
+        if !k.is_empty() {
+            let _ = keys.insert(k)
+        }
+    }
+    let sorted: Vec<str> = []
+    for k in keys.items_view() {
+        sorted.push(k.clone())
+    }
+    sorted.sort()
+    let out: Vec<Limit> = []
+    for k in sorted {
+        out.push(Limit { key: k.clone(), max: f.limits.get_cloned(k) ?? 0 })
+    }
+    out
+}
+
+/// The JSON Go's Input is encoded as, by its tags: description, default and
+/// schema left out when empty. std.json writes it, and spec/schema the
+/// default and the schema.
+@derive(std.Json)
+priv struct InputJson {
+    name: str
+    @std.Json(omit_empty) description: str = ""
+    required: bool
+    @std.Json(rename: "default", omit_empty, raw) given: str = ""
+    @std.Json(omit_empty, raw) schema: str = ""
+}
+
+/// The JSON Go's Limit is encoded as, by its tags: max left out when 0.
+@derive(std.Json)
+priv struct LimitJson {
+    key: str
+    @std.Json(omit_empty) max: Option<i64> = .None
+}
+
+/// The limit as JSON, by Go's tags.
+priv fn Limit.encoded(l: Limit) -> LimitJson {
+    LimitJson { key: l.key.clone(), max: if l.max == 0 { .None } else { .Some(l.max) } }
+}
+
+/// The JSON Go's Looprail is encoded as, whose fields have no tags.
+@derive(std.Json)
+priv struct LooprailJson {
+    @std.Json(rename: "Name") name: str
+    @std.Json(rename: "Description") description: str
+    @std.Json(rename: "Inputs") inputs: Vec<InputJson>
+    @std.Json(rename: "Limits") limits: Vec<LimitJson>
+}
+
+/// The input as JSON, by Go's tags: description, default and schema left
+/// out when empty.
+priv fn Input.encoded(i: Input) -> InputJson {
+    let given = if i.default is .Some(d) { looprail.spec.schema.json_text(d) } else { "" }
+    let schema = if i.schema.is_empty() { "" } else { looprail.spec.schema.json_text(.Object(i.schema.clone())) }
+    InputJson { name: i.name.clone(), description: i.description.clone(), required: i.required, given, schema }
+}
+
+/// The input as JSON, by Go's tags: description, default and schema left
+/// out when empty. std.json writes it, so `<`, `>` and `&` stay as they
+/// are, where json.Marshal escapes them.
+pub fn Input.json(i: Input) -> str {
+    std.json.encode(i.encoded())
+}
+
+/// The limit as JSON, by Go's tags: max left out when 0.
+pub fn Limit.json(l: Limit) -> str {
+    std.json.encode(l.encoded())
+}
+
+/// The looprail as JSON, by Go's field names, which have no tags.
+pub fn Looprail.json(l: Looprail) -> str {
+    let inputs: Vec<InputJson> = Vec.with_capacity<InputJson>(l.inputs.len())
+    for i in l.inputs {
+        inputs.push(i.encoded())
+    }
+    let limits: Vec<LimitJson> = Vec.with_capacity<LimitJson>(l.limits.len())
+    for m in l.limits {
+        limits.push(m.encoded())
+    }
+    std.json.encode(LooprailJson { name: l.name.clone(), description: l.description.clone(), inputs, limits })
+}

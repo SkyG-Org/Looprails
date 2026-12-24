@@ -1,0 +1,194 @@
+namespace looprail.lrinfo
+
+// Go's lrinfo_test.go, and the test that the package uses only the looprail
+// packages Go's lrinfo imports.
+
+test "describe lists the static inputs" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = NoScripts } {
+            let tmp = std.r#test.TempDir.with_prefix("lrinfo-describe")?
+            defer tmp.close()?
+            let path = std.path.join(tmp.path(), "wf.toml")
+            std.sys.write_text(path, r#"
+[metadata]
+spec_version = "1.0.0"
+name = "demo"
+description = "Does a thing."
+
+[inputs.static]
+slug = { description = "The slug.", schema = { type = "string", minLength = 1, maxLength = 40 } }
+count = { description = "The count.", schema = { type = "integer", minimum = 1, maximum = 5 }, default = 2 }
+mode = { description = "The mode.", schema = { type = "string", enum = ["a", "b"] }, default = "a" }
+
+[inputs.derived]
+branch = "x-{{ inputs.slug }}"
+
+[limits.agent.claude-agent-acp]
+max_parallel = 2
+
+[[step.hello]]
+kind = "shell"
+description = "Runs hello."
+run = ["echo {{ inputs.slug }}"]
+"#)?
+            let w = describe(path)?
+            let want = std.text.join([
+                r#"{"Name":"demo","Description":"Does a thing.","Inputs":["#,
+                r#"{"name":"slug","description":"The slug.","required":true,"schema":{"maxLength":40,"minLength":1,"type":"string"}},"#,
+                r#"{"name":"count","description":"The count.","required":false,"default":2,"schema":{"maximum":5,"minimum":1,"type":"integer"}},"#,
+                r#"{"name":"mode","description":"The mode.","required":false,"default":"a","schema":{"enum":["a","b"],"type":"string"}}],"#,
+                r#""Limits":[{"key":"agent.claude-agent-acp","max":2},{"key":"shell"}]}"#,
+            ], "")
+            std.test.assert_eq("describe", w.json(), want)
+        }
+    }
+}
+
+test "describe refuses an invalid file" {
+    provide { std.sys.Host } {
+        provide { looprail.scriptworker.Check = NoScripts } {
+            let tmp = std.r#test.TempDir.with_prefix("lrinfo-invalid")?
+            defer tmp.close()?
+            let path = std.path.join(tmp.path(), "wf.toml")
+            std.sys.write_text(path, "[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n\n[[step.a]]\nkind = \"nope\"\ndescription = \"Runs a.\"\n")?
+            let got = try describe(path)
+            let text = match got {
+                .Ok(_) => "",
+                .Err(e) => e.text(),
+            }
+            std.test.assert_msg(text.contains("kind"), "err = ${looprail.gostd.quote(text)}")
+        }
+    }
+}
+
+// Each of spec and spec_page_text builds every page, about half a second,
+// with the script worker checking the examples' scripts, as looprail spec
+// does.
+@timeout(secs: 900)
+test "the spec is stable" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let w = looprail.scriptworker.new(worker_options(worker_binary()?))
+        defer looprail.scriptworker.close(move w)
+        provide { looprail.scriptworker.ViaWorker(w) } {
+            let a = spec()?
+            let b = spec()?
+            std.test.assert_msg(a == b && a.contains("# "), "spec starts ${looprail.gostd.quote(a[0..a.floor_char_boundary(std.num.min(a.len(), 40))])}")
+            // The pages a Spec holds are the ones the functions give.
+            let held = load_spec()?
+            assert held.index() == a
+            assert held.page_text("")? == a
+            assert held.all() == spec_all()?
+        }
+    }
+}
+
+test "rewrite changes prose and not code" {
+    let doc = "## old title\n\nold text `old`\n\n### old heading\n\n- *old* [old](#old)\n\n```\nold\n```\n"
+    // Go's MD{Rewrite: rewrite} keeps its own rules of links. html_with's
+    // link closure stands in for them; it keeps an in-page link as they do.
+    let s = md().sections_with(doc, { d => looprail.mdx.Href { dest: d.clone(), ok: true } }, { t => t.replace("old", "new") })
+    assert s.blocks.len() == 1
+    assert s.blocks[0].title == "new title"
+    assert s.blocks[0].sub.len() == 1 && s.blocks[0].sub[0].label == "new heading"
+    for want in ["<p>new text <code>old</code></p>", "<h3 id=\"old-heading\">new heading</h3>", "<li><em>new</em> <a href=\"#old\">new</a></li>", "<pre><code>old</code></pre>"] {
+        std.test.assert_msg(s.blocks[0].html.contains(want), "no ${looprail.gostd.quote(want)} in ${looprail.gostd.quote(s.blocks[0].html)}")
+    }
+    let plain = md().sections(doc)
+    assert plain.blocks[0].title == "old title"
+    assert plain.blocks[0].sub[0].label == "old heading"
+    assert plain.blocks[0].html.contains("<p>old text ")
+}
+
+@timeout(secs: 900)
+test "migrations are the spec pages" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let w = looprail.scriptworker.new(worker_options(worker_binary()?))
+        defer looprail.scriptworker.close(move w)
+        provide { looprail.scriptworker.ViaWorker(w) } {
+            let all = migrations()?
+            assert !all.is_empty()
+            for m in all {
+                let page = spec_page_text(m.page)?
+                std.test.assert_msg(page == m.text, "${m.to} is not the page ${m.page}")
+                assert m.page == migration_page(m.to)
+            }
+            assert SPEC_VERSION != ""
+        }
+    }
+}
+
+/// The folder of this package's sources, from the folder blood runs in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("lrinfo/lrinfo.blood") ?? false { "lrinfo" } else { "." }
+}
+
+/// The looprail packages Go's lrinfo imports, and those that stand in for
+/// its outside libraries: looprail.mdx for goldmark, looprail.scriptworker
+/// for the check loading a file needs, looprail.spec.schema, the values of
+/// an input, which Go reaches through spec's types, and
+/// looprail.spec.tomldoc for BurntSushi/toml. imports.toml allows the four.
+/// looprail.gostd stands with std.
+priv fn allowed(rest: str) -> bool {
+    let ok: Vec<str> = [
+        "looprail.anchor.", "looprail.docgen.specdoc.", "looprail.run.kinds.", "looprail.lrp.", "looprail.lrinfo.",
+        "looprail.mdx.", "looprail.scriptworker.", "looprail.spec.schema.", "looprail.spec.tomldoc.", "looprail.gostd.",
+    ]
+    for p in ok {
+        if rest.starts_with(p) {
+            return true
+        }
+    }
+    if !rest.starts_with("looprail.spec.") {
+        return false
+    }
+    // looprail.spec's own items, as looprail.spec.load, but no other
+    // package under it.
+    let name: view str = rest["looprail.spec.".len()..]
+    let first = if name.is_empty() { 'A' } else { name.byte(0) }
+    let end: u64 = 0
+    while end < name.len() && is_name_byte(name.byte(end)) && name.byte(end) != '.' {
+        end += 1
+    }
+    !(first >= 'a' && first <= 'z' && end < name.len() && name.byte(end) == '.')
+}
+
+/// Whether b may stand before a name's dot, so that looprail. there is a
+/// field and no package.
+priv fn is_name_byte(b: u8) -> bool {
+    b == '.' || b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+/// The first use in line of a looprail package that lrinfo may not use, or
+/// "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let tail = line[found..].clone()
+        if !(found > 0 && is_name_byte(line.byte(found - 1))) && !allowed(tail) {
+            return tail
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only the looprail packages Go's lrinfo imports" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    let t = line.trim()
+                    if !t.starts_with("//") && !t.starts_with("namespace ") {
+                        let other = other_package(line)
+                        std.test.assert_msg(other.is_empty(), "${entry.name} uses ${other}")
+                    }
+                }
+            }
+        }
+        assert seen >= 4
+    }
+}

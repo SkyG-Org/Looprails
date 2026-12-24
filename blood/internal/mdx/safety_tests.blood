@@ -52,6 +52,10 @@ priv fn hostile_dests() -> Vec<str> {
         "&#x2F;&#x2F;evil.example",
         "&sol;&sol;evil.example",
         "javascript:/*--></title></style></script><svg/onload=alert(1)>",
+        // A character that ends past byte 7 or 8, where a scheme's prefix
+        // is compared, once cut the text inside it and trapped.
+        "abcdef\u{e9}",
+        "abcdefg\u{e9}x",
     ]
 }
 

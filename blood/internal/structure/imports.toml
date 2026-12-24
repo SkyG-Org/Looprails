@@ -107,6 +107,16 @@ uses = ["internal/scriptworker", "internal/spec/schema"]
 why = "the worker's Check effect, which loading a file needs, and the schema an input's default and JSON are written from, which Go reaches through spec's types"
 
 [[allow]]
+path = "lrinfo"
+uses = [
+  "internal/mdx",
+  "internal/scriptworker",
+  "internal/spec/schema",
+  "internal/spec/tomldoc"
+]
+why = "Go's lrinfo renders Markdown with goldmark, for which Blood has the one Markdown layer internal/mdx; loading a file and building the spec's pages need the worker's Check effect; an input's default and schema are spec/schema values, which Go reaches through spec's types; and outline reads a file with the loader's reader, tomldoc, where Go takes BurntSushi/toml"
+
+[[allow]]
 path = "internal/systemone/systemonetest"
 uses = ["internal/httpd"]
 why = "Go's systemonetest serves with net/http/httptest"

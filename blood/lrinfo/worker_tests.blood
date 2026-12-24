@@ -1,0 +1,111 @@
+namespace looprail.lrinfo
+
+// The script worker the spec's pages need: they load each invalid example
+// for the error they show, and its scripts are checked by Go's jq and
+// Starlark behind the worker, as looprail spec checks them. The tests build
+// the worker with go build into TMPDIR, into the folder
+// looprail.scriptworker's tests build it in, so one build serves both, and
+// never into the checkout.
+
+/// The folder blood runs the tests in: blood/ from the checkout's root,
+/// where looprail-dev runs it, or this package's folder.
+fn workspace() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("lrinfo/lrinfo.blood") ?? false { "." } else { ".." }
+}
+
+/// The folders, from the checkout's looprail/, whose Go sources the worker
+/// is built from.
+priv const GO_SOURCES: [str; 5] = ["cmd/looprail-scriptworker", "internal/jq", "internal/scripting", "internal/scripting/internal/convert", "internal/memo"]
+
+@overflow(wrap)
+priv fn fnv(h: u64, b: [u8]) -> u64 {
+    let out = h
+    for i in 0..b.len() {
+        out = (out ^ b[i].to_u64()) * 1099511628211u64
+    }
+    out
+}
+
+/// A hash of the worker's Go sources and the module's go.sum, in hex, as
+/// looprail.scriptworker's tests name the folder of its build.
+priv fn go_hash(module: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h: u64 = 14695981039346656037u64
+    h = fnv(h, std.sys.Fs.read(std.path.join(module, "go.sum"))?.view_of())
+    h = fnv(h, std.sys.Fs.read(std.path.join(module, "go.mod"))?.view_of())
+    for dir in GO_SOURCES {
+        let names: Vec<str> = []
+        for e in std.sys.Fs.list(std.path.join(module, dir))? {
+            if e.name.ends_with(".go") && !e.name.ends_with("_test.go") {
+                names.push(e.name.clone())
+            }
+        }
+        names.sort()
+        for n in names {
+            h = fnv(h, std.bytes.of_str("$dir/$n"))
+            h = fnv(h, std.sys.Fs.read(std.path.join(std.path.join(module, dir), n))?.view_of())
+        }
+    }
+    let hex = "0123456789abcdef"
+    let out = ""
+    for i in 0..16 {
+        let nib = (h >> ((15 - i) * 4)) & 15u64
+        out.push(hex[nib..nib + 1])
+    }
+    out
+}
+
+/// Why the tests could not build the worker.
+struct BuildFailed {
+    message: str
+}
+
+/// The path of the worker's binary, which go build makes under TMPDIR once
+/// for each version of its sources. A test holds an exclusive flock on
+/// lrinfo.lock beside it while it looks for the binary and builds it, so
+/// tests that run at once wait for the one that builds it, however long
+/// that takes, and a build that dies lets the lock go. Its own lock and
+/// part file keep it apart from looprail.scriptworker's tests, which build
+/// into the same folder and rename into the same binary.
+fn worker_binary() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, BuildFailed } {
+    let module = std.path.join(workspace(), "../looprail")
+    let hash = go_hash(module)?
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let dir = std.path.join(tmp, "looprail-scriptworker-$hash")
+    let bin = std.path.join(dir, looprail.scriptworker.PROGRAM)
+    if std.sys.Fs.exists(bin) ?? false {
+        return bin
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    let lock = std.sys.Fs.open(std.path.join(dir, "lrinfo.lock"), std.sys.OpenHow.ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, std.os.FlockMode.Exclusive)?
+    if std.sys.Fs.exists(bin) ?? false {
+        return bin
+    }
+    let part = std.path.join(dir, "lrinfo.part")
+    let cmd = std.sys.command("go")
+    for a in ["build", "-buildvcs=false", "-o", part.clone(), "./cmd/looprail-scriptworker"] {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd.cwd = module.clone()
+    let built: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if built.is_none() {
+        fail BuildFailed { message: "go build of the worker failed" }
+    }
+    std.sys.Fs.rename(part, bin)?
+    bin
+}
+
+/// The options of a worker that runs the binary at bin, with a wait for its
+/// hello and answers, and a grace after it, that no loaded machine outlasts.
+fn worker_options(bin: str) -> looprail.scriptworker.Options {
+    looprail.scriptworker.Options { locate: .Fixed { located: looprail.scriptworker.Located { command: [bin.clone()] } }, grace_ns: 120_000_000_000, start_ns: 120_000_000_000 }
+}
+
+/// The script check of a loader whose files run no script: any check fails
+/// the load.
+layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["lrinfo's tests check no $runtime script: $name"]
+    }
+}

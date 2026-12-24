@@ -831,7 +831,9 @@ priv fn find_or(s: str, pat: str, at: u64, d: u64) -> u64 {
     (try s.find_from(pat, at)).ok() ?? d
 }
 
-/// Whether s starts with prefix, ASCII letters in either case.
+/// Whether s starts with prefix, ASCII letters in either case. prefix is
+/// ASCII, so s cannot start with it when its first prefix.len() bytes end
+/// inside a character, as in `abcdefé`, and is not cut there.
 priv fn starts_fold(s: str, prefix: str) -> bool {
-    s.len() >= prefix.len() && std.text.eq_ignore_ascii_case(s[0..prefix.len()], prefix)
+    s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && std.text.eq_ignore_ascii_case(s[0..prefix.len()], prefix)
 }

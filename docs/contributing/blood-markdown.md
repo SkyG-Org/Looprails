@@ -72,6 +72,16 @@ The comparison rendered every file of `looprail/lrp/proposals`, `looprail/lrp/mi
 | A line indented four spaces or more, in inline text such as a step's one-line summary | Dropped | Kept, as text |
 | A link reference definition in inline text | Read, so `[a]` links | Text |
 | Footnotes and definition lists | Text: Go's renderer reads neither | Text: `md` reads neither |
+| A `javascript:`, `data:` or `vbscript:` href a link closure returns | Drawn | Its text alone |
+| `[x](https://a.example/?q=1&amp;b=2)` | A link to `?q=1&amp;b=2` | A link to `?q=1&b=2`, as CommonMark decodes a destination |
+| `[x](&#106;avascript:x)` or `javascript&colon;x`, with `relative` | A link to a path of that name | Its text: the destination is judged decoded |
+| A link closure's path with a malformed `%` escape | Drawn | Its text |
+| `see mailto:a@b.example here` | Text | A mail link |
+| A table whose delimiter row has more cells than its header | A table | A paragraph, as GFM says |
+| A file that starts with a byte order mark | The mark is in the first paragraph | The mark is dropped |
+| A lone carriage return in a paragraph | Kept | A line break |
+| A bare URL that ends in `"` | The `"` is part of the link | The `"` is text after it |
+| The text a `rewrite` closure is given | Each of goldmark's text segments, often a part of a line | Each run of text `md` gives, so a rewrite that adds text adds it fewer times |
 
 The documents of the corpus use tables, fenced code with `toml`, `json`, `sh`, `markdown` and `text`, raw HTML for pictures, slots, `data-file` lines and `<a id>` anchors, and bare links. None uses footnotes, task lists or strikethrough outside code.
 
