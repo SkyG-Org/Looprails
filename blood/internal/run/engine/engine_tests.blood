@@ -1,0 +1,313 @@
+namespace looprail.run.engine
+
+// The tests of engine.go's own code: what a failure, a question, an event
+// and a live line say. The Go tests that run a whole looprail through
+// run.go are the next batch's.
+
+test "nobody error names the question" {
+    let err = AskError.Nobody { e: NobodyError { step: "code", item: .Some(2), ask: "Which migration?" } }
+    // Go finds the NobodyError through a wrapped error; the enum keeps it.
+    let .Nobody(nobody) = err else { assert false; return }
+    assert nobody.step == "code"
+    assert "ask: ${err.text()}" == "ask: step code[2] asks a person, and nobody can be asked: Which migration?"
+    assert NobodyError { step: "code", ask: "Which?" }.text() == "step code asks a person, and nobody can be asked: Which?"
+}
+
+test "failure of a plain error" {
+    assert failure_of(step_error("boom")) == looprail.protocol.events.Failure { error: "boom" }
+}
+
+test "a failure keeps a command's output and its log apart from its error" {
+    let ce = CommandError { msg: "run[0] (sh ci.sh) exited 1", output: "FAIL TestLogin\nexit status 1\n\n", log: "/runs/ci/logs/0001/ci~1" }
+    assert ce.text() == "run[0] (sh ci.sh) exited 1\nFAIL TestLogin\nexit status 1"
+    assert CommandError { msg: "the jq filter gave false" }.text() == "the jq filter gave false"
+    let wrapped = ce.error().wrap("item 0: ")
+    assert wrapped.text == "item 0: run[0] (sh ci.sh) exited 1\nFAIL TestLogin\nexit status 1"
+    // A CommandError that names its log keeps it, as Go's withLog does.
+    let kept = with_log(.Some(wrapped), "/elsewhere") ?? step_error("")
+    assert failure_of(kept) == looprail.protocol.events.Failure {
+        error: "item 0: run[0] (sh ci.sh) exited 1", output: "FAIL TestLogin\nexit status 1\n\n", log: "/runs/ci/logs/0001/ci~1",
+    }
+    // An agent's failure takes the unit's log folder, wrapped or not.
+    let agent = with_log(.Some(step_error("the item failed")), "/runs/logs/0001/each~1~0") ?? step_error("")
+    assert failure_of(agent.wrap("item 0: ")) == looprail.protocol.events.Failure { error: "item 0: the item failed", log: "/runs/logs/0001/each~1~0" }
+    // A CommandError with no log takes the unit's, and none is given for an
+    // empty folder or no error.
+    let bare = with_log(.Some(CommandError { msg: "exit 3" }.error()), "/l") ?? step_error("")
+    assert failure_of(bare) == looprail.protocol.events.Failure { error: "exit 3", log: "/l" }
+    assert with_log(.Some(step_error("x")), "") == .Some(step_error("x"))
+    assert with_log(.None, "/l").is_none()
+}
+
+test "hear gives a failed tool call's error with its secrets hidden" {
+    provide { std.sys.Host, std.tasks.PoolTasks, FakeStage, Heard, FakeScripts } {
+        let f = load_engine_file(shell_step("a", ""))?
+        let tmp = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let log = looprail.run.logs.open(tmp.path(), false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let values: Map<str, str> = Map.new()
+        values.insert("TOKEN", "s3cret")
+        let (r, _) = looprail.redact.exact(values, Map.new())
+        let data = std.json.encode(looprail.run.logs.AgentResultData { id: "1", error: "refused s3cret" })
+        let failed = looprail.run.logs.Entry { source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_RESULT, text: "failed: state_set", data }
+        let done = looprail.run.logs.Entry {
+            source: looprail.run.logs.SOURCE_AGENT, kind: looprail.run.logs.KIND_RESULT, text: "done: state_get",
+            data: std.json.encode(looprail.run.logs.AgentResultData { id: "2" }),
+        }
+        let u = Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+        let cases: Vec<(looprail.run.logs.Writer, str)> = [
+            (looprail.run.logs.step(log, "a", 1, .None, looprail.run.logs.Hide.of(r)), "failed: state_set\nrefused [env.TOKEN]"),
+            (looprail.run.logs.Writer.none(), "failed: state_set\nrefused s3cret"),
+        ]
+        let heard = 0u64
+        for (w, want) in cases {
+            let t = Task { log: w.clone() }
+            t.hear(u, failed)
+            t.hear(u, done)
+            let lives = Stage.lives()
+            let expected: Vec<str> = ["a false tool $want", "a false tool done: state_get"]
+            assert lives.slice(heard, lives.len()) == expected
+            heard = lives.len()
+        }
+    }
+}
+
+test "a step event is Go's step event" {
+    let gate = Event {
+        step: "check", kind: looprail.spec.KIND_SHELL_GATE, status: "passed", loops: 1, accepted: false, item: .Some(2),
+        log: "logs/0001/check~1~2", output_log: "steps/check/1/items/2/output.log", start_state: "s", title: "t", loop_path: "p",
+    }
+    std.test.expect(gate.json(), r#"{"event":"step","step":"check","item":2,"status":"passed","loops":1,"accepted":false,"log":"logs/0001/check~1~2","output_log":"steps/check/1/items/2/output.log"}"#)
+    let shell = Event { step: "build", kind: looprail.spec.KIND_SHELL, status: "failed", loops: 2, accepted: true, error: "exit 1", retry: 1, feedback: "again" }
+    std.test.expect(shell.json(), r#"{"event":"step","step":"build","status":"failed","loops":2,"error":"exit 1","retry":1,"feedback":"again"}"#)
+}
+
+test "total tokens add up the steps' and are none when none spent any" {
+    let none: Vec<StepState> = [StepState {}]
+    assert total_tokens(none).is_none()
+    let steps: Vec<StepState> = [
+        StepState { tokens: .Some(looprail.protocol.events.Tokens { r#in: 10000, out: 500 }) },
+        StepState {},
+        StepState { tokens: .Some(looprail.protocol.events.Tokens { r#in: 20000, out: 500 }) },
+    ]
+    assert total_tokens(steps) == .Some(looprail.protocol.events.Tokens { r#in: 30000, out: 1000 })
+}
+
+test "an answer says what it is and whether it stops the run" {
+    assert Answer { action: "skip", text: "known flake" }.value() == "skip"
+    assert Answer { text: "go on" }.value() == "go on"
+    for (a, stops) in [
+        (Answer { action: ACTION_STOP }, true), (Answer { text: "stop" }, true), (Answer { text: " STOP " }, true),
+        (Answer { text: "\u{017f}top" }, true), (Answer { text: "\u{00a0}stop\u{2003}" }, true), (Answer { action: "skip", text: "stop" }, false),
+        (Answer { text: "stop it" }, false), (Answer {}, false),
+    ] {
+        assert a.stops() == stops
+    }
+    assert Question { kind: QUESTION_TEXT }.typed() && Question { source: SOURCE_AGENT }.typed() && !Question {}.typed()
+    let retrying: Vec<str> = ["retry", "skip", "stop"]
+    let last: Vec<str> = ["skip", "stop"]
+    assert failure_actions() == retrying && final_actions() == last
+}
+
+/// An Attention that answers each question first with bogus, then with
+/// skip, and tells the stage what it was asked to do.
+layer Answering: Attention needs { Stage } {
+    let given: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn show(q: Question) -> str fails { AskError } {
+        Stage.note_live("show ${q.step}")
+        "q1"
+    }
+    fn answer(id: str) -> Answer fails { AskError, std.tasks.Cancelled } {
+        Stage.note_live("answer $id")
+        given.with { mut n =>
+            n += 1
+            if n == 1 { Answer { action: "bogus" } } else { Answer { action: ACTION_SKIP, text: "known flake" } }
+        }
+    }
+    fn refuse(id: str, bad: BadAnswer) { Stage.note_live("refuse $id ${bad.field}: ${bad.text()}") }
+    fn ended(id: str) { Stage.note_live("ended $id") }
+    fn show_wait(e: WaitShow) {
+        let what = match e {
+            .Show(w) => "show ${w.step}",
+            .Update(w) => "update ${w.step}",
+            .End => "end",
+        }
+        Stage.note_live("wait $what")
+    }
+}
+
+/// The check of a failure's question: an action it does not offer is
+/// refused.
+fn offered(a: Answer, choices: Vec<str>) -> Option<BadAnswer> {
+    if a.action != "" && !choices.contains(a.action) {
+        return .Some(BadAnswer { field: "action", msg: "${looprail.gostd.quote(a.action)} is not an action offered" })
+    }
+    .None
+}
+
+/// The error asking q fails with, .None when it is answered.
+fn nobody_of(q: Question) -> Option<AskError> needs { Attention } {
+    try {
+        let _ = ask(q) { _a => .None }?
+        .None
+    } catch {
+        AskError.Nobody(n) => .Some(AskError.Nobody { e: n }),
+        AskError.Failed(text) => .Some(AskError.Failed { text }),
+        std.tasks.Cancelled { .. } => .None,
+    }
+}
+
+test "a question takes the first answer its check takes" {
+    provide { std.tasks.PoolTasks, FakeStage, Answering } {
+        let q = Question { step: "ci", ask: "Step ci failed", choices: failure_actions() }
+        let a = ask(q) { got => offered(got, q.choices) }?
+        assert a.action == ACTION_SKIP && a.text == "known flake"
+        let want: Vec<str> = ["show ci", "answer q1", "refuse q1 action: \"bogus\" is not an action offered", "answer q1", "ended q1"]
+        assert Stage.lives() == want
+    }
+    provide { std.tasks.PoolTasks, Nobody } {
+        let e = nobody_of(Question { step: "ci", item: .Some(1), ask: "ok?" })
+        assert e == .Some(AskError.Nobody { e: NobodyError { step: "ci", item: .Some(1), ask: "ok?" } })
+    }
+}
+
+test "the runs of shell and script steps keep an output log" {
+    provide { std.sys.Host, FakeScripts } {
+        let text = "${shell_step("sh", "")}
+[[step.gate]]
+kind = \"shell-gate\"
+description = \"Runs it.\"
+run = [\"true\"]
+accept_exit = [0]
+
+[[step.cmd]]
+kind = \"wait\"
+description = \"Waits.\"
+until = { command = [\"true\"] }
+
+[[step.file]]
+kind = \"wait\"
+description = \"Waits.\"
+until = { file = \"done\" }
+
+[[step.ask]]
+kind = \"human\"
+description = \"Asks.\"
+ask = \"ok?\"
+"
+        let loaded = try load_engine_file(text)
+        let f = match loaded {
+            .Ok(f) => f,
+            .Err(e) => {
+                let _ = dbg(e.text.clone())
+                assert false
+                return
+            },
+        }
+        let got: Vec<str> = []
+        for s in f.steps {
+            if writes_output_log(s) { got.push(s.name.clone()) }
+        }
+        let want: Vec<str> = ["sh", "gate", "cmd"]
+        assert got == want
+    }
+}
+
+test "a live line is what its record stands for" {
+    let agent: str = looprail.run.logs.SOURCE_AGENT
+    let shell: str = looprail.run.logs.SOURCE_SHELL
+    let cases: Vec<(str, str, str, str)> = [
+        (looprail.run.logs.KIND_THOUGHT, agent.clone(), LIVE_THOUGHT, "hm"),
+        (looprail.run.logs.KIND_MESSAGE, agent.clone(), LIVE_MESSAGE, "hm"),
+        (looprail.run.logs.KIND_CALL, agent.clone(), LIVE_TOOL, "call: hm"),
+        (looprail.run.logs.KIND_CALL, shell.clone(), LIVE_COMMAND, "hm"),
+        (looprail.run.logs.KIND_RESULT, agent.clone(), LIVE_TOOL, "hm"),
+        (looprail.run.logs.KIND_RESULT, shell.clone(), "", ""),
+        (looprail.run.logs.KIND_OUTPUT, shell.clone(), LIVE_LOG, "hm"),
+        (looprail.run.logs.KIND_STDERR, agent.clone(), LIVE_LOG, "hm"),
+        (looprail.run.logs.KIND_FILE, agent.clone(), LIVE_FILE, "hm"),
+        (looprail.run.logs.KIND_STEP, agent.clone(), "", ""),
+    ]
+    for (kind, source, want, text) in cases {
+        let got = live_of(looprail.run.logs.Record { kind: kind.clone(), source: source.clone(), text: "hm" })
+        if want.is_empty() {
+            assert got.is_none()
+        } else {
+            assert got == .Some(LiveLine { kind: want.clone(), text: text.clone() })
+        }
+    }
+}
+
+test "live lines end at each newline, their carriage returns cut" {
+    let l = LiveLines {}
+    let none: Vec<str> = []
+    assert l.feed(std.bytes.of_str("comp").view_of()) == none
+    let first: Vec<str> = ["compiling", "done"]
+    assert l.feed(std.bytes.of_str("iling\r\r\ndone\npart").view_of()) == first
+    let second: Vec<str> = ["part", "", "\u{fffd}x"]
+    let bad: Vec<u8> = [10, 10, 255, 120, 10]
+    assert l.feed(bad.view_of()) == second
+}
+
+test "a scope resolves what a unit's templates name" {
+    let steps = Map.new<str, StepState>()
+    let outs = Map.new<str, looprail.spec.schema.Value>()
+    outs.insert("message", .Str("done"))
+    let entries: Vec<looprail.spec.schema.Value> = [.Int(1)]
+    steps.insert("code", StepState { name: "code", status: PASSED, loops: 2, accepted: true, outputs: .Some(outs), entries: .Some(entries) })
+    steps.insert("none", StepState { name: "none", status: PENDING })
+    let inputs = Map.new<str, looprail.spec.schema.Value>()
+    inputs.insert("ticket", .Str("1563"))
+    let state = Map.new<str, looprail.spec.schema.Value>()
+    state.insert("count", .Int(1))
+    let fields = Map.new<str, looprail.spec.schema.Value>()
+    fields.insert("title", .Str("a"))
+    let sc = Scope { inputs, steps, state }.with_each(.Object(fields), 3)
+    for (path, want) in [
+        ("inputs.ticket", "\"1563\""), ("inputs.none", "none"), ("state.count", "1"), ("steps.code.status", "\"passed\""),
+        ("steps.code.loops", "2"), ("steps.code.accepted", "true"), ("steps.code.outputs", "[1]"), ("steps.none.outputs", "none"),
+        ("steps.code.outputs.message", "\"done\""), ("steps.code.outputs.other", "none"), ("each.title", "\"a\""), ("each.title.x", "none"),
+        ("each.other", "none"), ("steps.ghost.status", "error: no step is named \"ghost\""),
+        ("steps.code.bogus", "error: steps.code.bogus does not resolve"), ("other.x", "error: other.x does not resolve"),
+        ("inputs.a.b", "error: inputs.a.b does not resolve"),
+    ] {
+        assert resolved(sc, path) == want
+    }
+    let held = State.of(Map.new(), false, looprail.run.logs.Writer.none())
+    assert resolved(sc.with_state(held), "state.count") == "none"
+    assert resolved(Scope {}, "each.title") == "error: each.title does not resolve"
+}
+
+/// What sc resolves the dotted path to, as JSON, none, or the error.
+fn resolved(sc: Scope, path: str) -> str {
+    let got = try sc.resolve(looprail.spec.tmpl.Ref { parts: path.split(".") })
+    match got {
+        .Ok(.Some(v)) => tmpl_text(v),
+        .Ok(.None) => "none",
+        .Err(e) => "error: ${e.text()}",
+    }
+}
+
+/// A template value as JSON, for the values the scope test resolves.
+fn tmpl_text(v: looprail.spec.tmpl.Value) -> str {
+    match v {
+        .Str(s) => "\"$s\"",
+        .Int(n) => "$n",
+        .Bool(b) => "$b",
+        .List(items) => {
+            let parts: Vec<str> = []
+            for x in items { parts.push(tmpl_text(x)) }
+            "[${std.text.join(parts, ",")}]"
+        },
+        _ => "?",
+    }
+}

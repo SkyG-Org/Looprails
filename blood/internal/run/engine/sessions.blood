@@ -1,0 +1,276 @@
+namespace looprail.run.engine
+
+/// What the pool reads of a run's steps to decide which sessions no step
+/// will use again, Go's nodes of run.go that pool.go reads: node i is step i
+/// of the run's file. The run implements it; its decisions are pure.
+pub trait Graph {
+    /// Step i's status.
+    fn status(g: Self, i: u64) -> str
+    /// Whether a unit or a failover of step i is out.
+    fn running(g: Self, i: u64) -> bool
+    /// The statuses of step i's items, in item order.
+    fn items(g: Self, i: u64) -> Vec<str>
+    /// Step i's loops.
+    fn loops(g: Self, i: u64) -> i64
+    /// The list step i's current loop runs over.
+    fn each(g: Self, i: u64) -> Vec<looprail.spec.schema.Value>
+    /// The folder of step i's last unit, Go's lastDir.
+    fn last_dir(g: Self, i: u64) -> str
+}
+
+/// The key of the session step s's named agent keeps between its units,
+/// when one key serves the whole step, Go's sessionKey: a for_each step's
+/// items have their own unless the agent's lifetime is the run.
+pub fn step_session_key(f: looprail.spec.File, within: [Place], s: looprail.spec.Step) -> Option<str> {
+    let .Some(a) = named_agent(f, s) else { return .None }
+    if s.for_each_ref.is_some() && a.lifetime != looprail.spec.LIFETIME_RUN { return .None }
+    .Some(session_key(a.lifetime, a.name, within, s.name, .None))
+}
+
+/// Whether step i settled, Go's settled: no unit of it is out, and it
+/// passed, failed or was skipped.
+pub fn settled<G: Graph>(g: G, i: u64) -> bool {
+    let st = g.status(i)
+    !g.running(i) && st != PENDING && st != RUNNING
+}
+
+/// The index of each step by name.
+priv fn step_index(f: looprail.spec.File) -> Map<str, u64> {
+    let by = Map.new<str, u64>()
+    for i in 0..f.steps.len() { by.insert(f.steps[i].name.clone(), i) }
+    by
+}
+
+/// For each step, whether it may run again, Go's mayRunAgain: it has not
+/// settled, or a step that may send the run back to it is still to settle,
+/// such as a gate asking a person about its failure. Go walks every gate
+/// for each step; this marks what each gate reaches once, with a walk of
+/// the needs reversed, so it grows with the steps times the gates.
+pub fn may_run_again<G: Graph>(g: G, f: looprail.spec.File) -> Vec<bool> {
+    let n = f.steps.len()
+    let by = step_index(f)
+    let after: Vec<Vec<u64>> = []
+    for _i in 0..n { after.push([]) }
+    for i in 0..n {
+        for need in f.steps[i].needs {
+            if by.lookup(need) is .Some(j) { after[j].push(i) }
+        }
+    }
+    let marked: Vec<bool> = []
+    for _i in 0..n { marked.push(false) }
+    for gi in 0..n {
+        let gs = f.steps[gi]
+        if gs.on_fail.is_empty() { continue }
+        let .Some(t) = by.lookup(gs.on_fail) else { continue }
+        let target = t
+        if gs.ahead {
+            if settled(g, target) && settled(g, gi) { continue }
+            target = gi
+        } else if settled(g, gi) {
+            continue
+        }
+        mark_downstream(after, target, mut marked)
+    }
+    let out: Vec<bool> = []
+    for i in 0..n { out.push(!settled(g, i) || marked[i]) }
+    out
+}
+
+/// Marks target and every step that needs it, at any depth, Go's
+/// downstream.
+priv fn mark_downstream(after: [Vec<u64>], target: u64, mut marked: Vec<bool>) {
+    let seen: Vec<bool> = []
+    for _i in 0..after.len() { seen.push(false) }
+    let stack: Vec<u64> = [target]
+    seen[target] = true
+    while !stack.is_empty() {
+        let m = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        marked[m] = true
+        for d in after[m] {
+            if !seen[d] {
+                seen[d] = true
+                stack.push(d)
+            }
+        }
+    }
+}
+
+/// Whether step i will not run item again, Go's doneWith: it will not run
+/// again, or it still runs and that item of it is done. A later loop of the
+/// step starts the item on a fresh session, so the finished items of a
+/// for_each step close their sessions while other items still run.
+priv fn done_with<G: Graph>(g: G, again: [bool], i: u64, item: Option<i64>) -> bool {
+    if !again[i] { return true }
+    let .Some(it) = item else { return false }
+    if !g.running(i) { return false }
+    let items = g.items(i)
+    if it < 0 || it.to_u64() >= items.len() { return false }
+    let st = items[it.to_u64()]
+    st == PASSED || st == SKIPPED
+}
+
+/// Whether step s uses agent as an "item" agent, itself or through the
+/// looprail it runs, Go's usesItemAgent.
+priv fn uses_item_agent(f: looprail.spec.File, s: looprail.spec.Step, agent: str) -> bool {
+    if s.child is .Some(c) {
+        let child = c.get()
+        let .Some(a) = child.named_agent(agent) else { return false }
+        return a.lifetime == looprail.spec.LIFETIME_ITEM && child.names_agent(agent)
+    }
+    let .Some(a) = named_agent(f, s) else { return false }
+    a.name == agent && a.lifetime == looprail.spec.LIFETIME_ITEM
+}
+
+/// Whether no step of the run will use the entry e again, Go's ended: a
+/// "step" key once its step, or that item of it, is done; an "item" key
+/// once every step of the agent is done with the item.
+priv fn entry_ended<G: Graph>(g: G, f: looprail.spec.File, by: Map<str, u64>, again: [bool], e: Entry) -> bool {
+    if e.lifetime == looprail.spec.LIFETIME_STEP {
+        let .Some(i) = by.lookup(e.step) else { return false }
+        return done_with(g, again, i, e.item)
+    }
+    if e.lifetime == looprail.spec.LIFETIME_ITEM {
+        for i in 0..f.steps.len() {
+            let s = f.steps[i]
+            if s.for_each_ref.is_some() != e.item.is_some() || !uses_item_agent(f, s, e.agent) { continue }
+            if !done_with(g, again, i, e.item) { return false }
+        }
+        return true
+    }
+    false
+}
+
+/// The keys of owner's entries no step will use again.
+priv fn ended_keys<G: Graph>(p: std.sync.Mutex<Pool>, g: G, f: looprail.spec.File, owner: u64) -> Vec<str> {
+    let owned = p.with { st => owned_entries(st, owner) }
+    let by = step_index(f)
+    let again = may_run_again(g, f)
+    let keys: Vec<str> = []
+    for (key, e) in owned {
+        if entry_ended(g, f, by, again, e) { keys.push(key.clone()) }
+    }
+    keys
+}
+
+/// owner's entries, with the lock held.
+priv fn owned_entries(st: Pool, owner: u64) -> Vec<(str, Entry)> {
+    let out: Vec<(str, Entry)> = []
+    for k in st.entries.keys_view() {
+        if st.entries.get_view(k) is .Some(e) {
+            if e.owner == owner { out.push((k.clone(), e.to_owned())) }
+        }
+    }
+    out
+}
+
+/// Ends the "step" and "item" sessions of the run owner that no step will
+/// use again, Go's closeSessions. Their records go too, unless the run is
+/// stopping, when a step that would use one again may yet run once it
+/// continues. Which entries end is decided on a copy taken with the pool's
+/// lock, which Go decides under it: only the run's own loop removes them.
+pub fn close_ended<G: Graph>(p: std.sync.Mutex<Pool>, g: G, f: looprail.spec.File, owner: u64, stopping: bool)
+    needs { Sessions, SessionStore, Output } {
+    let keys = ended_keys(p, g, f, owner)
+    if keys.is_empty() { return }
+    let _ = close_which(p, .Keys { keys: keys.clone() })
+    if stopping { return }
+    for key in keys {
+        let forgot = try remember(p, key, .None)
+        if forgot is .Err(e) {
+            write_output("looprail: forgetting the session $key in the run folder: ${e.text}\n")
+        }
+    }
+}
+
+/// How a run ends, for end_sessions: whether the pool is its own, Go's nil
+/// Engine.Pool, and whether a person killed it, Go's Killed(ctx).
+@derive(Copy, std.Eq)
+pub struct RunEnd {
+    pub own_pool: bool = true
+    pub killed: bool = false
+}
+
+/// Ends the sessions the run owner owns as it ends, and every session when
+/// the pool is its own, Go's endSessions: a run a person killed kills them.
+pub fn end_sessions(p: std.sync.Mutex<Pool>, owner: u64, how: RunEnd) needs { Sessions } {
+    if how.killed { mark_killed(p) }
+    if how.own_pool {
+        let _ = close_pool(p)
+        return
+    }
+    let _ = close_owned(p, owner)
+}
+
+/// A session a person may talk to about a gate's failure, and the agent
+/// step whose session it is, Go's talkKey: the step's node, its agent, the
+/// item, the step's loop, the folder of the step's last unit, or of the
+/// item's in it, and the step's working directory.
+pub struct TalkKey {
+    pub key: str = ""
+    pub node: u64 = 0
+    pub agent: looprail.spec.NamedAgent = looprail.spec.NamedAgent {}
+    pub item: Option<i64> = .None
+    pub r#loop: i64 = 0
+    pub dir: str = ""
+    pub cwd: str = ""
+}
+
+/// The sessions a person may talk to about gate i's failure, Go's
+/// talkKeys: of its on_fail target's named agent, then of its own. A
+/// for_each step whose agent's lifetime is not the run has a session per
+/// item, so it gives those of the items that failed, in item order: the
+/// failure names the first. The on_fail target's items are taken to be
+/// i's, by index, as when both iterate one list. None when i is not a gate.
+pub fn talk_keys<G: Graph>(g: G, f: looprail.spec.File, within: [Place], i: u64, sc: Scope) -> Vec<TalkKey> needs { Output } {
+    let s = f.steps[i]
+    if !looprail.spec.is_gate(s.kind) { return [] }
+    let failed: Vec<Option<i64>> = []
+    let items = g.items(i)
+    for j in 0..items.len() {
+        if items[j] == FAILED { failed.push(.Some(j.to_i64())) }
+    }
+    let by = step_index(f)
+    let nodes: Vec<u64> = []
+    if by.lookup(s.on_fail) is .Some(t) { nodes.push(t) }
+    nodes.push(i)
+    let keys: Vec<TalkKey> = []
+    for m in nodes {
+        let ms = f.steps[m]
+        let .Some(a) = named_agent(f, ms) else { continue }
+        let these: Vec<Option<i64>> = [.None]
+        if ms.for_each_ref.is_some() && a.lifetime != looprail.spec.LIFETIME_RUN { these = failed.clone() }
+        for item in these { keys.push(talk_key(g, f, within, m, a, sc, item)) }
+    }
+    keys
+}
+
+/// The TalkKey of step m's agent a, for item, Go's talkKey.
+priv fn talk_key<G: Graph>(g: G, f: looprail.spec.File, within: [Place], m: u64, a: looprail.spec.NamedAgent, sc: Scope, item: Option<i64>) -> TalkKey needs { Output } {
+    let ms = f.steps[m]
+    let at = sc.clone()
+    if item is .Some(it) {
+        let each = g.each(m)
+        if it >= 0 && it.to_u64() < each.len() { at = sc.with_each(each[it.to_u64()], it) }
+    }
+    let rendered = try ms.cwd_t.plain(at)
+    let cwd = match rendered {
+        .Ok(c) => c.clone(),
+        .Err(e) => {
+            write_output("looprail: step ${ms.name}: the cwd of a talk to its session: ${e.text()}; its file changes are not shown\n")
+            ""
+        },
+    }
+    let dir = g.last_dir(m)
+    if item is .Some(it) { dir = looprail.gostd.join(looprail.gostd.join(dir, "items"), "$it") }
+    TalkKey { key: session_key(a.lifetime, a.name, within, ms.name, item), node: m, agent: a.clone(), item, r#loop: g.loops(m), dir, cwd }
+}
+
+/// The first of keys whose session a person can talk to, .None for none,
+/// Go's liveKey.
+pub fn live_key(p: std.sync.Mutex<Pool>, keys: [TalkKey]) -> Option<TalkKey> needs { Sessions } {
+    for k in keys {
+        if talker(p, k.key).is_some() { return .Some(k.clone()) }
+    }
+    .None
+}

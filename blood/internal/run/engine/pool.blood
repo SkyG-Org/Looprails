@@ -1,0 +1,700 @@
+namespace looprail.run.engine
+
+/// What a session was started with, Go's SessionSpec. A step whose spec
+/// differs from the live session's gets a new session.
+@derive(std.Eq)
+pub struct SessionSpec {
+    pub cwd: str = ""
+    pub env: Map<str, str> = Map.new()
+    /// Each temp folder variable to its path. A step may see names the
+    /// session lacks, as a child looprail's own folders, and still use it,
+    /// but every name the session has must keep its path.
+    pub tmpdirs: Map<str, str> = Map.new()
+    /// The MCP servers the session was given.
+    pub mcp: Vec<str> = []
+}
+
+/// What of o differs from the live session s, comma separated, "" when s
+/// serves o: Go's differs.
+pub fn SessionSpec.differs(s: SessionSpec, o: SessionSpec) -> str {
+    let what: Vec<str> = []
+    if s.cwd != o.cwd { what.push("cwd") }
+    if !same_strings(s.env, o.env) { what.push("env") }
+    for name in s.tmpdirs.keys_view() {
+        let path = s.tmpdirs.lookup(name) ?? ""
+        let got = o.tmpdirs.lookup(name)
+        if !(got is .Some(g) && g == path) {
+            what.push("tmpdirs")
+            break
+        }
+    }
+    if sorted(s.mcp) != sorted(o.mcp) { what.push("MCP servers") }
+    std.text.join(what, ", ")
+}
+
+/// The temp folder variables of o that the session s lacks, sorted: Go's
+/// unseen.
+pub fn SessionSpec.unseen(s: SessionSpec, o: SessionSpec) -> Vec<str> {
+    let names: Vec<str> = []
+    for name in o.tmpdirs.keys_view() {
+        if !s.tmpdirs.contains(name) { names.push(name.clone()) }
+    }
+    sorted(names)
+}
+
+/// Whether two maps hold the same keys and values, Go's maps.Equal.
+priv fn same_strings(a: Map<str, str>, b: Map<str, str>) -> bool {
+    if a.len() != b.len() { return false }
+    for k in a.keys_view() {
+        if a.lookup(k) != b.lookup(k) { return false }
+    }
+    true
+}
+
+/// A sorted copy of s.
+priv fn sorted(s: Vec<str>) -> Vec<str> {
+    let out = s.clone()
+    out.sort()
+    out
+}
+
+/// One looprail step above a nested run, with its item when it runs once
+/// per for_each item, Go's Place.
+@derive(std.Eq)
+pub struct Place {
+    pub step: str = ""
+    pub item: Option<i64> = .None
+}
+
+/// The key of the session a step of a named agent uses, Go's SessionKey. A
+/// key ignores loops and retries, so on_fail sending the run back to a step
+/// finds the same session. Under "step" it is the step and its item, nested
+/// looprail steps included; under "item" the for_each items above and of
+/// the step; under "run" the agent alone.
+pub fn session_key(lifetime: str, agent: str, within: [Place], step: str, item: Option<i64>) -> str {
+    let parts: Vec<str> = [lifetime.clone(), looprail.gostd.path_escape(agent)]
+    if lifetime == looprail.spec.LIFETIME_RUN {
+    } else if lifetime == looprail.spec.LIFETIME_ITEM {
+        for p in within {
+            if p.item.is_some() { parts.push(place_name(p)) }
+        }
+        if item is .Some(i) { parts.push("[$i]") }
+    } else {
+        for p in within { parts.push(place_name(p)) }
+        parts.push(place_name(Place { step: step.clone(), item }))
+    }
+    std.text.join(parts, "/")
+}
+
+/// p's step, escaped, with its item, Go's placeName.
+priv fn place_name(p: Place) -> str {
+    let name = looprail.gostd.path_escape(p.step)
+    if p.item is .Some(i) { "$name[$i]" } else { name }
+}
+
+/// The path of the for_each items within names, and of item of step when
+/// it has one, Go's ItemPath.
+pub fn item_path(within: [Place], step: str, item: Option<i64>) -> str {
+    let parts: Vec<str> = []
+    for p in within {
+        if p.item.is_some() { parts.push(place_name(p)) }
+    }
+    if item.is_some() { parts.push(place_name(Place { step: step.clone(), item })) }
+    std.text.join(parts, "/")
+}
+
+/// agent named within the looprail steps above its run, so the same-named
+/// agents of two looprails sharing a pool stay apart, Go's AgentScope.
+pub fn agent_scope(agent: str, within: [Place]) -> str {
+    let parts: Vec<str> = []
+    for p in within { parts.push(place_name(p)) }
+    parts.push(looprail.gostd.path_escape(agent))
+    std.text.join(parts, "/")
+}
+
+/// A "run" or "item" session the run folder keeps, Go's SessionRecord: its
+/// agent, its ACP id, the llm row it ran on with that row's provider and
+/// model, and the directory it opened in. Its JSON is Go's, which a run
+/// folder written by either reads.
+@derive(std.Json, std.Eq)
+pub struct SessionRecord {
+    pub agent: str = ""
+    pub id: str = ""
+    pub row: i64 = 0
+    @std.Json(omit_empty) pub provider: str = ""
+    @std.Json(omit_empty) pub model: str = ""
+    pub cwd: str = ""
+}
+
+/// Keeps a run's session records, by key, each time one changes, Go's
+/// SessionStore. Saves come one at a time, in the order the records
+/// changed.
+pub shareable service SessionStore {
+    fn save(records: Map<str, SessionRecord>) fails { Error }
+}
+
+/// The SessionStore of a run that keeps no sessions, Go's nil store, which
+/// a pool never persists to.
+pub layer NoSessionStore: SessionStore {
+    fn save(_records: Map<str, SessionRecord>) fails { Error } {
+        fail Error { text: "nothing keeps the sessions" }
+    }
+}
+
+/// The live harness sessions of named agents, ACP or HTTP, Go's Session and
+/// the Talker, Recorder and Killer it may be. The agent kind's layer holds
+/// them, by the id it hands the pool with Lease.keep, and the pool holds
+/// only the id: Blood has no interface value to keep in a map.
+pub shareable service Sessions {
+    /// Ends session id: kills it, with no grace for its harness to exit,
+    /// when kill is set and it can be killed, Go's Killer, and closes it
+    /// otherwise.
+    fn end(id: u64, kill: bool) fails { Error }
+    /// Whether the harness behind session id is gone, Go's Exited.
+    fn exited(id: u64) -> bool
+    /// What a SessionRecord keeps of session id, .None when it cannot say,
+    /// Go's Recorder.
+    fn record(id: u64) -> Option<SessionRecord>
+    /// Whether a person can talk to session id about a failure, Go's
+    /// Talker.
+    fn talks(id: u64) -> bool
+    /// Prompts session id with text, reporting what it does to t, and
+    /// returns its reply, Go's Talk.
+    fn talk(id: u64, t: Task, u: Unit, text: str) -> str fails { Error, std.tasks.Cancelled }
+}
+
+/// The llm rows a usage limit exhausted for the rest of a run, keyed by
+/// provider, model and command, and the row each named agent was last
+/// limited on, keyed by agent_scope, Go's Exhaustion. A pool holds one for
+/// every named agent of the run and of the looprails it runs.
+pub struct Exhaustion {
+    priv rows: Set<str> = Set.new()
+    priv last: Map<str, i64> = Map.new()
+}
+
+/// An Exhaustion that holds nothing.
+pub fn Exhaustion.new() -> Exhaustion { Exhaustion {} }
+
+/// The key of row: its provider, model and command, Go's rowKey.
+priv fn row_key(row: looprail.spec.LLM) -> str {
+    let parts: Vec<str> = [row.provider.clone(), row.model.clone()]
+    if row.command is .Some(c) {
+        for w in c { parts.push(w.clone()) }
+    }
+    let sep: str = ""
+    std.text.push_byte(mut sep, 0u8)
+    std.text.join(parts, sep)
+}
+
+/// Marks row, llm row i of the agent scope names, exhausted, Go's Exhaust.
+pub fn Exhaustion.exhaust(mut x: Exhaustion, scope: str, i: i64, row: looprail.spec.LLM) {
+    let _ = x.rows.insert(row_key(row))
+    x.last.insert(scope.clone(), i)
+}
+
+/// Whether a row with row's provider, model and command is exhausted, Go's
+/// Has.
+pub fn Exhaustion.has(x: Exhaustion, row: looprail.spec.LLM) -> bool {
+    x.rows.contains(row_key(row))
+}
+
+/// The llm row the agent scope names was last limited on, .None when it
+/// was never, Go's Last.
+pub fn Exhaustion.last(x: Exhaustion, scope: str) -> Option<i64> {
+    x.last.lookup(scope)
+}
+
+/// One key of the pool, Go's entry: its agent and lifetime, the run that
+/// owns it, 0 for none, the for_each item path above a nested run, set when
+/// the run iterates none of its own, the step of a "step" key and the
+/// for_each item of the unit that made it, and its live session's id and
+/// spec.
+struct Entry {
+    agent: str = ""
+    lifetime: str = ""
+    owner: u64 = 0
+    scope: str = ""
+    scoped: bool = false
+    step: str = ""
+    item: Option<i64> = .None
+    sess: Option<u64> = .None
+    spec: SessionSpec = SessionSpec {}
+}
+
+/// Who holds a key, and who waits for it, first come first: Go's channel
+/// of one, whose waiting senders it serves in order.
+priv struct KeyState {
+    held: bool = false
+    queue: Vec<u64> = []
+    granted: Set<u64> = Set.new()
+}
+
+/// The live sessions of a run's named agents, shared with the looprails
+/// the run runs, Go's Pool. One unit at a time uses a key, and holds its
+/// slots only while it runs: a session idle between steps holds none, so
+/// paused sessions cannot starve the steps that would let them end. A
+/// person's talk with a session about a failure holds the key and the
+/// step's slots too. The checkpoint keeps no session, but a pool that
+/// persists keeps the record of each "run" and "item" session in its
+/// SessionStore, so a continued run can load it again.
+pub linear struct Pool {
+    priv agents: Map<str, looprail.spec.NamedAgent>
+    priv entries: Map<str, Entry>
+    priv locks: Map<str, KeyState>
+    priv waiting: Map<str, i64>
+    /// Set once a person killed the run, so every session ended from then
+    /// on ends at once.
+    priv killed: bool
+    priv exhausted: Exhaustion
+    priv persists: bool
+    priv records: Map<str, SessionRecord>
+    priv earlier: Map<str, SessionRecord>
+    priv continued: bool
+    /// The next save's turn and the turns done: saves go one at a time, in
+    /// the order the records changed, Go's saving lock.
+    priv save_next: u64
+    priv save_done: u64
+    priv next: u64
+    priv generation: u64
+    priv change: Bell
+}
+
+/// An empty pool, Go's NewPool.
+pub fn new_pool() -> std.sync.Mutex<Pool> {
+    std.sync.Mutex.new(Pool {
+        agents: Map.new(), entries: Map.new(), locks: Map.new(), waiting: Map.new(), killed: false,
+        exhausted: Exhaustion {}, persists: false, records: Map.new(), earlier: Map.new(), continued: false,
+        save_next: 0, save_done: 0, next: 0, generation: 0, change: Bell.new(),
+    })
+}
+
+/// Frees the pool. Close it first: the sessions it holds are not ended.
+pub fn free_pool(move p: std.sync.Mutex<Pool>) {
+    let Pool { change, .. } = std.sync.Mutex.into_inner(move p)
+    change.close()
+}
+
+/// A run of the pool's own number, which owns the keys it makes: Go
+/// compares a pointer to the run.
+pub fn new_owner(p: std.sync.Mutex<Pool>) -> u64 {
+    p.with { mut st =>
+        st.next += 1
+        st.next
+    }
+}
+
+/// Rings the pool's change, with the lock held.
+priv fn changed_locked(mut st: Pool) {
+    st.generation += 1
+    st.change.ring()
+}
+
+/// Counts the pool's changes, for wait_pool_change.
+pub fn pool_generation(p: std.sync.Mutex<Pool>) -> u64 {
+    p.with { st => st.generation }
+}
+
+/// Waits until the pool changed after seen, which pool_generation read.
+/// It fails Cancelled once the calling scope is.
+pub fn wait_pool_change(p: std.sync.Mutex<Pool>, seen: u64) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    loop {
+        let flag: Option<std.sync.Shared<std.sync.WaitFlag>> = p.with { st => if st.generation != seen { Option.None } else { Option.Some(st.change.share()) } }
+        let .Some(f) = flag else { return }
+        let _ = park(move f)
+        std.tasks.sleep(std.time.nanos(0))?
+    }
+}
+
+/// Adds a run's named agents, Go's Define. A name the pool already holds
+/// must keep its llm and lifetime: one that does not refuses them all.
+pub fn define(p: std.sync.Mutex<Pool>, agents: Map<str, looprail.spec.NamedAgent>) fails { Error } {
+    let bad = p.with { mut st => define_locked(mut st, agents) }
+    if bad is .Some(name) {
+        fail Error { text: "agent ${looprail.gostd.quote(name)} has a different llm or lifetime than the looprail that runs this one" }
+    }
+}
+
+/// define with the lock held: the first name that conflicts, or .None once
+/// the new ones are added.
+priv fn define_locked(mut st: Pool, agents: Map<str, looprail.spec.NamedAgent>) -> Option<str> {
+    for name in agents.keys_view() {
+        let .Some(a) = agents.get_view(name) else { continue }
+        if st.agents.get_view(name) is .Some(have) {
+            if !looprail.spec.same_agent(have.to_owned(), a.to_owned()) { return .Some(name.clone()) }
+        }
+    }
+    for name in agents.keys_view() {
+        if !st.agents.contains(name) {
+            let .Some(a) = agents.get_view(name) else { continue }
+            st.agents.insert(name.clone(), a.to_owned())
+        }
+    }
+    .None
+}
+
+/// Whether the pool holds the agent name, as a run defined it.
+pub fn defines(p: std.sync.Mutex<Pool>, name: str) -> bool {
+    p.with { st => st.agents.contains(name) }
+}
+
+/// Counts the keys whose session is live, Go's Live.
+pub fn pool_live(p: std.sync.Mutex<Pool>) -> i64 {
+    p.with { st => live_count(st) }
+}
+
+/// pool_live with the lock held.
+priv fn live_count(st: Pool) -> i64 {
+    let n: i64 = 0
+    for k in st.entries.keys_view() {
+        if st.entries.get_view(k) is .Some(e) {
+            if e.sess.is_some() { n += 1 }
+        }
+    }
+    n
+}
+
+/// How many units wait for key, Go's Waiting.
+pub fn pool_waiting(p: std.sync.Mutex<Pool>, key: str) -> i64 {
+    p.with { st => st.waiting.lookup(key) ?? 0 }
+}
+
+/// Whether a unit holds key.
+pub fn key_held(p: std.sync.Mutex<Pool>, key: str) -> bool {
+    p.with { st => if st.locks.get_view(key) is .Some(k) { k.held } else { false } }
+}
+
+/// Whether the pool has an entry for key.
+pub fn has_entry(p: std.sync.Mutex<Pool>, key: str) -> bool {
+    p.with { st => st.entries.contains(key) }
+}
+
+/// The hold of a unit on a key, which unlock_key gives back: Go's unlock
+/// func. A unit with no named agent holds KeyLock.none().
+pub linear struct KeyLock {
+    priv key: str
+    priv ticket: u64
+}
+
+/// A lock that holds no key.
+pub fn KeyLock.none() -> KeyLock { KeyLock { key: "", ticket: 0 } }
+
+/// What a unit finds as it asks for a key.
+priv enum KeyTurn {
+    Took { ticket: u64 },
+    Wait { ticket: u64, change: std.sync.Shared<std.sync.WaitFlag> },
+}
+
+/// Waits until no other unit uses key, then takes it, Go's lock: the units
+/// that wait take it in the order they came. It fails Cancelled once the
+/// calling scope is, holding no key: a unit handed the key as it was
+/// cancelled hands it on.
+pub fn lock_key(p: std.sync.Mutex<Pool>, key: str) -> KeyLock needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let turn = p.with { mut st => lock_enter(mut st, key) }
+    match move turn {
+        .Took(ticket) => return KeyLock { key: key.clone(), ticket },
+        .Wait { ticket, change } => {
+            let flag = change
+            loop {
+                let _ = park(move flag)
+                let cancelled = (try std.tasks.sleep(std.time.nanos(0))).is_err()
+                let next = p.with { mut st => lock_wake(mut st, key, ticket, cancelled) }
+                match move next {
+                    .Took(t) => return KeyLock { key: key.clone(), ticket: t },
+                    .Wait { change, .. } => {
+                        if cancelled {
+                            let_go(move change)
+                            fail std.tasks.Cancelled {}
+                        }
+                        flag = change
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// The first try for key: a free key with nobody before takes it, else the
+/// unit queues and counts as waiting until its wait ends. One that takes
+/// the key at once never counts, where Go counts it for the moment its
+/// take takes.
+priv fn lock_enter(mut st: Pool, key: str) -> KeyTurn {
+    st.next += 1
+    let ticket = st.next
+    let k = st.locks.lookup(key) ?? KeyState {}
+    if !k.held && k.queue.is_empty() {
+        k.held = true
+        st.locks.insert(key.clone(), k)
+        changed_locked(mut st)
+        return .Took(ticket)
+    }
+    k.queue.push(ticket)
+    st.locks.insert(key.clone(), k)
+    let w = st.waiting.lookup(key) ?? 0
+    st.waiting.insert(key.clone(), w + 1)
+    changed_locked(mut st)
+    .Wait { ticket, change: st.change.share() }
+}
+
+/// A waiter for key woken: it takes the key an unlock handed it, or gives
+/// up a cancelled wait, handing on a key it was handed, or waits again.
+priv fn lock_wake(mut st: Pool, key: str, ticket: u64, cancelled: bool) -> KeyTurn {
+    let k = st.locks.lookup(key) ?? KeyState {}
+    if k.granted.remove(ticket) {
+        if cancelled {
+            k.held = false
+            hand_key_on(mut k)
+            st.locks.insert(key.clone(), k)
+            stop_waiting(mut st, key)
+            return .Wait { ticket, change: st.change.share() }
+        }
+        st.locks.insert(key.clone(), k)
+        stop_waiting(mut st, key)
+        return .Took(ticket)
+    }
+    if cancelled {
+        let left: Vec<u64> = []
+        for t in k.queue {
+            if t != ticket { left.push(t) }
+        }
+        k.queue = left
+        st.locks.insert(key.clone(), k)
+        stop_waiting(mut st, key)
+    }
+    .Wait { ticket, change: st.change.share() }
+}
+
+/// One fewer unit waits for key.
+priv fn stop_waiting(mut st: Pool, key: str) {
+    let w = st.waiting.lookup(key) ?? 0
+    st.waiting.insert(key.clone(), w - 1)
+    changed_locked(mut st)
+}
+
+/// Hands a free key to the unit that waited longest, if any.
+priv fn hand_key_on(mut k: KeyState) {
+    if k.held || k.queue.is_empty() { return }
+    let first = k.queue[0]
+    k.queue = k.queue.slice(1, k.queue.len())
+    let _ = k.granted.insert(first)
+    k.held = true
+}
+
+/// Gives back the key lock holds, Go's unlock func.
+pub fn unlock_key(p: std.sync.Mutex<Pool>, move lock: KeyLock) {
+    let KeyLock { key, ticket } = move lock
+    if ticket == 0 { return }
+    p.with { mut st =>
+        if st.locks.lookup(key) is .Some(k) {
+            k.held = false
+            hand_key_on(mut k)
+            st.locks.insert(key.clone(), k)
+        }
+        changed_locked(mut st)
+    }
+}
+
+/// Makes key's entry when it has none, Go's hold.
+priv fn hold_entry(p: std.sync.Mutex<Pool>, key: str, e: Entry) {
+    p.with { mut st =>
+        if !st.entries.contains(key) {
+            st.entries.insert(key.clone(), e.clone())
+            changed_locked(mut st)
+        }
+    }
+}
+
+/// Drops key's entry when it holds no session, Go's settle.
+priv fn settle_entry(p: std.sync.Mutex<Pool>, key: str) {
+    p.with { mut st =>
+        let drop = if st.entries.get_view(key) is .Some(e) { e.sess.is_none() } else { false }
+        if drop {
+            let _ = st.entries.shift_remove(key)
+            changed_locked(mut st)
+        }
+    }
+}
+
+/// Which entries a close takes.
+priv enum Closing {
+    All,
+    Item { path: str },
+    Owned { owner: u64 },
+    Keys { keys: Vec<str> },
+}
+
+/// Whether a close of which takes the entry e of key.
+priv fn closes(which: Closing, key: str, e: Entry) -> bool {
+    match which {
+        .All => true,
+        .Item(path) => e.scoped && (e.scope == path || e.scope.starts_with("$path/")),
+        .Owned(owner) => e.owner == owner,
+        .Keys(keys) => keys.contains(key),
+    }
+}
+
+/// Takes the entries which closes, and answers the sessions they held, in
+/// the pool's order, and whether the run was killed.
+priv fn take_closing(mut st: Pool, which: Closing) -> (Vec<u64>, bool) {
+    let keys: Vec<str> = []
+    for k in st.entries.keys_view() {
+        if st.entries.get_view(k) is .Some(e) {
+            if closes(which, k, e.to_owned()) { keys.push(k.clone()) }
+        }
+    }
+    let done: Vec<u64> = []
+    for k in keys {
+        if st.entries.shift_remove(k) is .Some(e) {
+            if e.sess is .Some(id) { done.push(id) }
+        }
+    }
+    if !keys.is_empty() { changed_locked(mut st) }
+    (done, st.killed)
+}
+
+/// Takes the entries which closes and ends their sessions, Go's close: the
+/// errors joined, one a line, as errors.Join, .None for none.
+priv fn close_which(p: std.sync.Mutex<Pool>, which: Closing) -> Option<Error> needs { Sessions } {
+    let (done, kill) = p.with { mut st => take_closing(mut st, which) }
+    let errs: Vec<str> = []
+    for id in done {
+        if end_session(id, kill) is .Some(e) { errs.push(e.text.clone()) }
+    }
+    if errs.is_empty() { .None } else { .Some(Error { text: std.text.join(errs, "\n") }) }
+}
+
+/// Ends session id, killing it once the run was killed, Go's end: its
+/// error, .None for none.
+priv fn end_session(id: u64, kill: bool) -> Option<Error> needs { Sessions } {
+    let ended = try Sessions.end(id, kill)
+    ended.err()
+}
+
+/// Whether the run of the pool was killed.
+priv fn pool_killed(p: std.sync.Mutex<Pool>) -> bool {
+    p.with { st => st.killed }
+}
+
+/// Ends every session the pool holds, Go's Close.
+pub fn close_pool(p: std.sync.Mutex<Pool>) -> Option<Error> needs { Sessions } {
+    close_which(p, .All)
+}
+
+/// Marks the run killed and kills every session the pool holds, Go's Kill.
+pub fn kill_pool(p: std.sync.Mutex<Pool>) -> Option<Error> needs { Sessions } {
+    mark_killed(p)
+    close_pool(p)
+}
+
+/// Marks the run killed, so every session ended from now on is killed.
+pub fn mark_killed(p: std.sync.Mutex<Pool>) {
+    p.with { mut st => st.killed = true }
+}
+
+/// Ends the sessions nested runs took for the for_each item at path, and
+/// for the items nested in it, Go's CloseItem.
+pub fn close_item(p: std.sync.Mutex<Pool>, path: str) -> Option<Error> needs { Sessions } {
+    close_which(p, .Item { path: path.clone() })
+}
+
+/// Ends the sessions the run owner owns, as it ends with a pool it shares.
+pub fn close_owned(p: std.sync.Mutex<Pool>, owner: u64) -> Option<Error> needs { Sessions } {
+    close_which(p, .Owned { owner })
+}
+
+/// The session of key, live or not, and its spec, .None with none.
+priv fn session_at(p: std.sync.Mutex<Pool>, key: str) -> Option<(u64, SessionSpec)> {
+    p.with { st => session_locked(st, key) }
+}
+
+/// session_at with the lock held.
+priv fn session_locked(st: Pool, key: str) -> Option<(u64, SessionSpec)> {
+    let .Some(e) = st.entries.get_view(key) else { return .None }
+    let .Some(id) = e.sess else { return .None }
+    .Some((id, e.spec.clone()))
+}
+
+/// key's live session, .None when there is none or its harness exited,
+/// Go's live. The harness is asked outside the pool's lock, where Go asks
+/// with it held: the one unit that holds the key changes its session.
+pub fn live_session(p: std.sync.Mutex<Pool>, key: str) -> Option<u64> needs { Sessions } {
+    let .Some((id, _)) = session_at(p, key) else { return .None }
+    if Sessions.exited(id) { return .None }
+    .Some(id)
+}
+
+/// key's live session when a person can talk to it, Go's talker.
+pub fn talker(p: std.sync.Mutex<Pool>, key: str) -> Option<u64> needs { Sessions } {
+    let .Some(id) = live_session(p, key) else { return .None }
+    if Sessions.talks(id) { .Some(id) } else { .None }
+}
+
+/// Has the pool keep its "run" and "item" sessions in the SessionStore,
+/// Go's Persist. A run that continues another passes continued, with the
+/// records of the run before it as earlier, which a step may load in place
+/// of a new session.
+pub fn persist(p: std.sync.Mutex<Pool>, earlier: Map<str, SessionRecord>, continued: bool) {
+    p.with { mut st =>
+        st.persists = true
+        st.earlier = earlier.clone()
+        st.continued = continued
+        st.records = earlier.clone()
+    }
+}
+
+/// Keeps rec under key, or forgets key when rec is .None, and saves the
+/// records, Go's remember. The records are saved outside the pool's lock,
+/// one save at a time in the order the records changed, as Go's saving
+/// lock orders them.
+fn remember(p: std.sync.Mutex<Pool>, key: str, rec: Option<SessionRecord>) needs { SessionStore } fails { Error } {
+    let turn = p.with { mut st => remember_locked(mut st, key, rec) }
+    let .Some((ticket, all)) = turn else { return }
+    loop {
+        let flag: Option<std.sync.Shared<std.sync.WaitFlag>> = p.with { st => if st.save_done + 1 == ticket { Option.None } else { Option.Some(st.change.share()) } }
+        let .Some(f) = flag else { break }
+        park_through(move f)
+    }
+    let saved = try SessionStore.save(all)
+    p.with { mut st =>
+        st.save_done += 1
+        changed_locked(mut st)
+    }
+    if saved is .Err(e) { fail e }
+}
+
+/// remember with the lock held: the save's turn and the records to save,
+/// .None when there is nothing to save.
+priv fn remember_locked(mut st: Pool, key: str, rec: Option<SessionRecord>) -> Option<(u64, Map<str, SessionRecord>)> {
+    if !st.persists { return .None }
+    match rec {
+        .None => {
+            if !st.records.contains(key) { return .None }
+            let _ = st.records.shift_remove(key)
+        },
+        .Some(r) => st.records.insert(key.clone(), r.clone()),
+    }
+    st.save_next += 1
+    .Some((st.save_next, st.records.clone()))
+}
+
+/// The records the pool keeps, as the store last saved them.
+pub fn session_records(p: std.sync.Mutex<Pool>) -> Map<str, SessionRecord> {
+    p.with { st => st.records.clone() }
+}
+
+/// Marks row, llm row i of the agent scope names, exhausted for the rest
+/// of the run, Go's Exhausted.Exhaust.
+pub fn exhaust(p: std.sync.Mutex<Pool>, scope: str, i: i64, row: looprail.spec.LLM) {
+    p.with { mut st => st.exhausted.exhaust(scope, i, row) }
+}
+
+/// Whether a row with row's provider, model and command is exhausted, Go's
+/// Exhausted.Has.
+pub fn exhausted(p: std.sync.Mutex<Pool>, row: looprail.spec.LLM) -> bool {
+    p.with { st => st.exhausted.has(row) }
+}
+
+/// The llm row the agent scope names was last limited on, Go's
+/// Exhausted.Last.
+pub fn last_limited(p: std.sync.Mutex<Pool>, scope: str) -> Option<i64> {
+    p.with { st => st.exhausted.last(scope) }
+}

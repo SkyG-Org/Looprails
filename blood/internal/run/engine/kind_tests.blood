@@ -1,0 +1,516 @@
+namespace looprail.run.engine
+
+// The seam a kind plugs into, proven with the fake kinds of fakes_tests:
+// each unit runs on a task of its own under a scope, as run.go's workers
+// do, and the order things happen in is held to Go's.
+
+/// The run's parts a unit reaches, as a test makes them.
+linear struct Parts {
+    log: std.sync.Mutex<looprail.run.logs.Log>
+    inbox: std.sync.Mutex<Inbox>
+    slots: std.sync.Mutex<Slots>
+    signals: std.sync.Mutex<Signals>
+    pool: std.sync.Mutex<Pool>
+}
+
+/// What one unit ended with, as the run records it: "<step>: passed" or
+/// "<step>: <error>".
+fn outcome_line(step: str, res: StepResult) -> str {
+    if res.err is .Some(e) { "$step: ${e.text}" } else { "$step: passed" }
+}
+
+/// Runs a unit of step i of f, as run.go's work does: it leases the step's
+/// key and slots, runs the unit through its kind, gives them back and
+/// records what it ended with on the stage, in the order units end.
+fn run_unit(f: looprail.spec.File, i: u64, log: std.sync.Mutex<looprail.run.logs.Log>, inbox: std.sync.Mutex<Inbox>, slots: std.sync.Mutex<Slots>,
+    signals: std.sync.Mutex<Signals>, pool: std.sync.Mutex<Pool>)
+    needs { Kinds, Stage, Output, std.os.Libc, std.sys.Fs, std.tasks.Tasks } {
+    let s = f.steps[i]
+    let got = lease_or_none(pool, slots, f, s)
+    let line = match move got {
+        .Some(ul) => {
+            let t = Task { node: i, r#loop: 1, dir: "/runs/${s.name}", session: ul.lease() }
+            let u = Unit { file: f, step: s, log, inbox, slots, signals, pool }
+            let res = run_kind(t, u)
+            release_unit_lease(pool, slots, move ul)
+            outcome_line(s.name, res)
+        },
+        .None => "${s.name}: cancelled waiting",
+    }
+    Stage.record(line)
+}
+
+/// The unit's lease of step s, .None when its wait failed.
+fn lease_or_none(pool: std.sync.Mutex<Pool>, slots: std.sync.Mutex<Slots>, f: looprail.spec.File, s: looprail.spec.Step) -> Option<UnitLease>
+    needs { Output, std.os.Libc, std.tasks.Tasks } {
+    try { .Some(lease_unit(pool, slots, .None, f, s, [], .None, 1)?) } catch {
+        Error { .. } => .None,
+        std.tasks.Cancelled { .. } => .None,
+    }
+}
+
+
+/// The file of three shell steps a, b and c, which need nothing.
+fn fan_file() -> looprail.spec.File needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    provide { FakeScripts } {
+        load_engine_file("${shell_step("a", "")}${shell_step("b", "")}${shell_step("c", "")}")?
+    }
+}
+
+test "a kind is handed its unit's task and the run it shares" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Heard, Captured, FakeSessions, FakeStore, FakeKinds, FakeScripts } {
+        let f = load_engine_file("${shell_step("a", "")}\n[[step.ask]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"ok?\"\n")?
+        let tmp = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let log = looprail.run.logs.open(tmp.path(), false, looprail.run.logs.Options {})?
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let writer = looprail.run.logs.step(log, "a", 1, .None, looprail.run.logs.Hide {})
+        let u = Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+        Stage.plan("a", "command")
+        let res = run_kind(Task { node: 0, r#loop: 1, log: writer.clone() }, u)
+        let .Some(err) = res.err else { assert false; return }
+        // The unit's log folder goes with a failure that names none.
+        assert err.log == writer.dir() && !err.log.is_empty()
+        let failure = failure_of(err)
+        assert failure.error == "run[0] (sh ci.sh) exited 1" && failure.output == "FAIL TestLogin\nexit status 1\n" && failure.log == writer.dir()
+        Stage.plan("a", "pass")
+        let passed = run_kind(Task { node: 0, r#loop: 2 }, u)
+        assert passed.err.is_none() && passed.outputs is .Some(o) && json_of(.Object(o)) == "{\"call\":2}"
+        // A kind nothing runs fails as Go's do says.
+        let h = Unit { file: f, step: f.steps[1], log, inbox, slots, signals, pool }
+        let none = run_kind(Task { node: 1, r#loop: 1 }, h)
+        assert none.err is .Some(e) && e.text == "nothing runs human steps"
+        assert !Stage.started("ask")
+        Stage.plan("a", "timeout")
+        let timed = run_kind(Task { node: 0, r#loop: 3 }, u)
+        assert timed.timed_out && timed.err is .Some(e) && e.text == "the wait timed out"
+    }
+}
+
+/// A value's JSON, for a comparison: schema.Value has no Eq.
+fn json_of(v: looprail.spec.schema.Value) -> str {
+    looprail.spec.schema.json_text(v)
+}
+
+test "the units of a fan run at once and each is recorded as it ends" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds } {
+        let f = fan_file()?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        for s in ["a", "b", "c"] { Stage.plan(s, "hold") }
+        scope {
+            let ts = Vec.new_linear()
+            for i in 0..3u64 {
+                ts.push_linear(fork { run_unit(f, i, log, inbox, slots, signals, pool) })
+            }
+            for s in ["a", "b", "c"] { assert await_started(s) }
+            // Three run at once, and none has ended.
+            assert Stage.most() == 3 && Stage.records().is_empty()
+            Stage.release("c")
+            assert await_records(1)
+            Stage.release("a")
+            assert await_records(2)
+            Stage.release("b")
+            for t in move ts { std.tasks.Task.join_ok(move t) }
+        }
+        let got = Stage.records()
+        let want: Vec<str> = ["c: passed", "a: passed", "b: passed"]
+        assert got == want
+    }
+}
+
+test "a unit that fails while others run leaves them running" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds } {
+        let f = fan_file()?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        Stage.plan("a", "fail")
+        Stage.plan("b", "hold")
+        Stage.plan("c", "hold")
+        scope {
+            let ts = Vec.new_linear()
+            for i in 0..3u64 {
+                ts.push_linear(fork { run_unit(f, i, log, inbox, slots, signals, pool) })
+            }
+            assert await_started("b")
+            assert await_started("c")
+            assert await_records(1)
+            // The failure is recorded, and the others still run: the run, not
+            // the failure, decides what ends them.
+            let first: Vec<str> = ["a: broken"]
+            assert Stage.records() == first && Stage.ended().len() == 1
+            Stage.release("b")
+            Stage.release("c")
+            for t in move ts { std.tasks.Task.join_ok(move t) }
+        }
+        let got = Stage.records()
+        assert got.len() == 3 && got[0] == "a: broken" && got.contains("b: passed") && got.contains("c: passed")
+    }
+}
+
+test "a unit cancelled alone ends, and the others run on" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds } {
+        let f = fan_file()?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        Stage.plan("a", "hold")
+        Stage.plan("b", "never")
+        scope {
+            let a = fork { run_unit(f, 0, log, inbox, slots, signals, pool) }
+            assert await_started("a")
+            // Task.cancel cancels the scope it is in, so the unit to cancel
+            // has a scope of its own, as run.go gives each node a context.
+            scope {
+                let b = fork { run_unit(f, 1, log, inbox, slots, signals, pool) }
+                assert await_started("b")
+                b.cancel()
+            }
+            let first: Vec<str> = ["b: context canceled"]
+            assert Stage.records() == first && !Stage.ended().contains("a")
+            Stage.release("a")
+            a.join_ok()
+        }
+        let got = Stage.records()
+        let want: Vec<str> = ["b: context canceled", "a: passed"]
+        assert got == want
+    }
+}
+
+test "a cancelled run ends every unit, those that never return too" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds } {
+        let f = fan_file()?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        Stage.plan("a", "never")
+        Stage.plan("b", "hold")
+        Stage.plan("c", "never")
+        scope {
+            let ts = Vec.new_linear()
+            for i in 0..3u64 {
+                ts.push_linear(fork { run_unit(f, i, log, inbox, slots, signals, pool) })
+            }
+            for s in ["a", "b", "c"] { assert await_started(s) }
+            // Cancelling one task cancels its scope: the run's.
+            for t in move ts { std.tasks.Task.cancel(move t) }
+        }
+        let got = Stage.records()
+        assert got.len() == 3
+        for line in got { assert line.ends_with(": context canceled") }
+        assert Stage.ended().len() == 3
+    }
+}
+
+test "a capped key runs one unit at a time, in the order they came" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds } {
+        let f = fan_file()?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let limits = Map.new<str, i64>()
+        limits.insert("shell", 1)
+        let slots = new_slots(limits)
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        for s in ["a", "b", "c"] { Stage.plan(s, "hold") }
+        scope {
+            let ts = Vec.new_linear()
+            ts.push_linear(fork { run_unit(f, 0, log, inbox, slots, signals, pool) })
+            assert await_started("a")
+            ts.push_linear(fork { run_unit(f, 1, log, inbox, slots, signals, pool) })
+            assert wait_shell_waiting(slots, 1)
+            ts.push_linear(fork { run_unit(f, 2, log, inbox, slots, signals, pool) })
+            assert wait_shell_waiting(slots, 2)
+            for s in ["a", "b", "c"] { Stage.release(s) }
+            for t in move ts { std.tasks.Task.join_ok(move t) }
+        }
+        assert Stage.most() == 1
+        let want: Vec<str> = ["a", "b", "c"]
+        assert Stage.ended() == want
+        let left = slots_usage(slots).lookup("shell") ?? looprail.protocol.events.Limit {}
+        assert left.in_use == 0
+    }
+}
+
+/// Waits until n units wait for a shell slot.
+fn wait_shell_waiting(s: std.sync.Mutex<Slots>, n: i64) -> bool needs { std.tasks.Tasks } {
+    loop {
+        let seen = slots_generation(s)
+        let u = slots_usage(s).lookup("shell") ?? looprail.protocol.events.Limit {}
+        if (u.waiting ?? 0) == n { return true }
+        if (try wait_slots_change(s, seen)).is_err() { return false }
+    }
+}
+
+/// The name of a note's kind.
+fn note_name(n: Note) -> str {
+    match n {
+        .Spent { .. } => "spent",
+        .Changed { .. } => "changed",
+        .Waiting(w) => "waiting $w",
+        .Model(m) => "model $m",
+        .Session(why) => "session $why",
+        .CommandDone { i, .. } => "command $i",
+        .CommandsReset => "reset",
+        .State { .. } => "state",
+    }
+}
+
+test "the hooks reach the run in the order the unit used them" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Heard, Captured, FakeSessions, FakeStore, FakeKinds } {
+        let f = fan_file()?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        Stage.plan("a", "hooks")
+        let u = Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }
+        let res = run_kind(Task { node: 0, r#loop: 1, dir: "/runs/a", abs_cwd: "/w" }, u)
+        assert res.err.is_none()
+        // Go's TestLiveObserverHearsCommandsLogsAndThoughts: the command, each
+        // line the output ends, its carriage return cut, then the thought; the
+        // part with no newline is never heard, and the output goes through
+        // whole.
+        let want: Vec<str> = ["a false command make", "a false log compiling", "a false log done", "a false thought hm"]
+        assert Stage.lives() == want
+        assert written_text() == "compiling\r\ndone\npart"
+        let names: Vec<str> = []
+        for p in take_notes(inbox) {
+            assert p.node == 0 && p.r#loop == 1 && p.item.is_none()
+            names.push(note_name(p.note))
+        }
+        let order: Vec<str> = ["spent", "changed", "waiting 1 background task: sleep 60", "model claude-agent-acp opus", "command 0", "reset", "waiting "]
+        assert names == order
+        assert take_notes(inbox).is_empty()
+    }
+}
+
+/// A unit's change to the state, waiting for the run's answer.
+fn ask_change(u: Unit, out: std.sync.Mutex<Vec<Applied>>) {
+    let t = Task { node: 0, r#loop: 2, item: .Some(.Str("x")), index: 3, key: "3" }
+    let ops: Vec<StateOp> = [set_op("count", .Int(1))]
+    let a = t.ask_state(u, ops, .None)
+    out.with { mut o => o.push(a.clone()) }
+}
+
+/// The run's loop for one change: it waits for the note, and answers it.
+fn answer_one(inbox: std.sync.Mutex<Inbox>) -> Option<StateChangeAsk> needs { std.tasks.Tasks } {
+    loop {
+        let seen = inbox_generation(inbox)
+        for p in take_notes(inbox) {
+            if p.note is .State { ask, id } {
+                answer_state(inbox, id, Applied { n: 1 })
+                return .Some(ask.clone())
+            }
+        }
+        if (try wait_inbox(inbox, seen)).is_err() { return .None }
+    }
+}
+
+test "a change to the state waits for the run's answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let f = provide { FakeScripts } { fan_file()? }
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let out = std.sync.Mutex.new(Vec.new<Applied>())
+        let asked = scope {
+            let t = fork { ask_change(Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }, out) }
+            let a = answer_one(inbox)
+            t.join_ok()
+            a
+        }
+        let .Some(ask) = asked else { assert false; return }
+        assert ask.r#loop == 2 && ask.item == .Some(3) && ask.key == "3" && ask.ops.len() == 1
+        let got = out.with { o => o.clone() }
+        assert got.len() == 1 && got[0].n == 1 && got[0].err.is_none()
+        // Once the run ended, a change is answered with the context's error,
+        // as Go's send gives up on the done context.
+        end_inbox(inbox)
+        ask_change(Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }, out)
+        let after = std.sync.Mutex.into_inner(move out)
+        assert after.len() == 2 && after[1].n == 0 && after[1].err == .Some("context canceled")
+        // A note left after the end is dropped.
+        Task { node: 0 }.spent(Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }, Spend { context: 1 })
+        assert take_notes(inbox).is_empty()
+        // The checkpoint's records are kept past the end, as Go's hooks save
+        // them at once whether or not the run still runs.
+        Task { node: 0 }.command_done(Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool }, 2, "{}")
+        Task { node: 0 }.commands_reset(Unit { file: f, step: f.steps[0], log, inbox, slots, signals, pool })
+        let kept: Vec<str> = []
+        for p in take_notes(inbox) { kept.push(note_name(p.note)) }
+        let want_kept: Vec<str> = ["command 2", "reset"]
+        assert kept == want_kept
+    }
+}
+
+test "a failover goes to a kind that can take the step over" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds, FakeScripts } {
+        let f = load_engine_file("${named_coder("step")}${coder_step("code", "failover = \"agent\"")}${shell_step("sh", "")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let code = Unit { file: f, step: f.steps[step_at(f, "code")], log, inbox, slots, signals, pool }
+        let took = fail_over(Task {}, code, step_error("model gave up"))
+        assert took.err.is_none() && took.outputs is .Some(o) && json_of(.Object(o)) == "{\"message\":\"fixed after model gave up\"}"
+        let sh = Unit { file: f, step: f.steps[step_at(f, "sh")], log, inbox, slots, signals, pool }
+        let none = fail_over(Task {}, sh, step_error("broken"))
+        assert none.err is .Some(e) && e.text == "failover to an agent is not available yet; the step failed: broken"
+    }
+}
+
+/// Runs a unit of the agent step i that uses its pooled session and waits
+/// to be let go, recording its end on the stage.
+fn run_session_unit(f: looprail.spec.File, i: u64, log: std.sync.Mutex<looprail.run.logs.Log>, inbox: std.sync.Mutex<Inbox>, slots: std.sync.Mutex<Slots>,
+    signals: std.sync.Mutex<Signals>, pool: std.sync.Mutex<Pool>)
+    needs { Kinds, Stage, Desk, Output, std.os.Libc, std.sys.Fs, std.tasks.Tasks } {
+    run_unit(f, i, log, inbox, slots, signals, pool)
+    let _ = Desk.opened()
+}
+
+test "a run agent is used by one unit at a time" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds, FakeScripts } {
+        let f = load_engine_file("${named_coder("run")}${coder_step("a", "")}${coder_step("b", "")}")?
+        let log = looprail.run.logs.none()
+        defer looprail.run.logs.release(move log)
+        let inbox = new_inbox()
+        defer close_inbox(move inbox)
+        let slots = new_slots(Map.new())
+        defer close_slots(move slots)
+        let signals = none_signals()
+        defer close_signals(move signals)
+        let pool = new_pool()
+        defer free_pool(move pool)
+        let key = session_key("run", "coder", [], "", .None)
+        Stage.plan("a", "session-hold")
+        Stage.plan("b", "session-hold")
+        scope {
+            let a = fork { run_session_unit(f, 0, log, inbox, slots, signals, pool) }
+            assert await_started("a")
+            let b = fork { run_session_unit(f, 1, log, inbox, slots, signals, pool) }
+            assert wait_key_waiting(pool, key, 1)
+            assert !Stage.started("b")
+            Stage.release("a")
+            Stage.release("b")
+            a.join_ok()
+            b.join_ok()
+        }
+        assert Stage.most() == 1 && Desk.opened() == 1
+        // A shared pool keeps the run session for the run that owns it.
+        assert pool_live(pool) == 1 && !has_waiters(pool, key)
+        assert close_pool(pool).is_none()
+        assert Desk.session_closed(1) && pool_live(pool) == 0
+    }
+}
+
+/// Whether any unit waits for key.
+fn has_waiters(p: std.sync.Mutex<Pool>, key: str) -> bool {
+    pool_waiting(p, key) != 0
+}
+
+/// Waits until n units wait for key.
+fn wait_key_waiting(p: std.sync.Mutex<Pool>, key: str, n: i64) -> bool needs { std.tasks.Tasks } {
+    loop {
+        let seen = pool_generation(p)
+        if pool_waiting(p, key) == n { return true }
+        if (try wait_pool_change(p, seen)).is_err() { return false }
+    }
+}
+
+test "a unit and a failover are held to the temp folders' limits" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let cache = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move cache)
+        let patch = std.sys.EnvPatch.new().set("XDG_CACHE_HOME", cache.path()) ?? std.sys.EnvPatch.new()
+        provide { std.sys.Env.Overlay(patch), FakeDesk, FakeStage, Unobserved, Discard, FakeSessions, FakeStore, FakeKinds, FakeScripts } {
+            let f = load_engine_file("${named_coder("step")}${coder_step("code", "failover = \"agent\"")}${shell_step("sh", "")}")?
+            let decl = Map.new<str, looprail.spec.Tmpdir>()
+            decl.insert("GOCACHE", looprail.spec.Tmpdir { max_size: "1KB", on_full: "fail" })
+            let tmp = looprail.run.tmpdirs.open(looprail.run.tmpdirs.Set.none(), decl)?
+            let log = looprail.run.logs.none()
+            defer looprail.run.logs.release(move log)
+            let inbox = new_inbox()
+            defer close_inbox(move inbox)
+            let slots = new_slots(Map.new())
+            defer close_slots(move slots)
+            let signals = none_signals()
+            defer close_signals(move signals)
+            let pool = new_pool()
+            defer free_pool(move pool)
+            Stage.plan("code", "fill")
+            Stage.plan("sh", "fill")
+            // Go's TestAFailoverIsHeldToTheTmpdirLimits: the failover's full
+            // GOCACHE fails the step, and so does a shell unit's.
+            let code = Unit { file: f, step: f.steps[step_at(f, "code")], log, inbox, slots, signals, pool }
+            let took = fail_over(Task { tmpdirs: tmp.clone() }, code, step_error("model gave up"))
+            assert took.err is .Some(e) && e.text.contains("GOCACHE") && e.text.contains("1KB") && !took.accepted
+            let sh = Unit { file: f, step: f.steps[step_at(f, "sh")], log, inbox, slots, signals, pool }
+            let ran = run_kind(Task { tmpdirs: tmp.clone() }, sh)
+            assert ran.err is .Some(e) && e.text.contains("GOCACHE")
+            tmp.close()?
+        }
+    }
+}

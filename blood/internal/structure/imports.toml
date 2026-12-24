@@ -123,8 +123,8 @@ why = "Go's harnessauth delivers a pasted link with net/http, where every outbou
 
 [[allow]]
 path = "internal/run/engine"
-uses = ["internal/spec/schema"]
-why = "the run's state, a step's outputs and a state op's value are spec/schema's Value, the type spec checks them in, where Go holds them in an any"
+uses = ["internal/spec/schema", "internal/spec/rules"]
+why = "the run's state, a step's outputs and a state op's value are spec/schema's Value, the type spec checks them in, where Go holds them in an any; and a unit's scope is a spec/tmpl Resolver, which fails with spec/rules' Error, where Go's returns an error"
 
 # What Blood's design adds beside Go's.
 

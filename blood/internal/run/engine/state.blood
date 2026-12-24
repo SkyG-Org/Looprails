@@ -86,6 +86,9 @@ pub fn State.of(view: Map<str, looprail.spec.schema.Value>, writable: bool, writ
 /// The hold of a unit that has none, Go's nil *State.
 pub fn State.none() -> State { State { nil: true } }
 
+/// Whether the hold is State.none(), Go's nil *State.
+pub fn State.is_none(s: State) -> bool { s.nil }
+
 /// The entries of the file's [state], in file order, none for
 /// State.none(), Go's Declared.
 pub fn State.declared(s: State, f: looprail.spec.File) -> Vec<looprail.spec.StateValue> {

@@ -1,0 +1,399 @@
+namespace looprail.run.engine
+
+/// The kinds of step the run can run, Go's Runners map of Runner and
+/// FailoverRunner. A layer of looprail.run.kinds provides it, and matches
+/// on the step's kind to the kind that runs it. Each unit calls run from a
+/// task of its own, many at once, so a layer keeps any state of its own
+/// behind its own lock. The unit's scope is the kind's context: once the
+/// run cancels the unit, every wait of std.tasks fails Cancelled, which
+/// stands for Go's ctx.Err(), and a kind that waits on anything else asks
+/// std.tasks.sleep(std.time.nanos(0)) between waits.
+pub shareable service Kinds {
+    /// Whether a kind of step runs here: Go's Runners[kind] != nil.
+    fn runs(kind: str) -> bool
+    /// Whether the kind can take a failed step over, for failover =
+    /// "agent": Go's FailoverRunner.
+    fn fails_over(kind: str) -> bool
+    /// Does the work of one unit of t's step, Go's Runner.Run.
+    fn run(t: Task, u: Unit) -> StepResult
+    /// Takes the failed step over, Go's FailoverRunner.Failover. It is
+    /// called only for a kind fails_over says can.
+    fn failover(t: Task, u: Unit, failure: StepError) -> StepResult
+}
+
+/// What a unit shares with its run, handed to the kind beside its Task: its
+/// step and the file, the run's log that Task.log writes to, the run's
+/// slots, signals and pool of sessions, and the inbox its hooks leave notes
+/// in. Each is a view the run lends for the unit's run.
+@derive(Copy)
+pub struct Unit {
+    pub file: view looprail.spec.File
+    pub step: view looprail.spec.Step
+    pub log: view std.sync.Mutex<looprail.run.logs.Log>
+    pub inbox: view std.sync.Mutex<Inbox>
+    pub slots: view std.sync.Mutex<Slots>
+    pub signals: view std.sync.Mutex<Signals>
+    pub pool: view std.sync.Mutex<Pool>
+}
+
+/// Runs the unit t through its kind and gives back what it did, Go's do of
+/// run.go with the slots taken: a kind nothing runs fails, the temp
+/// folders are checked as Go's checkTmpdirs does, and a failure takes the
+/// unit's log folder, as Go's withLog gives it. The run around it says the
+/// unit started and gives the slots back.
+pub fn run_kind(t: Task, u: Unit) -> StepResult needs { Kinds, std.sys.Fs, std.os.Libc } {
+    if !Kinds.runs(u.step.kind) {
+        return failed_with("nothing runs ${u.step.kind} steps")
+    }
+    let res = check_tmpdirs(u.step, t.tmpdirs, Kinds.run(t, u))
+    res.err = with_log(res.err, t.log.dir())
+    res
+}
+
+/// Keeps the run's temp folders under their limits as a step that sees
+/// them ends, Go's checkTmpdirs: a step that passed fails when a folder
+/// with on_full = "fail" is over its limit.
+pub fn check_tmpdirs(s: looprail.spec.Step, tmp: looprail.run.tmpdirs.Set, res: StepResult) -> StepResult needs { std.sys.Fs, std.os.Libc } {
+    if !s.starts_process() { return res.clone() }
+    let checked = try tmp.check()
+    let out = res.clone()
+    if checked is .Err(e) {
+        if out.err.is_none() {
+            out.err = .Some(step_error(e.text()))
+            out.accepted = false
+        }
+    }
+    out
+}
+
+/// Hands the failed step t to its kind's agent, for failover = "agent",
+/// and gives back what it did, the call of Go's failover of run.go: a kind
+/// that cannot take a step over fails with the failure, and the temp
+/// folders are checked after one that did.
+pub fn fail_over(t: Task, u: Unit, failure: StepError) -> StepResult needs { Kinds, std.sys.Fs, std.os.Libc } {
+    if !Kinds.fails_over(u.step.kind) {
+        return StepResult { err: .Some(failure.wrap("failover to an agent is not available yet; the step failed: ")) }
+    }
+    check_tmpdirs(u.step, t.tmpdirs, Kinds.failover(t, u, failure))
+}
+
+/// What a unit tells the run through its hooks, Go's msgs of the kinds a
+/// Task's funcs send, and the checkpoint's records Go's CommandDone and
+/// CommandsReset make: the loop of run.go takes them in the order they
+/// came.
+pub enum Note {
+    /// What an agent session spent: Go's Spent, unit the unit's folder.
+    Spent { unit: str, spend: Spend },
+    /// A finished tool call that changed or read files: Go's Changed, cwd
+    /// the absolute working directory of its step.
+    Changed { change: Change, cwd: str },
+    /// What the unit waits for, "" for nothing: Go's Waiting.
+    Waiting { waiting: str },
+    /// The harness and model the session runs on: Go's LiveModel.
+    Model { model: str },
+    /// Why the named agent's session was replaced: Go's Lease.renewed.
+    Session { why: str },
+    /// Command i exited 0 and left outputs: Go's CommandDone.
+    CommandDone { i: i64, outputs: str },
+    /// A retry starts the commands again: Go's CommandsReset.
+    CommandsReset,
+    /// A change to the state, which the run answers with answer_state under
+    /// id: Go's msgState.
+    State { ask: StateChangeAsk, id: u64 },
+}
+
+/// A note and the unit it came from: its step's node, loop and item.
+pub struct Posted {
+    pub node: u64 = 0
+    pub r#loop: i64 = 0
+    pub item: Option<i64> = .None
+    pub note: Note
+}
+
+/// The notes a run's units leave for its loop, Go's msgs channel of the
+/// messages a unit's hooks send. A hook leaves its note and goes on, and
+/// the loop takes the notes in order: where Go's send waits for the loop,
+/// Blood's queues. Once the run ends, a note is dropped, as Go's send
+/// gives up on the run's done context, and every change to the state not
+/// yet answered, taken or not, is answered with the context's error. The
+/// checkpoint's records, CommandDone and CommandsReset, are never dropped:
+/// Go's hooks save them at once, whether or not the run still runs, so the
+/// loop takes them after the end too.
+pub linear struct Inbox {
+    priv notes: Vec<Posted>
+    priv generation: u64
+    priv ended: bool
+    priv killed: bool
+    priv next_ask: u64
+    priv answers: Map<u64, Applied>
+    /// The changes to the state asked and not yet answered.
+    priv pending: Vec<u64>
+    priv change: Bell
+}
+
+/// A run's empty inbox.
+pub fn new_inbox() -> std.sync.Mutex<Inbox> {
+    std.sync.Mutex.new(Inbox { notes: [], generation: 0, ended: false, killed: false, next_ask: 0, answers: Map.new(), pending: [], change: Bell.new() })
+}
+
+/// Frees the inbox, and the notes nobody took.
+pub fn close_inbox(move i: std.sync.Mutex<Inbox>) {
+    let Inbox { change, .. } = std.sync.Mutex.into_inner(move i)
+    change.close()
+}
+
+/// Leaves note of the unit t for the loop, and rings. Once the run ended it
+/// is dropped, unless it is a checkpoint's record.
+fn inbox_post(i: std.sync.Mutex<Inbox>, t: Task, note: Note) {
+    let p = Posted { node: t.node, r#loop: t.r#loop, item: t.item_index(), note: note.clone() }
+    i.with { mut st => post_locked(mut st, p) }
+}
+
+/// post with the lock held.
+priv fn post_locked(mut st: Inbox, p: Posted) {
+    if st.ended && !keeps_past_end(p.note) { return }
+    st.notes.push(p.clone())
+    st.generation += 1
+    st.change.ring()
+}
+
+/// Whether note is a checkpoint's record, which Go saves at once, so the
+/// end of the run drops none.
+priv fn keeps_past_end(note: Note) -> bool {
+    match note {
+        .CommandDone { .. } => true,
+        .CommandsReset => true,
+        _ => false,
+    }
+}
+
+/// Takes every note left since the last take, in the order they came.
+pub fn take_notes(i: std.sync.Mutex<Inbox>) -> Vec<Posted> {
+    i.with { mut st => std.mem.replace(mut st.notes, []) }
+}
+
+/// Counts the inbox's changes, for wait_inbox.
+pub fn inbox_generation(i: std.sync.Mutex<Inbox>) -> u64 {
+    i.with { st => st.generation }
+}
+
+/// Waits until the inbox changed after seen, which inbox_generation read,
+/// or the run ended: the loop's receive. It fails Cancelled once the
+/// calling scope is.
+pub fn wait_inbox(i: std.sync.Mutex<Inbox>, seen: u64) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    loop {
+        let flag = i.with { st => park_unless(st, seen) }
+        let .Some(f) = flag else { return }
+        let _ = park(move f)
+        std.tasks.sleep(std.time.nanos(0))?
+    }
+}
+
+/// The flag to park on, .None once the inbox changed after seen or ended.
+priv fn park_unless(st: Inbox, seen: u64) -> Option<std.sync.Shared<std.sync.WaitFlag>> {
+    if st.generation != seen || st.ended { return .None }
+    .Some(st.change.share())
+}
+
+/// Ends the inbox as the run ends, Go's run context done: notes from now
+/// on are dropped, and each change to the state the loop has not answered,
+/// taken or not, is answered with the context's error, so no unit waits
+/// for it forever. The checkpoint's records stay for the loop to take,
+/// those that come later too.
+pub fn end_inbox(i: std.sync.Mutex<Inbox>) {
+    i.with { mut st => inbox_end_locked(mut st) }
+}
+
+/// end_inbox with the lock held.
+priv fn inbox_end_locked(mut st: Inbox) {
+    st.ended = true
+    let left = std.mem.replace(mut st.notes, [])
+    for p in left {
+        if keeps_past_end(p.note) { st.notes.push(p.clone()) }
+    }
+    let open = std.mem.replace(mut st.pending, [])
+    for id in open {
+        st.answers.insert(id, Applied { n: 0, err: .Some("context canceled") })
+    }
+    st.generation += 1
+    st.change.ring()
+}
+
+/// Whether end_inbox ended the inbox. The loop takes the notes once more
+/// after it did, for the checkpoint's records left in it.
+pub fn inbox_ended(i: std.sync.Mutex<Inbox>) -> bool {
+    i.with { st => st.ended }
+}
+
+/// Marks the run killed by a person, so a kind ends at once, with no grace
+/// for its harness: Go's Killed of the context.
+pub fn kill_inbox(i: std.sync.Mutex<Inbox>) {
+    i.with { mut st =>
+        st.killed = true
+        st.change.ring()
+    }
+}
+
+/// Whether a person killed the run, Go's Killed(ctx).
+pub fn Unit.killed(u: Unit) -> bool {
+    u.inbox.with { st => st.killed }
+}
+
+/// Answers the change to the state id with what the run did. A change the
+/// end of the run already answered keeps that answer.
+pub fn answer_state(i: std.sync.Mutex<Inbox>, id: u64, applied: Applied) {
+    i.with { mut st =>
+        if unpend(mut st, id) {
+            st.answers.insert(id, applied.clone())
+            st.change.ring()
+        }
+    }
+}
+
+/// Has the run apply a change of the unit t, and waits for its answer, Go's
+/// changer: what State.apply takes as the run's side. The wait outlasts
+/// the unit's cancel, as Go's receive of the reply does: the run answers
+/// every change it took, and end_inbox every one it did not answer.
+pub fn Task.ask_state(t: Task, u: Unit, ops: Vec<StateOp>, command: Option<RanCommand>) -> Applied {
+    let ask = StateChangeAsk { ops: ops.clone(), command: command.clone(), r#loop: t.r#loop, item: t.item_index(), key: t.key.clone() }
+    let id = u.inbox.with { mut st => ask_locked(mut st, t, ask) }
+    loop {
+        let got = u.inbox.with { mut st => answer_or_park(mut st, id) }
+        match move got {
+            .Ok(a) => return a,
+            .Err(flag) => park_through(move flag),
+        }
+    }
+}
+
+/// Takes id from the changes not yet answered, and says whether it was
+/// there.
+priv fn unpend(mut st: Inbox, id: u64) -> bool {
+    let left: Vec<u64> = []
+    let found = false
+    for p in st.pending {
+        if p == id { found = true } else { left.push(p) }
+    }
+    st.pending = left
+    found
+}
+
+/// Queues the change, and answers its id.
+priv fn ask_locked(mut st: Inbox, t: Task, ask: StateChangeAsk) -> u64 {
+    st.next_ask += 1
+    let id = st.next_ask
+    if st.ended {
+        st.answers.insert(id, Applied { n: 0, err: .Some("context canceled") })
+        return id
+    }
+    st.pending.push(id)
+    post_locked(mut st, Posted { node: t.node, r#loop: t.r#loop, item: t.item_index(), note: .State { ask: ask.clone(), id } })
+    id
+}
+
+/// The answer to id, taken, or the flag to park on until the next change.
+priv fn answer_or_park(mut st: Inbox, id: u64) -> std.Result<Applied, std.sync.Shared<std.sync.WaitFlag>> {
+    if st.answers.remove(id) is .Some(a) { return .Ok(a) }
+    .Err(st.change.share())
+}
+
+/// Changes the run's state as the unit t, Go's State.Set, Append and Change:
+/// t's hold plans ops, and the run applies those that hold. It answers how
+/// many held and why the rest did not.
+pub fn Task.change_state(mut t: Task, u: Unit, ops: Vec<StateOp>, command: Option<RanCommand>) -> Applied needs { std.sys.Fs, std.sys.Clock } {
+    let asker = t.clone()
+    t.state.apply(u.file, u.log, ops, command) { held, cmd => asker.ask_state(u, held, cmd) }
+}
+
+/// Reports the tokens an agent spends, Go's Task.Spent.
+pub fn Task.spent(t: Task, u: Unit, s: Spend) {
+    inbox_post(u.inbox, t, .Spent { unit: t.dir.clone(), spend: s })
+}
+
+/// Reports a finished tool call of an agent that changed or read files,
+/// Go's Task.Changed.
+pub fn Task.changed(t: Task, u: Unit, c: Change) {
+    inbox_post(u.inbox, t, .Changed { change: c.clone(), cwd: t.abs_cwd.clone() })
+}
+
+/// Sets what the unit waits for, as StepState.waiting says it, or clears it
+/// with "", Go's Task.Waiting.
+pub fn Task.waiting(t: Task, u: Unit, w: str) {
+    inbox_post(u.inbox, t, .Waiting { waiting: w.clone() })
+}
+
+/// Sets the harness and model the unit's session runs on, once the session
+/// is live, Go's Task.LiveModel.
+pub fn Task.live_model(t: Task, u: Unit, model: str) {
+    inbox_post(u.inbox, t, .Model { model: model.clone() })
+}
+
+/// Records that command i exited 0 and left outputs, Go's
+/// Task.CommandDone.
+pub fn Task.command_done(t: Task, u: Unit, i: i64, outputs: str) {
+    inbox_post(u.inbox, t, .CommandDone { i, outputs: outputs.clone() })
+}
+
+/// Forgets every command recorded so, as a retry starts the commands again
+/// from a fresh outputs file, Go's Task.CommandsReset.
+pub fn Task.commands_reset(t: Task, u: Unit) {
+    inbox_post(u.inbox, t, .CommandsReset)
+}
+
+/// Waits for a slot of a limit key, for a unit that takes its slot as it
+/// runs, as a decision-model step takes that of each llm row it tries, Go's
+/// Task.Slot. It fails Cancelled once the unit is.
+pub fn Unit.slot(u: Unit, key: str) -> SlotLease needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    acquire_slot(u.slots, key)?
+}
+
+/// Gives back what slot took.
+pub fn Unit.release_slot(u: Unit, move lease: SlotLease) {
+    looprail.run.engine.release_slot(u.slots, move lease)
+}
+
+/// Shows a live line of the unit, of kind, through the run's Observer, when
+/// it hears live lines: Go's hooks that liveHooks sets.
+pub fn Task.live(t: Task, u: Unit, kind: str, text: str) needs { Observer } {
+    if !Observer.hears_live() { return }
+    Observer.live(u.step.name, t.item_index(), kind, text)
+}
+
+/// The agent's thinking, as it streams, Go's Task.Thought.
+pub fn Task.thought(t: Task, u: Unit, text: str) needs { Observer } { t.live(u, LIVE_THOUGHT, text) }
+
+/// What the agent says, as it streams, Go's Task.Message.
+pub fn Task.message(t: Task, u: Unit, text: str) needs { Observer } { t.live(u, LIVE_MESSAGE, text) }
+
+/// Each command a shell step starts, Go's Task.Command.
+pub fn Task.command(t: Task, u: Unit, text: str) needs { Observer } { t.live(u, LIVE_COMMAND, text) }
+
+/// Each tool call of an agent starting and ending, Go's Task.Tool.
+pub fn Task.tool(t: Task, u: Unit, text: str) needs { Observer } { t.live(u, LIVE_TOOL, text) }
+
+/// Each file a finished tool call wrote or read, Go's Task.FileText.
+pub fn Task.file_text(t: Task, u: Unit, text: str) needs { Observer } { t.live(u, LIVE_FILE, text) }
+
+/// Writes the output of a command the unit runs to the run's output, Go's
+/// Task.Output: each line it ends goes to the live feed first, as Go's
+/// liveWriter hands each to the observer before it writes through.
+pub fn Task.output(mut t: Task, u: Unit, data: [u8]) needs { Observer, Output } {
+    if Observer.hears_live() {
+        let lines = t.lines.feed(data)
+        for l in lines { Observer.live(u.step.name, t.item_index(), LIVE_LOG, l) }
+    }
+    Output.write(data)
+}
+
+/// Shows the live line the log entry e stands for, as live_of maps it,
+/// through the unit's hook for its kind, Go's Task.Hear. The record is the
+/// one the task's log writes, its text and data hidden as there, so a
+/// failed tool call's error reaches the hook as the log holds it. A unit's
+/// log lines go to output and a file's text, with its excerpt, to
+/// file_text, so neither is heard here.
+pub fn Task.hear(t: Task, u: Unit, e: looprail.run.logs.Entry) needs { Observer } {
+    let .Some(line) = live_of(t.log.record(e)) else { return }
+    if line.kind == LIVE_THOUGHT || line.kind == LIVE_MESSAGE || line.kind == LIVE_COMMAND || line.kind == LIVE_TOOL {
+        t.live(u, line.kind, line.text)
+    }
+}

@@ -1,0 +1,92 @@
+namespace looprail.run.engine
+
+/// A shell command that failed, Go's CommandError: its error, the end of
+/// its output, and the step run's log folder, whose output records hold all
+/// of it. Its text is the error and the output's end. The log folder is an
+/// absolute path, so it stays out of the text, which a step's error, the
+/// checkpoint and the question show, and only Failure.log carries it.
+@derive(std.Eq)
+pub struct CommandError {
+    pub msg: str = ""
+    pub output: str = ""
+    pub log: str = ""
+}
+
+/// The error's text, Go's Error: msg, then the output with its trailing
+/// newlines cut, on a line of its own.
+pub fn CommandError.text(e: CommandError) -> str {
+    if e.output.is_empty() { return e.msg.clone() }
+    let end = e.output.len()
+    while end > 0 && e.output.byte(end - 1) == '\n' { end -= 1 }
+    "${e.msg}\n${e.output[0..end]}"
+}
+
+/// The error a unit fails with, Go's error value. Go wraps an error in
+/// others and finds a *CommandError or a *loggedError in it again with
+/// errors.As. Blood keeps the text the chain reads as, and what errors.As
+/// would find as fields: the CommandError inside it, and the log folder the
+/// engine gave a failure that named none, Go's loggedError.
+@derive(std.Eq)
+pub struct StepError {
+    /// The error as it reads, Go's Error().
+    pub text: str = ""
+    /// The CommandError inside it, .None for none.
+    pub command: Option<CommandError> = .None
+    /// The log folder with_log gave it, "" for none.
+    pub log: str = ""
+}
+
+/// A plain error that reads text, Go's errors.New.
+pub fn step_error(text: str) -> StepError {
+    StepError { text: text.clone() }
+}
+
+/// The CommandError as the error a unit fails with.
+pub fn CommandError.error(e: CommandError) -> StepError {
+    StepError { text: e.text(), command: .Some(e.clone()) }
+}
+
+/// e wrapped with prefix before it, as Go's fmt.Errorf("<prefix>%w", e):
+/// it reads prefix and e's text, and keeps what is inside e.
+pub fn StepError.wrap(e: StepError, prefix: str) -> StepError {
+    StepError { text: "$prefix${e.text}", command: e.command.clone(), log: e.log.clone() }
+}
+
+/// err with dir as its log folder, Go's withLog, unless err is .None, dir
+/// is empty or a CommandError inside err already names one. A log folder
+/// given before is replaced, as Go's outer loggedError is the one errors.As
+/// finds.
+pub fn with_log(err: Option<StepError>, dir: str) -> Option<StepError> {
+    let .Some(e) = err else { return .None }
+    if dir.is_empty() { return .Some(e.clone()) }
+    if e.command is .Some(ce) {
+        if !ce.log.is_empty() { return .Some(e.clone()) }
+    }
+    .Some(StepError { text: e.text.clone(), command: e.command.clone(), log: dir.clone() })
+}
+
+/// What err says about a failed step, Go's FailureOf, with the output tail
+/// and log of a CommandError inside it as fields of their own: the error
+/// reads the CommandError's msg where its text stood. A failure with no
+/// CommandError log, such as an agent step's, takes the log folder the
+/// engine gave its error.
+pub fn failure_of(err: StepError) -> looprail.protocol.events.Failure {
+    let f = looprail.protocol.events.Failure { error: err.text.clone() }
+    if err.command is .Some(ce) {
+        f.error = replace_first(f.error, ce.text(), ce.msg)
+        f.output = ce.output.clone()
+        f.log = ce.log.clone()
+    }
+    if f.log.is_empty() && !err.log.is_empty() {
+        f.log = err.log.clone()
+    }
+    f
+}
+
+/// s with its first old replaced by new, Go's strings.Replace with n 1. An
+/// empty old puts new first, as Go's does.
+priv fn replace_first(s: str, old: str, new: str) -> str {
+    let at = try s.find(old)
+    let .Ok(i) = at else { return s.clone() }
+    "${s[0..i]}$new${s[i + old.len()..s.len()]}"
+}

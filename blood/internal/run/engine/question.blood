@@ -1,0 +1,236 @@
+namespace looprail.run.engine
+
+/// The actions a failure may offer a person, in this order. Feedback and ask
+/// are offered only when a gate fails and the named agent of its on_fail
+/// target, or its own, has a live session: feedback tells that session what
+/// the person says and runs the gate again, and ask asks it and asks the
+/// person again with its reply.
+pub const ACTION_RETRY: str = "retry"
+pub const ACTION_SKIP: str = "skip"
+pub const ACTION_STOP: str = "stop"
+pub const ACTION_FEEDBACK: str = "feedback"
+pub const ACTION_ASK: str = "ask"
+/// Answers an agent's question by leaving it to the agent, whether or not
+/// its choices list it.
+pub const ACTION_DECLINE: str = "decline"
+
+/// The actions a failed step offers while it has retries left, Go's
+/// FailureChoices. Retry and feedback spend a retry. Blood has no package
+/// variable, so each call builds the list anew.
+pub fn failure_actions() -> Vec<str> {
+    [ACTION_RETRY, ACTION_SKIP, ACTION_STOP]
+}
+
+/// The actions a failed step offers once its retries are spent, Go's
+/// FinalChoices.
+pub fn final_actions() -> Vec<str> {
+    [ACTION_SKIP, ACTION_STOP]
+}
+
+/// The Source of a question a step's agent asks.
+pub const SOURCE_AGENT: str = "agent"
+
+/// The kinds of an agent's question.
+pub const QUESTION_TEXT: str = "text"
+pub const QUESTION_CONFIRM: str = "confirm"
+pub const QUESTION_CHOICE: str = "choice"
+pub const QUESTION_MULTI_CHOICE: str = "multi_choice"
+pub const QUESTION_FORM: str = "form"
+
+/// The about of the question a run's operator asks once the run ended
+/// while it still had turns queued: whether to finish them,
+/// OPERATOR_FINISH, or close the run, OPERATOR_CLOSE.
+pub const ABOUT_OPERATOR_QUEUE: str = "operator_queue"
+pub const OPERATOR_FINISH: str = "finish"
+pub const OPERATOR_CLOSE: str = "close"
+
+/// The about of the question a run's operator asks when it asks a person
+/// to run a command, which it cannot run itself: run it, COMMAND_RUN, run
+/// the answer's text in its place, COMMAND_RUN_EDITED, or run nothing,
+/// COMMAND_DECLINE.
+pub const ABOUT_OPERATOR_COMMAND: str = "operator_command"
+pub const COMMAND_RUN: str = "run"
+pub const COMMAND_RUN_EDITED: str = "run_edited"
+pub const COMMAND_DECLINE: str = "decline"
+
+/// What the run asks a person, Go's Question.
+///
+/// Go's Check, Sent and Hide are funcs. Blood stores none: the id the front
+/// end sends the question under is what Attention.show answers, an
+/// answer's check is the closure ask takes, which runs on the asking task
+/// as each answer comes, and what hides secrets in the answer's record is a
+/// looprail.run.logs.Hide. Go's FixFailed is fix.go's, which a later batch
+/// adds.
+pub struct Question {
+    pub step: str = ""
+    pub item: Option<i64> = .None
+    pub ask: str = ""
+    /// The actions an answer may name: a failure's, or those a human step
+    /// declares.
+    pub choices: Vec<str> = []
+    /// Set when the question is about a failed step.
+    pub failure: Option<looprail.protocol.events.Failure> = .None
+    /// What a question about no step is about, such as
+    /// ABOUT_OPERATOR_QUEUE, and empty for a step's question; command is the
+    /// command an ABOUT_OPERATOR_COMMAND question asks a person to run.
+    pub about: str = ""
+    pub command: Option<looprail.protocol.events.CommandAsk> = .None
+    /// SOURCE_AGENT for a question a step's agent asks, and empty for a
+    /// failure's, a human step's or the operator's.
+    pub source: str = ""
+    /// The prompt as asked, without the answer instructions and options ask
+    /// adds to it.
+    pub prompt: str = ""
+    /// The shape of the answer a typed question wants, one of the QUESTION_
+    /// kinds, with options for a choice, schema, its JSON, for a form,
+    /// default for the answer an empty reply takes and attachments for the
+    /// files it shows. ask and choices stay filled, for a front end that
+    /// reads only those.
+    pub kind: str = ""
+    pub options: Vec<looprail.protocol.events.QuestionOption> = []
+    pub schema: str = ""
+    pub default: Option<looprail.spec.schema.Value> = .None
+    pub attachments: Vec<looprail.protocol.events.Attachment> = []
+    /// The answer the run's operator proposes. It proposes; a person
+    /// decides.
+    pub proposal: Option<looprail.protocol.events.Proposal> = .None
+    /// Hides secrets in each text of the answer that the run record writes.
+    pub hide: looprail.run.logs.Hide = looprail.run.logs.Hide {}
+}
+
+/// Whether q wants an answer of a kind, Go's Typed: a step's agent's
+/// question, or a human step's with input. A typed question takes values,
+/// and its check says whether an answer fits. Only an agent's question
+/// takes decline and files, and gets the operator's proposal.
+pub fn Question.typed(q: Question) -> bool {
+    q.kind != "" || q.source == SOURCE_AGENT
+}
+
+/// A person's answer, Go's Answer: one of the question's choices, or text,
+/// or both. An answer with no action is a plain text answer, as older
+/// clients send. values is the JSON value an answer to an agent's question
+/// gives, decoded, files the paths of the files it gives, and declined
+/// marks the action decline: the person leaves it to the agent.
+pub struct Answer {
+    pub action: str = ""
+    pub text: str = ""
+    pub values: Option<looprail.spec.schema.Value> = .None
+    pub files: Vec<str> = []
+    pub declined: bool = false
+}
+
+/// What the answer says: its action, or its text when it names none.
+pub fn Answer.value(a: Answer) -> str {
+    if a.action != "" { a.action.clone() } else { a.text.clone() }
+}
+
+/// Whether the answer stops the run.
+pub fn Answer.stops(a: Answer) -> bool {
+    if a.action != "" { is_stop(a.action) } else { is_stop(a.text) }
+}
+
+/// Whether a person's answer stops the run, Go's IsStop: stop, in any case
+/// as Go's strings.EqualFold folds it, with white space around it.
+pub fn is_stop(answer: str) -> bool {
+    looprail.gostd.equal_fold_ascii(looprail.gostd.trim_space(answer), "stop")
+}
+
+/// An answer a question's check refuses, Go's BadAnswer: field names what
+/// is wrong in it, as values or values.<form field>, and msg why.
+@derive(std.Eq)
+pub struct BadAnswer {
+    pub field: str = ""
+    pub msg: str = ""
+}
+
+/// The refusal's text, Go's Error.
+pub fn BadAnswer.text(e: BadAnswer) -> str { e.msg.clone() }
+
+/// The error an Attention fails with when the run has nobody to ask a
+/// question, Go's NobodyError: it names the step, the item and the
+/// question.
+@derive(std.Eq)
+pub struct NobodyError {
+    pub step: str = ""
+    pub item: Option<i64> = .None
+    pub ask: str = ""
+}
+
+/// The error's text, Go's Error.
+pub fn NobodyError.text(e: NobodyError) -> str {
+    let step = if e.item is .Some(i) { "${e.step}[$i]" } else { e.step.clone() }
+    "step $step asks a person, and nobody can be asked: ${e.ask}"
+}
+
+/// Why asking a person failed: nobody can be asked, Go's *NobodyError, or
+/// the front end failed with text.
+@derive(std.Eq)
+pub enum AskError {
+    Nobody { e: NobodyError },
+    Failed { text: str },
+}
+
+/// The failure's text, as Go's error reads.
+pub fn AskError.text(e: AskError) -> str {
+    match e {
+        .Nobody(n) => n.text(),
+        .Failed(text) => text.clone(),
+    }
+}
+
+/// Asks a person a question and takes the answers, Go's Attention. Go's Ask
+/// blocks in a call that keeps the question's Check and Sent funcs; Blood
+/// stores neither, so a question is shown, its answers taken one at a
+/// time, each refused or taken by the asking task, and ended, as
+/// looprail.mcpauth's Asker is. ask drives it. Each failed step asks from a
+/// task of its own, so steps that fail at once ask at once: a layer keeps
+/// its questions apart by id.
+pub shareable service Attention {
+    /// Shows q, and answers the id it is sent under, Go's Sent. It fails
+    /// Nobody when nobody can be asked.
+    fn show(q: Question) -> str fails { AskError }
+    /// The next answer to the question id, waiting for one. A cancelled
+    /// calling scope ends the wait.
+    fn answer(id: str) -> Answer fails { AskError, std.tasks.Cancelled }
+    /// The answer to id was refused, as bad says: the front end says so,
+    /// and the question still waits.
+    fn refuse(id: str, bad: BadAnswer)
+    /// The question id is over.
+    fn ended(id: str)
+    /// Shows a wait step's wait, as WaitShow says, Go's ShowWait of a
+    /// WaitShower: a front end that shows no waits drops each event.
+    fn show_wait(e: WaitShow)
+}
+
+/// The Attention of a run with nobody to ask, Go's nil Attention, whose
+/// asker fails with a NobodyError.
+pub layer Nobody: Attention {
+    fn show(q: Question) -> str fails { AskError } {
+        fail AskError.Nobody { e: NobodyError { step: q.step.clone(), item: q.item, ask: q.ask.clone() } }
+    }
+    fn answer(_id: str) -> Answer fails { AskError, std.tasks.Cancelled } {
+        fail AskError.Failed { text: "nobody can be asked" }
+    }
+    fn refuse(_id: str, _bad: BadAnswer) {}
+    fn ended(_id: str) {}
+    fn show_wait(_e: WaitShow) {}
+}
+
+/// Asks a person q and returns the answer check takes, Go's Attention.Ask
+/// with q.Check: check answers the refusal of an answer, .None to take it,
+/// and a refused answer leaves the question waiting for the next. The
+/// question is ended on every path. It fails as the front end does, and
+/// Cancelled once the calling scope is.
+pub fn ask(q: Question, check: (Answer) -> Option<BadAnswer>) -> Answer needs { Attention } fails { AskError, std.tasks.Cancelled } {
+    let id = Attention.show(q)?
+    defer Attention.ended(id)
+    loop {
+        let a = Attention.answer(id)?
+        let refused = check(a)
+        if refused is .Some(bad) {
+            Attention.refuse(id, bad)
+            continue
+        }
+        return a
+    }
+}

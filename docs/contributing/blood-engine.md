@@ -1,13 +1,13 @@
 # The run engine in Blood
 
-This page covers `blood/internal/run/engine`, the port of `looprail/internal/run/engine`, which is ported in four batches. It maps each Go type to its Blood type, says what the later batches find and must not redo, and lists each Go mechanism the port replaced. [Porting a Go package to Blood](blood-porting.md) covers the rest of a port, and [Where Blood differs from Go](blood-differences.md) links here.
+This page covers `blood/internal/run/engine`, the port of `looprail/internal/run/engine`, which is ported in four batches. It maps each Go type of the first batch to its Blood type, says what the later batches find and must not redo, and lists each Go mechanism the port replaced. [The kind seam and the session pool in Blood](blood-engine-kinds.md) covers the second. [Porting a Go package to Blood](blood-porting.md) covers the rest of a port, and [Where Blood differs from Go](blood-differences.md) links here.
 
 ## The batches
 
 | Batch | Go files | State |
 | ----- | -------- | ----- |
 | EN1 | `state.go`, `signal.go`, `wire.go`, `slots.go`, `kindslots.go`, `changes.go`, `describe.go`, `summary.go`, `wait.go` | Ported |
-| EN2 | `engine.go`, `pool.go` | To come |
+| EN2 | `engine.go`, `pool.go` | Ported: [The kind seam and the session pool in Blood](blood-engine-kinds.md) |
 | EN3 | `run.go` | To come |
 | EN4 | `fix.go`, `checkpoint.go`, `operator.go`, `gate.go`, `propose.go`, `investigate.go` | To come |
 
@@ -50,8 +50,8 @@ A value Go holds in an `any`, of the state, an op or an output, is a `looprail.s
 
 ## What the later batches find
 
-- EN2 defines `StepState`, `Result`, `Task`, `Event`, `Attention` and `Engine`. `summarize` takes a step's entry count and outputs, and `describe` a step, so `StepState` is built from them. `Task.State` is a `State`, and `Task.Signals` the run's `std.sync.Mutex<Signals>`.
-- EN2's Attention takes `WaitShow` events in place of `ShowWait`. `proposing.ShowWait` passes them on.
+- EN2 defined `StepState`, `StepResult`, `Task`, `Event`, `Attention` and `Engine`. `summarize` takes a step's entry count and outputs, and `describe` a step, so `StepState` is built from them. `Task.state` is a `State`, and the run's `std.sync.Mutex<Signals>` is on the `Unit` beside it.
+- `Attention.show_wait` takes the `WaitShow` events in place of `ShowWait`. `proposing.ShowWait` passes them on.
 - EN3's `stateFor` and `hold` are `State.of` of the scope's view, writable when `changes_state` says so. The closure that `State.apply` takes sends a `StateChangeAsk` to the engine's loop and returns the `Applied` it answers.
 - A hold that more than one task reaches, as the agent's state tools and its live turns do, is a `SharedState`. Never wrap a `State` in a lock of your own and call `apply` on a copy: two changes would plan on the same view, and the one settled last would drop the other's.
 Go holds the hold's lock across the round trip, and `shared_apply` keeps that order: a second change waits until the first has settled, then plans on the view it left. For example, two tool calls that each append to `errors`:
@@ -67,7 +67,7 @@ let shown = shared_hold(h).get("errors")
 
 - EN3's loop calls `change_state` and `update`, then tells the observer of each change they return, writes the records with `log_updated`, and keeps the state in the checkpoint. `RunChange.command` is the command to record, set only when every op held. It handles one ask at a time, so the run applies the asks in the order they come.
 - EN3's `startStateOf` is `InRunDir` of the `START_STATE_FILE` in the unit's folder. `InRunDir` and `RelTo` belong to `run.go`, so EN3 ports them and their test.
-- EN3's `acquire` takes a `SlotLease`, then a `KindLease`, and gives both back. Both are linear, so a path that drops one does not compile: give a `SlotLease` back with `release_slot` on the failure path too, before the `?` of the kind slot. A cancelled scope fails either wait with `std.tasks.Cancelled`, which stands for Go's context error.
+- EN3's `acquire` is EN2's `acquire_unit`, which takes a `SlotLease`, then a `KindLease`, and gives both back. Both are linear, so a path that drops one does not compile: give a `SlotLease` back with `release_slot` on the failure path too, before the `?` of the kind slot. A cancelled scope fails either wait with `std.tasks.Cancelled`, which stands for Go's context error.
 - Go's `Slots.Observe` calls its func on every change. `observed_slots` hands on only the latest usage, which is all its two observers keep, so it never grows. The observer is a task of EN3's that loops until the run ends, then takes once more:
 
 ```blood

@@ -1,0 +1,97 @@
+namespace looprail.run.engine
+
+/// What a unit's templates resolve against, Go's scope of run.go, which a
+/// Task carries: a copy of the run's inputs, its steps' states and its state
+/// taken when the unit starts, so units never read the engine's own, the
+/// hold of the unit it was made for, which adds the unit's own changes, and
+/// the for_each item. The run that makes it is a later batch's; the Task
+/// that carries it, and the kinds that resolve through it, are this one's.
+pub struct Scope {
+    pub inputs: Map<str, looprail.spec.schema.Value> = Map.new()
+    pub steps: Map<str, StepState> = Map.new()
+    /// The run's state as it was when the scope was taken.
+    pub state: Map<str, looprail.spec.schema.Value> = Map.new()
+    /// The hold of the unit the scope is for, State.none() for none.
+    pub unit: State = State.none()
+    /// The for_each item, .None outside one: Go's each with hasEach, and its
+    /// index.
+    pub each: Option<looprail.spec.schema.Value> = .None
+    pub index: i64 = 0
+}
+
+/// The scope of item i of a for_each step, Go's withEach.
+pub fn Scope.with_each(s: Scope, item: looprail.spec.schema.Value, i: i64) -> Scope {
+    let c = s.clone()
+    c.each = .Some(item.clone())
+    c.index = i
+    c
+}
+
+/// The scope of a unit that holds st, Go's withState.
+pub fn Scope.with_state(s: Scope, st: State) -> Scope {
+    let c = s.clone()
+    c.unit = st.clone()
+    c
+}
+
+impl looprail.spec.tmpl.Resolver for Scope {
+    /// Resolves inputs.<name>, state.<name>, steps.<step>.<field> and each,
+    /// with Go's errors for any other reference.
+    fn resolve(r: Self, reference: looprail.spec.tmpl.Ref) -> Option<looprail.spec.tmpl.Value> fails { looprail.spec.rules.Error } {
+        let p = reference.parts
+        if p.len() == 2 && p[0] == "inputs" {
+            let .Some(v) = r.inputs.get_view(p[1]) else { return .None }
+            return .Some(looprail.spec.to_tmpl(v.to_owned()))
+        }
+        if p.len() == 2 && p[0] == looprail.spec.STATE_NAMESPACE {
+            let got = if r.unit.is_none() { r.state.lookup(p[1]) } else { r.unit.get(p[1]) }
+            let .Some(v) = got else { return .None }
+            return .Some(looprail.spec.to_tmpl(v))
+        }
+        if p.len() >= 3 && p[0] == "steps" {
+            return step_value(r, p)?
+        }
+        if !p.is_empty() && p[0] == "each" {
+            if r.each is .Some(item) {
+                return each_value(item, p)
+            }
+        }
+        fail looprail.spec.rules.Error.Other("${reference.text()} does not resolve")
+    }
+}
+
+/// steps.<step>.<field> in r, Go's stepValue.
+priv fn step_value(r: Scope, p: Vec<str>) -> Option<looprail.spec.tmpl.Value> fails { looprail.spec.rules.Error } {
+    let .Some(st) = r.steps.get_view(p[1]) else {
+        fail looprail.spec.rules.Error.Other("no step is named ${looprail.gostd.quote(p[1])}")
+    }
+    if p.len() == 3 && p[2] == "status" { return .Some(.Str(st.status.clone())) }
+    if p.len() == 3 && p[2] == "loops" { return .Some(.Int(st.loops)) }
+    if p.len() == 3 && p[2] == "accepted" { return .Some(.Bool(st.accepted)) }
+    if p.len() == 3 && p[2] == "outputs" {
+        let .Some(entries) = st.entries else { return .None }
+        let items: Vec<looprail.spec.tmpl.Value> = []
+        for e in entries { items.push(looprail.spec.to_tmpl(e)) }
+        return .Some(.List(items))
+    }
+    if p.len() == 4 && p[2] == "outputs" {
+        let .Some(outs) = st.outputs else { return .None }
+        let .Some(v) = outs.get_view(p[3]) else { return .None }
+        return .Some(looprail.spec.to_tmpl(v.to_owned()))
+    }
+    let rest: Vec<str> = []
+    for i in 1..p.len() { rest.push(p[i].clone()) }
+    fail looprail.spec.rules.Error.Other("steps.${std.text.join(rest, ".")} does not resolve")
+}
+
+/// each.<field>... of the for_each item, Go's walk of each: .None once a
+/// field is missing or its value is no object.
+priv fn each_value(item: looprail.spec.schema.Value, p: Vec<str>) -> Option<looprail.spec.tmpl.Value> {
+    let cur = item.clone()
+    for i in 1..p.len() {
+        let .Object(fields) = cur else { return .None }
+        let .Some(next) = fields.lookup(p[i]) else { return .None }
+        cur = next
+    }
+    .Some(looprail.spec.to_tmpl(cur))
+}

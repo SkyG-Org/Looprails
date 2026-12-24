@@ -1,0 +1,112 @@
+namespace looprail.run.engine
+
+/// What a live line is, Go's LiveKind: an agent's thinking, what an agent
+/// says, a line a command wrote, the command a shell step starts, a tool
+/// call of an agent starting or ending, or a file a finished tool call
+/// wrote or read, its path on the first line and the start of its text
+/// after.
+pub const LIVE_THOUGHT: str = "thought"
+pub const LIVE_MESSAGE: str = "message"
+pub const LIVE_LOG: str = "log"
+pub const LIVE_COMMAND: str = "command"
+pub const LIVE_TOOL: str = "tool"
+pub const LIVE_FILE: str = "file"
+
+/// A live line: its kind, one of the LIVE_ kinds, and its text.
+@derive(std.Eq)
+pub struct LiveLine {
+    pub kind: str = ""
+    pub text: str = ""
+}
+
+/// The live line a log record stands for, .None for a record that stands
+/// for none, Go's LiveOf. The kinds show the calls and results they log
+/// through it, and a page that follows a run from its folder reads its live
+/// lines from the records through it, so the two cannot drift. A file record
+/// holds only the path, which is the first line of a file's live line.
+pub fn live_of(r: looprail.run.logs.Record) -> Option<LiveLine> {
+    if r.kind == looprail.run.logs.KIND_THOUGHT { return .Some(LiveLine { kind: LIVE_THOUGHT, text: r.text.clone() }) }
+    if r.kind == looprail.run.logs.KIND_MESSAGE { return .Some(LiveLine { kind: LIVE_MESSAGE, text: r.text.clone() }) }
+    if r.kind == looprail.run.logs.KIND_CALL {
+        if r.source == looprail.run.logs.SOURCE_AGENT { return .Some(LiveLine { kind: LIVE_TOOL, text: "call: ${r.text}" }) }
+        return .Some(LiveLine { kind: LIVE_COMMAND, text: r.text.clone() })
+    }
+    if r.kind == looprail.run.logs.KIND_RESULT {
+        if r.source == looprail.run.logs.SOURCE_AGENT { return .Some(LiveLine { kind: LIVE_TOOL, text: looprail.run.logs.result_text(r) }) }
+        return .None
+    }
+    if r.kind == looprail.run.logs.KIND_OUTPUT || r.kind == looprail.run.logs.KIND_STDERR {
+        return .Some(LiveLine { kind: LIVE_LOG, text: r.text.clone() })
+    }
+    if r.kind == looprail.run.logs.KIND_FILE { return .Some(LiveLine { kind: LIVE_FILE, text: r.text.clone() }) }
+    .None
+}
+
+/// The line of output a unit wrote last that has no newline yet, Go's
+/// liveWriter's partial. feed ends it.
+pub struct LiveLines {
+    priv partial: Vec<u8> = []
+}
+
+/// The lines data ends, in order, each without its newline and the
+/// carriage returns before it, Go's liveWriter.Write. What follows the last
+/// newline waits for the next feed. A broken UTF-8 sequence in a line reads
+/// as one U+FFFD, as std.text.from_utf8_lossy reads it, where Go's string
+/// keeps the bytes.
+pub fn LiveLines.feed(mut l: LiveLines, data: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in data { l.partial.push(b) }
+    let start: u64 = 0
+    for i in 0..l.partial.len() {
+        if l.partial[i] == '\n' {
+            let end = i
+            while end > start && l.partial[end - 1] == '\r' { end -= 1 }
+            out.push(std.text.from_utf8_lossy(l.partial.view_of()[start..end]))
+            start = i + 1
+        }
+    }
+    if start > 0 { l.partial = l.partial.slice(start, l.partial.len()) }
+    out
+}
+
+/// Hears every change of the run's steps, with a copy of all step states
+/// after it, Go's Observer, and what a running unit does as it does it, Go's
+/// LiveObserver: thought and message text in raw chunks, log, command and
+/// tool text a line at a time, and file text a file at a time. None of what
+/// live hears is part of an Event, and live must not block. A layer is
+/// called from the unit's task, many at once, so it keeps its own lock.
+pub shareable service Observer {
+    /// Hears one change, Go's Changed.
+    fn changed(ev: Event, steps: Vec<StepState>)
+    /// Whether the observer hears live lines: Go's Observer that is a
+    /// LiveObserver. With none, a unit's live lines go nowhere.
+    fn hears_live() -> bool
+    /// Hears a live line of step, or of its item, Go's Live.
+    fn live(step: str, item: Option<i64>, kind: str, text: str)
+}
+
+/// The Observer of a run nobody watches, Go's nil Observer.
+pub layer Unobserved: Observer {
+    fn changed(_ev: Event, _steps: Vec<StepState>) {}
+    fn hears_live() -> bool { false }
+    fn live(_step: str, _item: Option<i64>, _kind: str, _text: str) {}
+}
+
+/// Where the run writes its lines and its units their commands' output, Go's
+/// Engine.Output, which the run wraps in a lock. Each write is one call, so
+/// a layer that keeps the writes of many tasks apart keeps its own lock.
+pub shareable service Output {
+    /// Writes data as it is.
+    fn write(data: [u8])
+}
+
+/// The Output of a run whose output goes nowhere, Go's nil Output, which
+/// the run makes io.Discard.
+pub layer Discard: Output {
+    fn write(_data: [u8]) {}
+}
+
+/// Writes text to the run's output.
+pub fn write_output(text: str) needs { Output } {
+    Output.write(std.bytes.of_str(text).view_of())
+}
