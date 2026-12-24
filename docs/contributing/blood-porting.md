@@ -35,6 +35,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `internal/front/tui` is a rewrite on Blood's `tui`, by the owner's decision of 2026-12-24, not a port of bubbletea and lipgloss. It keeps what a person can do and see, not Go's bytes: [The terminal UI on pkg/tui](blood-tui.md) lists each difference.
 - `scriptworker` gives every text of the worker as a `str`, each part that is no UTF-8 as U+FFFD, such as a printed line cut inside a character, where Go keeps the bytes. Its ops never start the worker, as Blood refuses a fork that starts a process through `procgroup`: they fail `Stopped`, and the task that forks them calls `start`. The spec loader's check is the `Check` service, as Blood's traits are pure.
 - `scriptworker`'s calls can fail on their own, where Go's cannot: a worker that dies fails every call in flight `Died`, and each later one `Stopped` until `start`. A call not answered within the grace after its cancel or deadline kills the worker, failing every call in flight `Hung`, where Go waits. `check` gives such a failure as the one problem, after `start_ns` and the grace at most.
+- A looprail reads as Blood's `toml` and `std.json` read it, by the owner's decision of 2026-12-24, and no code imitates BurntSushi/toml. [Blood's TOML and JSON beside Go's](blood-toml.md) lists every document and value that reads otherwise, for the LRP that must come before the cutover.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
@@ -170,8 +171,9 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 | Go's `json.Unmarshal` into a struct, with its error texts | Check the whole text first, then fill the fields in document order and stop at the first value of the wrong kind. A repeated list decodes into the elements the earlier one left. See `gojson.blood` in `internal/askhuman` |
 | Dispatch on a key before decoding | `std.json.Cursor` |
 | TOML into a typed model | `toml.json_into`, then `std.json.decode<T>`, or walk the `toml.Value` tree by hand |
-| The line of a TOML key for an error | The value tree holds none. Map the key through the lossless tree of `toml.parse_cst_bytes_with`, which keeps byte spans |
-| Unknown TOML keys | Walk the table's entries, which come in document order. Nothing equals `MetaData.Undecoded` |
+| The line of a TOML key for an error | `internal/spec/tomldoc`'s `Doc.keys` and `Doc.position`, which it maps from the lossless tree of `toml.parse_cst_bytes_with` |
+| Unknown TOML keys | `tomldoc`'s `Doc.unknown`, in document order and matched exactly. Nothing equals `MetaData.Undecoded`, and Go's matching that ignores case is not kept |
+| A JSON looprail as a TOML tree | `tomldoc.from_json`, on `std.json.Value`. [Blood's TOML and JSON beside Go's](blood-toml.md) lists what reads otherwise |
 | A Go regular expression | The vendored `regex`, which is not RE2: [Where Blood differs from Go](#where-blood-differs-from-go). Its captures are leftmost-first as Go's are. Plain `regex.find` is leftmost-longest: `a\|ab` on `ab` gives `ab` |
 | A float as Go's `strconv` `'g'` or `encoding/json` writes it | `std.text.push_f64_shortest` gives the shortest digits in a layout of its own, such as `1e21`, `123456789.0` and `9.223372036854776e18`. `internal/spec/schema` lays them out as Go does |
 | `json.Decoder` with `UseNumber`, or `encoding/json`'s text of a value | `internal/spec/schema` holds both for its `Value`, with Go's rules: a lone surrogate reads as U+FFFD, and the writer escapes U+2028 and U+2029 and leaves HTML alone |
@@ -196,6 +198,8 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 - `std.sys.MemFs` refuses `chmod`, so `fsx.replace` fails in it. A test that writes through `fsx` uses `std.r#test.TempDir`.
 - Use `std.test.TempDir` for a temporary folder, and `std.test.expect(got, "...")` for an inline snapshot, which `blood test --update` rewrites.
 - A package with no test fails `blood test`, so every package has at least one.
+- `std.text.show` of an enum writes `Type.Case { field: .. }`: cut at the first `.` to compare a case's name.
+- A scratch workspace outside the checkout refuses a member that is a symbolic link: copy the package in.
 - A test's name in `blood test --json` is `<namespace>.<title>`, so a test named as a function of its namespace, such as `test "strip"` beside `fn strip`, is refused as `duplicate_definition`.
 - A linear value a test makes, such as a group or a `TempDir`, goes in a `defer` right after it: a close at the end leaves the path of each `?` before it with the value unconsumed.
 - `blood lint` sees no `assert` inside a helper, and calls the test `assertless_test`. Have the helper return a `bool`, and `assert` it in the test.
@@ -224,7 +228,7 @@ It runs `TestSpecDumpInputs` of `internal/docgen/specdoc`, then `TestSpecDump` o
 - `<case>` stands for the case's folder and `<repo>` for the repo's root. A system's error reads `<the system's error>`, and one of `encoding/json` reads `<the JSON decoder's error>`.
 - Each case is loaded 100 times, or `LOOPRAIL_SPEC_DUMP_TRIES` times. A case whose answers differ has `unstable`, a `cause` and its sorted `variants`, and is compared by membership. Every other line is the same on every run.
 
-A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdump <folder>` from `blood/`, with an absolute folder in its `TMPDIR`, as `internal/spec/rules` runs a Go helper, and reads the files. For each case its rules reach, it loads `input` as `load` says, writes its answer in the same form and compares the two. The tests of `tomldoc` read `toml.jsonl`, and those of the field table `fields.json`.
+A batch's Blood test runs `go -C ../looprail run ./internal/spec/testdata/specdump <folder>` from `blood/`, with an absolute folder in its `TMPDIR`, as `internal/spec/rules` runs a Go helper, and reads the files. For each case its rules reach, it loads `input` as `load` says, writes its answer in the same form and compares the two. The tests of `tomldoc` read `toml.jsonl`, and hold each TOML text to Go's verdict and `md.Keys()`, and each JSON text to Go's reader's verdict; those of the field table read `fields.json`.
 
 ## When the compiler misleads
 

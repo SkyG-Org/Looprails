@@ -103,4 +103,5 @@ How many tests each Go package under `looprail/` has, beside the Blood package a
 | `internal/agent/acptest/fake` | - | 1 |
 | `internal/procgroup/libc` | - | 1 |
 | `internal/scriptworker` | - | 25 |
-| **Total**, 34 of 96 packages ported | 3073 | 449 |
+| `internal/spec/tomldoc` | - | 8 |
+| **Total**, 35 of 97 packages ported | 3073 | 457 |

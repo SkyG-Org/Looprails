@@ -1,0 +1,99 @@
+namespace looprail.spec.tomldoc
+
+/// Why a JSON looprail cannot be read.
+@derive(Eq, std.Show)
+pub enum JsonError {
+    /// The file is not one JSON value, as std.json reads it, at the given
+    /// line and column from 1, the column in bytes.
+    Syntax { line: u64, col: u64, why: str },
+    /// The file's value is not an object: what it is instead.
+    NotObject { found: str },
+    /// A null, which TOML has no value for, at the path given: dotted, with
+    /// the index of each array, such as `a.b[0]`.
+    Null { path: str },
+    /// A number that is neither a whole number of 64 bits nor a finite
+    /// float, at the path given, as written.
+    Number { path: str, text: str },
+    /// A key an object writes twice, at the path given. std.json's own
+    /// decoder refuses a field written twice too.
+    Duplicate { path: str },
+}
+
+/// What a JSON value is called in an error.
+fn json_kind(v: std.json.Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool { .. } => "true or false",
+        .Number { .. } => "a number",
+        .Str { .. } => "a string",
+        .List { .. } => "an array",
+        .Object { .. } => "an object",
+    }
+}
+
+/// A JSON value as the TOML value it stands for, and the keys of its
+/// objects into keys: path is its key path, and shown that path as an
+/// error names it, with array indexes. std.json nests a value at most 128
+/// deep, so this recursion is bounded.
+fn to_toml(v: std.json.Value, path: [str], shown: str, mut keys: Vec<Key>) -> toml.Value fails { JsonError } {
+    match v {
+        .Null => fail JsonError.Null { path: shown.clone() },
+        .Bool { value } => toml.Value.Bool { v: value },
+        .Str { value } => toml.Value.Str { v: value.clone() },
+        .Number { value } => {
+            if v.as_i64() is .Some(i) {
+                return toml.Value.Int { v: i }
+            }
+            if v.as_f64() is .Some(f) {
+                return toml.Value.Float { v: f }
+            }
+            fail JsonError.Number { path: shown.clone(), text: value.text.clone() }
+        }
+        .List { items } => {
+            let out: Vec<toml.Value> = []
+            for i in 0..items.len() {
+                out.push(to_toml(items[i], path, "$shown[$i]", mut keys)?)
+            }
+            toml.Value.Array { items: out }
+        }
+        .Object { keys: names, values } => {
+            let entries: Vec<toml.Entry> = []
+            for i in 0..names.len() {
+                let p = path.to_vec()
+                p.push(names[i].clone())
+                let part = dotted([names[i].clone()])
+                let at = if shown.is_empty() { part } else { "$shown.$part" }
+                for e in entries.view_of() {
+                    if e.key == names[i] {
+                        fail JsonError.Duplicate { path: at }
+                    }
+                }
+                keys.push(Key { path: p.clone(), pos: Pos { line: 0, col: 0 }, header: false })
+                entries.push(toml.Entry { key: names[i].clone(), value: to_toml(values[i], p, at, mut keys)? })
+            }
+            toml.Value.Table { entries }
+        }
+    }
+}
+
+/// Reads a JSON looprail with std.json into the tree a TOML one reads
+/// into: an object is a table of its keys in the order written, a number a
+/// whole number when it is one that fits 64 bits and else a float. A null,
+/// a number too large for a float and a key written twice in one object
+/// have no TOML value and fail; the first in the file is the error.
+pub fn from_json(data: [u8]) -> Doc fails { JsonError } {
+    let read = try std.json.Value.parse_bytes(data)
+    let v = match read {
+        .Ok(x) => x,
+        .Err(b) => {
+            let loc = b.location(data)
+            fail JsonError.Syntax { line: loc.line, col: loc.column, why: b.format_in(data) }
+        }
+    }
+    if !(v is .Object { .. }) {
+        fail JsonError.NotObject { found: json_kind(v) }
+    }
+    let keys: Vec<Key> = []
+    let value = to_toml(v, [], "", mut keys)?
+    Doc { value, keys }
+}

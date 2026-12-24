@@ -34,7 +34,7 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | Package | Used by | From |
 | ------- | ------- | ---- |
 | `regex` | `internal/spec/schema`, for `pattern` and `patternProperties` | `pkg/regex` of Blood v0.0.20, commit `aca318dd3399` |
-| `toml` | the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
+| `toml` | `internal/spec/tomldoc`, and the tests of `internal/spec/schema` | `pkg/toml` of Blood v0.0.20, commit `aca318dd3399` |
 | `jsonrpc` | `internal/agent/acp`, the ACP connection of `internal/agent/harness` and `acptest` | `pkg/jsonrpc` of Blood v0.0.20, commit `aca318dd3399` |
 | `tui` | `internal/front/tui`, as [The terminal UI on pkg/tui](blood-tui.md) says | `pkg/tui` of Blood v0.0.20, commit `aca318dd3399` |
 | `terminal` | `tui`: the terminal host, raw mode, input decoding and colour detection | `pkg/terminal` of Blood v0.0.20, commit `aca318dd3399` |
@@ -49,6 +49,8 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.
 - Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree. A `Dep` on another vendored package gets a `.Path` source, as `tui`'s on `terminal` does.
+- It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` and `internal/spec/tomldoc` hold what looprail needs of `regex` and `toml`.
+- Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree.
 - `blood lint` lints every member, and reads `blood-lint.json` only at the workspace's root, so no rule can be allowed for one package. `blood/vendor/regex-lint.patch` holds the changes that clear `regex`'s findings, none of which changes what it does.
 - `blood/vendor/tui-lint.patch` likewise holds the changes that clear the findings of `terminal` and `fuzzy`: five large structs lose `Copy`, one loop reserves before it grows, and one discarded `try` becomes a `truncate`.
 - `toml`, `jsonrpc`, `tui`, `ansi`, `ui.tokens` and `ui.doc` have no finding and no change.

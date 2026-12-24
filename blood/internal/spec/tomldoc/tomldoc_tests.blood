@@ -1,0 +1,208 @@
+namespace looprail.spec.tomldoc
+
+/// The folder of this package's sources: blood/internal/spec/tomldoc from
+/// the workspace's folder, where looprail-dev runs blood, or the package's
+/// own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/tomldoc/doc.blood") ?? false { "internal/spec/tomldoc" } else { "." }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.spec.tomldoc.") && !rest.starts_with("looprail.spec.tomldoc ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+// The spec uses it, so it can use no package of looprail.
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
+
+/// The keys of a document as "path@line:col", space-separated.
+priv fn keys_of(text: str) -> str {
+    let r = try parse(std.bytes.of_str(text))
+    let .Ok(doc) = r else { return "refused" }
+    let parts: Vec<str> = []
+    for k in doc.keys.view_of() {
+        parts.push("${dotted(k.path)}@${k.pos.line}:${k.pos.col}")
+    }
+    std.text.join(parts, " ")
+}
+
+test "keys come in the order written, with where each is written" {
+    assert keys_of("a = 1\n[t]\nb.c = 2\n[[u]]\nd = 3\n[[u]]\nd = 4\n") == "a@1:1 t@2:2 t.b.c@3:3 u@4:3 u.d@5:1 u@6:3 u.d@7:1"
+    assert keys_of("x = { a = { b = 1 }, c = [ { d = 2 }, { d = 3 } ] }\n") == "x@1:1 x.a@1:7 x.a.b@1:13 x.c@1:22 x.c.d@1:30 x.c.d@1:41"
+    assert keys_of("\"a b\" = 1\n\t'é'.k = 2\n") == "\"a b\"@1:1 \"é\".k@2:6"
+    assert keys_of("") == ""
+    assert keys_of("\"a.b\" = 1\n[\"c.d\".e]\nx.\"y.z\" = 2\n") == "\"a.b\"@1:1 \"c.d\".e@2:8 \"c.d\".e.x.\"y.z\"@3:3"
+    assert keys_of("[[s]]\n[s.sub]\nm = 1\n[[s]]\n[[s.items]]\nq = [{r = 1}]\n") == "s@1:3 s.sub@2:4 s.sub.m@3:1 s@4:3 s.items@5:5 s.items.q@6:1 s.items.q.r@6:7"
+}
+
+test "the tree keeps document order" {
+    let doc = parse(std.bytes.of_str("b = 1\na = 2\n[c]\nz = 1\ny = 2\n"))?
+    let .Table { entries } = doc.value else { assert false; return }
+    assert entries.len() == 3
+    assert entries[0].key == "b" && entries[1].key == "a" && entries[2].key == "c"
+    assert doc.value.get_int("a") == .Some(2)
+    assert doc.position(["c", "y"]) == .Some(Pos { line: 5, col: 1 })
+    assert doc.position(["nothing"]) == .None
+}
+
+test "unknown keys are found in document order and matched exactly" {
+    let doc = parse(std.bytes.of_str("kind = 1\nKind = 2\n[extra]\na = 1\nb = 2\n[known]\nc = 1\n"))?
+    let unknown = doc.unknown { path =>
+        path.len() > 0 && (path[0] == "kind" || path[0] == "known")
+    }
+    assert unknown.len() == 2
+    assert unknown[0].path == ["Kind"]
+    assert unknown[1].path == ["extra"]
+    assert unknown[1].pos == Pos { line: 3, col: 2 }
+    let steps = parse(std.bytes.of_str("[[step]]\nname = 1\nx = 1\n[[step]]\nx = 2\nx2.y = 3\n"))?
+    let extra = steps.unknown { path => path.len() < 2 || path[1] == "name" }
+    assert extra.len() == 2
+    assert extra[0].path == ["step", "x"] && extra[0].pos == Pos { line: 3, col: 1 }
+    assert extra[1].path == ["step", "x2", "y"]
+    assert steps.position(["step", "x"]) == .Some(Pos { line: 5, col: 1 })
+}
+
+/// What a refused document gives, as "line:col problem key | found".
+priv fn refusal(text: [u8]) -> str {
+    let r = try parse(text)
+    let .Err(e) = r else { return "accepted" }
+    let shown = std.text.show(e.problem)
+    let name = shown.clone()
+    if (try shown.find(".")) is .Ok(dot) {
+        name = shown[dot + 1..].clone()
+    }
+    "${e.line}:${e.col} $name ${e.key} | ${e.found}"
+}
+
+test "a syntax error names the key, what was found and what goes there" {
+    assert refusal(std.bytes.of_str("[t]\nname: 1\n")) == "2:5 ExpectedEquals t.name | `:`"
+    assert refusal(std.bytes.of_str("a = 1\na = 2\n")) == "2:1 DuplicateKey a | `a`"
+    assert refusal(std.bytes.of_str("[s]\nrun = [\"a\",\n  \"b\"\n")) == "4:1 ArrayNotClosed s.run | the end of the file"
+    assert refusal(std.bytes.of_str("x = yes\n")) == "1:5 ExpectedValue x | `yes`"
+    assert refusal(std.bytes.of_str("[a b]\n")) == "1:4 TableNotClosed a | `b`"
+    assert refusal(std.bytes.of_str("x = 1979-02-29\n")) == "1:13 Day x | `29`"
+    assert refusal([0xEF, 0xBB, 0xBF, 'a', '=', '1']) == "1:1 ByteOrderMark  | a byte order mark"
+    assert refusal([0xFF, 0xFE, 'a', '=', '1']) == "1:1 NotUtf8  | a UTF-16 byte order mark"
+    assert refusal(['x', '=', '"', 0xFF, '"']) == "1:4 NotUtf8 x | the byte 0xFF"
+    // The key comes from the whole statement, or from its text up to the
+    // error when that is no key.
+    assert refusal(std.bytes.of_str("a.b.c = 1\na.b = 2\n")) == "2:3 DuplicateKey a.b | `b`"
+    assert refusal(std.bytes.of_str("a = 1\n[a.b]\n")) == "2:2 TableUnderValue a.b | `a`"
+    assert refusal(std.bytes.of_str("[t]\nna me = 1\n")) == "2:4 ExpectedEquals t.na | `me`"
+    assert refusal(std.bytes.of_str("a = 1\nbad")) == "2:4 ExpectedEquals bad | the end of the file"
+    // A string the line ends inside is not a control character.
+    assert refusal(std.bytes.of_str("name = \"abc\nx = 1\n")) == "1:12 StringNotClosed name | the end of the line"
+    assert refusal(std.bytes.of_str("x = 9223372036854775808\n")) == "1:24 IntegerRange x | a whole number past 64 bits"
+    assert refusal(std.bytes.of_str("s = \"a\\qb\"\n")) == "1:8 BadEscape s | `q`"
+    let r = try parse(std.bytes.of_str("[t]\nname: 1\n"))
+    let .Err(e) = r else { assert false; return }
+    assert e.message() == "column 5 in `t.name`: found `:` where = after the key goes; write key = value, and quote a key that holds other characters"
+}
+
+/// The messages Blood's toml parser fails a document with, read from its
+/// sources: each string a `fail err_at`, `parser_bad` or diagnostic arm
+/// gives.
+priv fn parser_messages() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let root = if std.sys.Fs.exists("vendor/toml/value.blood") ?? false { "vendor/toml" } else { "../../../vendor/toml" }
+    let out: Vec<str> = []
+    let files: Vec<str> = ["parse/core.blood", "parse/doc.blood", "parse/string.blood", "parse/value.blood", "parse/core/document.blood", "parse/core/flat.blood", "parse/doc/tree.blood", "parse/value/fast.blood", "parse/value/scalar.blood", "cst.blood"]
+    for f in files.view_of() {
+        let text = std.sys.Fs.read_text(std.path.join(root, f))?
+        for line in text.lines() {
+            if !line.contains("err_at(") && !line.contains("parser_bad(") {
+                continue
+            }
+            let parts = line.split("\"")
+            if parts.len() >= 3 {
+                let msg = parts[parts.len() - 2].clone()
+                if !out.contains(msg) {
+                    out.push(msg)
+                }
+            }
+        }
+    }
+    out
+}
+
+test "every error Blood's parser reports for a document has its own words" {
+    provide { std.sys.Host } {
+        // Errors of paths, of fields a select skipped, and of a tree with
+        // no root, which no document gives.
+        let not_documents: Vec<str> = ["cannot materialize a discarded field", "missing document root", "missing table node", "input is not valid UTF-8"]
+        let msgs = parser_messages()?
+        assert msgs.len() > 50
+        for m in msgs.view_of() {
+            if !not_documents.contains(m) {
+                std.test.assert_eq(m.clone(), problem_of(m) != Problem.Other, true)
+            }
+        }
+        assert problem_of("input is not valid UTF-8") == Problem.NotUtf8
+    }
+}
+
+/// What from_json gives, as the dotted keys or the error's case.
+priv fn json_of(json: str) -> str {
+    let r = try from_json(std.bytes.of_str(json))
+    match r {
+        .Ok(doc) => {
+            let parts: Vec<str> = []
+            for k in doc.keys.view_of() {
+                parts.push(dotted(k.path))
+            }
+            std.text.join(parts, " ")
+        }
+        .Err(e) => {
+            let shown = std.text.show(e)
+            let name = shown.clone()
+            if (try shown.find(" ")) is .Ok(sp) {
+                name = shown[..sp].clone()
+            }
+            name
+        }
+    }
+}
+
+test "a JSON looprail reads into the tree a TOML one does" {
+    assert json_of("{\"b\": 1, \"a\": {\"y\": [{\"z\": true}], \"x\": 2.5}}") == "b a a.y a.y.z a.x"
+    let doc = from_json(std.bytes.of_str("{\"n\": 9223372036854775807, \"f\": 1e300, \"s\": \"x\"}"))?
+    assert doc.value.get_int("n") == .Some(9223372036854775807)
+    assert doc.value.get_float("f") == .Some(1e300)
+    assert doc.value.get_str("s") == .Some("x")
+    assert json_of("{\"a\": null}") == "JsonError.Null"
+    assert json_of("{\"a\": 1e400}") == "JsonError.Number"
+    assert json_of("{\"a\": 1, \"a\": 2}") == "JsonError.Duplicate"
+    assert json_of("[1]") == "JsonError.NotObject"
+    assert json_of("{\"a\": 1} x") == "JsonError.Syntax"
+    assert json_of("") == "JsonError.Syntax"
+    let r = try from_json(std.bytes.of_str("{\"a\": {\"b\": null}}"))
+    assert r is .Err(.Null { path: "a.b" })
+    let r2 = try from_json(std.bytes.of_str("{\"a\": [1, {\"c d\": [null]}]}"))
+    assert r2 is .Err(.Null { path: "a[1].\"c d\"[0]" })
+    let r3 = try from_json(std.bytes.of_str("{\"a\": [{\"b\": 1, \"b\": 2}]}"))
+    assert r3 is .Err(.Duplicate { path: "a[0].b" })
+}

@@ -1,0 +1,196 @@
+/// `tomldoc` is what the spec's loader needs on top of Blood's `toml` and
+/// `std.json`, which it takes as they are: Go's loader took the same from
+/// the BurntSushi/toml library, which has no package of looprail's own.
+///
+/// - `parse` reads a TOML looprail with the vendored `toml` into a `Doc`:
+///   its value tree, in document order, and every key it writes, in the
+///   order it writes them, with the line and column of each.
+/// - `from_json` reads a JSON looprail with `std.json` into the same `Doc`.
+/// - `Doc.unknown` finds the keys a decoder does not know, in document
+///   order, matched exactly.
+/// - A document that does not parse fails with a `SyntaxError`, which turns
+///   what Blood's parser reports into a message that says what was found,
+///   what goes there, the key being read and a hint.
+///
+/// Where Blood's readers and Go's differ, a looprail reads as Blood's
+/// read it: docs/contributing/blood-toml.md lists each difference.
+///
+/// It uses no other package of looprail, since the spec uses it.
+namespace looprail.spec.tomldoc
+
+/// Where a key is written: its line and column, from 1, the column in
+/// characters. Both are 0 for a key of a JSON file.
+@derive(Copy, Eq, std.Show)
+pub struct Pos {
+    pub line: u64
+    pub col: u64
+}
+
+/// One key as the document writes it.
+@derive(Eq, std.Show)
+pub struct Key {
+    /// Its full path, outermost first: a table header's path, or the path
+    /// of a key and value, through its table and any inline tables. A key
+    /// inside an array names the array, with no index.
+    pub path: Vec<str>
+    /// Where its last part is written.
+    pub pos: Pos
+    /// Whether it is a `[table]` or `[[array of tables]]` header.
+    pub header: bool
+}
+
+/// A parsed looprail.
+pub struct Doc {
+    /// The value tree: a `toml.Value.Table`, each table's entries in the
+    /// order the document first writes them.
+    pub value: toml.Value
+    /// Every key the document writes, in the order it writes them: each
+    /// header, each key of a key and value, and each key inside an inline
+    /// table, after the key that holds it. A dotted key or header lists
+    /// only its full path, not the tables it implies; a key in each table
+    /// of an array is listed once for each.
+    pub keys: Vec<Key>
+}
+
+/// Where the key at path is last written, or None.
+pub fn Doc.position(d: Doc, path: [str]) -> Option<Pos> {
+    let i = d.keys.len()
+    while i > 0 {
+        i -= 1
+        if d.keys[i].path == path {
+            return .Some(d.keys[i].pos)
+        }
+    }
+    .None
+}
+
+/// The keys of the document a decoder does not know, in document order:
+/// each key whose path known refuses, unless it is that of a key already
+/// refused, as in a second table of an array, or under one. known matches
+/// a key's parts exactly, case and all.
+pub fn Doc.unknown(d: Doc, known: |[str]| -> bool) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for k in d.keys.view_of() {
+        if known(k.path) {
+            continue
+        }
+        let under = for u in out.view_of() {
+            if k.path.len() >= u.path.len() && k.path.slice(0, u.path.len()) == u.path {
+                break true
+            }
+        } else {
+            false
+        }
+        if !under {
+            out.push(k.clone())
+        }
+    }
+    out
+}
+
+/// A key's path dotted, each part quoted where TOML needs it, as the
+/// messages name keys.
+pub fn dotted(path: [str]) -> str {
+    let out = std.bytes.Bytes.new()
+    toml.write_toml_key_path(mut out, path)
+    out.to_str() ?? ""
+}
+
+/// The line and column of each byte offset, from a table of where lines
+/// start.
+struct Lines {
+    starts: Vec<u64>
+}
+
+fn Lines.of(s: [u8]) -> Lines {
+    let starts: Vec<u64> = [0]
+    for i in 0..s.len() {
+        if s[i] == '\n' {
+            starts.push(i + 1)
+        }
+    }
+    Lines { starts }
+}
+
+fn Lines.pos(l: Lines, s: [u8], at: u64) -> Pos {
+    let lo: u64 = 0
+    let hi = l.starts.len()
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if l.starts[mid] <= at { lo = mid } else { hi = mid }
+    }
+    let col: u64 = 1
+    let end = if at > s.len() { s.len() } else { at }
+    for i in l.starts[lo]..end {
+        if s[i] < 0x80 || s[i] >= 0xC0 {
+            col += 1
+        }
+    }
+    Pos { line: lo + 1, col }
+}
+
+fn names(segs: [toml.KeySegment]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in segs {
+        out.push(s.name.clone())
+    }
+    out
+}
+
+fn with_parts(base: [str], more: [str]) -> Vec<str> {
+    let out = base.to_vec()
+    for p in more {
+        out.push(p.clone())
+    }
+    out
+}
+
+/// The keys inside a value: those of its inline tables, at any depth, and
+/// of the inline tables in its arrays. Blood's parser nests values at most
+/// 64 deep, so this recursion is bounded.
+fn value_keys(v: toml.CstValue, base: [str], s: [u8], lines: Lines, mut out: Vec<Key>) {
+    match v {
+        .Scalar { .. } => {}
+        .Array { arr } => {
+            for item in arr.items.view_of() {
+                value_keys(item.value, base, s, lines, mut out)
+            }
+        }
+        .InlineTable { table } => {
+            for e in table.entries.view_of() {
+                let path = with_parts(base, names(e.keys))
+                let at = if e.keys.is_empty() { e.key_span.start } else { e.keys[e.keys.len() - 1].span.start }
+                out.push(Key { path: path.clone(), pos: lines.pos(s, at), header: false })
+                value_keys(e.value, path, s, lines, mut out)
+            }
+        }
+    }
+}
+
+/// Reads a TOML looprail with Blood's toml, as TOML 1.1.
+pub fn parse(data: [u8]) -> Doc fails { SyntaxError } {
+    let value = try { toml.parse_bytes(data)? } catch {
+        toml.Error { line, col, offset, msg } => fail syntax_error(data, line, col, offset, msg),
+    }
+    let cst = try { toml.parse_cst_bytes_with(data, toml.Spec.V1_1)? } catch {
+        toml.Error { line, col, offset, msg } => fail syntax_error(data, line, col, offset, msg),
+    }
+    let lines = Lines.of(data)
+    let keys: Vec<Key> = []
+    for sec in cst.sections.view_of() {
+        let base = names(sec.header_keys)
+        if sec.kind != toml.HeaderKind.Root && !sec.header_keys.is_empty() {
+            let at = sec.header_keys[sec.header_keys.len() - 1].span.start
+            keys.push(Key { path: base.clone(), pos: lines.pos(data, at), header: true })
+        }
+        for item in sec.items.view_of() {
+            if item is .Entry { entry } {
+                let path = with_parts(base, names(entry.keys))
+                let at = if entry.keys.is_empty() { entry.key_span.start } else { entry.keys[entry.keys.len() - 1].span.start }
+                keys.push(Key { path: path.clone(), pos: lines.pos(data, at), header: false })
+                value_keys(entry.value, path, data, lines, mut keys)
+            }
+        }
+    }
+    Doc { value, keys }
+}
