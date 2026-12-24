@@ -29,6 +29,13 @@ The Line view shows how the steps run. The Setup view shows their configuration.
   - On the live pages of `run --web` and `runs status --web`, each change is saved to `~/.looprail/config.toml` as [`web.theme_mode`, `web.theme_style` and `web.color_vision`](configuration.md#every-setting), so every later run opens both pages in that look, from the first paint and with scripts off. A choice the file refuses, such as a managed file, says "Not saved" and why, and the tab keeps it until it reloads. The old button's choice in the browser is not carried over.
   - A page `looprail render` wrote, or a page saved to a file, keeps the three choices in the browser's `localStorage`, as `looprail-theme` (the mode, as the old button kept it), `looprail-theme-style` and `looprail-color-vision`.
 
+## The new render
+
+The feature flag [`features.enable_new_render`](configuration.md#feature-flags), off by default, switches the page `looprail render` writes, for a file and for a folder. On, it writes the new page, the looprail's definition as a line map, with the looprails it runs to dive into. Off, it writes the page this guide describes.
+
+- Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
+- The new page is still being built: for now it only says so. It changes nothing on the live pages of `run --web` and `runs status --web`.
+
 ## The live pages
 
 `run --web` and `runs status --web` draw the Line, the step list, the step details and Setup from the run's [`design`](../../docs/reference/protocol/events/design.md) event, not the file, so a file changed or deleted since the run started changes nothing.

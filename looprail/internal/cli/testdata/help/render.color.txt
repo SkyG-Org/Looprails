@@ -16,7 +16,8 @@ $BROWSER, or xdg-open or open. When none opens it, serves it on 127.0.0.1 until
 Ctrl-C.
 
 A looprail that does not load prints validate's errors on stderr and exits 2,
-before anything is written.
+before anything is written. With the flag features.enable_new_render on, it
+writes the new line map page instead.
 
 At a terminal, without --raw or --out, a looprail, or one it runs, of an older
 spec major, or loading only once moved to the current spec, is offered migrate
