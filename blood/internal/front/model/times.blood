@@ -1,0 +1,113 @@
+namespace looprail.front.model
+
+// Times. An event carries each time as RFC 3339 text, which the model keeps
+// as it came. Go holds a time.Time and compares instants; here two texts are
+// compared as the instants std.time.parse_rfc3339 reads, and a text it cannot
+// read, a year outside 1678 to 2261 or a form Go reads that is no RFC 3339,
+// as 01:00:00,5Z or +24:00, as its year says: before every instant std reads
+// when it is before 1970, after them otherwise, and against another such
+// text by the text. The events of a run hold UTC times of its own day,
+// which std reads.
+
+/// Nanoseconds in a second.
+pub const SECOND: i64 = 1_000_000_000
+
+/// Nanoseconds in a minute.
+pub const MINUTE: i64 = 60 * SECOND
+
+/// Nanoseconds in an hour.
+pub const HOUR: i64 = 60 * MINUTE
+
+/// The largest duration, as Go's time.Duration saturates at it.
+const MAX_DURATION: i64 = 9_223_372_036_854_775_807
+
+/// The smallest duration.
+const MIN_DURATION: i64 = 0 - 9_223_372_036_854_775_807 - 1
+
+/// The instant of the RFC 3339 text t, None when std cannot read it.
+pub fn time_of(t: str) -> Option<std.time.Timestamp> {
+    let parsed = try std.time.parse_rfc3339(t)
+    match parsed {
+        .Ok(ts) => .Some(ts),
+        .Err(_) => .None,
+    }
+}
+
+/// Where t lies when std cannot read it: -1 before every instant std reads,
+/// 1 after them.
+priv fn side_of(t: str) -> i64 {
+    let year: i64 = 0
+    for i in 0..4 {
+        if i >= t.len() { return 1 }
+        let b = t.byte(i)
+        if b < '0' || b > '9' { return 1 }
+        year = year * 10 + (b - '0').to_i64()
+    }
+    if year < 1970 { 0 - 1 } else { 1 }
+}
+
+/// How the time a compares with the time b, as Go's Before, Equal and After
+/// order instants.
+fn cmp_time(a: str, b: str) -> std.Ordering {
+    let ta = time_of(a)
+    let tb = time_of(b)
+    if ta is .Some(x) {
+        if tb is .Some(y) {
+            return x.ns.cmp(y.ns)
+        }
+        return if side_of(b) < 0 { .Greater } else { .Less }
+    }
+    if tb.is_some() {
+        return if side_of(a) < 0 { .Less } else { .Greater }
+    }
+    let sa = side_of(a)
+    let sb = side_of(b)
+    if sa != sb {
+        return sa.cmp(sb)
+    }
+    a.cmp(b)
+}
+
+/// Whether two times are the same: both none, or the same instant.
+fn same_time(a: Option<str>, b: Option<str>) -> bool {
+    if a is .Some(x) {
+        if b is .Some(y) {
+            return cmp_time(x, y) is .Equal
+        }
+        return false
+    }
+    b.is_none()
+}
+
+/// t as nanoseconds since 1970, saturating at Go's duration bounds when std
+/// cannot read it, as Go's time.Sub saturates.
+fn ns_of(t: str) -> i64 {
+    if time_of(t) is .Some(ts) {
+        return ts.ns
+    }
+    if side_of(t) < 0 { MIN_DURATION } else { MAX_DURATION }
+}
+
+/// t less now, as Go's t.Sub(now): saturated at the largest and smallest
+/// duration.
+fn sub_time(t: str, now: std.time.Timestamp) -> i64 {
+    sub_sat(ns_of(t), now.ns)
+}
+
+/// a less b, saturated as Go's time.Sub saturates.
+fn sub_sat(a: i64, b: i64) -> i64 {
+    if b < 0 {
+        if a > MAX_DURATION + b { return MAX_DURATION }
+    } else if a < MIN_DURATION + b {
+        return MIN_DURATION
+    }
+    a - b
+}
+
+/// Whether now is before the time t.
+fn now_before(now: std.time.Timestamp, t: str) -> bool {
+    if time_of(t) is .Some(ts) {
+        return now.ns < ts.ns
+    }
+    side_of(t) > 0
+}

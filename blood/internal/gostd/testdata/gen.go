@@ -310,7 +310,7 @@ func floatBits(r *rand.Rand, n int) []string {
 	edges := []float64{0, math.Copysign(0, -1), 1, -1, 0.1, 0.5, 1.5, 100, 1e5, 123456, 999999, 1e6, 1234567, 1e-4, 1e-5, 0.0001234,
 		1e-6, 9.99e-7, 1e-7, 1e20, 1e21, 9.999e20, 1.5e21, 1e22, 1e100, 1e-100, 1e308, math.MaxFloat64, math.SmallestNonzeroFloat64,
 		2.2250738585072014e-308, 5e-324, 1 << 53, 1<<53 + 2, 1 << 63, 0.3, 2.5, 1.0 / 3, 2.0 / 3, -123.456, 1e15, 1e16, 1e17,
-		math.NaN(), math.Inf(1), math.Inf(-1)}
+		math.NaN(), math.Inf(1), math.Inf(-1), 0.000123, 123456789, -1e-100, -math.MaxFloat64, 412, 3.25}
 	out := []string{}
 	for _, f := range edges {
 		out = append(out, strconv.FormatUint(math.Float64bits(f), 10))

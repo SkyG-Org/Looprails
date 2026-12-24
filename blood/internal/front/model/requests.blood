@@ -1,0 +1,356 @@
+namespace looprail.front.model
+
+/// The offer to update the files of an older spec major.
+pub const KIND_MIGRATE: str = "migrate"
+/// The confirmation of a new run.
+pub const KIND_CONFIRM: str = "confirm"
+/// The inputs form.
+pub const KIND_INPUTS: str = "inputs"
+/// A question.
+pub const KIND_QUESTION: str = "question"
+/// Whether to continue from a checkpoint.
+pub const KIND_CHECKPOINT: str = looprail.protocol.events.QUESTION_CHECKPOINT
+/// Whether to proceed although what the checkpoint was saved from changed.
+pub const KIND_PROCEED: str = looprail.protocol.events.QUESTION_PROCEED
+/// The sign-in form.
+pub const KIND_AUTHORIZE: str = "authorize"
+
+/// Something the run waits for a person to answer: the offer to update the
+/// files of an older spec major, the confirmation of a new run, the inputs
+/// form, a question, whether to continue from a checkpoint, or whether to
+/// proceed although what it was saved from changed.
+pub struct Request {
+    /// A question's id, as q3, and the kind of any other request, of which
+    /// at most one waits at a time.
+    pub id: str
+    /// Its kind, as KIND_QUESTION.
+    pub kind: str
+    /// The step a question is about.
+    pub step: str = ""
+    /// The path the step is drawn at.
+    pub path: str = ""
+    /// The item a question is about.
+    pub item: Option<i64> = .None
+    /// A question's latest revision: what it asks.
+    pub ask: str = ""
+    /// Its choices.
+    pub choices: Vec<str> = []
+    /// The failure it is about.
+    pub failure: Option<looprail.protocol.events.Failure> = .None
+    /// How many times the run asked it again.
+    pub revision: i64 = 0
+    /// Set on a question about no step, as ABOUT_OPERATOR_QUEUE.
+    pub about: str = ""
+    /// The command an ABOUT_OPERATOR_COMMAND question asks to run.
+    pub command: Option<looprail.protocol.events.CommandAsk> = .None
+    /// SOURCE_AGENT for a question a step's agent asks.
+    pub source: str = ""
+    /// The event's kind of an agent's question.
+    pub question_kind: str = ""
+    /// The options of the answer it wants.
+    pub options: Vec<looprail.protocol.events.QuestionOption> = []
+    /// The schema of the answer it wants, as JSON text.
+    pub schema: str = ""
+    /// Its default answer.
+    pub default: Option<std.json.Value> = .None
+    /// The files it shows.
+    pub attachments: Vec<looprail.protocol.events.Attachment> = []
+    /// The answer the run's operator proposes, as its latest revision has it.
+    pub proposal: Option<looprail.protocol.events.Proposal> = .None
+    /// The offer to update the files, which a run may hold before it has a
+    /// design.
+    pub migrate: Option<looprail.protocol.events.Migrate> = .None
+    /// The inputs form's fields.
+    pub fields: Vec<looprail.protocol.events.Field> = []
+    /// The confirmation's event.
+    pub confirm: Option<looprail.protocol.events.Confirm> = .None
+    /// What was wrong with the latest inputs, choice or answer to an agent's
+    /// question it got, one per field.
+    pub errors: Vec<looprail.protocol.events.Error> = []
+    /// The run folder of a checkpoint or proceed.
+    pub dir: str = ""
+    /// When a checkpoint was saved.
+    pub saved: Option<str> = .None
+    /// The steps a checkpoint finished.
+    pub finished: Vec<str> = []
+    /// Why a proceed asks.
+    pub why: str = ""
+    /// The sign-in form (LRP-0046), as its latest event has it: of MCP
+    /// servers, or of agent harnesses, whose entries it carries whole. Its
+    /// id is the form's.
+    pub authorize: Option<looprail.protocol.events.Authorize> = .None
+    /// The status the question's step, or item, had when it was asked.
+    at: str = ""
+    /// The id of the reply the errors answer.
+    reply: str = ""
+}
+
+/// The open request id, None when none is.
+pub fn Run.request(m: Run, id: str) -> Option<view Request> from { m } {
+    let .Some(i) = m.request_at(id) else { return .None }
+    m.requests.get_view(i)
+}
+
+/// Where the open request id is.
+priv fn Run.request_at(m: Run, id: str) -> Option<u64> {
+    for i in 0..m.requests.len() {
+        if m.requests[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Whether an open question names the step name, or its item when item is
+/// not None, or a step of the looprail that step, or that item, runs.
+pub fn Run.asks(m: Run, name: str, item: Option<i64>) -> bool {
+    for r in m.requests {
+        if r.step == "" {
+            continue
+        }
+        if item is .Some(i) {
+            if r.step == name && same_item(r.item, item) || r.step.starts_with("$name[$i]/") {
+                return true
+            }
+        } else if r.step == name || r.step.starts_with("$name[") || r.step.starts_with("$name/") {
+            return true
+        }
+    }
+    false
+}
+
+/// Opens r, in place of an open one of its id.
+priv fn Run.open(mut m: Run, move r: Request, mut c: Change) {
+    if m.request_at(r.id) is .Some(i) {
+        m.requests[i] = r
+    } else {
+        m.requests.push(r)
+    }
+    c.requests = true
+}
+
+/// Drops the requests that are no question and no request of kind, and
+/// says whether it dropped any.
+priv fn Run.drop_startup(mut m: Run, kind: str, mut c: Change) {
+    let n = m.requests.len()
+    m.requests.retain { r => r.kind == KIND_QUESTION || r.kind == kind }
+    if m.requests.len() != n {
+        c.requests = true
+    }
+}
+
+/// Opens r, one of the requests a run asks before its steps start: the
+/// offer to update the files, the confirmation, the inputs form, the
+/// checkpoint question and the proceed question. The run asks them one
+/// after another, so the next one opening means the one before was
+/// answered, though no closed event says so: it closes, and the questions,
+/// which several may be open at once, stay.
+priv fn Run.startup(mut m: Run, move r: Request, mut c: Change) {
+    m.drop_startup(r.kind, mut c)
+    m.open(r, mut c)
+}
+
+/// Opens the offer to update the files. It closes once the files are
+/// updated, the next request before the steps opens, the run's steps start
+/// or the run ends. The run keeps the offer once it closes.
+fn Run.migrate(mut m: Run, ev: looprail.protocol.events.Migrate, mut c: Change) {
+    m.offered = .Some(ev.clone())
+    m.startup(Request { id: KIND_MIGRATE, kind: KIND_MIGRATE, migrate: .Some(ev.clone()) }, mut c)
+}
+
+/// Keeps what the update of the files wrote, and closes the offer.
+fn Run.migrated_event(mut m: Run, ev: looprail.protocol.events.Migrated, mut c: Change) {
+    m.migrated = .Some(ev.clone())
+    let n = m.requests.len()
+    m.requests.retain { r => r.kind != KIND_MIGRATE }
+    if m.requests.len() != n {
+        c.requests = true
+    }
+    c.run = true
+}
+
+/// Opens the confirmation, which comes once the offer to update the files
+/// was taken. The run keeps the confirmation once it closes.
+fn Run.confirm(mut m: Run, ev: looprail.protocol.events.Confirm, mut c: Change) {
+    m.confirmed = .Some(ev.clone())
+    m.startup(Request { id: KIND_CONFIRM, kind: KIND_CONFIRM, confirm: .Some(ev.clone()) }, mut c)
+}
+
+/// Opens the inputs form. The run keeps the form's fields once it closes.
+fn Run.inputs_event(mut m: Run, ev: looprail.protocol.events.Inputs, mut c: Change) {
+    m.asked = ev.fields.clone()
+    m.startup(Request { id: KIND_INPUTS, kind: KIND_INPUTS, fields: ev.fields.clone() ?? [] }, mut c)
+}
+
+/// Asks whether to continue from the checkpoint, after the confirmation or
+/// the inputs form was answered.
+fn Run.checkpoint_event(mut m: Run, ev: looprail.protocol.events.Checkpoint, mut c: Change) {
+    let r = Request {
+        id: KIND_CHECKPOINT, kind: KIND_CHECKPOINT, dir: ev.dir.clone(), saved: .Some(ev.saved.clone()),
+        finished: ev.finished.clone() ?? [],
+    }
+    m.startup(r, mut c)
+}
+
+/// Asks after the checkpoint question was answered, or, on a run that
+/// continues with no checkpoint question, the confirmation or the inputs
+/// form.
+fn Run.proceed(mut m: Run, ev: looprail.protocol.events.Proceed, mut c: Change) {
+    m.startup(Request { id: KIND_PROCEED, kind: KIND_PROCEED, dir: ev.dir.clone(), why: ev.why.clone() }, mut c)
+}
+
+/// Opens the sign-in form, or shows it anew under its id. It is asked
+/// before the steps of the run's file, of a looprail one of its steps runs,
+/// or of an mcp step whose grant stopped working, and only the closed event
+/// of its id closes it. The run asks it once the requests before it were
+/// answered, so it closes them, as startup does: the questions and the
+/// other sign-in forms stay.
+fn Run.authorize(mut m: Run, ev: looprail.protocol.events.Authorize, mut c: Change) {
+    m.drop_startup(KIND_AUTHORIZE, mut c)
+    let r = Request { id: ev.id.clone(), kind: KIND_AUTHORIZE, step: ev.step.clone(), path: path_of(ev.step), authorize: .Some(ev.clone()) }
+    m.open(r, mut c)
+}
+
+/// Closes the inputs form, the checkpoint question and the proceed
+/// question, which are answered once the run's steps start.
+fn Run.close_asked(mut m: Run, mut c: Change) {
+    m.drop_startup(KIND_AUTHORIZE, mut c)
+}
+
+/// Opens a question, or revises the open one of its id. A step asks one
+/// question at a time, so a new question of a step, or item, replaces one
+/// of another id the step left open: a step's own question, not its
+/// agent's, answered with no id is followed by no closed event. A question
+/// about no step replaces none: several of the operator's may be open at
+/// once.
+fn Run.question(mut m: Run, ev: looprail.protocol.events.Question, mut c: Change) {
+    if ev.waiting_on == looprail.protocol.events.WAITING_ON_WAIT {
+        m.wait(ev, mut c)
+        return
+    }
+    if m.request_at(ev.id) is .Some(i) {
+        if m.requests[i].kind == KIND_QUESTION {
+            m.requests[i].ask = ev.ask.clone()
+            m.requests[i].choices = ev.choices.clone()
+            m.requests[i].failure = ev.failure.clone()
+            m.requests[i].asked(ev)
+            m.requests[i].revision += 1
+            c.requests = true
+            return
+        }
+    }
+    if ev.step != "" {
+        let n = m.requests.len()
+        m.requests.retain { r => !(r.kind == KIND_QUESTION && r.step == ev.step && same_item(r.item, ev.item)) }
+        if m.requests.len() != n {
+            c.requests = true
+        }
+    }
+    let at = m.status_of(ev.step, ev.item)
+    let r = Request {
+        id: ev.id.clone(), kind: KIND_QUESTION, step: ev.step.clone(), path: path_of(ev.step), item: ev.item,
+        ask: ev.ask.clone(), choices: ev.choices.clone(), failure: ev.failure.clone(), about: ev.about.clone(),
+        command: ev.command.clone(), at,
+    }
+    r.asked(ev)
+    m.open(r, mut c)
+}
+
+/// Takes what an agent's question adds from ev.
+priv fn Request.asked(mut r: Request, ev: looprail.protocol.events.Question) {
+    r.source = ev.source.clone()
+    r.question_kind = ev.kind.clone()
+    r.options = ev.options.clone()
+    r.schema = ev.schema.clone()
+    r.default = ev.default.clone()
+    r.attachments = ev.attachments.clone()
+    r.proposal = ev.proposal.clone()
+}
+
+/// Closes each question of ev's step, or item, that the step left the
+/// status it was asked in: it was answered, though by a reply with no id,
+/// which gets no closed event when it answers the step's own question
+/// rather than its agent's.
+fn Run.settle_questions(mut m: Run, ev: looprail.protocol.events.Step, mut c: Change) {
+    let n = m.requests.len()
+    m.requests.retain { r => !(r.kind == KIND_QUESTION && r.step == ev.step && same_item(r.item, ev.item) && r.at != ev.status) }
+    if m.requests.len() != n {
+        c.requests = true
+    }
+}
+
+/// Takes a closed event.
+fn Run.closed(mut m: Run, ev: looprail.protocol.events.Closed, mut c: Change) {
+    let n = m.requests.len()
+    m.requests.retain { r => !((r.kind == KIND_QUESTION || r.kind == KIND_AUTHORIZE) && r.id == ev.id) }
+    if m.requests.len() != n {
+        c.requests = true
+    }
+    m.drop_waits_of(ev.id, mut c)
+}
+
+/// Keeps an error event. One about an input while the inputs form is open
+/// goes on the form, and a bad input that names an open question, as the
+/// refusal of an answer to an agent's question does, on the question: the
+/// errors of one reply replace those of the one before.
+fn Run.error_event(mut m: Run, ev: looprail.protocol.events.Error, mut c: Change) {
+    if m.form_of(ev) is .Some(i) {
+        if ev.reply != m.requests[i].reply {
+            m.requests[i].errors = []
+            m.requests[i].reply = ev.reply.clone()
+        }
+        let errs = std.mem.take(mut m.requests[i].errors)
+        errs.retain { e => e.field != ev.field }
+        errs.push(ev.clone())
+        m.requests[i].errors = errs
+        c.requests = true
+        return
+    }
+    // A reply refused for the same reason as one before, as a signal sent
+    // again while it is early is, replaces that refusal, so that a sender's
+    // retries keep one error and leave the others in place.
+    m.errors.retain { e => !same_refusal(e, ev) }
+    m.errors.push(ev.clone())
+    keep_last(mut m.errors, KEPT_ERRORS)
+    c.errors = true
+}
+
+/// Whether a and b each refuse a reply, with the same error, field,
+/// question, step and message.
+priv fn same_refusal(a: looprail.protocol.events.Error, b: looprail.protocol.events.Error) -> bool {
+    if a.reply == "" || b.reply == "" || a.migrate.is_some() || b.migrate.is_some() {
+        return false
+    }
+    a.event == b.event && a.error == b.error && a.field == b.field && a.id == b.id && a.step == b.step && a.message == b.message
+}
+
+/// Where the open inputs form, confirmation or question a bad input error
+/// is about is, None when it is about none.
+priv fn Run.form_of(m: Run, ev: looprail.protocol.events.Error) -> Option<u64> {
+    if ev.error != looprail.protocol.events.BAD_INPUT || ev.field == "" {
+        return .None
+    }
+    if ev.id != "" {
+        if m.request_at(ev.id) is .Some(i) {
+            if m.requests[i].kind == KIND_QUESTION {
+                return .Some(i)
+            }
+        }
+        return .None
+    }
+    if m.request_at(KIND_INPUTS) is .Some(i) {
+        for f in m.requests[i].fields {
+            if f.name == ev.field {
+                return .Some(i)
+            }
+        }
+    }
+    if m.request_at(KIND_CONFIRM) is .Some(i) {
+        if m.requests[i].confirm is .Some(cf) {
+            if cf.has(ev.field) {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}

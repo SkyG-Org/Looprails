@@ -1,0 +1,155 @@
+namespace looprail.front.model
+
+/// What a state event changes: the step, its loop and item, the op and the
+/// entry's name, at s seconds in.
+struct StateChangeLine {
+    step: str = ""
+    r#loop: i64 = 0
+    item: Option<i64> = .None
+    op: str = ""
+    name: str = ""
+    s: i64 = 0
+}
+
+/// A state event of the run key, under prefix, with values and, when its
+/// change names a step, the change it made.
+fn state_line(key: str, prefix: str, values: str, ch: StateChangeLine) -> str {
+    let l = "{\"event\":\"state\",\"run\":\"$prefix\""
+    if key != "" {
+        l.push(",\"loop_path\":\"$key\"")
+    }
+    l.push(",\"values\":$values")
+    if ch.step != "" {
+        l.push(",\"change\":{\"step\":\"${ch.step}\",\"loop\":${ch.r#loop}")
+        if ch.item is .Some(i) {
+            l.push(",\"item\":$i")
+        }
+        l.push(",\"op\":\"${ch.op}\",\"name\":\"${ch.name}\",\"at\":${at(ch.s)}}")
+    }
+    l.push("}")
+    l
+}
+
+/// The state of key in m, or an empty one keyed "-" when there is none.
+fn state_of(m: Run, key: str) -> State {
+    if m.run_state(key) is .Some(s) { s.to_owned() } else { State { key: "-" } }
+}
+
+test "a state counts its changes" {
+    let key = "ticket@1[1]/checks@2/"
+    let prefix = "ticket[1]/checks/"
+    let (m, c, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        state_line("", "", r#"{"passes":0}"#, StateChangeLine {}),
+        state_line(key, prefix, r#"{"failures":[]}"#, StateChangeLine { s: 1 }),
+        state_line(key, prefix, r#"{"failures":["a"]}"#, StateChangeLine { step: "${prefix}lint", r#loop: 1, op: "append", name: "failures", s: 2 }),
+        state_line(key, prefix, r#"{"failures":["a","b"]}"#, StateChangeLine { step: "${prefix}lint", r#loop: 1, op: "append", name: "failures", s: 3 }),
+        state_line(key, prefix, r#"{"failures":["a","b","c"]}"#, StateChangeLine { step: "${prefix}test", r#loop: 1, item: .Some(0), op: "append", name: "failures", s: 4 }),
+        state_line(key, prefix, r#"{"failures":["a","b","c","d"]}"#, StateChangeLine { step: "${prefix}test", r#loop: 1, item: .Some(1), op: "append", name: "failures", s: 5 }),
+    ])
+    assert ok
+    assert c.states == [key.clone()] && !c.empty()
+    assert m.states.len() == 2 && m.states[0].key == "" && m.states[1].key == key
+    let st = state_of(m, key)
+    let failures: u64 = if st.values is .Some(v) {
+        if v.lookup("failures") is .Some(.List { items }) { items.len() } else { 0 }
+    } else { 0 }
+    assert st.prefix == prefix && st.changes == 4 && failures == 4
+    let .Some(e) = st.entries.lookup("failures") else { assert false; return }
+    assert e.changes == 4 && e.writers == ["${prefix}lint", "${prefix}test"]
+    assert e.last.step == "${prefix}test" && e.last.item == .Some(1) && e.last.op == "append"
+    let units: Vec<str> = []
+    for u in st.units {
+        let item = if u.item is .Some(i) { "$i" } else { "-" }
+        units.push("${u.step}:${u.r#loop}:$item:${u.changes.lookup("failures") ?? 0}")
+    }
+    assert units == ["${prefix}lint:1:-:2", "${prefix}test:1:0:1", "${prefix}test:1:1:1"]
+    let root = state_of(m, "")
+    assert root.changes == 0 && root.entries.is_empty()
+}
+
+test "a run that starts again counts afresh" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        state_line("", "", r#"{"n":0}"#, StateChangeLine {}),
+        state_line("", "", r#"{"n":1}"#, StateChangeLine { step: "a", r#loop: 1, op: "set", name: "n", s: 1 }),
+        state_line("", "", r#"{"n":0}"#, StateChangeLine { s: 2 }),
+    ])
+    let st = state_of(m, "")
+    let n = if st.values is .Some(v) { if v.lookup("n") is .Some(.Number { value }) { value.text.clone() } else { "" } } else { "" }
+    assert ok && st.changes == 0 && st.entries.is_empty() && st.units.is_empty() && n == "0"
+}
+
+test "a continued run keeps its state's counts" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"run","state":"running"}"#,
+        state_line("", "", r#"{"n":0}"#, StateChangeLine {}),
+        state_line("", "", r#"{"n":1}"#, StateChangeLine { step: "a", r#loop: 1, op: "set", name: "n", s: 1 }),
+        r#"{"event":"done","exit":1,"end":"interrupted"}"#,
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"run","state":"running"}"#,
+        state_line("", "", r#"{"n":1}"#, StateChangeLine { s: 2 }),
+        state_line("", "", r#"{"n":2}"#, StateChangeLine { step: "b", r#loop: 1, op: "set", name: "n", s: 3 }),
+    ])
+    assert ok
+    let st = state_of(m, "")
+    let .Some(e) = st.entries.lookup("n") else { assert false; return }
+    assert st.session == 2 && st.changes == 2 && e.changes == 2 && e.writers == ["a", "b"]
+}
+
+test "a state clone is left alone" {
+    let (m, _, ok) = replay([
+        state_line("", "", r#"{"n":0}"#, StateChangeLine {}),
+        state_line("", "", r#"{"n":1}"#, StateChangeLine { step: "a", r#loop: 1, op: "set", name: "n", s: 1 }),
+    ])
+    assert ok
+    let cp = m.clone()
+    let values = Map.new<str, std.json.Value>()
+    values.insert("n", .Number { value: std.json.Number { text: "2" } })
+    let _ = m.apply(.State { value: looprail.protocol.events.State {
+        event: "state", values: .Some(values), change: .Some(looprail.protocol.events.StateChange { step: "b", r#loop: 1, op: "set", name: "n" }),
+    } })
+    let st = state_of(cp, "")
+    let .Some(e) = st.entries.lookup("n") else { assert false; return }
+    assert st.changes == 1 && e.changes == 1 && e.writers.len() == 1 && st.units.len() == 1 && st.units[0].changes.lookup("n") == .Some(1)
+    assert state_of(m, "").changes == 2
+}
+
+test "the states kept are bounded" {
+    let m = new()
+    let none = Map.new<str, std.json.Value>()
+    let _ = m.apply(.State { value: looprail.protocol.events.State { event: "state", values: .Some(none.clone()) } })
+    for i in 0..KEPT_STATES + 2 {
+        let _ = m.apply(.State { value: looprail.protocol.events.State { event: "state", run: "c/", loop_path: "c@$i/", values: .Some(none.clone()) } })
+    }
+    assert m.states.len() == KEPT_STATES && m.dropped_states == 3 && m.states[0].key == ""
+    assert m.run_state("c@0/").is_none() && m.run_state("c@${KEPT_STATES + 1}/").is_some()
+    for i in 0..KEPT_UNITS + 1 {
+        let _ = m.apply(.State { value: looprail.protocol.events.State {
+            event: "state", values: .Some(none.clone()),
+            change: .Some(looprail.protocol.events.StateChange { step: "s", r#loop: i.to_i64() + 1, op: "set", name: "n" }),
+        } })
+    }
+    let st = state_of(m, "")
+    assert st.units.len() == KEPT_UNITS && st.dropped_units == 1 && st.units[0].r#loop == 2 && st.changes == KEPT_UNITS.to_i64() + 1
+}
+
+test "a step keeps the state it started with" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"running"}"#,
+        r#"{"event":"step","step":"fix","status":"running","loops":1,"started_at":@T1,"log":"logs/fix~1","start_state":"steps/fix/1/start-state.json"}"#,
+        r#"{"event":"step","step":"fix","status":"passed","loops":1,"started_at":@T1,"finished_at":@T2}"#,
+        r#"{"event":"step","step":"fix","status":"running","loops":2,"started_at":@T3,"log":"logs/fix~2","start_state":"steps/fix/2/start-state.json"}"#,
+        r#"{"event":"step","step":"each","item":0,"status":"running","loops":1,"started_at":@T4,"log":"logs/each~1~0","start_state":"steps/each/1/items/0/start-state.json"}"#,
+        r#"{"event":"step","step":"each","item":0,"status":"failed","loops":1,"started_at":@T4,"finished_at":@T5}"#,
+        r#"{"event":"step","step":"each","item":0,"status":"running","loops":1,"started_at":@T6,"log":"logs/each~1~0b","start_state":"steps/each/1/items/0b/start-state.json"}"#,
+    ])
+    assert ok
+    let fix = step_of(m, "fix")
+    assert fix.start_state == "steps/fix/2/start-state.json" && fix.attempts.len() == 1 && fix.attempts[0].start_state == "steps/fix/1/start-state.json"
+    let each = step_of(m, "each")
+    let .Some(it) = each.item(0) else { assert false; return }
+    assert it.start_state == "steps/each/1/items/0b/start-state.json" && it.attempts.len() == 1
+    assert it.attempts[0].start_state == "steps/each/1/items/0/start-state.json"
+}

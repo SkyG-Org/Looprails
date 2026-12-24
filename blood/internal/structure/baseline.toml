@@ -129,6 +129,24 @@ places = [
 ]
 debt = "BS-01"
 
+# The first line of a text. front/model may not use front/live, nor live
+# model, as their Go packages import neither, and std cuts no text at a byte.
+[[function]]
+places = [
+  "internal/front/live/live.blood first_of",
+  "internal/front/model/step.blood first_of",
+]
+debt = "BS-01"
+
+# Two scans of a byte class, digits in one and RE2's \s in the other: blood
+# show's hash leaves out the name of the predicate each calls.
+[[function]]
+places = [
+  "internal/front/model/step.blood digits_end",
+  "lrp/lrp.blood skip_re_space",
+]
+keep = "not a copy: the two skip different bytes, and only the name of the predicate tells them apart"
+
 [[function]]
 places = [
   "internal/install/formats.blood toml_array",

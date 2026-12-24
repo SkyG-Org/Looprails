@@ -1,0 +1,505 @@
+/// The view of a run every front end shows: a reducer of the --std events.
+/// Run takes the events in order, through apply, and holds the run, its
+/// design, its steps with their items and attempts, the open requests and
+/// waits, the limits, the operator and each run's [state]. apply says what
+/// changed, so a front end redraws only that.
+///
+/// The model keeps pointers to logs, never their content: a step's log
+/// folder and output log, a turn's dir. What it keeps of each list is
+/// bounded. It uses looprail.protocol.events, looprail.spec and
+/// looprail.text, as Go's package imports them, and nothing under run/.
+///
+/// Where Go differs, and what a front end does instead:
+/// - Go's Run is mutated under its caller's lock and handed around by
+///   pointer. Here a Run is a plain value: apply changes it through `mut`,
+///   and every query reads it. It holds no lock, so a front end that shares
+///   one between tasks keeps it in a std.sync.Mutex<Run> and locks it in
+///   free functions, as internal/memo does, and hands a reader a clone.
+/// - Go's Clone is the built-in .clone(), a deep copy, where Go's shares the
+///   values it got from events.
+/// - Go's Step, Request and RunState hand out pointers a front end may keep
+///   across events. Here they lend views, which end before the next apply:
+///   a front end keeps a step's name, a request's id or a state's key, and
+///   looks it up again.
+/// - Go's Apply takes any value or pointer of an event type. apply takes a
+///   protocol LineValue and apply_line a decoded Line; a reply changes
+///   nothing.
+/// - A time is the RFC 3339 text its event carries, as the events hold it.
+///   Two are compared as instants through std.time.parse_rfc3339; one std
+///   cannot read, outside the years 1678 to 2261 or in a form Go reads that
+///   is no RFC 3339, is placed by its year and compared by its text.
+///   A query that takes a time now takes a std.time.Timestamp, and a
+///   duration is an i64 of nanoseconds.
+/// - A nil slice or map of Go is an empty Vec or Map, but where Go tells
+///   nil apart, as for Asked and Limits, which an Option holds.
+namespace looprail.front.model
+
+/// How many past attempts a step or an item keeps: the first and the
+/// latest, so a long loop does not grow the model without bound. Dropped
+/// counts the others.
+pub const KEPT_ATTEMPTS: u64 = 5
+
+/// How many error events the model keeps, the latest.
+pub const KEPT_ERRORS: u64 = 20
+
+/// How many operator events the model keeps.
+pub const KEPT_OPERATOR_EVENTS: u64 = 100
+
+/// How many of the operator's ended turns the model keeps.
+pub const KEPT_TURNS: u64 = 500
+
+/// How many of the operator's earlier status updates the model keeps
+/// beside its latest.
+pub const KEPT_STATUSES: u64 = 100
+
+/// The view of one run, as its events tell it. Its fields are plain data:
+/// apply changes them, and a front end reads them, or a clone.
+pub struct Run {
+    /// starting, running or done, as the run event says; empty before any.
+    pub state: str = ""
+    /// The run's sessions, counted from 1: the first, and each --continue,
+    /// which begins with a run event in state starting.
+    pub session: i64 = 0
+    /// The sessions that ended before the current one, oldest first.
+    pub sessions: Vec<Session> = []
+    /// The run's title.
+    pub title: str = ""
+    /// Who set the title: operator or person, whose title an operator
+    /// event's never replaces.
+    pub title_by: str = ""
+    /// The run folder; logs and checkpoint are relative to it.
+    pub dir: str = ""
+    /// The run's log folder, relative to dir.
+    pub logs: str = ""
+    /// The run's checkpoint, relative to dir.
+    pub checkpoint: str = ""
+    /// Each run's input values, by the prefix its steps show under: empty
+    /// for the run itself, as checks[1]/ for a looprail step's.
+    pub inputs: Map<str, Option<Map<str, std.json.Value>>> = Map.new<str, Option<Map<str, std.json.Value>>>()
+    /// pausing or paused while a person has the run paused.
+    pub pause: str = ""
+    /// Whether the run takes control replies.
+    pub controls: bool = false
+    /// Whether the run takes operator replies.
+    pub ask: bool = false
+    /// How to continue the run, when it stopped with its checkpoint kept.
+    pub resume: str = ""
+    /// On a run that stopped, the steps on until.signal that keep a signal
+    /// sent now, as its last run event has them.
+    pub signals: Vec<looprail.protocol.events.SignalKeeper> = []
+    /// The done event's exit, None until it came.
+    pub exit: Option<i64> = .None
+    /// The done event's end, empty until it came.
+    pub end: str = ""
+    /// The looprail's outputs, by name, as the done event has them: those of
+    /// its [outputs] with a value. Empty until it came.
+    pub outputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+    /// How long the session's wait steps waited on their condition, in
+    /// milliseconds, as the done event has it: zero until it came.
+    pub wait_ms: i64 = 0
+    /// What the run's agents changed and read so far: the largest count
+    /// any event carried.
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+    /// The looprail the run runs, None until its event.
+    pub design: Option<looprail.protocol.events.Design> = .None
+    /// The steps in the order the events first named them, the file's
+    /// steps first: of each looprail step, the steps of its latest loop.
+    pub steps: Vec<Step> = []
+    /// The steps of the earlier loops of looprail steps, named by their
+    /// loop paths, in the order they left steps or were first named.
+    pub earlier: Vec<Step> = []
+    /// What the run waits for a person to answer, in the order asked.
+    pub requests: Vec<Request> = []
+    /// The wait steps, and items, waiting on their condition, in the order
+    /// they began to wait. No person answers them.
+    pub waits: Vec<Wait> = []
+    /// The offer to update the files of an older spec major, None until its
+    /// event. It stays once the offer closes.
+    pub offered: Option<looprail.protocol.events.Migrate> = .None
+    /// The confirmation, None until its event. It stays once it closes.
+    pub confirmed: Option<looprail.protocol.events.Confirm> = .None
+    /// The fields the inputs form asked for, None until its event, and when
+    /// it named none. They stay once it closes.
+    pub asked: Option<Vec<looprail.protocol.events.Field>> = .None
+    /// What the update of the files of an older spec major wrote, None until
+    /// its event.
+    pub migrated: Option<looprail.protocol.events.Migrated> = .None
+    /// The slots of each limit key, as the latest limits event has them.
+    pub limits: Option<Map<str, looprail.protocol.events.Limit>> = .None
+    /// The run's operator, None while the events named none.
+    pub operator: Option<Operator> = .None
+    /// The latest error events, oldest first, but those about the inputs
+    /// form, the confirmation or a question, which its request holds.
+    pub errors: Vec<looprail.protocol.events.Error> = []
+    /// The runs' states, the run's own and each of its looprail steps'
+    /// runs', in the order their first state event came.
+    pub states: Vec<State> = []
+    /// How many states are no longer kept.
+    pub dropped_states: i64 = 0
+    /// steps by name.
+    index: Map<str, u64> = Map.new<str, u64>()
+    /// states by key.
+    state_index: Map<str, u64> = Map.new<str, u64>()
+    /// earlier by name.
+    earlier_index: Map<str, u64> = Map.new<str, u64>()
+    /// The loop of each looprail step whose run's steps steps holds, by its
+    /// name.
+    loops: Map<str, i64> = Map.new<str, i64>()
+}
+
+/// A step that left steps for earlier: its name before, and its name now,
+/// its loop path.
+@derive(std.Eq)
+pub struct Move {
+    /// The step's name before.
+    pub from: str
+    /// Its name now, its loop path.
+    pub to: str
+}
+
+/// How one session of the run ended.
+pub struct Session {
+    /// The session, from 1.
+    pub n: i64
+    /// Its exit, None when it never sent one.
+    pub exit: Option<i64> = .None
+    /// Its end.
+    pub end: str = ""
+    /// What its agents changed and read.
+    pub changes: Option<looprail.protocol.events.Changes> = .None
+}
+
+/// What one event changed in the model.
+pub struct Change {
+    /// The run's own fields changed.
+    pub run: bool = false
+    /// The event began a new session.
+    pub session: bool = false
+    /// The design came.
+    pub design: bool = false
+    /// The steps that changed, each once.
+    pub steps: Vec<str> = []
+    /// The steps of earlier that changed or came.
+    pub earlier: Vec<str> = []
+    /// The steps that left steps for earlier as their looprail step ran
+    /// again.
+    pub moved: Vec<Move> = []
+    /// The requests changed.
+    pub requests: bool = false
+    /// The waits changed.
+    pub waits: bool = false
+    /// The limits changed.
+    pub limits: bool = false
+    /// The operator changed.
+    pub operator: bool = false
+    /// The errors changed.
+    pub errors: bool = false
+    /// The keys of the states that started or changed.
+    pub states: Vec<str> = []
+}
+
+/// Whether the event changed nothing.
+pub fn Change.empty(c: Change) -> bool {
+    !c.run && !c.session && !c.design && c.steps.is_empty() && c.earlier.is_empty() && c.moved.is_empty()
+        && !c.requests && !c.waits && !c.limits && !c.operator && !c.errors && c.states.is_empty()
+}
+
+/// Names the step name as changed, once.
+fn Change.step(mut c: Change, name: str) {
+    if !c.steps.contains(name) {
+        c.steps.push(name.clone())
+    }
+}
+
+/// Names the earlier step name as changed, once.
+fn Change.earlier_step(mut c: Change, name: str) {
+    if !c.earlier.contains(name) {
+        c.earlier.push(name.clone())
+    }
+}
+
+/// Where a step is: in steps, or in earlier, at an index.
+@derive(Copy, std.Eq)
+enum Ref {
+    Steps { i: u64 },
+    Earlier { i: u64 },
+}
+
+/// The model of a run no event has reached yet.
+pub fn new() -> Run {
+    Run {}
+}
+
+/// Takes the event line, as looprail.protocol.events.decode gives it, and
+/// says what it changed.
+pub fn Run.apply_line(mut m: Run, line: looprail.protocol.events.Line) -> Change {
+    m.apply(line.value)
+}
+
+/// Takes one event, and says what it changed. A reply changes nothing.
+pub fn Run.apply(mut m: Run, event: looprail.protocol.events.LineValue) -> Change {
+    let c = Change {}
+    match event {
+        .Run { value } => m.run_event(value, mut c),
+        .Design { value } => m.design_event(value, mut c),
+        .Step { value } => m.step_event(value, mut c),
+        .Migrate { value } => m.migrate(value, mut c),
+        .Migrated { value } => m.migrated_event(value, mut c),
+        .Confirm { value } => m.confirm(value, mut c),
+        .Inputs { value } => m.inputs_event(value, mut c),
+        .Checkpoint { value } => m.checkpoint_event(value, mut c),
+        .Proceed { value } => m.proceed(value, mut c),
+        .Authorize { value } => m.authorize(value, mut c),
+        .Question { value } => m.question(value, mut c),
+        .Closed { value } => m.closed(value, mut c),
+        .Error { value } => m.error_event(value, mut c),
+        .Limits { value } => {
+            m.limits = value.limits.clone()
+            c.limits = true
+        },
+        .Operator { value } => m.operator_event(value, mut c),
+        .OperatorWork { value } => m.operator_work(value, mut c),
+        .OperatorTurn { value } => m.operator_turn(value, mut c),
+        .State { value } => m.state_event(value, mut c),
+        .Done { value } => m.done(value, mut c),
+        _ => {},
+    }
+    c
+}
+
+/// Takes the design: each step gets the kind it gives it.
+fn Run.design_event(mut m: Run, ev: looprail.protocol.events.Design, mut c: Change) {
+    m.design = .Some(ev.clone())
+    for i in 0..m.steps.len() {
+        let k = m.kind(m.steps[i].path)
+        if k != "" && k != m.steps[i].kind {
+            m.steps[i].kind = k
+            let name = m.steps[i].name.clone()
+            c.step(name)
+        }
+    }
+    c.design = true
+}
+
+/// Takes the run event. One in state starting after the run went on begins
+/// a new session: the steps stay, each keeping what it did in the sessions
+/// before, and what the run waited for closes, since a new session numbers
+/// its questions afresh.
+fn Run.run_event(mut m: Run, ev: looprail.protocol.events.Run, mut c: Change) {
+    let starting = looprail.protocol.events.RUN_STARTING
+    if ev.state == starting && m.state != starting {
+        if m.session > 0 {
+            m.sessions.push(Session { n: m.session, exit: m.exit, end: m.end.clone(), changes: m.changes })
+            c.session = true
+        }
+        m.session += 1
+        m.exit = .None
+        m.end = ""
+        m.changes = .None
+        m.outputs = Map.new<str, std.json.Value>()
+        if !m.requests.is_empty() {
+            m.requests = []
+            c.requests = true
+        }
+        m.drop_all_waits(mut c)
+        if m.limits.is_some() {
+            m.limits = .None
+            c.limits = true
+        }
+        let busy = if m.operator is .Some(op) { !op.running.is_empty() || !op.queue.is_empty() } else { false }
+        if busy {
+            let op = m.take_operator()
+            op.running = []
+            op.queue = []
+            m.operator = .Some(op)
+            c.operator = true
+        }
+    }
+    m.state = ev.state.clone()
+    m.title = ev.title.clone()
+    m.title_by = ev.title_by.clone()
+    m.dir = ev.dir.clone()
+    m.logs = ev.logs.clone()
+    m.checkpoint = ev.checkpoint.clone()
+    m.inputs = ev.inputs.clone()
+    m.pause = ev.pause.clone()
+    m.controls = ev.controls ?? false
+    m.resume = ev.resume.clone()
+    m.signals = ev.signals.clone()
+    let asks = ev.operator ?? false
+    if m.ask != asks {
+        m.ask = asks
+        c.operator = true
+    }
+    if asks && m.operator.is_none() {
+        m.operator = .Some(new_operator())
+        c.operator = true
+    }
+    // Once the run's steps start, the inputs form and the checkpoint
+    // question are answered.
+    if ev.state != starting {
+        m.close_asked(mut c)
+    }
+    c.run = true
+}
+
+/// Takes the done event.
+fn Run.done(mut m: Run, ev: looprail.protocol.events.Done, mut c: Change) {
+    m.state = looprail.protocol.events.RUN_DONE
+    m.exit = .Some(ev.exit)
+    m.end = ev.end.clone()
+    m.outputs = ev.outputs.clone()
+    m.wait_ms = ev.wait_ms ?? 0
+    m.take_changes(ev.changes, mut c)
+    m.pause = ""
+    m.controls = false
+    if !m.requests.is_empty() {
+        m.requests = []
+        c.requests = true
+    }
+    m.drop_all_waits(mut c)
+    c.run = true
+}
+
+/// Whether two changes count the same, an omitted count as zero.
+fn same_changes(a: looprail.protocol.events.Changes, b: looprail.protocol.events.Changes) -> bool {
+    a.added == b.added && a.removed == b.removed && (a.files_edited ?? 0) == (b.files_edited ?? 0) && a.files_read == b.files_read
+}
+
+/// Keeps the run's largest changes and says when they moved.
+fn Run.take_changes(mut m: Run, next: Option<looprail.protocol.events.Changes>, mut c: Change) {
+    let .Some(n) = next else { return }
+    let latest = n
+    if m.changes is .Some(old) {
+        let edited = std.num.max(old.files_edited ?? 0, n.files_edited ?? 0)
+        latest = looprail.protocol.events.Changes {
+            added: std.num.max(old.added, n.added),
+            removed: std.num.max(old.removed, n.removed),
+            files_edited: if edited == 0 { .None } else { .Some(edited) },
+            files_read: std.num.max(old.files_read, n.files_read),
+        }
+        if same_changes(latest, old) {
+            return
+        }
+    }
+    m.changes = .Some(latest)
+    c.run = true
+}
+
+/// Where the step an event named is: of a looprail step's run, the step of
+/// its latest loop, or by its loop path, the step of an earlier one.
+fn Run.find(m: Run, name: str) -> Option<Ref> {
+    if m.index.lookup(name) is .Some(i) {
+        return .Some(.Steps { i })
+    }
+    if m.earlier_index.lookup(name) is .Some(i) {
+        return .Some(.Earlier { i })
+    }
+    .None
+}
+
+/// The step at r.
+fn Run.at(m: Run, r: Ref) -> view Step from { m } {
+    match r {
+        .Steps { i } => m.steps[i],
+        .Earlier { i } => m.earlier[i],
+    }
+}
+
+/// The step an event named, None when none did: of a looprail step's run,
+/// the step of its latest loop, or by its loop path, as w@1[0]/probe, the
+/// step of an earlier one.
+pub fn Run.step(m: Run, name: str) -> Option<view Step> from { m } {
+    let .Some(r) = m.find(name) else { return .None }
+    match r {
+        .Steps { i } => m.steps.get_view(i),
+        .Earlier { i } => m.earlier.get_view(i),
+    }
+}
+
+/// Indexes steps and earlier by name again.
+fn Run.reindex(mut m: Run) {
+    m.index = Map.with_capacity<str, u64>(m.steps.len())
+    for i in 0..m.steps.len() {
+        m.index.insert(m.steps[i].name.clone(), i)
+    }
+    m.earlier_index = Map.with_capacity<str, u64>(m.earlier.len())
+    for i in 0..m.earlier.len() {
+        m.earlier_index.insert(m.earlier[i].name.clone(), i)
+    }
+}
+
+/// The kind the design gives the step at path, empty when it names none.
+fn Run.kind(m: Run, path: str) -> str {
+    let .Some(d) = m.design else { return "" }
+    let .Some(steps) = d.steps else { return "" }
+    for s in steps {
+        if s.step == path {
+            return s.kind.clone()
+        }
+    }
+    ""
+}
+
+/// The steps drawn at a path, as checks/probe for every item's
+/// checks[1]/probe, in the order they were first named: copies, where Go
+/// hands out pointers.
+pub fn Run.executions(m: Run, path: str) -> Vec<Step> {
+    let out: Vec<Step> = []
+    for s in m.steps {
+        if s.path == path {
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+/// The status of a step a request names.
+pub const ASKING: str = "asking"
+
+/// The order a path's status takes its executions' in.
+priv fn status_order() -> Vec<str> {
+    ["running", "failed", "pending", "passed", "skipped"]
+}
+
+/// The status a path shows: ASKING when a request names a step at it,
+/// WAITING when a wait names a step at it and none of its executions is at
+/// work, else the first of running, failed, pending, passed and skipped any
+/// of its executions is in, else empty.
+pub fn Run.status(m: Run, path: str) -> str {
+    for r in m.requests {
+        if r.path == path && r.step != "" {
+            return ASKING
+        }
+    }
+    let waits = false
+    for w in m.waits {
+        if w.path == path {
+            waits = true
+        }
+    }
+    if waits {
+        let busy = false
+        for s in m.steps {
+            if s.path == path && m.working(s) {
+                busy = true
+            }
+        }
+        if !busy {
+            return WAITING
+        }
+    }
+    for st in status_order() {
+        for s in m.steps {
+            if s.path == path && s.status == st {
+                return st.clone()
+            }
+        }
+    }
+    ""
+}
+
+/// Whether two items are the same: both none, or the same index.
+fn same_item(a: Option<i64>, b: Option<i64>) -> bool {
+    a == b
+}

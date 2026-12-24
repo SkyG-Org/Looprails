@@ -1,0 +1,147 @@
+namespace looprail.front.model
+
+/// How many runs' states the model keeps: the run's own and the latest of
+/// its looprail steps' runs. dropped_states counts the others.
+pub const KEPT_STATES: u64 = 1000
+
+/// How many runs of a step or an item a state keeps the changes of, the
+/// latest; dropped_units counts the others.
+pub const KEPT_UNITS: u64 = 500
+
+/// How many steps an entry keeps as its writers, the first seen.
+pub const KEPT_WRITERS: u64 = 50
+
+/// One run's [state], as its state events tell it: the run's own, or that
+/// of one run of a looprail step.
+pub struct State {
+    /// The loop_path of the state events, empty for the run itself.
+    pub key: str
+    /// The prefix the run's steps show under, as the keys of inputs.
+    pub prefix: str = ""
+    /// The session of the run that last started it.
+    pub session: i64 = 0
+    /// The whole state now.
+    pub values: Option<Map<str, std.json.Value>> = .None
+    /// How many changes came since the run started.
+    pub changes: i64 = 0
+    /// The entries a step changed, by name.
+    pub entries: Map<str, StateEntry> = Map.new<str, StateEntry>()
+    /// The runs of a step, or of an item, that changed the state, in the
+    /// order of their first change.
+    pub units: Vec<StateUnit> = []
+    /// How many units are no longer kept.
+    pub dropped_units: i64 = 0
+}
+
+/// What changed one entry of a state.
+pub struct StateEntry {
+    /// How many changes it had.
+    pub changes: i64 = 0
+    /// The steps seen making them, in the order first seen.
+    pub writers: Vec<str> = []
+    /// Its latest change.
+    pub last: looprail.protocol.events.StateChange = looprail.protocol.events.StateChange {}
+}
+
+/// One run of a step, or of an item, that changed a state.
+pub struct StateUnit {
+    /// The step.
+    pub step: str
+    /// Its loop.
+    pub r#loop: i64 = 0
+    /// The item, None for a step with no items.
+    pub item: Option<i64> = .None
+    /// The changes it made to each entry, by name.
+    pub changes: Map<str, i64> = Map.new<str, i64>()
+}
+
+/// The state of the run key names, the loop_path of its state events, None
+/// when none came.
+pub fn Run.run_state(m: Run, key: str) -> Option<view State> from { m } {
+    let .Some(i) = m.state_index.lookup(key) else { return .None }
+    m.states.get_view(i)
+}
+
+/// Takes a state event. One with no change starts the run's state: of a run
+/// held from a session before, the run continued and keeps its counts; of
+/// one held from this session, it started again, with none.
+fn Run.state_event(mut m: Run, ev: looprail.protocol.events.State, mut c: Change) {
+    let i = if m.state_index.lookup(ev.loop_path) is .Some(at) {
+        if ev.change.is_none() && m.states[at].session == m.session {
+            let key = m.states[at].key.clone()
+            m.states[at] = State { key }
+        }
+        at
+    } else {
+        m.new_state(ev.loop_path)
+    }
+    if ev.change.is_none() {
+        m.states[i].session = m.session
+    }
+    m.states[i].prefix = ev.run.clone()
+    m.states[i].values = ev.values.clone()
+    if ev.change is .Some(ch) {
+        m.states[i].change(ch)
+    }
+    let key = m.states[i].key.clone()
+    if !c.states.contains(key) {
+        c.states.push(key)
+    }
+}
+
+/// Where a new state of key is, keeping at most KEPT_STATES: the run's own
+/// stays, and the oldest of the others goes.
+priv fn Run.new_state(mut m: Run, key: str) -> u64 {
+    if m.states.len() >= KEPT_STATES {
+        let drop: u64 = 0
+        while drop < m.states.len() && m.states[drop].key == "" {
+            drop += 1
+        }
+        let _ = m.states.try_remove(drop)
+        m.dropped_states += 1
+        m.reindex_states()
+    }
+    m.state_index.insert(key.clone(), m.states.len())
+    m.states.push(State { key: key.clone(), session: m.session })
+    m.states.len() - 1
+}
+
+/// Indexes states by key again.
+priv fn Run.reindex_states(mut m: Run) {
+    m.state_index = Map.with_capacity<str, u64>(m.states.len())
+    for i in 0..m.states.len() {
+        m.state_index.insert(m.states[i].key.clone(), i)
+    }
+}
+
+/// Counts the change ch.
+priv fn State.change(mut st: State, ch: looprail.protocol.events.StateChange) {
+    st.changes += 1
+    let e = st.entries.lookup(ch.name) ?? StateEntry {}
+    e.changes += 1
+    e.last = ch.clone()
+    if !e.writers.contains(ch.step) && e.writers.len() < KEPT_WRITERS {
+        e.writers.push(ch.step.clone())
+    }
+    st.entries.insert(ch.name.clone(), e)
+    let u = st.unit(ch)
+    let n = st.units[u].changes.lookup(ch.name) ?? 0
+    st.units[u].changes.insert(ch.name.clone(), n + 1)
+}
+
+/// Where the run of a step, or of an item, that made ch is in units, made
+/// on its first change.
+priv fn State.unit(mut st: State, ch: looprail.protocol.events.StateChange) -> u64 {
+    for i in 0..st.units.len() {
+        let u = st.units[i]
+        if u.step == ch.step && u.r#loop == ch.r#loop && same_item(u.item, ch.item) {
+            return i
+        }
+    }
+    if st.units.len() >= KEPT_UNITS {
+        let _ = st.units.try_remove(0)
+        st.dropped_units += 1
+    }
+    st.units.push(StateUnit { step: ch.step.clone(), r#loop: ch.r#loop, item: ch.item })
+    st.units.len() - 1
+}

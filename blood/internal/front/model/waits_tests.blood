@@ -1,0 +1,77 @@
+namespace looprail.front.model
+
+/// The RFC 3339 text of t plus d nanoseconds.
+priv fn plus(t: std.time.Timestamp, d: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: t.ns + d })
+}
+
+// A wait sent again under its id shows what it met since, and its facts say
+// the attempt, the time left of its timeout and what its condition met, the
+// same on every front end.
+test "a wait sent again shows what it met" {
+    let (m, _, ok) = replay([r#"{"event":"design","looprail":"w","steps":[{"step":"ci","kind":"wait"}]}"#,
+        r#"{"event":"run","state":"running"}"#,
+        r#"{"event":"step","step":"ci","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"question","id":"q1","step":"ci","ask":"","waiting_on":"wait","description":"The CI build","until":"api","since":@T0,"attempt":1,"attempts":3,"api":{"requests":1,"unanswered":0,"max_unanswered":5}}"#,
+    ])
+    assert ok
+    let since_text = if m.wait_of("ci", .None) is .Some(w) { w.since ?? "" } else { "" }
+    assert since_text != ""
+    let since = time_of(since_text) ?? std.time.Timestamp { ns: 0 }
+    assert since.ns != 0
+    let _ = m.apply(.Question { value: looprail.protocol.events.Question {
+        event: "question", id: "q1", step: "ci", waiting_on: looprail.protocol.events.WAITING_ON_WAIT, description: "The CI build", until: "api",
+        since: .Some(since_text.clone()), attempt: .Some(2), attempts: .Some(3), timeout: "90m", timeout_at: .Some(plus(since, 90 * MINUTE)),
+        api: .Some(looprail.protocol.events.WaitAPI { requests: 80, status: .Some(503), unanswered: 3, max_unanswered: 5, next_at: .Some(plus(since, 40 * MINUTE + 30 * SECOND)) }),
+    } })
+    assert m.waits.len() == 1
+    let w = if m.wait_of("ci", .None) is .Some(x) { x.to_owned() } else { Wait { id: "" } }
+    let want = ["attempt 2 of 3", "50m left of its timeout of 90m", "80 requests sent", "last status 503", "3 of 5 unanswered in a row", "next request in 30s"]
+    assert w.facts(std.time.Timestamp { ns: since.ns + 40 * MINUTE }) == want
+    assert !w.signalled()
+    let s = Wait { id: "", until: "signal", takes_signal: true }
+    assert s.signalled() && s.facts(since) == ["takes a signal: release or fail"]
+}
+
+// The last run event of a stopped run names the steps that keep a signal
+// sent now, each with what it keeps, and the text every front end shows
+// says so.
+test "a stopped run says which steps keep a signal" {
+    let (m, _, ok) = replay([r#"{"event":"run","state":"done","resume":"looprail runs resume w","signals":[{"step":"go"},{"step":"each","item":1,"kept":{"fail":true,"message":"bad batch"}}]}"#])
+    assert ok
+    assert m.kept_signals_text() == "A signal sent now is kept for go, each[1] (a failure kept: bad batch), and applied once the run resumes."
+    let _ = m.apply(.Run { value: looprail.protocol.events.Run { event: "run", state: looprail.protocol.events.RUN_DONE } })
+    assert m.kept_signals_text() == ""
+}
+
+/// One case of wait_end.
+struct EndCase {
+    status: str
+    outcome: str
+    err: str
+    want: str
+}
+
+// Each way a wait settles has one wording, the one every front end shows,
+// and its settings one list of rows, each named as the file names it.
+test "a wait that settled says how it ended" {
+    let cases = [
+        EndCase { status: PASSED, outcome: "", err: "", want: "its condition held" },
+        EndCase { status: FAILED, outcome: OUTCOME_TIMED_OUT, err: "timed out after 90m", want: "it timed out" },
+        EndCase { status: FAILED, outcome: "", err: "until.api: answered 401\nmore", want: "its condition failed: until.api: answered 401" },
+        EndCase { status: FAILED, outcome: "", err: "", want: "its condition failed" },
+        EndCase { status: FAILED, outcome: "limited", err: "a limit", want: "" },
+        EndCase { status: RUNNING, outcome: "", err: "", want: "" },
+    ]
+    for c in cases {
+        assert wait_end(c.status, c.outcome, c.err) == c.want
+    }
+    let got = wait_settings(.Some(looprail.protocol.events.DesignWait {
+        until: "command", timeout: "10m", command: ["make check", "test -f ok"],
+        api: .Some(looprail.protocol.events.DesignWaitAPI { url: "https://ci.example/{{ env.BUILD }}", method: "GET", wait_status: [404, 503], max_unanswered: 5 }),
+    }))
+    let want: Vec<(str, str)> = [("until", "command"), ("timeout", "10m"), ("command", "make check\ntest -f ok"),
+        ("api.url", "https://ci.example/{{ env.BUILD }}"), ("api.method", "GET"), ("api.wait_status", "404, 503"), ("api.max_unanswered", "5")]
+    assert got == want
+    assert wait_settings(.None).is_empty()
+}

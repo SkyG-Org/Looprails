@@ -1,0 +1,407 @@
+namespace looprail.front.model
+
+/// The status a step, or an item, shows while it is a wait step waiting on
+/// its condition: running, as its events have it, but neither at work nor
+/// asking (LRP-0041).
+pub const WAITING: str = "waiting"
+
+/// A wait step, or its item, waiting on its condition (LRP-0041): a
+/// question event with waiting_on wait. Nobody answers it, and a front end
+/// shows it as waiting for: description, never as a request.
+pub struct Wait {
+    /// The event's id, which its closed event names.
+    pub id: str
+    /// The waiting step.
+    pub step: str = ""
+    /// The path it is drawn at.
+    pub path: str = ""
+    /// The waiting item.
+    pub item: Option<i64> = .None
+    /// The step's description.
+    pub description: str = ""
+    /// The condition it waits on, as file.
+    pub until: str = ""
+    /// When it began to wait.
+    pub since: Option<str> = .None
+    /// The attempt it is on.
+    pub attempt: i64 = 0
+    /// How many attempts it has.
+    pub attempts: i64 = 0
+    /// Its timeout, as the file writes it.
+    pub timeout: str = ""
+    /// When the attempt times out.
+    pub timeout_at: Option<str> = .None
+    /// When the next attempt starts, while it is in its retry_delay.
+    pub retry_at: Option<str> = .None
+    /// Whether it takes a signal now.
+    pub takes_signal: bool = false
+    /// What its command runs.
+    pub runs: str = ""
+    /// What its api met so far.
+    pub api: Option<looprail.protocol.events.WaitAPI> = .None
+    /// The status the step, or item, had when it began to wait.
+    at: str = ""
+}
+
+/// Opens the wait ev, or replaces the open one of its id, and replaces one
+/// of another id its step, or item, left open.
+fn Run.wait(mut m: Run, ev: looprail.protocol.events.Question, mut c: Change) {
+    m.drop_waits_where(ev.id, ev.step, ev.item, mut c)
+    let at = m.status_of(ev.step, ev.item)
+    m.waits.push(Wait {
+        id: ev.id.clone(), step: ev.step.clone(), path: path_of(ev.step), item: ev.item, description: ev.description.clone(),
+        until: ev.until.clone(), since: ev.since.clone(), attempt: ev.attempt ?? 0, attempts: ev.attempts ?? 0,
+        timeout: ev.timeout.clone(), timeout_at: ev.timeout_at.clone(), retry_at: ev.retry_at.clone(),
+        takes_signal: ev.takes_signal ?? false, runs: ev.runs.clone(), api: ev.api.clone(), at,
+    })
+    c.waits = true
+    if m.find(ev.step).is_some() {
+        c.step(ev.step)
+    }
+}
+
+/// The status of the step name, or its item, pending when the events named
+/// neither.
+fn Run.status_of(m: Run, name: str, item: Option<i64>) -> str {
+    let .Some(s) = m.step(name) else { return PENDING }
+    let .Some(i) = item else { return s.status.clone() }
+    if s.item(i) is .Some(it) {
+        return it.status.clone()
+    }
+    PENDING
+}
+
+/// Drops each wait gone says to drop, and marks its step changed.
+priv fn Run.drop_waits_by(mut m: Run, gone: Vec<bool>, mut c: Change) {
+    let steps: Vec<str> = []
+    let kept: Vec<Wait> = []
+    let i: u64 = 0
+    for w in move std.mem.take(mut m.waits) {
+        if gone[i] { steps.push(w.step.clone()) } else { kept.push(w) }
+        i += 1
+    }
+    m.waits = kept
+    if steps.is_empty() {
+        return
+    }
+    c.waits = true
+    for s in steps {
+        if m.find(s).is_some() {
+            c.step(s)
+        }
+    }
+}
+
+/// Drops every wait.
+fn Run.drop_all_waits(mut m: Run, mut c: Change) {
+    let gone: Vec<bool> = []
+    for _w in m.waits {
+        gone.push(true)
+    }
+    m.drop_waits_by(gone, mut c)
+}
+
+/// Drops the wait of id.
+fn Run.drop_waits_of(mut m: Run, id: str, mut c: Change) {
+    let gone: Vec<bool> = []
+    for w in m.waits {
+        gone.push(w.id == id)
+    }
+    m.drop_waits_by(gone, mut c)
+}
+
+/// Drops the wait of id, and the one the step, or item, left open.
+priv fn Run.drop_waits_where(mut m: Run, id: str, step: str, item: Option<i64>, mut c: Change) {
+    let gone: Vec<bool> = []
+    for w in m.waits {
+        gone.push(w.id == id || w.step == step && same_item(w.item, item))
+    }
+    m.drop_waits_by(gone, mut c)
+}
+
+/// Closes the wait of ev's step, or item, once the step left the status it
+/// began to wait in.
+fn Run.settle_waits(mut m: Run, ev: looprail.protocol.events.Step, mut c: Change) {
+    let gone: Vec<bool> = []
+    let any = false
+    for w in m.waits {
+        let g = w.step == ev.step && same_item(w.item, ev.item) && w.at != ev.status
+        any = any || g
+        gone.push(g)
+    }
+    if any {
+        m.drop_waits_by(gone, mut c)
+    }
+}
+
+/// The open wait of the step name, or of its item when item is not None,
+/// None when it waits on nothing.
+pub fn Run.wait_of(m: Run, name: str, item: Option<i64>) -> Option<view Wait> from { m } {
+    for i in 0..m.waits.len() {
+        if m.waits[i].step == name && same_item(m.waits[i].item, item) {
+            return m.waits.get_view(i)
+        }
+    }
+    .None
+}
+
+/// Whether the step name, or its item, has an open wait.
+priv fn Run.has_wait(m: Run, name: str, item: Option<i64>) -> bool {
+    for w in m.waits {
+        if w.step == name && same_item(w.item, item) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the run waits only on wait steps: it is running, no request
+/// waits for a person, a step waits, and each step running is a wait step
+/// waiting, a for_each step whose running items all wait, or a looprail
+/// step. A front end shows it as waiting, not as running or asking.
+pub fn Run.idle(m: Run) -> bool {
+    if m.state != looprail.protocol.events.RUN_RUNNING || m.waits.is_empty() || !m.requests.is_empty() {
+        return false
+    }
+    for s in m.steps {
+        if m.working(s) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether the step s runs but is not at work: it is a wait step waiting
+/// on its condition, or a for_each step whose running items all are. A
+/// looprail step holds no wait of its own.
+pub fn Run.holds(m: Run, s: Step) -> bool {
+    if s.status != RUNNING || m.looprail(s) {
+        return false
+    }
+    if m.has_wait(s.name, .None) {
+        return true
+    }
+    let held = false
+    for it in s.items {
+        if it.status != RUNNING {
+            continue
+        }
+        if !m.has_wait(s.name, .Some(it.index)) {
+            return false
+        }
+        held = true
+    }
+    held
+}
+
+/// Whether s is at work: it runs, is no looprail step, and holds no wait.
+fn Run.working(m: Run, s: Step) -> bool {
+    s.status == RUNNING && !m.looprail(s) && !m.holds(s)
+}
+
+/// How much of the attempt's timeout is left at now, in nanoseconds, never
+/// under zero, and None when the attempt has no timeout or is in its
+/// retry_delay.
+pub fn Wait.left(w: Wait, now: std.time.Timestamp) -> Option<i64> {
+    let .Some(at) = w.timeout_at else { return .None }
+    if w.retry_at.is_some() {
+        return .None
+    }
+    .Some(std.num.max(sub_time(at, now), 0))
+}
+
+/// How long the attempt has waited at now, in nanoseconds, its retry_delay
+/// included, zero when the event said not since when.
+pub fn Wait.waited(w: Wait, now: std.time.Timestamp) -> i64 {
+    let .Some(since) = w.since else { return 0 }
+    std.num.max(sub_sat(now.ns, ns_of(since)), 0)
+}
+
+/// What a front end says of the wait at now, besides its description, its
+/// condition and how long it waited, each a short phrase, in this order:
+/// the attempt of how many; the retry_delay, or the time left of the
+/// timeout; and what its condition met. Every front end says the same, so a
+/// person reads a wait alike on each.
+pub fn Wait.facts(w: Wait, now: std.time.Timestamp) -> Vec<str> {
+    let out: Vec<str> = []
+    if w.attempts > 1 {
+        out.push("attempt ${w.attempt} of ${w.attempts}")
+    }
+    if w.retry_at is .Some(at) {
+        out.push("in its retry_delay, the next attempt in ${wait_time(std.num.max(sub_time(at, now), 0))}")
+    } else if w.left(now) is .Some(left) {
+        out.push("${wait_time(left)} left of its timeout of ${w.timeout}")
+    }
+    if w.api is .Some(a) {
+        out.push("${plural(a.requests, "request", "requests")} sent")
+        let status = a.status ?? 0
+        if status != 0 {
+            out.push("last status $status")
+        } else {
+            out.push("no answer yet")
+        }
+        if a.unanswered > 0 {
+            out.push("${a.unanswered} of ${a.max_unanswered} unanswered in a row")
+        }
+        if a.next_at is .Some(next) {
+            if w.retry_at.is_none() {
+                out.push("next request in ${wait_time(std.num.max(sub_time(next, now), 0))}")
+            }
+        }
+    } else if w.runs != "" {
+        out.push("runs ${w.runs}")
+    } else if w.takes_signal {
+        out.push("takes a signal: release or fail")
+    }
+    out
+}
+
+/// How a wait step, or its item, that settled with status, outcome and err
+/// ended: its condition held, it timed out, or its condition failed, with
+/// the first line of why. It is "" for one that has not settled, or settled
+/// otherwise, as limited. Every front end says it so, and the Expert page
+/// through waitEnd in ts/expert/core/live.ts, which says the same words.
+pub fn wait_end(status: str, outcome: str, err: str) -> str {
+    if status == PASSED {
+        return "its condition held"
+    }
+    if status != FAILED {
+        return ""
+    }
+    if outcome == OUTCOME_TIMED_OUT {
+        return "it timed out"
+    }
+    if outcome != "" {
+        return ""
+    }
+    let first = first_of(looprail.gostd.trim_space(err))
+    if first != "" {
+        return "its condition failed: $first"
+    }
+    "its condition failed"
+}
+
+/// A wait step's condition and settings, as the design writes them, a
+/// template as its text, each a name as the file gives it and its value, in
+/// this order, with none that has no value: until, timeout, retries,
+/// retry_delay, path, delete_file, command, one command a line, and api's
+/// url, method, poll, wait_status, fail_status and max_unanswered. A None w
+/// has none. Every front end shows them so, and the Expert page through
+/// waitSettings in ts/expert/detail/live-detail.ts, which shows the same
+/// rows.
+pub fn wait_settings(w: Option<looprail.protocol.events.DesignWait>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Some(d) = w else { return out }
+    add_setting(mut out, "until", d.until)
+    add_setting(mut out, "timeout", d.timeout)
+    let retries = d.retries ?? 0
+    if retries > 0 {
+        add_setting(mut out, "retries", "$retries")
+    }
+    add_setting(mut out, "retry_delay", d.retry_delay)
+    add_setting(mut out, "path", d.path)
+    add_setting(mut out, "delete_file", std.text.join(d.delete_file, ", "))
+    add_setting(mut out, "command", std.text.join(d.command, "\n"))
+    if d.api is .Some(a) {
+        add_setting(mut out, "api.url", a.url)
+        add_setting(mut out, "api.method", a.method)
+        add_setting(mut out, "api.poll", a.poll)
+        add_setting(mut out, "api.wait_status", ints(a.wait_status))
+        add_setting(mut out, "api.fail_status", ints(a.fail_status))
+        add_setting(mut out, "api.max_unanswered", "${a.max_unanswered}")
+    }
+    out
+}
+
+/// Adds the setting name of value to out, unless value is empty.
+priv fn add_setting(mut out: Vec<(str, str)>, name: str, value: str) {
+    if value != "" {
+        out.push((name.clone(), value.clone()))
+    }
+}
+
+/// ns joined by commas.
+priv fn ints(ns: Vec<i64>) -> str {
+    let parts: Vec<str> = []
+    for n in ns {
+        parts.push("$n")
+    }
+    std.text.join(parts, ", ")
+}
+
+/// d, in nanoseconds, as a person reads a wait's times: 45s, 12m, 1h05m.
+pub fn wait_time(d: i64) -> str {
+    let r = round_second(d)
+    if r < MINUTE {
+        return "${r / SECOND}s"
+    }
+    if r < HOUR {
+        return "${r / MINUTE}m"
+    }
+    let m = (r / MINUTE) % 60
+    let pad = if m < 10 { "0" } else { "" }
+    "${r / HOUR}h$pad${m}m"
+}
+
+/// d rounded to the second, halves away from zero, as Go's Duration.Round
+/// does, saturating at the bounds.
+priv fn round_second(d: i64) -> i64 {
+    let r = d % SECOND
+    if d < 0 {
+        let neg = 0 - r
+        if neg + neg < SECOND {
+            return d + neg
+        }
+        if d >= MIN_DURATION + SECOND - neg {
+            return d - SECOND + neg
+        }
+        return MIN_DURATION
+    }
+    if r + r < SECOND {
+        return d - r
+    }
+    if d <= MAX_DURATION - (SECOND - r) {
+        return d + SECOND - r
+    }
+    MAX_DURATION
+}
+
+/// n of one, or of many.
+fn plural(n: i64, one: str, many: str) -> str {
+    if n == 1 { "1 $one" } else { "$n $many" }
+}
+
+/// Whether the wait is one a person may release or fail: a wait on
+/// until.signal that takes a signal now. No other wait can be ended by hand
+/// (LRP-0044).
+pub fn Wait.signalled(w: Wait) -> bool {
+    w.until == "signal" && w.takes_signal
+}
+
+/// Which steps of the stopped run keep a signal sent now, as signals has
+/// them, and what each keeps, empty when none does.
+pub fn Run.kept_signals_text(m: Run) -> str {
+    if m.signals.is_empty() {
+        return ""
+    }
+    let parts: Vec<str> = []
+    for k in m.signals {
+        let p = k.step.clone()
+        if k.item is .Some(i) {
+            p.push("[$i]")
+        }
+        if k.kept is .Some(kept) {
+            if kept.fail ?? false {
+                if kept.message != "" {
+                    p.push(" (a failure kept: ${kept.message})")
+                } else {
+                    p.push(" (a failure kept)")
+                }
+            } else {
+                p.push(" (a release kept)")
+            }
+        }
+        parts.push(p)
+    }
+    "A signal sent now is kept for ${std.text.join(parts, ", ")}, and applied once the run resumes."
+}

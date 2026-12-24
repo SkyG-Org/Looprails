@@ -1,0 +1,54 @@
+namespace looprail.front.model
+
+// The latest status update is kept apart from the earlier ones, which stay
+// within their bound, oldest first.
+test "the operator's status updates" {
+    let (m, c, ok) = replay([
+        r#"{"event":"operator","kind":"status","headline":"Coding.","confidence":"low"}"#,
+        r#"{"event":"operator","kind":"status","headline":"Review next.","worries":["slow CI"],"eta":{"from":@T12,"to":@T20},"confidence":"medium"}"#,
+    ])
+    assert ok && c.operator
+    let .Some(op) = m.operator else { assert false; return }
+    let .Some(st) = op.status else { assert false; return }
+    assert st.headline == "Review next." && st.eta.is_some() && op.statuses.len() == 1 && op.statuses[0].headline == "Coding." && op.events.len() == 2
+    let entries = looprail.protocol.events.sorted()
+    let all = true
+    for i in 0..KEPT_STATUSES + 5 {
+        let (_, good) = feed(mut m, entries, "{\"event\":\"operator\",\"kind\":\"status\",\"headline\":\"u$i\",\"confidence\":\"high\"}")
+        all = all && good
+    }
+    assert all
+    let .Some(op2) = m.operator else { assert false; return }
+    let latest = if op2.status is .Some(s) { s.headline.clone() } else { "" }
+    assert op2.statuses.len() == KEPT_STATUSES && op2.statuses[0].headline == "u4" && latest == "u${KEPT_STATUSES + 4}"
+}
+
+/// A status update whose estimate runs from now+from to now+to.
+priv fn eta_at(now: std.time.Timestamp, from: i64, to: i64) -> looprail.protocol.events.Operator {
+    let eta = looprail.protocol.events.ETA {
+        from: std.time.format_rfc3339(std.time.Timestamp { ns: now.ns + from }),
+        to: std.time.format_rfc3339(std.time.Timestamp { ns: now.ns + to }),
+    }
+    looprail.protocol.events.Operator { eta: .Some(eta) }
+}
+
+test "eta words" {
+    let now = time_of("2026-12-06T10:00:00Z") ?? std.time.Timestamp { ns: 0 }
+    let cases: Vec<(looprail.protocol.events.Operator, str)> = [
+        (looprail.protocol.events.Operator {}, "unknown"),
+        (eta_at(now, 12 * MINUTE, 20 * MINUTE), "about 12 to 20 min more"),
+        (eta_at(now, 15 * MINUTE, 15 * MINUTE), "about 15 min more"),
+        (eta_at(now, 0 - MINUTE, 20 * MINUTE), "up to 20 min more"),
+        (eta_at(now, 0 - HOUR, 0 - MINUTE), "unknown"),
+        (eta_at(now, 0 - HOUR, 0), "unknown"),
+        (eta_at(now, 90 * MINUTE, 3 * HOUR + 20 * MINUTE), "about 90 min to 3.5 h more"),
+        (eta_at(now, 2 * HOUR, 3 * HOUR), "about 2 to 3 h more"),
+    ]
+    for (status, want) in cases {
+        assert eta_words(status, false, now) == want
+    }
+    // A run that ended has no estimate, however far its latest end lies.
+    let ahead = eta_at(now, 12 * MINUTE, 20 * MINUTE)
+    assert eta_words(ahead, true, now) == ESTIMATE_ENDED
+    assert live_eta(ahead.eta, true, now).is_none()
+}

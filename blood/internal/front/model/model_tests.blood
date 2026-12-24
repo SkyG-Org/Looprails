@@ -1,0 +1,831 @@
+namespace looprail.front.model
+
+/// A time of the replays, s seconds in, as JSON.
+fn at(s: i64) -> str {
+    let pad = if s < 10 { "0" } else { "" }
+    "\"2026-11-20T01:00:$pad${s}Z\""
+}
+
+/// line with each @T<n> made the time at(n).
+fn timed(line: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let start: u64 = 0
+    while i + 1 < line.len() {
+        if line.byte(i) == '@' && line.byte(i + 1) == 'T' {
+            let j = digits_end(line, i + 2)
+            if j > i + 2 {
+                out.push(line[start..i])
+                out.push(at(std.num.parse_i64(line[i + 2..j]) ?? 0))
+                i = j
+                start = j
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(line[start..])
+    out
+}
+
+/// Applies the line, as events.jsonl holds it, its times as timed writes
+/// them, and says what it changed and whether it decoded.
+fn feed(mut m: Run, entries: Vec<looprail.protocol.events.Entry>, line: str) -> (Change, bool) {
+    let decoded = try looprail.protocol.events.decode_with(entries, timed(line))
+    match decoded {
+        .Ok(l) => (m.apply_line(l), true),
+        .Err(_) => (Change {}, false),
+    }
+}
+
+/// Applies each line to a new model, and returns it with what the last line
+/// changed, and whether every line decoded.
+fn replay(lines: Vec<str>) -> (Run, Change, bool) {
+    let entries = looprail.protocol.events.sorted()
+    let m = new()
+    let c = Change {}
+    let ok = true
+    for l in lines {
+        let (ch, good) = feed(mut m, entries, l)
+        c = ch
+        ok = ok && good
+    }
+    (m, c, ok)
+}
+
+/// Applies one line to m.
+fn apply_json(mut m: Run, line: str) -> (Change, bool) {
+    feed(mut m, looprail.protocol.events.sorted(), line)
+}
+
+/// A step's runs as a test states them: each attempt as kind:loop:status,
+/// then the step's own loop:status.
+fn summary(s: Step) -> str {
+    let parts: Vec<str> = []
+    for a in s.attempts {
+        parts.push("${a.kind}:${a.r#loop}:${a.status}")
+    }
+    parts.push("${s.loops}:${s.status}")
+    std.text.join(parts, " ")
+}
+
+/// The ids of the requests.
+fn ids(rs: Vec<Request>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rs {
+        out.push(r.id.clone())
+    }
+    out
+}
+
+/// The step name of m, or an empty one named "" when there is none.
+fn step_of(m: Run, name: str) -> Step {
+    if m.step(name) is .Some(s) { s.to_owned() } else { Step { name: "" } }
+}
+
+/// The request id of m, or an empty one when there is none.
+fn request_of(m: Run, id: str) -> Request {
+    if m.request(id) is .Some(r) { r.to_owned() } else { Request { id: "", kind: "" } }
+}
+
+/// The design of the replays.
+fn design() -> str {
+    r#"{"event":"design","looprail":"change","path":"/w/change.toml","steps":[{"step":"code","kind":"agent"},{"step":"check","kind":"shell-gate","needs":["code"],"on_fail":"code"},{"step":"test","kind":"shell","for_each":"{{ inputs.pkgs }}"},{"step":"review","kind":"looprail","for_each":"{{ inputs.parts }}","runs":{"looprail":"review","path":"/w/review.toml"}},{"step":"review/check","kind":"agent-gate"}]}"#
+}
+
+/// A JSON string value, as a std.json.Value.
+fn json_str(s: str) -> std.json.Value {
+    .Str { value: s.clone() }
+}
+
+// A step that fails, is asked about and is retried by a person keeps the
+// failed run as an attempt, with its output and log, and the retry runs on
+// with the person's feedback.
+test "a retry keeps the failed run" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"run","state":"running","dir":"/w/runs/x","logs":"logs","checkpoint":"checkpoint.json"}"#,
+        r#"{"event":"step","step":"code","status":"running","loops":1,"started_at":@T0,"log":"logs/0001/code~1","model":"claude opus"}"#,
+        r#"{"event":"step","step":"code","status":"failed","loops":1,"started_at":@T0,"finished_at":@T1,"error":"exit 1\nmore","output":"FAIL","log":"logs/0001/code~1"}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"Step code failed. Continue, or stop?","choices":["retry","skip","stop"],"failure":{"error":"exit 1","log":"logs/0001/code~1"}}"#,
+        r#"{"event":"closed","id":"q1","reply":"r1"}"#,
+        r#"{"event":"step","step":"code","status":"pending","loops":1,"retry":1,"feedback":"use the fixture"}"#,
+        r#"{"event":"step","step":"code","status":"running","loops":1,"retry":1,"feedback":"use the fixture","started_at":@T2,"log":"logs/0002/code~1"}"#,
+    ])
+    assert ok
+    let s = step_of(m, "code")
+    assert summary(s) == "retry:1:failed 1:running"
+    let a = s.attempts[0]
+    assert a.output == "FAIL" && a.error == "exit 1\nmore" && a.log == "logs/0001/code~1" && a.decision == "failed: exit 1" && a.retry == 0 && a.session == 1
+    assert s.output == "" && s.error == "" && s.log == "logs/0002/code~1" && s.retry == 1
+    assert s.decision == "retried by a person: retry 1, saying \"use the fixture\""
+    assert s.kind == "agent" && s.path == "code" && s.model == ""
+    assert m.requests.is_empty()
+    let r = s.runs()
+    assert r.len() == 2 && r[0].n == 1 && r[1].n == 1 && r[1].retry == 1 && r[1].attempt == 0 - 1
+    let (n, _) = s.backs()
+    assert n == 0
+}
+
+// A gate that rejects sends its run back: the step it returns to keeps the
+// run that passed as an iteration, the gate its failed run, and a run a
+// send-back cut short while it ran is named in cut, with none of its items
+// kept.
+test "a send-back keeps each run" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"step","step":"code","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"step","step":"code","status":"passed","loops":1,"started_at":@T0,"finished_at":@T1,"output":"one"}"#,
+        r#"{"event":"step","step":"check","status":"running","loops":1,"started_at":@T1}"#,
+        r#"{"event":"step","step":"check","status":"failed","loops":1,"accepted":false,"outcome":"rejected","error":"tests fail","started_at":@T1,"finished_at":@T2}"#,
+        r#"{"event":"step","step":"code","status":"pending","loops":1}"#,
+        r#"{"event":"step","step":"check","status":"pending","loops":1}"#,
+        r#"{"event":"step","step":"code","status":"running","loops":2,"started_at":@T3}"#,
+        r#"{"event":"step","step":"code","status":"passed","loops":2,"started_at":@T3,"finished_at":@T4,"output":"two"}"#,
+        r#"{"event":"step","step":"check","status":"running","loops":2,"started_at":@T4}"#,
+        r#"{"event":"step","step":"check","status":"passed","loops":2,"accepted":true,"started_at":@T4,"finished_at":@T5}"#,
+        r#"{"event":"step","step":"test","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":0,"status":"running","loops":1,"label":"\"api\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","status":"pending","loops":1}"#,
+        r#"{"event":"step","step":"test","status":"running","loops":2,"started_at":@T6}"#,
+    ])
+    assert ok
+    let code = step_of(m, "code")
+    let check = step_of(m, "check")
+    let t = step_of(m, "test")
+    assert summary(code) == "iteration:1:passed 2:passed" && code.attempts[0].output == "one" && code.output == "two"
+    assert code.decision == "runs again: run 2" && code.attempts[0].decision == ""
+    assert summary(check) == "retry:1:failed 2:passed" && check.decision == "accepted" && check.attempts[0].decision == "failed: tests fail"
+    let (n, more) = check.backs()
+    assert n == 1 && !more
+    assert t.cut == [1] && t.attempts.is_empty() && t.items.is_empty() && t.again()
+}
+
+// A for_each step's items each keep their label, status, outputs and log;
+// an item that fails and is retried keeps its failed try, and one the
+// engine cancelled when another failed is stopped.
+test "a for_each step keeps its failed items" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"step","step":"test","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":0,"status":"running","loops":1,"label":"\"api\"","started_at":@T0,"log":"logs/0001/test~1~0","output_log":"logs/0001/test~1~0/output.log"}"#,
+        r#"{"event":"step","step":"test","item":1,"status":"running","loops":1,"label":"{\"name\":\"web\",\"zone\":\"eu-west\"}","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":2,"status":"running","loops":1,"label":"\"db\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":0,"status":"passed","loops":1,"started_at":@T0,"finished_at":@T1,"outputs":{"ok":true},"tools":3}"#,
+        r#"{"event":"step","step":"test","item":1,"status":"failed","loops":1,"error":"exit 2","output":"FAIL web","started_at":@T0,"finished_at":@T2}"#,
+        r#"{"event":"step","step":"test","item":2,"status":"failed","loops":1,"error":"context canceled","started_at":@T0,"finished_at":@T2}"#,
+        r#"{"event":"question","id":"q1","step":"test","item":1,"ask":"Item 1 failed.","choices":["retry","skip","stop"],"failure":{"error":"exit 2"}}"#,
+        r#"{"event":"step","step":"test","item":1,"status":"running","loops":1,"started_at":@T3}"#,
+    ])
+    assert ok
+    let s = step_of(m, "test")
+    assert s.items.len() == 3
+    let api = s.items[0]
+    let web = s.items[1]
+    let db = s.items[2]
+    assert api.status == PASSED && api.outputs.lookup("ok") == .Some(.Bool { value: true }) && api.log == "logs/0001/test~1~0"
+    assert api.output_log != "" && api.tools == 3 && label(api.label, 0) == "api"
+    assert web.status == RUNNING && web.attempts.len() == 1 && web.attempts[0].output == "FAIL web" && web.attempts[0].kind == KIND_RETRY && web.output == ""
+    assert label(web.label, 1) == "web" && label("", 4) == "item 4"
+    assert db.stopped() && !web.stopped()
+    assert m.requests.is_empty()
+    assert s.status == RUNNING && s.attempts.is_empty()
+}
+
+// The steps of a looprail step's run are named by its item and drawn at
+// one path, with the design's kind; a question of one of them makes its
+// path, and its parent's item, ask.
+test "a child run is drawn at its path" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"step","step":"review","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"step","step":"review","item":0,"status":"running","loops":1,"label":"\"a\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"review","item":1,"status":"running","loops":1,"label":"\"b\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"review[0]/check","status":"passed","loops":1,"accepted":true,"started_at":@T0,"finished_at":@T1,"outputs":{"verdict":"pass"}}"#,
+        r#"{"event":"step","step":"review[1]/check","status":"failed","loops":1,"accepted":false,"error":"nope","started_at":@T0,"finished_at":@T1}"#,
+        r#"{"event":"question","id":"q1","step":"review[1]/check","ask":"Step review[1]/check failed.","choices":["retry","skip","stop"],"failure":{"error":"nope"}}"#,
+    ])
+    assert ok
+    let a = step_of(m, "review[0]/check")
+    assert a.path == "review/check" && a.kind == "agent-gate" && a.decision == "accepted" && a.outputs.lookup("verdict") == .Some(json_str("pass"))
+    let got = m.executions("review/check")
+    assert got.len() == 2 && got[1].name == "review[1]/check"
+    assert m.status("review/check") == ASKING
+    assert m.asks("review", .Some(1)) && !m.asks("review", .Some(0)) && m.asks("review", .None)
+    assert request_of(m, "q1").path == "review/check"
+    let (_, good) = apply_json(mut m, r#"{"event":"closed","id":"q1"}"#)
+    assert good && m.status("review/check") == FAILED
+}
+
+// The operator revises a question by sending it again under its id: the
+// request keeps its place and id and holds the latest revision.
+test "a revised question keeps its id" {
+    let (m, c, ok) = replay([design(),
+        r#"{"event":"run","state":"running","operator":true}"#,
+        r#"{"event":"step","step":"code","status":"failed","loops":1,"error":"exit 1","started_at":@T0,"finished_at":@T1}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"Step code failed.","choices":["retry","skip","stop"],"failure":{"error":"exit 1"}}"#,
+        r#"{"event":"question","id":"q2","step":"check","ask":"Ship it?","choices":["yes","no"]}"#,
+        r#"{"event":"operator","kind":"investigation","step":"code","text":"a fixture is missing","verdict":"answer"}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"Step code failed.","choices":["retry","skip","stop","fix"],"failure":{"error":"exit 1","operator":{"verdict":"answer","what_happened":"a fixture is missing","fix":{"number":1,"kind":"shell","description":"copy it","commands":["cp a b"]}}}}"#,
+    ])
+    assert ok
+    assert c.requests && !c.operator && c.steps.is_empty()
+    assert ids(m.requests) == ["q1", "q2"]
+    let r = m.requests[0]
+    assert r.revision == 1 && r.choices.contains("fix")
+    let fix_ok = if r.failure is .Some(f) {
+        if f.operator is .Some(o) { if o.fix is .Some(x) { x.commands[0] == "cp a b" } else { false } } else { false }
+    } else { false }
+    assert fix_ok
+    let op_ok = if m.operator is .Some(op) { op.events.len() == 1 && op.events[0].verdict == "answer" } else { false }
+    assert op_ok && m.ask
+}
+
+// A for_each step's items stay in index order whatever order their events
+// come in, and an item named again is the same item: a gap stays a gap.
+// Go keeps them sorted too; no Go test sends them out of order.
+test "a for_each step keeps its items in index order" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"step","step":"test","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":5,"status":"running","loops":1,"label":"\"f\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":1,"status":"running","loops":1,"label":"\"b\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":3,"status":"running","loops":1,"label":"\"d\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":0,"status":"running","loops":1,"label":"\"a\"","started_at":@T0}"#,
+        r#"{"event":"step","step":"test","item":3,"status":"passed","loops":1,"started_at":@T0,"finished_at":@T1}"#,
+        r#"{"event":"step","step":"test","item":1,"status":"failed","loops":1,"error":"exit 1","started_at":@T0,"finished_at":@T1}"#,
+    ])
+    assert ok
+    let s = step_of(m, "test")
+    let got: Vec<str> = []
+    for it in s.items {
+        got.push("${it.index}:${label(it.label, it.index + 1)}:${it.status}")
+    }
+    assert got == ["0:a:running", "1:b:failed", "3:d:passed", "5:f:running"]
+    assert s.item(2).is_none() && s.item(4).is_none()
+    let five = if s.item(5) is .Some(it) { it.label == "\"f\"" } else { false }
+    assert five
+}
+
+// A second run event in state starting, before the run went on, is the
+// same session: it opens no new one and closes nothing the run waits for.
+test "a run starting twice is one session" {
+    let (m, c, ok) = replay([design(),
+        r#"{"event":"run","state":"starting","title":"first"}"#,
+        r#"{"event":"inputs","fields":[{"name":"topic","type":"string"}]}"#,
+        r#"{"event":"run","state":"starting","title":"again"}"#,
+    ])
+    assert ok
+    assert m.session == 1 && m.sessions.is_empty() && !c.session && !c.requests
+    assert ids(m.requests) == ["inputs"] && m.title == "again"
+}
+
+// A question answered where the run was started closes with a closed
+// event; one answered by a reply with no id closes once its step leaves the
+// status it was asked in, or the step asks again.
+test "a question closed elsewhere" {
+    let (m, c, ok) = replay([design(),
+        r#"{"event":"step","step":"code","status":"failed","loops":1,"error":"exit 1","started_at":@T0,"finished_at":@T1}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"Step code failed.","choices":["retry","skip","stop"]}"#,
+        r#"{"event":"step","step":"check","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"question","id":"q2","step":"check","ask":"Ship it?"}"#,
+        r#"{"event":"question","id":"q3","step":"test","ask":"Which?"}"#,
+        r#"{"event":"closed","id":"q1","reply":"r4"}"#,
+    ])
+    assert ok
+    assert c.requests && ids(m.requests) == ["q2", "q3"]
+    let (c2, closed_ok) = apply_json(mut m, r#"{"event":"closed","id":"q9"}"#)
+    assert closed_ok && !c2.requests
+    let (_, tokens_ok) = apply_json(mut m, r#"{"event":"step","step":"check","status":"running","loops":1,"tokens":{"in":5,"out":0}}"#)
+    assert tokens_ok && ids(m.requests) == ["q2", "q3"]
+    let (_, _) = apply_json(mut m, r#"{"event":"step","step":"check","status":"passed","loops":1}"#)
+    let (_, good) = apply_json(mut m, r#"{"event":"question","id":"q4","step":"test","ask":"Which, again?"}"#)
+    assert good && ids(m.requests) == ["q4"]
+}
+
+// A wait step waiting on its condition is a wait, never a request: the run
+// that waits only on it is idle, and the wait closes on its closed event or
+// once the step leaves the status it began to wait in.
+test "a wait is no request" {
+    let (m, c, ok) = replay([r#"{"event":"design","looprail":"w","steps":[{"step":"code","kind":"agent"},{"step":"ready","kind":"wait"}]}"#,
+        r#"{"event":"run","state":"running"}"#,
+        r#"{"event":"step","step":"ready","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"question","id":"q1","step":"ready","ask":"","waiting_on":"wait","description":"the build is out","until":"file","since":@T0}"#,
+    ])
+    assert ok
+    assert m.requests.is_empty() && !m.asks("ready", .None) && c.waits && c.steps == ["ready"]
+    let w_ok = if m.wait_of("ready", .None) is .Some(w) { w.description == "the build is out" && w.until == "file" && w.since.is_some() } else { false }
+    assert w_ok
+    assert m.idle() && m.status("ready") == WAITING
+    let (_, _) = apply_json(mut m, r#"{"event":"step","step":"code","status":"running","loops":1}"#)
+    assert !m.idle()
+    let (_, _) = apply_json(mut m, r#"{"event":"closed","id":"q1"}"#)
+    assert m.waits.is_empty() && m.status("ready") == RUNNING
+    let (_, again) = apply_json(mut m, r#"{"event":"question","id":"q2","step":"ready","ask":"","waiting_on":"wait"}"#)
+    assert again && m.waits.len() == 1
+    let (_, good) = apply_json(mut m, r#"{"event":"step","step":"ready","status":"passed","loops":1}"#)
+    assert good && m.waits.is_empty()
+}
+
+// A continued run sends a second run event in state starting: it begins a
+// session, and every step keeps what it did in the first. A step the
+// checkpoint marks finished keeps its run; one that failed keeps it as an
+// attempt of the first session.
+test "a continued run starts a session" {
+    let (m, c, ok) = replay([design(),
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"run","state":"running","dir":"/w/runs/x"}"#,
+        r#"{"event":"step","step":"code","status":"running","loops":1,"started_at":@T0,"log":"logs/0001/code~1"}"#,
+        r#"{"event":"step","step":"code","status":"passed","loops":1,"started_at":@T0,"finished_at":@T1,"output":"made it","log":"logs/0001/code~1","run_changes":{"added":5,"removed":1,"files_read":2}}"#,
+        r#"{"event":"step","step":"check","status":"running","loops":1,"started_at":@T1}"#,
+        r#"{"event":"step","step":"check","status":"failed","loops":1,"error":"boom","started_at":@T1,"finished_at":@T2}"#,
+        r#"{"event":"step","step":"test","status":"running","loops":1,"started_at":@T1}"#,
+        r#"{"event":"run","state":"done","dir":"/w/runs/x","resume":"looprail run --continue"}"#,
+        r#"{"event":"done","exit":1,"end":"interrupted","changes":{"added":5,"removed":1,"files_read":2}}"#,
+        design(),
+        r#"{"event":"run","state":"starting"}"#,
+    ])
+    assert ok
+    assert c.session && c.run && m.session == 2 && m.sessions.len() == 1 && m.sessions[0].exit == .Some(1) && m.sessions[0].end == "interrupted"
+    assert m.exit.is_none() && m.state == looprail.protocol.events.RUN_STARTING && m.changes.is_none()
+    let all = true
+    for l in [
+        r#"{"event":"run","state":"running","dir":"/w/runs/x"}"#,
+        r#"{"event":"step","step":"code","status":"passed","loops":1}"#,
+        r#"{"event":"step","step":"check","status":"pending","loops":1}"#,
+        r#"{"event":"step","step":"test","status":"pending","loops":1}"#,
+        r#"{"event":"step","step":"check","status":"running","loops":2,"started_at":@T9}"#,
+        r#"{"event":"step","step":"check","status":"passed","loops":2,"started_at":@T9,"finished_at":@T10,"run_changes":{"added":1,"removed":0,"files_read":1}}"#,
+        r#"{"event":"run","state":"done","dir":"/w/runs/x"}"#,
+        r#"{"event":"done","exit":0,"end":"passed"}"#,
+    ] {
+        let (_, good) = apply_json(mut m, l)
+        all = all && good
+    }
+    assert all
+    let code = step_of(m, "code")
+    let check = step_of(m, "check")
+    let t = step_of(m, "test")
+    assert summary(code) == "1:passed" && code.output == "made it" && code.log == "logs/0001/code~1" && code.started.is_some() && code.session == 2
+    assert summary(check) == "retry:1:failed 2:passed" && check.attempts[0].session == 1 && check.session == 2
+    assert summary(t) == "interrupted:1:running 1:pending" && t.cut.is_empty() && t.attempts[0].session == 1
+    let added = if m.changes is .Some(ch) { ch.added } else { 0 - 1 }
+    assert m.exit == .Some(0) && m.end == "passed" && added == 1 && m.sessions.len() == 1
+    assert m.steps[0].name == "code" && m.steps[1].name == "check" && m.steps[2].name == "test"
+}
+
+// A run of an earlier session that never settled is kept as interrupted
+// once the step runs again.
+test "a run interrupted in an earlier session is kept" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"step","step":"code","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"done","exit":1,"end":"interrupted"}"#,
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"step","step":"code","status":"running","loops":1,"started_at":@T5}"#,
+    ])
+    assert ok && summary(step_of(m, "code")) == "interrupted:1:running 1:running"
+}
+
+// The inputs form holds what was wrong with the latest inputs it got, each
+// request before the steps closes the one before it, and the checkpoint and
+// proceed questions close once the run's steps start.
+test "the run's own requests" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"confirm","file":"example.toml"}"#,
+        r#"{"event":"inputs","fields":[{"name":"slug","type":"string"},{"name":"count","type":"int","default":2}]}"#,
+        r#"{"event":"error","error":"bad input","field":"slug","message":"missing"}"#,
+        r#"{"event":"error","error":"bad input","field":"count","message":"not a number","reply":"r1"}"#,
+        r#"{"event":"error","error":"bad input","field":"control","message":"control is pause, resume or kill","reply":"r2"}"#,
+    ])
+    assert ok
+    assert ids(m.requests) == [KIND_INPUTS]
+    let r = request_of(m, KIND_INPUTS)
+    assert r.fields.len() == 2 && r.errors.len() == 1 && r.errors[0].field == "count"
+    assert m.errors.len() == 1 && m.errors[0].field == "control"
+    let (_, a) = apply_json(mut m, r#"{"event":"checkpoint","dir":"/w/runs/x","saved":@T0,"finished":["code"]}"#)
+    let (_, b) = apply_json(mut m, r#"{"event":"proceed","dir":"/w/runs/x","why":"the looprail file changed"}"#)
+    assert a && b && ids(m.requests) == [KIND_PROCEED] && request_of(m, KIND_PROCEED).why != ""
+    let (_, _) = apply_json(mut m, r#"{"event":"run","state":"running"}"#)
+    assert m.requests.is_empty()
+    let (m2, _, ok2) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"confirm","inputs":[{"name":"slug","type":"string","source":"required"}]}"#,
+        r#"{"event":"question","id":"q1","ask":"Why?","about":"operator_queue"}"#,
+        r#"{"event":"checkpoint","dir":"/w/runs/x","saved":@T0,"finished":["code"]}"#,
+    ])
+    assert ok2 && ids(m2.requests) == ["q1", KIND_CHECKPOINT]
+    let (m3, _, ok3) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"inputs","fields":[{"name":"slug","type":"string"}]}"#,
+        r#"{"event":"proceed","dir":"/w/runs/x","why":"the looprail file changed"}"#,
+    ])
+    assert ok3 && ids(m3.requests) == [KIND_PROCEED]
+    let (m4, _, ok4) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"confirm","file":"example.toml"}"#,
+        r#"{"event":"inputs","fields":[{"name":"slug","type":"string"}]}"#,
+        r#"{"event":"question","id":"q1","ask":"Why?","about":"operator_queue"}"#,
+        r#"{"event":"authorize","id":"authorize-1","file":"example.toml","servers":[{"name":"tracker","url":"https://mcp.example.com/mcp","state":"pending"}]}"#,
+    ])
+    assert ok4 && ids(m4.requests) == ["q1", "authorize-1"]
+}
+
+/// The authorize event of a form of harnesses, in state, with extra
+/// members on its harness.
+fn harness_form(state: str, extra: str) -> str {
+    "{\"event\":\"authorize\",\"id\":\"authorize-harness-1\",\"servers\":[],\"redirect\":\"\",\"intake\":\"http://127.0.0.1:9/intake\",\"harnesses\":[{\"name\":\"pi\",\"command\":[\"pi\",\"--acp\"],\"state\":\"$state\"$extra}]}"
+}
+
+// A form of harnesses is one request, shown anew under its id as each
+// harness changes, with its entries as the latest event has them, until the
+// closed event of its id.
+test "a form of harnesses is one request until it closes" {
+    let (m, _, ok) = replay([r#"{"event":"run","state":"starting"}"#, harness_form("pending", ""),
+        harness_form("open", r#","method":"login","methods":[{"id":"login","name":"Log in","type":"terminal","args":["login"]}],"terminal":["Code: ***"]"#)])
+    assert ok
+    assert m.requests.len() == 1 && m.requests[0].kind == KIND_AUTHORIZE
+    let form_ok = if m.requests[0].authorize is .Some(a) {
+        let h = a.harnesses
+        h.len() == 1 && h[0].state == "open" && h[0].terminal[0] == "Code: ***" && a.intake != ""
+    } else { false }
+    assert form_ok
+    let (m2, _, ok2) = replay([r#"{"event":"run","state":"starting"}"#, harness_form("signed-in", ""), r#"{"event":"closed","id":"authorize-harness-1"}"#])
+    assert ok2 && m2.requests.is_empty()
+}
+
+test "checkpoint closes confirmation" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"confirm","file":"example.toml"}"#,
+        r#"{"event":"checkpoint","dir":"/w/runs/x","saved":@T0,"finished":["code"]}"#,
+    ])
+    assert ok && ids(m.requests) == [KIND_CHECKPOINT]
+}
+
+// The operator's notes go on their step, or the run; its work and the turns
+// that ended are kept, one per turn folder.
+test "the operator" {
+    let (m, _, ok) = replay([
+        r#"{"event":"operator","kind":"started"}"#,
+        r#"{"event":"operator","kind":"note","step":"code","text":"code passed"}"#,
+        r#"{"event":"operator","kind":"note","text":"the run goes well"}"#,
+        r#"{"event":"operator_work","current":{"id":"t1","kind":"note","queued":@T0,"started":@T1,"dir":"operator/turns/1"},"queue":[{"id":"t2","kind":"answer","ask":"why?","queued":@T1,"reply":"r3"}]}"#,
+        r#"{"event":"operator_turn","turn":{"id":"t1","kind":"note","queued":@T0,"started":@T1,"ended":@T2,"outcome":"done","dir":"operator/turns/1"}}"#,
+        r#"{"event":"operator_turn","turn":{"id":"t1","kind":"note","queued":@T0,"ended":@T2,"outcome":"done","dir":"operator/turns/1"}}"#,
+        r#"{"event":"operator","kind":"failed","text":"the harness died"}"#,
+    ])
+    assert ok
+    let .Some(op) = m.operator else { assert false; return }
+    assert op.state == OPERATOR_FAILED && op.error == "the harness died" && op.note == "the run goes well" && step_of(m, "code").note == "code passed"
+    // An older runner names its one turn as current only.
+    assert op.running.len() == 1 && op.running[0].dir == "operator/turns/1" && op.queue.len() == 1 && op.turns.len() == 1 && op.events.len() == 4
+}
+
+// An operator's title is the run's until a person's comes on a run event,
+// after which an operator event's title changes nothing, and the run event
+// that clears the person's brings the operator's back.
+test "a person's title stands over the operator's" {
+    let (m, c, ok) = replay([
+        r#"{"event":"run","state":"running"}"#,
+        r#"{"event":"operator","kind":"title","text":"Fix flaky trail test"}"#,
+    ])
+    assert ok && m.title == "Fix flaky trail test" && m.title_by == looprail.protocol.events.TITLE_BY_OPERATOR && c.run
+    let (m2, c2, ok2) = replay([
+        r#"{"event":"run","state":"running","title":"Ship the release","title_by":"person"}"#,
+        r#"{"event":"operator","kind":"title","text":"Another title"}"#,
+    ])
+    assert ok2 && m2.title == "Ship the release" && m2.title_by == looprail.protocol.events.TITLE_BY_PERSON && !c2.run
+    let (m3, _, ok3) = replay([
+        r#"{"event":"run","state":"running","title":"Ship the release","title_by":"person"}"#,
+        r#"{"event":"run","state":"running","title":"Another title","title_by":"operator"}"#,
+        r#"{"event":"operator","kind":"title","text":"A third title"}"#,
+    ])
+    assert ok3 && m3.title == "A third title" && m3.title_by == looprail.protocol.events.TITLE_BY_OPERATOR
+}
+
+// The title of a looprail step's item's run names the item in the step's
+// shown name, from the item's step events or from the operator's title
+// event, and a new title, as the next wave, names it anew. A title that
+// comes before its step makes no step, and the title of one loop's item
+// never names the next loop's.
+test "an item run's title names its item" {
+    let (m, c, ok) = replay([r#"{"event":"operator","kind":"title","step":"run-waves","item":0,"text":"wave 1"}"#])
+    assert ok && m.steps.is_empty() && c.steps.is_empty()
+    let good = true
+    let (_, a1) = apply_json(mut m, r#"{"event":"step","step":"run-waves","status":"running","loops":1,"started_at":@T1}"#)
+    let (_, a2) = apply_json(mut m, r#"{"event":"step","step":"run-waves","item":0,"status":"running","loops":1,"started_at":@T1}"#)
+    let (_, a3) = apply_json(mut m, r#"{"event":"step","step":"run-waves[0]/code","status":"running","loops":1,"started_at":@T2}"#)
+    good = good && a1 && a2 && a3
+    assert m.shown_name("run-waves[0]/code") == "run-waves[0]/code"
+    let (titled, a4) = apply_json(mut m, r#"{"event":"operator","kind":"title","step":"run-waves","item":0,"text":"wave 1"}"#)
+    assert m.shown_name("run-waves[0]/code") == "run-waves[wave 1]/code"
+    assert titled.steps.contains("run-waves") && titled.steps.contains("run-waves[0]/code")
+    let (_, a5) = apply_json(mut m, r#"{"event":"step","step":"run-waves","item":0,"status":"running","loops":1,"started_at":@T1,"title":"wave 2"}"#)
+    assert m.shown_name("run-waves[0]/code") == "run-waves[wave 2]/code"
+    let (_, a6) = apply_json(mut m, r#"{"event":"step","step":"run-waves","item":0,"status":"passed","loops":1,"started_at":@T1,"finished_at":@T3}"#)
+    assert m.shown_name("run-waves[0]/code") == "run-waves[wave 2]/code"
+    let (_, a7) = apply_json(mut m, r#"{"event":"step","step":"run-waves","status":"passed","loops":1,"started_at":@T1,"finished_at":@T3}"#)
+    let (_, a8) = apply_json(mut m, r#"{"event":"operator","kind":"title","step":"run-waves","item":0,"text":"wave 3"}"#)
+    let (_, a9) = apply_json(mut m, r#"{"event":"step","step":"run-waves","status":"running","loops":2,"started_at":@T4}"#)
+    let (_, a10) = apply_json(mut m, r#"{"event":"step","step":"run-waves","item":0,"status":"running","loops":2,"started_at":@T4}"#)
+    assert m.shown_name("run-waves[0]/code") == "run-waves[0]/code"
+    let (_, a11) = apply_json(mut m, r#"{"event":"step","step":"run-waves","item":0,"status":"running","loops":2,"started_at":@T4,"title":"wave 4"}"#)
+    assert m.shown_name("run-waves[0]/code") == "run-waves[wave 4]/code"
+    assert good && a4 && a5 && a6 && a7 && a8 && a9 && a10 && a11
+}
+
+// Every turn the operator runs at once is kept, a batched note's steps with
+// it, and a run that starts again clears them.
+test "the operator's running turns" {
+    let (m, _, ok) = replay([
+        r#"{"event":"operator_work","current":{"id":"t1","kind":"investigation","step":"ci","queued":@T0},"running":[{"id":"t1","kind":"investigation","step":"ci","queued":@T0},{"id":"t2","kind":"note","step":"a","steps":["a","b"],"queued":@T1}]}"#,
+    ])
+    assert ok
+    let running = if m.operator is .Some(op) { op.running.clone() } else { [] }
+    assert running.len() == 2 && running[0].id == "t1" && running[1].id == "t2" && running[1].steps.len() == 2
+    let cp = m.clone()
+    let cloned = if cp.operator is .Some(op) { op.running.len() } else { 0 }
+    assert cloned == 2
+    let (_, a) = apply_json(mut m, r#"{"event":"run","state":"running"}"#)
+    let (_, b) = apply_json(mut m, r#"{"event":"run","state":"starting"}"#)
+    let left = if m.operator is .Some(op) { op.running.len() } else { 9 }
+    assert a && b && left == 0
+}
+
+// Attempts keep the first and the latest; what the model keeps of an event
+// stream that loops for long is bounded.
+test "a long loop is bounded" {
+    let entries = looprail.protocol.events.sorted()
+    let m = new()
+    let all = true
+    for i in 0..200 {
+        let mm = i / 30
+        let ss = 2 * (i % 30)
+        let start = "\"2026-11-20T01:${if mm < 10 { "0" } else { "" }}$mm:${if ss < 10 { "0" } else { "" }}${ss}Z\""
+        for l in [
+            "{\"event\":\"step\",\"step\":\"loop\",\"status\":\"running\",\"loops\":${i + 1},\"started_at\":$start}",
+            "{\"event\":\"step\",\"step\":\"loop\",\"status\":\"passed\",\"loops\":${i + 1},\"started_at\":$start,\"output\":\"iteration ${i + 1}\"}",
+            "{\"event\":\"step\",\"step\":\"loop\",\"status\":\"pending\",\"loops\":${i + 1}}",
+            r#"{"event":"error","error":"not waiting","id":"q1"}"#,
+            r#"{"event":"operator","kind":"note","text":"again"}"#,
+        ] {
+            let (_, good) = feed(mut m, entries, l)
+            all = all && good
+        }
+    }
+    assert all
+    let s = step_of(m, "loop")
+    assert s.attempts.len() == KEPT_ATTEMPTS && s.dropped == 200 - KEPT_ATTEMPTS.to_i64()
+    assert s.attempts[0].output == "iteration 1" && s.attempts[KEPT_ATTEMPTS - 1].output == "iteration 200"
+    let events = if m.operator is .Some(op) { op.events.len() } else { 0 }
+    assert m.errors.len() == KEPT_ERRORS && events == KEPT_OPERATOR_EVENTS
+    let (n, more) = s.backs()
+    assert n == 0 && more
+}
+
+// A sender that sends an early signal again keeps one error in the run's
+// list, the latest, and leaves the other errors in it.
+test "a retried refusal keeps one error" {
+    let m = new()
+    let _ = m.apply(.Error { value: looprail.protocol.events.Error { event: "error", error: looprail.protocol.events.REFUSED, message: "the run is not paused", reply: "c1" } })
+    for i in 0..3 * KEPT_ERRORS {
+        let _ = m.apply(.Error { value: looprail.protocol.events.Error {
+            event: "error", error: looprail.protocol.events.NOT_WAITING, message: "step ci has not started to wait", reply: "s$i",
+        } })
+    }
+    assert m.errors.len() == 2 && m.errors[0].reply == "c1" && m.errors[1].reply == "s${3 * KEPT_ERRORS - 1}"
+}
+
+// A clone stays as it was while the model goes on.
+test "a clone is left alone" {
+    let (m, _, ok) = replay([
+        r#"{"event":"step","step":"test","item":0,"status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"?"}"#,
+    ])
+    assert ok
+    let cp = m.clone()
+    let _ = m.apply(.Step { value: looprail.protocol.events.Step { event: "step", step: "test", item: .Some(0), status: PASSED, loops: 1 } })
+    let _ = m.apply(.Step { value: looprail.protocol.events.Step { event: "step", step: "other", status: RUNNING } })
+    let _ = m.apply(.Closed { value: looprail.protocol.events.Closed { event: "closed", id: "q1" } })
+    assert step_of(cp, "test").items[0].status == RUNNING && cp.step("other").is_none() && cp.steps.len() == 1 && cp.requests.len() == 1
+    assert step_of(m, "test").items[0].status == PASSED && m.requests.is_empty()
+}
+
+// A reply, or a value of no event, changes nothing; an event works as its
+// line does.
+test "apply takes events alone" {
+    let m = new()
+    let c = m.apply(.AnswerReply { value: looprail.protocol.events.AnswerReply { answer: "q1" } })
+    assert c.empty()
+    let limits = Map.new<str, looprail.protocol.events.Limit>()
+    limits.insert("shell", looprail.protocol.events.Limit { in_use: 1 })
+    let c2 = m.apply(.Limits { value: looprail.protocol.events.Limits { event: "limits", limits: .Some(limits) } })
+    let in_use = if m.limits is .Some(l) { if l.lookup("shell") is .Some(x) { x.in_use } else { 0 } } else { 0 }
+    assert c2.limits && in_use == 1
+}
+
+// The done event's outputs are the run's, and a run that goes on in a new
+// session starts with none.
+test "done carries the run's outputs" {
+    let (m, c, ok) = replay([design(), r#"{"event":"run","state":"running"}"#, r#"{"event":"done","exit":1,"end":"failed","outputs":{"artifact":"out/app"}}"#])
+    assert ok && m.outputs.lookup("artifact") == .Some(json_str("out/app")) && m.outputs.len() == 1 && c.run
+    let cl = m.clone()
+    assert cl.outputs.lookup("artifact") == .Some(json_str("out/app"))
+    let (_, good) = apply_json(mut m, r#"{"event":"run","state":"starting"}"#)
+    assert good && m.outputs.is_empty()
+}
+
+// The confirmation holds what was wrong with the latest choice it got, by
+// field, and closes once the run's steps start.
+test "the confirmation request" {
+    let (m, _, ok) = replay([
+        r#"{"event":"run","state":"starting"}"#,
+        r#"{"event":"confirm","inputs":[{"name":"slug","type":"string","source":"required"}],"agents":[{"name":"coder","models":["claude a","codex b"]}],"limits":[{"key":"shell","max":2,"source":"file"}]}"#,
+        r#"{"event":"error","error":"bad input","field":"slug","message":"is required","reply":"r1"}"#,
+        r#"{"event":"error","error":"bad input","field":"models.coder","message":"pick one","reply":"r1"}"#,
+        r#"{"event":"error","error":"bad input","field":"limits.agent.x","message":"not a limit","reply":"r1"}"#,
+    ])
+    assert ok
+    let r = request_of(m, KIND_CONFIRM)
+    let inputs = if r.confirm is .Some(cf) { cf.inputs.len() } else { 0 }
+    assert inputs == 1 && r.errors.len() == 2 && r.errors[1].field == "models.coder"
+    assert m.errors.len() == 1 && m.errors[0].field == "limits.agent.x"
+    let (_, good) = apply_json(mut m, r#"{"event":"run","state":"running"}"#)
+    assert good && m.request(KIND_CONFIRM).is_none()
+}
+
+// The offer to update the files opens on a run with no design, and closes
+// once the confirmation opens or the run ends, which keeps the offer.
+test "the migrate request" {
+    let offer = r#"{"event":"migrate","file":"wf.toml","from_version":"0.9.0","to_version":"1.0.0","files":[{"path":"wf.toml","version":"0.9.0","automatic":14,"by_hand":0,"tracked":true,"dirty":false,"writable":true}]}"#
+    let (m, c, ok) = replay([offer.clone()])
+    assert ok
+    let auto = if m.requests.len() == 1 { if m.requests[0].migrate is .Some(mg) { (mg.files ?? [])[0].automatic } else { 0 } } else { 0 }
+    assert m.requests.len() == 1 && m.requests[0].kind == KIND_MIGRATE && auto == 14 && c.requests
+    let c2 = m.apply(.Done { value: looprail.protocol.events.Done { event: "done", exit: 1, end: "cancelled" } })
+    assert m.requests.is_empty() && c2.requests
+    let file = if m.offered is .Some(o) { o.file.clone() } else { "" }
+    assert file == "wf.toml"
+    let (m2, _, ok2) = replay([offer.clone(), r#"{"event":"confirm","file":"wf.toml"}"#])
+    assert ok2 && m2.request(KIND_MIGRATE).is_none() && m2.request(KIND_CONFIRM).is_some()
+    let (m3, c3, ok3) = replay([offer.clone(), r#"{"event":"migrated","file":"wf.toml","to_version":"1.0.0","files":[{"path":"wf.toml","backup":"wf.toml.0.9.0.bak","by_hand":0}],"by_hand":0}"#])
+    let backup = if m3.migrated is .Some(mg) { (mg.files ?? [])[0].backup.clone() } else { "" }
+    assert ok3 && m3.requests.is_empty() && c3.requests && backup == "wf.toml.0.9.0.bak"
+}
+
+// An agent's question holds every field of its event, and its revision with
+// the operator's proposal keeps its id. A bad input naming it goes on it,
+// the errors of a later reply replacing those of the one before, and a
+// clone keeps all of it.
+test "an agent's question holds its shape and its errors" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"step","step":"code","status":"running","loops":1,"started_at":@T0}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"Which?","choices":["a"],"source":"agent","kind":"choice","options":[{"id":"a","label":"A"}],"schema":{"type":"object"},"default":"a","attachments":[{"path":"/w/p.md","size":3,"type":"text/markdown"}]}"#,
+        r#"{"event":"question","id":"q1","step":"code","ask":"Which?","choices":["a"],"source":"agent","kind":"choice","options":[{"id":"a","label":"A"}],"schema":{"type":"object"},"default":"a","attachments":[{"path":"/w/p.md","size":3,"type":"text/markdown"}],"proposal":{"value":"a","text":"take a","evidence":"the plan"}}"#,
+        r#"{"event":"error","error":"bad input","field":"values","id":"q1","message":"not an option","reply":"r1"}"#,
+        r#"{"event":"error","error":"bad input","field":"values","id":"q1","message":"still not one","reply":"r2"}"#,
+    ])
+    assert ok && m.requests.len() == 1
+    let r = m.requests[0]
+    assert r.id == "q1" && r.revision == 1 && r.source == looprail.protocol.events.SOURCE_AGENT && r.question_kind == "choice"
+    assert r.options.len() == 1 && r.options[0].label == "A" && r.schema == r#"{"type":"object"}"# && r.default == .Some(json_str("a"))
+    assert r.attachments.len() == 1 && r.attachments[0].size == .Some(3)
+    let proposal_ok = if r.proposal is .Some(p) { p.value == .Some(json_str("a")) && p.evidence == "the plan" } else { false }
+    assert proposal_ok
+    assert r.errors.len() == 1 && r.errors[0].message == "still not one" && m.errors.is_empty()
+    let cp = m.clone().requests[0]
+    assert cp.question_kind == r.question_kind && cp.proposal == r.proposal && cp.options.len() == 1 && cp.attachments.len() == 1 && cp.schema == r.schema
+    let _ = m.apply(.Error { value: looprail.protocol.events.Error { event: "error", error: looprail.protocol.events.BAD_INPUT, field: "values", id: "q9", message: "gone" } })
+    assert m.errors.len() == 1
+}
+
+// The operator's questions about no step stand side by side: a command it
+// asks a person to run replaces none, and each closes by its own id.
+test "the operator's commands stand side by side" {
+    let (m, _, ok) = replay([design(),
+        r#"{"event":"question","id":"q1","step":"","about":"operator_command","ask":"Run make?","choices":["run","run_edited","decline"],"command":{"run":"make","cwd":"/w"}}"#,
+        r#"{"event":"question","id":"q2","step":"","about":"operator_command","ask":"Run ls?","choices":["run","run_edited","decline"],"command":{"run":"ls","cwd":"/w"}}"#,
+    ])
+    assert ok && ids(m.requests) == ["q1", "q2"]
+    let r = request_of(m, "q2")
+    let run = if r.command is .Some(cmd) { cmd.run.clone() } else { "" }
+    assert run == "ls" && r.about == looprail.protocol.events.ABOUT_OPERATOR_COMMAND
+    let (_, good) = apply_json(mut m, r#"{"event":"closed","id":"q1"}"#)
+    assert good && ids(m.requests) == ["q2"]
+}
+
+/// s repeated n times.
+fn repeat(s: str, n: u64) -> str {
+    let out = ""
+    for _i in 0..n {
+        out.push(s)
+    }
+    out
+}
+
+/// One case of an item's label: its value, its label and its name.
+struct LabelCase {
+    raw: str
+    label: str
+    name: str
+}
+
+// An item's label is short and never its JSON, by the rule the Expert
+// page's loopback.named has: its id, else its title, else its short words;
+// a value cut short, a list of lists or no value is item i, and a long word
+// is cut to LABEL_MAX.
+test "an item's label is short" {
+    let hash = repeat("c76f7b70", 5)
+    let head = hash[0..LABEL_MAX - 1].clone()
+    let smiles = repeat("😀", 30)
+    let cut_smiles = "${repeat("😀", LABEL_MAX - 1)}…"
+    let cases = [
+        LabelCase { raw: r#""dns""#, label: "dns", name: "item 3 of 6 · dns" },
+        LabelCase { raw: r#"{"region":"eu-west","zone":"b"}"#, label: "eu-west/b", name: "item 3 of 6 · eu-west/b" },
+        LabelCase { raw: "{\"commit\":\"$hash\",\"diff\":\"${repeat("x", 80)}\"}", label: "$head…", name: "item 3 of 6 · $head…" },
+        LabelCase { raw: "{\"commit\":\"$hash\",\"task\":\"main-checks.yml failed on main's last commit\"}", label: "main-checks.yml failed…", name: "item 3 of 6 · main-checks.yml failed…" },
+        LabelCase { raw: r#"{"id":412,"title":"Fix login"}"#, label: "412", name: "item 3 of 6 · 412" },
+        LabelCase { raw: r#"{"title":"Fix #871: tests time out","zone":"b"}"#, label: "#871 fix", name: "item 3 of 6 · #871 fix" },
+        LabelCase { raw: r##"{"task":"# Follow-ups for #863 ..."}"##, label: "#863 follow-ups", name: "item 3 of 6 · #863 follow-ups" },
+        LabelCase { raw: r#"{"zone":"b","region":"eu"}"#, label: "eu/b", name: "item 3 of 6 · eu/b" },
+        LabelCase { raw: r#"{"region":"eu","zone":"b"#, label: "item 3", name: "item 3 of 6" },
+        LabelCase { raw: "[auth] fix login", label: "item 3", name: "item 3 of 6" },
+        LabelCase { raw: "null", label: "item 3", name: "item 3 of 6" },
+        LabelCase { raw: r#"{"commit":"c76f7b70","task":"main-checks.yml failed on main's last commit, o…"#, label: "item 3", name: "item 3 of 6" },
+        LabelCase { raw: r#"["eu","b"]"#, label: "eu/b", name: "item 3 of 6 · eu/b" },
+        LabelCase { raw: "[[1],[2]]", label: "item 3", name: "item 3 of 6" },
+        LabelCase { raw: "7", label: "7", name: "item 3 of 6 · 7" },
+        LabelCase { raw: "", label: "item 3", name: "item 3 of 6" },
+        // These three the Expert page's loopback.named gives the same.
+        LabelCase { raw: r#"{"title":"Fix #871 and #872: x"}"#, label: "#871 fix and", name: "item 3 of 6 · #871 fix and" },
+        LabelCase { raw: "\"$smiles\"", label: cut_smiles.clone(), name: "item 3 of 6 · $cut_smiles" },
+        LabelCase { raw: r#""  ""#, label: "item 3", name: "item 3 of 6" },
+    ]
+    let bad: Vec<str> = []
+    for c in cases {
+        if label(c.raw, 3) != c.label || name(c.raw, 3, 6) != c.name {
+            bad.push("${c.raw}: ${label(c.raw, 3)} | ${name(c.raw, 3, 6)}")
+        }
+    }
+    assert bad.is_empty()
+    assert name(r#""dns""#, 3, 0) == "item 3 · dns"
+}
+
+// A front end with no tree names an item as the Simple page does: from its
+// list when it is known, else item i, never by the value its event holds
+// cut short.
+test "an item is named from its list" {
+    let hash = repeat("c76f7b70", 5)
+    let cut = "{\"commit\":\"$hash\",\"task\":\"main-checks.yml failed on main's last commit, o…"
+    let entries = looprail.protocol.events.sorted()
+    let all = true
+    for known in [true, false] {
+        let m = new()
+        let (_, a) = feed(mut m, entries, r#"{"event":"design","looprail":"demo","steps":[{"step":"fixes","kind":"agent","for_each":"{{ inputs.items }}"}]}"#)
+        let run = if known {
+            "{\"event\":\"run\",\"state\":\"running\",\"inputs\":{\"\":{\"items\":[{\"commit\":\"$hash\",\"task\":\"main-checks.yml failed on main's last commit\"},\"dns\"]}}}"
+        } else {
+            r#"{"event":"run","state":"running"}"#
+        }
+        let (_, b) = feed(mut m, entries, run)
+        let (_, c) = feed(mut m, entries, r#"{"event":"step","step":"fixes","status":"running","loops":1}"#)
+        let _ = m.apply(.Step { value: looprail.protocol.events.Step { event: "step", step: "fixes", item: .Some(0), status: RUNNING, loops: 1, label: cut.clone() } })
+        all = all && a && b && c
+        let want_label = if known { "main-checks.yml failed…" } else { "item 1" }
+        let want = if known { "item 1 of 2 · $want_label" } else { "item 1" }
+        let s = step_of(m, "fixes")
+        assert m.item_name(s, 0) == want
+        assert m.item_label(s, 0) == want_label
+        // The Expert page gets the whole value too, so it names the item as
+        // the row does.
+        let raws = m.item_labels(s, [cut.clone()])
+        assert raws.len() == 1 && label(raws[0], 1) == want_label
+    }
+    assert all
+}
+
+/// The design of TestBacksLeavesOutAScriptGatesError, its gate of kind.
+fn trim_design(kind: str) -> str {
+    "{\"event\":\"design\",\"looprail\":\"trim\",\"path\":\"/w/trim.toml\",\"steps\":[{\"step\":\"trim\",\"kind\":\"shell\"},{\"step\":\"g\",\"kind\":\"$kind\",\"needs\":[\"trim\"],\"on_fail\":\"trim\"}]}"
+}
+
+// A script-gate's rejection sent its run back, so backs counts it, but its
+// error asked a person and sent nothing back, so backs leaves it out
+// (LRP-0048); a shell-gate's error, which its on_fail takes, it counts.
+test "backs leaves out a script-gate's error" {
+    let cases: Vec<(str, i64)> = [("script-gate", 1), ("shell-gate", 2)]
+    for (kind, want) in cases {
+        let (m, _, ok) = replay([trim_design(kind),
+            r#"{"event":"step","step":"g","status":"running","loops":1,"started_at":@T1}"#,
+            r#"{"event":"step","step":"g","status":"failed","loops":1,"accepted":false,"outcome":"rejected","error":"the jq filter gave false","started_at":@T1,"finished_at":@T2}"#,
+            r#"{"event":"step","step":"g","status":"pending","loops":1}"#,
+            r#"{"event":"step","step":"g","status":"running","loops":2,"started_at":@T3}"#,
+            r#"{"event":"step","step":"g","status":"failed","loops":2,"error":"the jq filter timed out after 1s","started_at":@T3,"finished_at":@T4}"#,
+            r#"{"event":"step","step":"g","status":"pending","loops":2}"#,
+            r#"{"event":"step","step":"g","status":"running","loops":3,"started_at":@T5}"#,
+        ])
+        assert ok
+        let g = step_of(m, "g")
+        assert summary(g) == "retry:1:failed retry:2:failed 3:running"
+        let (n, more) = g.backs()
+        assert n == want && !more
+    }
+}
