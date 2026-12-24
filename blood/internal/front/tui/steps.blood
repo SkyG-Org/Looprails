@@ -1,0 +1,744 @@
+/// The steps pane: the page's line, rows, outline and margin notes. It shows
+/// the steps as a tree, each with the mark of its state, a for_each step's
+/// items under it, folded as the page folds them, and a note for a step's
+/// on_fail and its send-backs. It is the left column of the Steps view: its
+/// keys move the selection, open the step or a fold, and filter the rows by
+/// text, and Esc clears the filter.
+namespace looprail.front.tui
+
+/// The kind of a row of the steps pane.
+@derive(Copy, std.Eq)
+pub enum RowKind { Step, Item, Fold }
+
+/// What the row of a for_each step's item shows: its label, its state, its
+/// time and its last words.
+pub struct ItemRow {
+    index: u64 = 0,
+    label: str = "",
+    status: str = PENDING,
+    not_run: bool = false,
+    stopped: bool = false,
+    from: Option<std.time.Timestamp> = .None,
+    to: Option<std.time.Timestamp> = .None,
+    last: str = "",
+    tries: u64 = 0,
+}
+
+/// The group an item folds by: notrun, stopped, or its state.
+priv fn ItemRow.group(it: ItemRow) -> str {
+    if it.not_run { "notrun" } else if it.stopped { "stopped" } else { it.status.clone() }
+}
+
+/// One row of the tree: a step, an item of one, or a fold of items, and how
+/// deep it sits. A fold row has its toggle key, the words of what it folds,
+/// how many, and whether its items show.
+pub struct StepRow {
+    kind: RowKind = .Step,
+    path: str = "",
+    depth: u64 = 0,
+    item: ItemRow = ItemRow {},
+    fold: str = "",
+    words: str = "",
+    n: u64 = 0,
+    open: bool = false,
+}
+
+/// The key a row is known by across frames.
+pub fn StepRow.key(r: StepRow) -> str {
+    match r.kind {
+        .Item => {
+            let out = "i|${r.path}|"
+            std.text.push_u64(mut out, r.item.index)
+            out
+        },
+        .Fold => r.fold.clone(),
+        .Step => "s|${r.path}",
+    }
+}
+
+/// The row the steps selected, for the panes that show a step: the step's
+/// path and the item when the row is an item's. seq rises with each
+/// selection, as Go's SelectedMsg.Seq does.
+pub struct Selected {
+    seq: u64,
+    step: str,
+    item: Option<u64>,
+}
+
+/// The state of the steps pane: the key of the selected row and its step's
+/// path, which the selection falls back to when the row goes; the key the
+/// other panes were last told of; the first row drawn and the rows the last
+/// frame had; the filter and whether it is being typed; and the folds a
+/// person opened or closed, by their keys.
+pub struct StepsPane {
+    at: str = "",
+    at_path: str = "",
+    sent: str = "",
+    seq: u64 = 0,
+    top: u64 = 0,
+    height: u64 = 0,
+    filter: tui.TextInputState,
+    typing: bool = false,
+    toggles: Map<str, bool>,
+}
+
+/// A steps pane with nothing selected, folded or filtered.
+pub fn StepsPane.new() -> StepsPane {
+    StepsPane { filter: tui.TextInputState.single_line(), toggles: Map.new<str, bool>() }
+}
+
+/// The text the rows are filtered by.
+pub fn StepsPane.filter_text(p: StepsPane) -> str {
+    p.filter.text()
+}
+
+/// The nearest path of paths that p sits under, as review for review/check,
+/// or "" for a step of the run itself.
+priv fn parent_of(p: str, paths: Vec<str>) -> str {
+    let i = last_slash(p, p.len())
+    while i > 0 {
+        let head: str = p[..i].clone()
+        if paths.contains(head) { return head }
+        i = last_slash(p, i)
+    }
+    ""
+}
+
+/// The offset of the last "/" of s before end, or 0 when there is none.
+priv fn last_slash(s: str, end: u64) -> u64 {
+    let i = end
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == '/' { return i }
+    }
+    0
+}
+
+/// The steps as a tree: the run's, in its order, each under the looprail
+/// step that runs it. It walks the tree with a stack of its own.
+pub fn step_rows(run: StepsRun) -> Vec<StepRow> {
+    let paths: Vec<str> = []
+    for s in run.steps {
+        if !paths.contains(s.path) { paths.push(s.path.clone()) }
+    }
+    let parents: Vec<str> = []
+    for p in paths { parents.push(parent_of(p, paths)) }
+    let placed: Vec<bool> = []
+    for _ in paths { placed.push(false) }
+    let out: Vec<StepRow> = []
+    // Each frame is a parent, its depth, and the next path to look at.
+    let stack: Vec<(str, u64, u64)> = [("", 0u64, 0u64)]
+    while !stack.is_empty() {
+        let last = stack.len() - 1
+        let (parent, depth, from) = stack[last].clone()
+        let next = find_child(paths, parents, placed, parent, from)
+        if next >= paths.len() {
+            stack.truncate(last)
+            continue
+        }
+        placed[next] = true
+        stack[last] = (parent, depth, next + 1)
+        out.push(StepRow { path: paths[next].clone(), depth })
+        stack.push((paths[next].clone(), depth + 1, 0u64))
+    }
+    out
+}
+
+/// The index of the first path from on that is not placed yet and sits
+/// under parent, or paths.len() when none does.
+priv fn find_child(paths: Vec<str>, parents: Vec<str>, placed: Vec<bool>, parent: str, from: u64) -> u64 {
+    let i = from
+    while i < paths.len() {
+        if !placed[i] && parents[i] == parent { return i }
+        i += 1
+    }
+    paths.len()
+}
+
+/// A list longer than this folds what passed or waits, and puts what asks,
+/// failed, was stopped or runs first, in that order. A looprail step's list
+/// folds only what passed.
+const FOLD_OVER: u64 = 8
+
+/// Where an item of group goes among those shown first, or none.
+priv fn first_order(group: str) -> Option<u64> {
+    if group == ASKING { .Some(0) } else if group == FAILED { .Some(1) } else if group == "stopped" { .Some(2) } else if group == RUNNING { .Some(3) } else if group == WAITING { .Some(4) } else { .None }
+}
+
+/// The groups a long list folds away, with the words each is said in.
+priv fn fold_groups(rail: bool) -> Vec<(str, str)> {
+    if rail { return [(PASSED, "passed")] }
+    [("notrun", "did not run"), (PENDING, "waiting"), (PASSED, "passed"), (SKIPPED, "skipped")]
+}
+
+/// The items of the step s, as their rows show them, by index, as Go's
+/// itemRows sorts them: the first the model gives of an index, as Go's
+/// Step.Item finds it. An item not settled runs while its step runs and it
+/// started; one that asks or waits says so.
+pub fn item_rows(s: RunStep) -> Vec<ItemRow> {
+    let order: Vec<u64> = []
+    for n in 0..s.items.len() { order.push(n) }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        let x = s.items[a].index
+        let y = s.items[b].index
+        if x != y { x.cmp(y) } else { a.cmp(b) }
+    }
+    let out: Vec<ItemRow> = []
+    for n in order {
+        let it = s.items[n]
+        if !out.is_empty() && out[out.len() - 1].index == it.index { continue }
+        let status = it.status.clone()
+        if !settled(status) && status != ASKING && status != WAITING {
+            status = if status == RUNNING && s.status == RUNNING { RUNNING } else { PENDING }
+        }
+        let stopped = it.stopped && status == FAILED
+        let not_run = status == PENDING && settled(s.status)
+        let last = if stopped { "stopped when another item failed" } else { clean(strip_run_prefix(first_line(it.error))) }
+        let to: Option<std.time.Timestamp> = if settled(status) { it.finished } else { .None }
+        out.push(ItemRow { index: it.index, label: it.label.clone(), status, not_run, stopped, from: it.started, to, last, tries: it.tries })
+    }
+    out
+}
+
+/// The text of s up to its first line end.
+priv fn first_line(s: str) -> str {
+    if (try s.find("\n")) is .Ok(at) { s[..at].clone() } else { s.clone() }
+}
+
+/// s without the `run[N] (…): ` or `run[N] (…) ` a looprail step's error
+/// begins with, as Go's runPrefix strips it, so an item says its own error.
+priv fn strip_run_prefix(s: str) -> str {
+    if !s.starts_with("run[") { return s.clone() }
+    let i: u64 = 4
+    while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    let after: view str = s[i..]
+    if i == 4 || !after.starts_with("] (") { return s.clone() }
+    let j = i + 3
+    while j < s.len() {
+        if s.byte(j) == ')' {
+            let rest: view str = s[j + 1..]
+            if rest.starts_with(": ") { return s[j + 3..].clone() }
+            if rest.starts_with(" ") { return s[j + 2..].clone() }
+        }
+        j += 1
+    }
+    s.clone()
+}
+
+/// s as a one-line row draws it. The grid of `tui` never holds a control
+/// character, but it drops only the character, so the rest of a sequence,
+/// as `[2J`, would show, and a line end would cut the row. This drops each
+/// whole sequence and makes a line end a space, with `terminal`'s sanitizer.
+priv fn clean(s: str) -> str {
+    if !terminal.has_term_hazard(s) { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    terminal.push_sanitized(mut out, s, false)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Whether a step's rows fold whole: it settled, with no item failed or
+/// asking.
+priv fn quiet(s: RunStep, items: Vec<ItemRow>) -> bool {
+    if !settled(s.status) { return false }
+    for it in items {
+        let g = it.group()
+        if g == FAILED || g == ASKING { return false }
+    }
+    true
+}
+
+/// Whether the fold key is open: as a person toggled it, else dflt.
+priv fn StepsPane.on(p: StepsPane, key: str, dflt: bool) -> bool {
+    p.toggles.lookup(key) ?? dflt
+}
+
+/// The item row of r's step for it.
+priv fn item_row(r: StepRow, it: ItemRow) -> StepRow {
+    StepRow { kind: .Item, path: r.path.clone(), depth: r.depth + 1, item: it.clone() }
+}
+
+/// A fold row of r's step.
+priv fn fold_row(r: StepRow, key: str, words: str, n: u64, open: bool) -> StepRow {
+    StepRow { kind: .Fold, path: r.path.clone(), depth: r.depth + 1, fold: key.clone(), words: words.clone(), n, open }
+}
+
+/// The rows of the items of the step row r, as the page folds them.
+priv fn StepsPane.items_of(p: StepsPane, run: StepsRun, r: StepRow) -> Vec<StepRow> {
+    let out: Vec<StepRow> = []
+    let .Some(s) = run.step(r.path) else { return out }
+    // A step sent back to wait runs its list again, so it shows none.
+    if s.status == PENDING { return out }
+    let items = item_rows(s)
+    if items.is_empty() { return out }
+    if !p.filter_text().is_empty() {
+        for it in items { out.push(item_row(r, it)) }
+        return out
+    }
+    let rk = "r|${s.path}"
+    if !p.on(rk, !quiet(s, items)) {
+        out.push(fold_row(r, rk, "items", items.len(), false))
+        return out
+    }
+    let rail = s.kind == "looprail"
+    if items.len() <= FOLD_OVER {
+        for it in items { out.push(item_row(r, it)) }
+        return out
+    }
+    if rail {
+        let any_open = false
+        let folds: Vec<StepRow> = []
+        for g in fold_groups(true) {
+            let n = count_group(items, g.0)
+            if n > 0 {
+                let k = "g|${s.path}|${g.0}"
+                let open = p.on(k, false)
+                any_open = any_open || open
+                folds.push(fold_row(r, k, g.1, n, open))
+            }
+        }
+        for it in items {
+            if any_open || it.group() != PASSED { out.push(item_row(r, it)) }
+        }
+        for f in move folds { out.push(f) }
+        return out
+    }
+    for rank in 0u64..5u64 {
+        for it in items {
+            if first_order(it.group()) == .Some(rank) { out.push(item_row(r, it)) }
+        }
+    }
+    for g in fold_groups(false) {
+        let n = count_group(items, g.0)
+        if n > 0 {
+            let k = "g|${s.path}|${g.0}"
+            let open = p.on(k, false)
+            out.push(fold_row(r, k, g.1, n, open))
+            if open {
+                for it in items {
+                    if it.group() == g.0 { out.push(item_row(r, it)) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How many of items fold in group.
+priv fn count_group(items: Vec<ItemRow>, group: str) -> u64 {
+    let n: u64 = 0
+    for it in items {
+        if it.group() == group { n += 1 }
+    }
+    n
+}
+
+/// The rows the pane shows: each step, the rows of its items under it,
+/// folded as the page folds them, or only the rows the filter keeps.
+pub fn StepsPane.rows(p: StepsPane, run: StepsRun) -> Vec<StepRow> {
+    let out: Vec<StepRow> = []
+    for r in step_rows(run) {
+        let items = p.items_of(run, r)
+        out.push(r.clone())
+        for it in move items { out.push(it) }
+    }
+    let query = p.filter_text()
+    if query.is_empty() { return out }
+    filter_rows(out, query)
+}
+
+/// The step rows whose path, and the item rows whose label, holds query,
+/// whatever its case, and the steps above each.
+pub fn filter_rows(rows: Vec<StepRow>, query: str) -> Vec<StepRow> {
+    let q = std.text.lower(query)
+    let n = rows.len()
+    let keep: Vec<bool> = []
+    for _ in rows { keep.push(false) }
+    let i = n
+    while i > 0 {
+        i -= 1
+        let r = rows[i]
+        keep[i] = match r.kind {
+            .Step => std.text.lower(r.path).contains(q),
+            .Item => std.text.lower(r.item.label).contains(q),
+            .Fold => false,
+        }
+        let j = i + 1
+        while j < n && rows[j].depth > r.depth && !keep[i] {
+            keep[i] = keep[j]
+            j += 1
+        }
+    }
+    let out: Vec<StepRow> = []
+    for k in 0..n {
+        if keep[k] { out.push(rows[k].clone()) }
+    }
+    out
+}
+
+/// The index of the row whose key is key, if one is.
+priv fn index_of(rows: Vec<StepRow>, key: str) -> Option<u64> {
+    for i in 0..rows.len() {
+        if rows[i].key() == key { return .Some(i) }
+    }
+    .None
+}
+
+/// The index of the selected row of rows, 0 when it is none.
+priv fn StepsPane.index(p: StepsPane, rows: Vec<StepRow>) -> u64 {
+    index_of(rows, p.at) ?? 0
+}
+
+/// Keeps the selection on a row that is shown: the one selected, else its
+/// step's, else the first.
+priv fn StepsPane.reselect(mut p: StepsPane, rows: Vec<StepRow>) {
+    if rows.is_empty() { return }
+    if index_of(rows, p.at).is_none() {
+        let step = "s|${p.at_path}"
+        p.at = if index_of(rows, step).is_some() { step } else { rows[0].key() }
+    }
+    let i = p.index(rows)
+    p.at_path = rows[i].path.clone()
+}
+
+/// Brings the pane up to date with the run after a change or a key: it
+/// keeps the selection on a shown row and has st select its step. It
+/// gives the selection to tell the other panes of when it changed, as Go's
+/// Update hands them a SelectedMsg.
+pub fn StepsPane.sync(mut p: StepsPane, run: StepsRun, mut st: State) -> Option<Selected> {
+    let rows = p.rows(run)
+    p.reselect(rows)
+    st.select(p.at_path)
+    if p.at == p.sent { return .None }
+    p.sent = p.at.clone()
+    let .Some(i) = index_of(rows, p.at) else { return .None }
+    p.seq += 1
+    let r = rows[i]
+    let item: Option<u64> = if r.kind == RowKind.Item { .Some(r.item.index) } else { .None }
+    .Some(Selected { seq: p.seq, step: r.path.clone(), item })
+}
+
+/// Moves the selection by rows, down for a positive count.
+priv fn StepsPane.move_by(mut p: StepsPane, run: StepsRun, by: i64) {
+    let rows = p.rows(run)
+    if rows.is_empty() { return }
+    let to = p.index(rows).to_i64() + by
+    let last = rows.len().to_i64() - 1
+    let i = if to < 0 { 0i64 } else if to > last { last } else { to }
+    p.at = rows[i.to_u64()].key()
+    p.at_path = rows[i.to_u64()].path.clone()
+}
+
+/// Opens the fold selected, or the step of the row selected.
+priv fn StepsPane.open(mut p: StepsPane, run: StepsRun, mut st: State) {
+    let rows = p.rows(run)
+    if rows.is_empty() { return }
+    let r = rows[p.index(rows)]
+    if r.kind == RowKind.Fold {
+        p.toggles.insert(r.fold.clone(), !r.open)
+    } else {
+        st.open(r.path)
+    }
+    p.at = r.key()
+    p.at_path = r.path.clone()
+}
+
+/// Whether the steps' filter takes every key, as a typer does in Go.
+pub fn StepsPane.is_typing(p: StepsPane) -> bool { p.typing }
+
+/// Takes the text of a `terminal.Event.Paste`, which the screen reads out of
+/// the runtime's input, and says whether the pane took it. The filter takes
+/// it while it is typed, as Go's takes pasted runes, with no control
+/// sequence and its line ends as spaces.
+pub fn StepsPane.paste(mut p: StepsPane, text: str) -> bool {
+    if !p.typing { return false }
+    let _ = p.filter.paste(text)
+    true
+}
+
+/// Whether c is the letter l, or its capital.
+priv fn is_letter(c: u32, l: u32) -> bool { c == l || c + 32 == l }
+
+/// Takes one key for the pane, as Go's action table hands the steps pane
+/// its keys, and says whether the pane took it. While the filter is typed
+/// the input takes every key: Enter keeps the filter and Esc clears it.
+/// Otherwise j, k and the arrows move the selection, PgDn, PgUp, ctrl+d and
+/// ctrl+u move it a page, Enter and o open the row, / types the filter, and
+/// Esc clears a kept filter. The screen calls `sync` after it, to tell
+/// the other panes of the row it selected.
+pub fn StepsPane.key(mut p: StepsPane, run: StepsRun, mut st: State, ev: terminal.Event) -> bool {
+    let terminal.Event.Key { code, mods, kind, key: _, us_key: _ } = ev else { return false }
+    if kind == terminal.KEY_RELEASE { return false }
+    if p.typing {
+        let act = p.filter.handle_key(tui.KeyEvent { code, mods, kind })
+        if act == tui.InputAction.Cancel {
+            p.typing = false
+            p.filter.clear()
+        } else if act == tui.InputAction.Submit {
+            p.typing = false
+        }
+        return true
+    }
+    let ctrl = (mods & terminal.MOD_CTRL) != 0
+    let plain = (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0
+    let page: i64 = if p.height > 3 { (p.height - 2).to_i64() } else { 1i64 }
+    let took = if plain && (code == 'j' || code == terminal.KEY_DOWN) {
+        p.move_by(run, 1)
+        true
+    } else if plain && (code == 'k' || code == terminal.KEY_UP) {
+        p.move_by(run, -1)
+        true
+    } else if (plain && code == terminal.KEY_PAGE_DOWN) || (ctrl && (is_letter(code, 'd') || code == 4)) {
+        p.move_by(run, page)
+        true
+    } else if (plain && code == terminal.KEY_PAGE_UP) || (ctrl && (is_letter(code, 'u') || code == 21)) {
+        p.move_by(run, 0 - page)
+        true
+    } else if plain && (code == terminal.KEY_ENTER || code == 'o') {
+        let any = !p.rows(run).is_empty()
+        if any { p.open(run, mut st) }
+        any
+    } else if plain && code == '/' {
+        p.typing = true
+        true
+    } else if plain && code == terminal.KEY_ESCAPE && !p.filter_text().is_empty() {
+        p.filter.clear()
+        true
+    } else {
+        false
+    }
+    took
+}
+
+/// How a piece of a row is drawn, by the palette's roles.
+@derive(Copy, std.Eq)
+pub enum Tint { Plain, Bold, Active, ActiveBold, Good, Bad, Warn, Faint }
+
+/// One piece of a row and how it is drawn.
+pub struct Piece {
+    text: str,
+    tint: Tint,
+}
+
+/// The mark of each state a step's path shows.
+priv fn step_mark(status: str) -> str {
+    match status {
+        "running" => "..",
+        "passed" => "ok",
+        "failed" => "!!",
+        "skipped" => "--",
+        "asking" => "??",
+        "waiting" => "~~",
+        _ => "  ",
+    }
+}
+
+/// The word of each state, as the page says it.
+priv fn step_word(status: str) -> str {
+    match status {
+        "running" => "running",
+        "passed" => "passed",
+        "failed" => "failed",
+        "skipped" => "skipped",
+        "asking" => "needs input",
+        "waiting" => "waits",
+        _ => "waiting",
+    }
+}
+
+/// The tint of a state's mark, as Go's markStyles has it.
+priv fn mark_tint(status: str) -> Tint {
+    match status {
+        "running" => .ActiveBold,
+        "passed" => .Good,
+        "failed" => .Bad,
+        "asking" => .Warn,
+        "skipped" => .Faint,
+        "waiting" => .Active,
+        _ => .Plain,
+    }
+}
+
+/// The word padded to the state column, eleven cells, and a space.
+priv fn word_cell(word: str) -> str {
+    let out = " "
+    std.text.push_pad_end(mut out, word, 11, PAD)
+    out.push(" ")
+    out
+}
+
+/// The space words are padded with.
+const PAD: std.text.Char = ' '
+
+/// Two spaces for each level of depth.
+priv fn indent(depth: u64) -> str {
+    let out = ""
+    for _ in 0..depth { out.push("  ") }
+    out
+}
+
+/// A step's run, items, verdict and time.
+priv fn step_notes(s: RunStep, st: State) -> str {
+    let parts: Vec<str> = []
+    if s.retry > 0 {
+        parts.push("retry ${s.retry}")
+    } else if s.loops > 1 {
+        parts.push("run ${s.loops}")
+    }
+    if !s.items.is_empty() {
+        let done: u64 = 0
+        for it in s.items {
+            if it.status == PASSED || it.status == SKIPPED { done += 1 }
+        }
+        parts.push("$done/${s.items.len()} items")
+    }
+    if s.status == PASSED && s.accepted is .Some(yes) {
+        parts.push(if yes { "accepted" } else { "rejected" })
+    }
+    if s.started.is_some() {
+        let to = s.finished ?? st.now
+        if to.ns != 0 { parts.push(looprail.text.elapsed(s.started, .None, to)) }
+    }
+    std.text.join(parts, "  ")
+}
+
+/// The note beside a step: where its on_fail goes, and each run that sent
+/// the run back there.
+priv fn fail_note(s: RunStep) -> str {
+    if s.on_fail.is_empty() { return "" }
+    let cut = last_slash(s.on_fail, s.on_fail.len())
+    let to: str = if s.on_fail.byte(cut) == '/' { s.on_fail[cut + 1..].clone() } else { s.on_fail.clone() }
+    let note = "on fail → $to"
+    if !s.sent_back.is_empty() {
+        let said: Vec<str> = []
+        for a in s.sent_back { said.push("run ${a.run} ${a.why}") }
+        note.push("  sent back ×${s.sent_back.len()}: ${std.text.join(said, ", ")}")
+    }
+    note
+}
+
+/// Appends notes to pieces, faint, two spaces after the row, when there are
+/// any.
+priv fn push_notes(mut pieces: Vec<Piece>, notes: str) {
+    if !notes.is_empty() { pieces.push(Piece { text: "  ${clean(notes)}", tint: .Faint }) }
+}
+
+/// The pieces of one row: the mark and word of its state, its name indented
+/// under its parent, and its notes, then the last words of an item.
+pub fn row_pieces(run: StepsRun, st: State, r: StepRow) -> Vec<Piece> {
+    let pieces: Vec<Piece> = []
+    match r.kind {
+        .Fold => {
+            let sign = if r.open { "-" } else { "+" }
+            pieces.push(Piece { text: "  ${word_cell("")}${indent(r.depth)}", tint: .Plain })
+            pieces.push(Piece { text: "$sign ${r.n} ${r.words}", tint: .Faint })
+        },
+        .Step => {
+            let s = run.step(r.path) ?? RunStep { path: r.path.clone() }
+            let cut = last_slash(r.path, r.path.len())
+            let name: str = if r.path.byte(cut) == '/' { r.path[cut + 1..].clone() } else { r.path.clone() }
+            pieces.push(Piece { text: step_mark(s.status), tint: mark_tint(s.status) })
+            pieces.push(Piece { text: "${word_cell(step_word(s.status))}${indent(r.depth)}${clean(name)}", tint: .Plain })
+            let notes = step_notes(s, st)
+            let fail = fail_note(s)
+            if !fail.is_empty() { notes = if notes.is_empty() { fail } else { "$notes  $fail" } }
+            push_notes(mut pieces, notes)
+        },
+        .Item => {
+            let it = r.item
+            let word = step_word(it.status)
+            let mark = Piece { text: step_mark(it.status), tint: mark_tint(it.status) }
+            if it.not_run {
+                word = "not run"
+                mark = Piece { text: step_mark(PENDING), tint: mark_tint(PENDING) }
+            } else if it.stopped {
+                word = "stopped"
+                mark = Piece { text: step_mark(SKIPPED), tint: .Faint }
+            }
+            pieces.push(mark)
+            pieces.push(Piece { text: "${word_cell(word)}${indent(r.depth)}${clean(it.label)}", tint: .Plain })
+            let notes: Vec<str> = []
+            if it.tries > 0 { notes.push("try ${it.tries + 1}") }
+            if it.from.is_some() {
+                let to = it.to ?? st.now
+                if to.ns != 0 { notes.push(looprail.text.elapsed(it.from, .None, to)) }
+            }
+            push_notes(mut pieces, std.text.join(notes, "  "))
+            if !it.last.is_empty() { pieces.push(Piece { text: "  › ${it.last}", tint: .Faint }) }
+        },
+    }
+    pieces
+}
+
+/// The pieces as plain text, as the row reads with no colour.
+pub fn pieces_text(pieces: Vec<Piece>) -> str {
+    let out = ""
+    for p in pieces { out.push(p.text) }
+    out
+}
+
+/// The style of a tint under the theme the frame draws in.
+pub fn tint_style(th: tui.Theme, tint: Tint) -> tui.Style {
+    match tint {
+        .Plain => tui.Style {},
+        .Bold => tui.Style { bold: true },
+        .Active => tui.Style { foreground: th.accent.foreground, attributes: th.accent.attributes },
+        .ActiveBold => tui.Style { foreground: th.accent.foreground, attributes: th.accent.attributes, bold: true },
+        .Good => tui.Style { foreground: th.ok.foreground, attributes: th.ok.attributes, bold: true },
+        .Bad => tui.Style { foreground: th.danger.foreground, attributes: th.danger.attributes, bold: true },
+        .Warn => tui.Style { foreground: th.warn.foreground, attributes: th.warn.attributes, bold: true },
+        .Faint => tui.Style { foreground: th.faint.foreground, attributes: th.faint.attributes },
+    }
+}
+
+/// Declares the steps pane into v, in the room height rows tall the screen
+/// gives it: the filter's line while there is one, then the rows in a
+/// scroll that keeps the selected row in sight. The selected row is drawn
+/// on the theme's selected ground while the pane has the keys, and bold
+/// when another pane has them.
+pub fn steps_view<Msg>(mut v: tui.View<Msg>, mut p: StepsPane, run: StepsRun, st: State, height: u16) {
+    let th = v.theme()
+    let faint = tint_style(th, .Faint)
+    let rows_h = height.to_u64()
+    let query = p.filter_text()
+    v.col_keyed("steps", width: .Fill, height: .Fill) { mut v =>
+        if p.typing || !query.is_empty() {
+            rows_h = if rows_h > 1 { rows_h - 1 } else { 1u64 }
+            v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.text("/")
+                if p.typing {
+                    let w = ui.tokens.str_width_with(query, v.width_method) + 1
+                    tui.text_input(mut v, "filter", mut p.filter, "", width: .fixed(w.to_u16()))
+                } else {
+                    v.text_untrusted(query)
+                }
+                v.text("  esc clears", foreground: faint.foreground, attributes: faint.attributes)
+            }
+        }
+        p.height = rows_h
+        let rows = p.rows(run)
+        if rows.is_empty() {
+            let say = if query.is_empty() { "No step has started yet." } else { "No step or item matches." }
+            v.text(say, foreground: faint.foreground, attributes: faint.attributes)
+            return
+        }
+        p.reselect(rows)
+        let i = p.index(rows)
+        // The selected row stays in sight.
+        if i + 1 > p.top + rows_h { p.top = i + 1 - rows_h }
+        if p.top > i { p.top = i }
+        let focused = st.focus == "steps"
+        v.scroll("rows", width: .Fill, height: .Fill, offset_y: p.top.to_u32(), scrollbar: rows.len() > rows_h) { mut v =>
+            for n in 0..rows.len() {
+                let pieces = row_pieces(run, st, rows[n])
+                let selected = n == i
+                v.indexed(n) { mut v =>
+                    v.row_keyed("row", width: .Fill, height: .fixed(1), selected: selected && focused) { mut v =>
+                        v.rich(width: .Fill, bold: selected && !focused) { mut v =>
+                            for piece in pieces { v.span(piece.text, tint_style(th, piece.tint)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

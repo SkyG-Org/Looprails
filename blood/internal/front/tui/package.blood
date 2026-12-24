@@ -1,0 +1,5 @@
+Package {
+    name: "looprail.front.tui"
+    ffi: Ffi {}
+    deps: [Dep { name: "tui", source: .Path { path: "../../../vendor/tui" }, caps: [.Env], allow_ffi: true }]
+}

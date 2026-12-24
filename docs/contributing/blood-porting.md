@@ -32,6 +32,7 @@ This page says how to port one package of `looprail/` to its Blood package under
 - `lrp` reads a file that is not UTF-8 with U+FFFD in place of each part that is not, where Go keeps the bytes, and an error quotes such a value with U+FFFD where Go writes `\xHH`. Every embedded file is UTF-8, as a test holds them, so no reader sees it. Go's `Proposal.Type` is `Proposal.kind`, since `type` is a word of Blood.
 - `tsbuild.fresh` finds the module only from the folder the test runs in, so run outside the checkout it checks nothing. Go's also finds it from the path its source was compiled at, so its test still fails on stale scripts from a folder outside the checkout. Blood's test holds `fresh_in` to checking nothing there instead.
 - `stamp` writes the same `ts_gen.go` as Go, and a `scripts.pack` of the same records in other bytes. It takes its folder from `std.sys.cwd`, the real path, where Go's `os.Getwd` keeps `$PWD` when it names the same folder.
+- `internal/front/tui` is a rewrite on Blood's `tui`, by the owner's decision of 2026-12-24, not a port of bubbletea and lipgloss. It keeps what a person can do and see, not Go's bytes: [The terminal UI on pkg/tui](blood-tui.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 
 ### System One
@@ -113,6 +114,8 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - A slice `[str]` has no `.contains`: take a `Vec<str>`. `Vec.pop` fails with `NotFound`, so `let _ = v.pop()` is refused: use `v.truncate(v.len() - 1)`.
 - A `.Some(i)` given to `break` in a `for … else` has no type to name its owner: return it from a helper function instead.
 - `v.push(f(x).field)` is refused as `convention_mismatch`: bind `f(x).field` to a `let` first.
+- `move` is a word of Blood: a method named `move` is a `syntax_error`. A fill such as `std.text.push_pad_end`'s takes a `std.text.Char`: a bare `' '` is a `u32`, so name it in a `const` of that type.
+- A member that uses the vendored `tui` names it in a `Dep` with `caps: [.Env]` and `allow_ffi: true`. Without the caps the test run is refused.
 - `blood lint` calls a function of eight `str` parameters `swappable_str_params`: pass them in a struct.
 - `internal/spec/schema`'s `parse` overflows the stack on a schema nested about 1,400 levels deep, and `check` recurses over a schema too, where Go's walk any depth. A schema from TOML nests at most 64 levels, as the vendored `toml` caps a document.
 
@@ -192,6 +195,7 @@ To regenerate a pack for Blood, run `looprail-dev gen` at the root. From `blood/
 - A linear value a test makes, such as a group or a `TempDir`, goes in a `defer` right after it: a close at the end leaves the path of each `?` before it with the value unconsumed.
 - `blood lint` sees no `assert` inside a helper, and calls the test `assertless_test`. Have the helper return a `bool`, and `assert` it in the test.
 - An apostrophe in the name of a nushell test of looprail-dev breaks its runner.
+- `tui.TestApp.feed_bytes` holds a lone Esc, waiting for a sequence that may follow it: a test builds the `terminal.Event.Key` for Esc instead.
 
 ## The spec's ground truth
 

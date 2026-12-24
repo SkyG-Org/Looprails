@@ -1,0 +1,111 @@
+/// The run's terminal screen, rewritten on Blood's own terminal UI, the
+/// vendored `tui` package, as docs/contributing/blood-tui.md says. Go's
+/// front/tui draws strings with lipgloss in a bubbletea program; this package
+/// declares each pane into a `tui.View` and leaves layout, colour, width,
+/// clipping and the terminal to `tui`. It does what a person can do and see
+/// on Go's screen, with the same information, keys and flows, and not Go's
+/// bytes.
+///
+/// Only the steps pane is here so far, the proof of the approach. The run it
+/// reads is `StepsRun`, a stand-in for front/model's Run, which this package
+/// replaces once front/model is ported. Go keeps a pane's key handlers in
+/// the pane and its keys in the program's action table; Blood has no stored
+/// closure, so a pane is a struct with a `key` function the screen calls,
+/// and a draw function. It uses no package of looprail but internal/text,
+/// which Go's front/tui imports too.
+namespace looprail.front.tui
+
+/// What every pane reads beside the run: the pane the keys go to, the step a
+/// person opened and the step the steps select, by their paths, and the
+/// time. A pane changes it only through `State.open` and `State.select`, as
+/// Go's State.Open and State.Select.
+pub struct State {
+    focus: str = "steps",
+    opened: str = "",
+    selected: str = "",
+    now: std.time.Timestamp = std.time.Timestamp { ns: 0 },
+}
+
+/// Opens the step at path, for the panes that show one.
+pub fn State.open(mut st: State, path: str) {
+    st.opened = path.clone()
+}
+
+/// Says the steps select a row of the step at path.
+pub fn State.select(mut st: State, path: str) {
+    st.selected = path.clone()
+}
+
+/// The states of a step or an item, as front/model words them.
+pub const PENDING: str = "pending"
+/// A step or item that runs.
+pub const RUNNING: str = "running"
+/// A step or item that passed.
+pub const PASSED: str = "passed"
+/// A step or item that failed.
+pub const FAILED: str = "failed"
+/// A step or item that was skipped.
+pub const SKIPPED: str = "skipped"
+/// A step or item that waits on a person's answer.
+pub const ASKING: str = "asking"
+/// A step or item that waits on its condition.
+pub const WAITING: str = "waiting"
+
+/// Whether a step in status has settled, as front/model's Settled says.
+pub fn settled(status: str) -> bool {
+    status == PASSED || status == FAILED || status == SKIPPED
+}
+
+/// One send-back of a gate's on_fail: the run it sent back, and why, its
+/// outcome when that was "rejected", else its status.
+pub struct SentBack {
+    run: u64,
+    why: str,
+}
+
+/// One item of a for_each step, as the model gives it.
+pub struct RunItem {
+    index: u64,
+    label: str,
+    status: str = PENDING,
+    /// The first line of its error, "" when it has none.
+    error: str = "",
+    /// Whether the run stopped it when another item failed.
+    stopped: bool = false,
+    started: Option<std.time.Timestamp> = .None,
+    finished: Option<std.time.Timestamp> = .None,
+    /// The attempts before this one, kept or dropped.
+    tries: u64 = 0,
+}
+
+/// One step of the run, as the model gives it: its path, kind and state,
+/// where its on_fail goes and the runs it sent back there, its loop and
+/// retry, its verdict, its times and its items.
+pub struct RunStep {
+    path: str,
+    kind: str = "",
+    status: str = PENDING,
+    on_fail: str = "",
+    sent_back: Vec<SentBack> = [],
+    loops: u64 = 0,
+    retry: u64 = 0,
+    accepted: Option<bool> = .None,
+    started: Option<std.time.Timestamp> = .None,
+    finished: Option<std.time.Timestamp> = .None,
+    items: Vec<RunItem> = [],
+}
+
+/// The run as the steps pane reads it: its steps, the design's in its order,
+/// then those the events named that it does not. It stands for front/model's
+/// Run until that package is ported.
+pub struct StepsRun {
+    steps: Vec<RunStep> = [],
+}
+
+/// The step at path, if the run has it.
+pub fn StepsRun.step(run: StepsRun, path: str) -> Option<RunStep> {
+    for s in run.steps {
+        if s.path == path { return .Some(s.clone()) }
+    }
+    .None
+}

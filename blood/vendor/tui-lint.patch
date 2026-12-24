@@ -1,0 +1,80 @@
+diff -ru a/fuzzy/fuzzy_query.blood b/fuzzy/fuzzy_query.blood
+--- a/fuzzy/fuzzy_query.blood
++++ b/fuzzy/fuzzy_query.blood
+@@ -350,8 +350,10 @@
+ @cold
+ priv fn run_unicode_kmp(hay: [u8], needle: [u8], from: u64, fold: bool, boundary: bool, nf: [u32], lps: [u64], mut starts: Vec<u64>) -> Option<AnchorHit> {
+     let m: u64 = nf.len
+-    if starts.len() < m { starts.reserve(m - starts.len()) }
+-    while starts.len() < m { starts.push(0u64) }
++    if starts.len() < m {
++        starts.reserve(m - starts.len())
++        for _ in starts.len()..m { starts.push(0u64) }
++    }
+     let head: u64 = 0u64
+     let matched: u64 = 0u64
+     let hp: u64 = from
+diff -ru a/terminal/encode.blood b/terminal/encode.blood
+--- a/terminal/encode.blood
++++ b/terminal/encode.blood
+@@ -1333,7 +1333,6 @@
+ // formatted or branched on, and the encoder never reads them. They run from the encoder's first
+ // frame; a caller that wants one frame's numbers sets `e.stats = EncoderStats {}` before it.
+ 
+-@derive(Copy)
+ pub struct EncoderStats {
+     /// Calls to `diff`, and those that wrote nothing.
+     pub frames: u64 = 0,
+diff -ru a/terminal/input/escape.blood b/terminal/input/escape.blood
+--- a/terminal/input/escape.blood
++++ b/terminal/input/escape.blood
+@@ -5,7 +5,6 @@
+ /// `fin`al byte, the first five parameters (0 when absent), `sub1`, the first sub-parameter of
+ /// parameter 1 (Kitty's event kind), `shifted` and `base`, the second and third sub-parameters of
+ /// parameter 0 (Kitty's alternate keys; 0 when absent), and `end`, the index after the final byte.
+-@derive(Copy)
+ priv struct TiCsi {
+     priv marker: u8,
+     priv inter: u8,
+diff -ru a/terminal/input/stream.blood b/terminal/input/stream.blood
+--- a/terminal/input/stream.blood
++++ b/terminal/input/stream.blood
+@@ -380,7 +380,6 @@
+     if a == 0 { b } else if b == 0 { a } else if a < b { a } else { b }
+ }
+ 
+-@derive(Copy)
+ pub struct InputStream {
+     pub cursor: Decoder,
+     pub observed: u64 = 0,
+diff -ru a/terminal/input.blood b/terminal/input.blood
+--- a/terminal/input.blood
++++ b/terminal/input.blood
+@@ -143,7 +143,6 @@
+ 
+ /// `at` is the start of the live token; `scan` is the next byte to inspect inside a paste or
+ /// control string. Only an interrupted key has a prefix outside the caller's live buffer.
+-@derive(Copy)
+ pub struct Decoder {
+     pub at: u64,
+     pub scan: u64,
+diff -ru a/terminal/win_console.blood b/terminal/win_console.blood
+--- a/terminal/win_console.blood
++++ b/terminal/win_console.blood
+@@ -62,7 +62,6 @@
+ 
+ /// Contiguous 32-record `INPUT_RECORD` batch (640 bytes, 4-aligned) for stack-allocated
+ /// `ReadConsoleInputW` drains with zero heap churn.
+-@derive(Copy)
+ @repr(C)
+ pub struct WinInputBatch {
+     pub items: [std.sys.WinInputRecord; 32],
+@@ -540,7 +539,7 @@
+         };
+         st.undo.push(move saved);
+         if !win_host_sync_undo(st) {
+-            let _ = try st.undo.pop();
++            st.undo.truncate(st.undo.len() - 1u64);
+             return false
+         };
+     } else if guarded && std.os.term_win_exit_begin_op() != 0i32 {

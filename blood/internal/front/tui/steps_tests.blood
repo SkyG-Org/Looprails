@@ -1,0 +1,435 @@
+namespace looprail.front.tui
+
+/// A time s seconds into the test runs' clock.
+priv fn at(s: i64) -> Option<std.time.Timestamp> {
+    .Some(std.time.Timestamp { ns: 1_800_000_000_000_000_000 + s * 1_000_000_000 })
+}
+
+/// The run of Go's itemsEvents: its test step runs over 20 items, of which
+/// 3 and 12 failed, 7 runs and the others passed; its check gate rejected
+/// the first run of code and sent it back.
+priv fn items_run() -> StepsRun {
+    let items: Vec<RunItem> = []
+    for i in 0u64..20u64 {
+        let label = "part-"
+        std.text.push_u64_pad_start(mut label, i, 2, ZERO)
+        let it = RunItem { index: i, label, status: PASSED, started: at(6), finished: at(9) }
+        if i == 3 || i == 12 {
+            it.status = FAILED
+            it.finished = at(8)
+            it.error = "exit status 1"
+        } else if i == 7 {
+            it.status = RUNNING
+            it.finished = .None
+        }
+        items.push(it)
+    }
+    StepsRun {
+        steps: [
+            RunStep { path: "code", kind: "agent", status: PASSED, loops: 2, started: at(3), finished: at(4) },
+            RunStep {
+                path: "check", kind: "agent-gate", status: PASSED, on_fail: "code", loops: 2, accepted: .Some(true),
+                sent_back: [SentBack { run: 1, why: "rejected" }], started: at(4), finished: at(5),
+            },
+            RunStep { path: "test", kind: "shell", status: RUNNING, loops: 1, started: at(6), items },
+        ],
+    }
+}
+
+/// The digit 0, which pads an item's number.
+const ZERO: std.text.Char = '0'
+
+/// The screen a test drives: the steps pane over a run, in a headless
+/// `tui.TestApp` of 120 by 30 cells, the pane given every row.
+struct Screen {
+    app: tui.TestApp<u8>,
+    pane: StepsPane,
+    run: StepsRun,
+    st: State,
+    height: u16,
+}
+
+priv fn screen(move run: StepsRun) -> Screen {
+    screen_sized(move run, 120u16, 30u16)
+}
+
+priv fn screen_sized(move run: StepsRun, cols: u16, rows: u16) -> Screen {
+    let s = Screen { app: tui.TestApp.new<u8>(cols, rows), pane: StepsPane.new(), run, st: State { now: at(10) ?? std.time.Timestamp { ns: 0 } }, height: rows }
+    let _ = s.pane.sync(s.run, mut s.st)
+    draw(mut s)
+    s
+}
+
+/// Draws a frame of the screen.
+priv fn draw(mut s: Screen) {
+    let h = s.height
+    let _ = s.app.draw() { mut v => steps_view(mut v, mut s.pane, s.run, s.st, h) }
+}
+
+/// Types bytes as a terminal sends them, through the decoder of `tui`, hands
+/// the pane each key, and draws the next frame.
+priv fn typed(mut s: Screen, bytes: str) {
+    let events = s.app.feed_bytes(std.bytes.of_str(bytes))
+    for ev in events {
+        if ev is terminal.Event.Paste { span } {
+            let _ = s.pane.paste(std.text.from_utf8_lossy(s.app.rt.rx.view_span(span)))
+        } else {
+            let _ = s.pane.key(s.run, mut s.st, ev)
+        }
+        let _ = s.pane.sync(s.run, mut s.st)
+    }
+    draw(mut s)
+}
+
+/// Presses the key code, as Esc, which the decoder holds until it knows no
+/// sequence follows, and draws the next frame.
+priv fn pressed(mut s: Screen, code: u32) {
+    let ev = terminal.Event.Key { code, mods: 0, kind: terminal.KEY_PRESS }
+    let _ = s.pane.key(s.run, mut s.st, ev)
+    let _ = s.pane.sync(s.run, mut s.st)
+    draw(mut s)
+}
+
+/// The rows of the frame, each without the spaces at its end.
+priv fn lines(s: Screen) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..s.height.to_u64() { out.push(s.app.row(i)) }
+    while !out.is_empty() && out[out.len() - 1].is_empty() { out.truncate(out.len() - 1) }
+    out
+}
+
+/// The index of the first line that holds needle, or lines.len().
+priv fn line_with(lines: Vec<str>, needle: str) -> u64 {
+    for i in 0..lines.len() {
+        if lines[i].contains(needle) { return i }
+    }
+    lines.len()
+}
+
+/// How many times needle is in hay.
+priv fn count(hay: str, needle: str) -> u64 {
+    let n: u64 = 0
+    let from: u64 = 0
+    while (try hay.find_from(needle, from)) is .Ok(i) {
+        n += 1
+        from = i + needle.len()
+    }
+    n
+}
+
+test "a long for_each step shows its failed and running items first and folds the passed" {
+    let s = screen(items_run())
+    let l = lines(s)
+    let i = line_with(l, "running     test")
+    assert i + 4 < l.len()
+    assert l[i + 1].starts_with("!! failed        part-03")
+    assert l[i + 2].starts_with("!! failed        part-12")
+    assert l[i + 3].starts_with(".. running       part-07")
+    assert l[i + 4].starts_with("                 + 17 passed")
+    assert l.len() == i + 5
+    assert l[i + 1].contains("› exit status 1")
+}
+
+test "enter on a fold shows the items it folds" {
+    let s = screen(items_run())
+    typed(mut s, "jjjjjj")
+    typed(mut s, "\r")
+    let text = s.app.text()
+    assert text.contains("- 17 passed")
+    assert count(text, "ok passed        part-") == 17
+    assert s.st.opened == ""
+}
+
+test "a gate that sent back shows the note" {
+    let s = screen(items_run())
+    let l = lines(s)
+    let i = line_with(l, "passed      check")
+    assert i < l.len()
+    assert l[i].contains("on fail → code  sent back ×1: run 1 rejected")
+    let code = l[line_with(l, "passed      code")]
+    assert !code.contains("on fail")
+    assert code.contains("run 2")
+}
+
+test "slash narrows the rows and esc clears them" {
+    let s = screen(items_run())
+    typed(mut s, "/12")
+    let l = lines(s)
+    assert l.len() == 3
+    assert l[0].starts_with("/12")
+    assert l[0].contains("esc clears")
+    assert l[1].starts_with(".. running     test")
+    assert l[2].starts_with("!! failed        part-12")
+    typed(mut s, "\r")
+    assert s.app.contains("esc clears")
+    pressed(mut s, terminal.KEY_ESCAPE)
+    assert !s.app.contains("esc clears")
+    assert s.app.contains("code")
+    assert s.app.contains("+ 17 passed")
+    let none = screen(items_run())
+    typed(mut none, "/zz")
+    assert none.app.contains("No step or item matches.")
+    pressed(mut none, terminal.KEY_ESCAPE)
+    assert !none.pane.is_typing()
+    assert none.pane.filter_text() == ""
+}
+
+test "the item rows hold the model's labels and states" {
+    let run = items_run()
+    let s = run.step("test") ?? RunStep { path: "" }
+    let rows = item_rows(s)
+    assert rows.len() == s.items.len()
+    for n in 0..rows.len() {
+        assert rows[n].index == s.items[n].index
+        assert rows[n].label == s.items[n].label
+        assert rows[n].status == s.items[n].status
+    }
+}
+
+test "selecting a row tells the other panes" {
+    let run = items_run()
+    let pane = StepsPane.new()
+    let st = State {}
+    let got: Vec<str> = []
+    if pane.sync(run, mut st) is .Some(sel) { got.push(sel.step) }
+    let j = terminal.Event.Key { code: 'j', mods: 0, kind: terminal.KEY_PRESS }
+    for _ in 0..3 {
+        let _ = pane.key(run, mut st, j)
+        let next = pane.sync(run, mut st)
+        assert next.is_some()
+        let sel = next ?? Selected { seq: 0, step: "", item: .None }
+        let say = sel.step.clone()
+        if sel.item is .Some(n) {
+            say.push(" item ")
+            std.text.push_u64(mut say, n)
+        }
+        got.push(say)
+        // A second sync with nothing changed tells of nothing.
+        assert pane.sync(run, mut st).is_none()
+    }
+    assert got == ["code", "check", "test", "test item 3"]
+    assert pane.seq == 4
+    assert st.selected == "test"
+}
+
+test "j and k move the selection and enter opens the step" {
+    let s = screen(items_run())
+    typed(mut s, "jjkjo")
+    assert s.st.opened == "test"
+    assert s.st.selected == "test"
+}
+
+test "step rows nest a step under the looprail step that runs it" {
+    let run = StepsRun { steps: [RunStep { path: "a" }, RunStep { path: "b" }, RunStep { path: "b/x" }, RunStep { path: "c" }, RunStep { path: "b/y" }] }
+    let got: Vec<str> = []
+    for r in step_rows(run) {
+        got.push("${indent(r.depth)}${r.path}")
+    }
+    assert got == ["a", "b", "  b/x", "  b/y", "c"]
+}
+
+test "the selected row is drawn on the selected ground while the steps have the keys" {
+    let s = screen(items_run())
+    typed(mut s, "j")
+    let th = s.app.rt.theme()
+    let l = lines(s)
+    let row = line_with(l, "passed      check")
+    let ground = th.selected.to_term()
+    for col in 0u64..120u64 {
+        assert terminal.cell_style(s.app.rt.grid, col, row).bg == ground
+    }
+    let other = line_with(l, "passed      code")
+    assert terminal.cell_style(s.app.rt.grid, 0, other).bg != ground
+    // The marks take the colours of their states.
+    let failed = line_with(l, "!! failed        part-03")
+    assert terminal.cell_style(s.app.rt.grid, 0, failed).fg == th.danger.foreground.to_term()
+    assert terminal.cell_style(s.app.rt.grid, 0, other).fg == th.ok.foreground.to_term()
+    // Out of focus the row is bold, on no ground.
+    s.st.focus = "detail"
+    draw(mut s)
+    assert terminal.cell_style(s.app.rt.grid, 20, row).bg != ground
+    assert (terminal.cell_style(s.app.rt.grid, 20, row).attr.bits & ui.tokens.ATTR_BOLD) != 0
+}
+
+test "a terminal with no colour draws the steps with none" {
+    let s = Screen { app: tui.TestApp.new_mono<u8>(120u16, 30u16), pane: StepsPane.new(), run: items_run(), st: State {}, height: 30u16 }
+    draw(mut s)
+    assert s.app.contains("!! failed        part-03")
+    let out = s.app.ansi_str()
+    assert !out.contains("38;2;")
+    assert !out.contains("38;5;")
+}
+
+/// A run of n steps, s00 to s(n-1), each passed.
+priv fn many(n: u64) -> StepsRun {
+    let steps: Vec<RunStep> = []
+    for i in 0..n {
+        let path = "s"
+        std.text.push_u64_pad_start(mut path, i, 2, ZERO)
+        steps.push(RunStep { path, status: PASSED })
+    }
+    StepsRun { steps }
+}
+
+test "the selected row stays in sight as it moves and pages" {
+    let s = screen_sized(many(40), 60u16, 10u16)
+    assert s.app.row(0).contains("s00")
+    typed(mut s, "jjjjjjjjjjjj")
+    assert s.st.selected == "s12"
+    assert s.app.contains("s12")
+    assert !s.app.contains("s00")
+    // A page is the rows less two.
+    typed(mut s, "\x04")
+    assert s.st.selected == "s20"
+    assert s.app.contains("s20")
+    pressed(mut s, terminal.KEY_PAGE_UP)
+    assert s.st.selected == "s12"
+    typed(mut s, "\x15")
+    assert s.st.selected == "s04"
+    assert s.app.contains("s04")
+    pressed(mut s, terminal.KEY_UP)
+    pressed(mut s, terminal.KEY_UP)
+    pressed(mut s, terminal.KEY_UP)
+    pressed(mut s, terminal.KEY_UP)
+    pressed(mut s, terminal.KEY_UP)
+    assert s.st.selected == "s00"
+    assert s.app.row(0).contains("s00")
+}
+
+test "a row draws no control sequence a step's name, label or error holds" {
+    let run = StepsRun {
+        steps: [RunStep {
+            path: "evil\u{1b}[2J", status: FAILED, on_fail: "back\u{9b}31m",
+            items: [RunItem { index: 0, label: "x\u{1b}]0;title\u{7}y\nz", status: FAILED, error: "boom\u{1b}]52;c;aGk=\u{7}" }],
+        }],
+    }
+    let s = screen(move run)
+    let out = s.app.ansi_str()
+    assert !out.contains("\u{1b}[2J")
+    assert !out.contains("\u{1b}]52")
+    assert !out.contains("\u{1b}]0")
+    assert !out.contains("\u{9b}")
+    // Each whole sequence goes, not only its Esc, and a line end is a space.
+    let l = lines(s)
+    assert l[0] == "!! failed      evil  0/1 items  on fail → back"
+    assert l[1] == "!! failed        xy z  › boom"
+}
+
+test "the items show by index, the first the model gives of each" {
+    let run = StepsRun {
+        steps: [RunStep {
+            path: "t", status: RUNNING,
+            items: [RunItem { index: 2, label: "two" }, RunItem { index: 0, label: "zero" }, RunItem { index: 2, label: "again" }, RunItem { index: 1, label: "one" }],
+        }],
+    }
+    let s = screen(move run)
+    let l = lines(s)
+    assert l.len() == 4
+    assert l[1].ends_with("zero")
+    assert l[2].ends_with("one")
+    assert l[3].ends_with("two")
+    assert !s.app.contains("again")
+}
+
+test "an item's error leaves out the run prefix of a looprail step" {
+    // What Go's runPrefix leaves of each, as Go's regexp gives it.
+    let cases: Vec<(str, str)> = [
+        ("run[2] (review): step check failed", "step check failed"),
+        ("run[2] (review) step check failed", "step check failed"),
+        ("run[12] (a (b) c): x", "c): x"),
+        ("run[1] (a):b) rest", "rest"),
+        ("run[] (a): x", "run[] (a): x"),
+        ("run[1](a): x", "run[1](a): x"),
+        ("run[1] (a):", "run[1] (a):"),
+        ("run[1] (a)", "run[1] (a)"),
+        ("exit status 1", "exit status 1"),
+        ("xrun[1] (a): y", "xrun[1] (a): y"),
+        ("run[1] (): y", "y"),
+        ("run[1] (a):  two", " two"),
+        ("run[007] (\u{e9}): \u{fc}", "\u{fc}"),
+        ("run[1] (a)x) y", "y"),
+    ]
+    for c in cases { assert strip_run_prefix(c.0) == c.1 }
+    let s = RunStep { path: "t", status: FAILED, items: [RunItem { index: 0, label: "a", status: FAILED, error: "run[1] (review): check failed\nmore" }] }
+    assert item_rows(s)[0].last == "check failed"
+}
+
+test "a retry a person asked for wins over the run a step is on" {
+    let st = State {}
+    assert step_notes(RunStep { path: "w", loops: 3 }, st).contains("run 3")
+    let retried = step_notes(RunStep { path: "w", loops: 3, retry: 1 }, st)
+    assert retried.contains("retry 1")
+    assert !retried.contains("run 3")
+    assert !step_notes(RunStep { path: "w", loops: 1 }, st).contains("run 1")
+}
+
+test "a paste goes into the filter while it is typed, and nowhere else" {
+    let s = screen(items_run())
+    typed(mut s, "\u{1b}[200~12\u{1b}[201~")
+    assert s.pane.filter_text() == ""
+    assert s.app.contains("+ 17 passed")
+    typed(mut s, "/\u{1b}[200~1\u{1b}[31m2\u{1b}[201~")
+    assert s.pane.filter_text() == "12"
+    assert s.app.contains("part-12")
+    assert !s.app.contains("part-03")
+}
+
+test "a tree two thousand steps deep draws" {
+    let steps: Vec<RunStep> = []
+    let path = "s"
+    for _ in 0..2000 {
+        steps.push(RunStep { path: path.clone(), status: PASSED })
+        path.push("/s")
+    }
+    let run = StepsRun { steps }
+    let rows = step_rows(run)
+    assert rows.len() == 2000
+    assert rows[1999].depth == 1999
+    let s = screen_sized(move run, 40u16, 5u16)
+    assert s.app.row(0).starts_with("ok passed      s")
+    assert s.app.row(1).starts_with("ok passed        s")
+}
+
+test "a run with no step says so" {
+    let s = screen(StepsRun {})
+    assert s.app.row(0) == "No step has started yet."
+}
+
+/// The folder of this package's sources, from the workspace's folder where
+/// looprail-dev runs blood, or the package's own.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/front/tui/steps.blood") ?? false { "internal/front/tui" } else { "." }
+}
+
+/// The first name line uses of a looprail package other than this one and
+/// internal/text, which Go's front/tui imports too, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.front.tui") && !rest.starts_with("looprail.text.") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no package of looprail but internal/text" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
