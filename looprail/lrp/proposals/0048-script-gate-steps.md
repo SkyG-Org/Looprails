@@ -42,4 +42,4 @@ retries = 2
 
 ## Compatibility
 
-This is a `feature` and bumps the PATCH version; every file that does not use `kind = "script-gate"` loads and means the same. A file that uses it fails on an older looprail naming the unknown kind. No migration is needed.
+Existing files are unchanged. Older versions reject `script-gate`.

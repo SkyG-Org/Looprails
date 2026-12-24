@@ -13,8 +13,6 @@ migration:
 
 An mcp step ([LRP-0014](#lrp-0014-mcp-steps)) reaches a server with a fixed token in `headers`. Many MCP servers instead follow the MCP authorization specification (2025-11-25): a person signs in through OAuth 2.1, and the client holds a grant. A looprail cannot call those today.
 
-This LRP lets a file name such a server once. Looprail gets the grant before the steps of the file start, so a run does not begin work it cannot finish for want of a sign-in. It is a `feature`.
-
 ## Specification
 
 ### A server of the file
@@ -43,17 +41,17 @@ An mcp step may set `server`, the name of an `[mcp-servers.<name>]` of its own f
 
 ### Load rules
 
-| Rule | Fails when |
-| ---- | ---------- |
-| `mcp-server` (changed) | An mcp step sets none of `url`, `command` and `server`, or more than one. |
-| `mcp-step-server` | A step's `server` names no `[mcp-servers.<name>]` of the file, or the step also sets `headers` or `env`. |
-| `mcp-servers-name` | A server's name is empty, or holds `"`, `{` or `}`. |
-| `mcp-servers-table` | A server has no `url`, or holds a key other than the three above. |
-| `mcp-servers-refs` | A server's `url` or `headers` reference anything but `env` and `inputs`. |
-| `mcp-servers-unused` | No step of the file names the server. |
-| `mcp-servers-auth` | `type` is not `oauth`; `scopes` is no list of non-blank strings; `client` has no `id` or holds another key; `issuer` is no `https` URL, or has a query or fragment; or `auth` holds another key. |
-| `mcp-servers-auth-header` | A server sets `auth` and an `Authorization` header, in any case. |
-| `env-ref-place` (changed) | An `env` reference sits anywhere but the places it had, or a server's `url`, `headers`, `auth.client.id` or `auth.client.secret`. |
+The file fails to load in these cases.
+
+- An mcp step sets none of `url`, `command` and `server`, or more than one.
+- A step's `server` names no `[mcp-servers.<name>]` of the file, or the step also sets `headers` or `env`.
+- A server's name is empty, or holds `"`, `{` or `}`.
+- A server has no `url`, or holds a key other than the three above.
+- A server's `url` or `headers` reference anything but `env` and `inputs`.
+- No step of the file names the server.
+- `type` is not `oauth`; `scopes` is no list of non-blank strings; `client` has no `id` or holds another key; `issuer` is no `https` URL, or has a query or fragment; or `auth` holds another key.
+- A server sets `auth` and an `Authorization` header, in any case.
+- An `env` reference sits anywhere but the places it had, or a server's `url`, `headers`, `auth.client.id` or `auth.client.secret`.
 
 ### How a run authorizes
 
@@ -108,76 +106,6 @@ arguments = {
 }
 ```
 
-A server that needs a client registered ahead of time, with its address and client from the environment:
-
-```toml
-[metadata]
-name = "Notes"
-description = "Saves a note."
-spec_version = "1.2.6"
-
-[inputs.static]
-text = {
-  description = "The note to save.",
-  schema = { type = "string", minLength = 1 },
-}
-
-[mcp-servers.notes]
-url = "{{ env.NOTES_MCP_URL }}"
-auth = {
-  type = "oauth",
-  client = {
-    id = "{{ env.NOTES_CLIENT_ID }}",
-    secret = "{{ env.NOTES_CLIENT_SECRET }}",
-    issuer = "https://login.example.com",
-  },
-}
-
-[[step.save]]
-kind = "mcp"
-description = "Saves the note."
-server = "notes"
-tool = "create_note"
-arguments = {
-  text = "{{ inputs.text }}"
-}
-```
-
-A server whose address differs by run, built from an input by a derived input:
-
-```toml
-[metadata]
-name = "Team Board"
-description = "Lists a team's open cards."
-spec_version = "1.2.6"
-
-[inputs.static]
-team = {
-  description = "The team whose board is read.",
-  schema = { type = "string", pattern = "^[a-z0-9-]+$" },
-}
-
-[inputs.derived]
-board_url = "https://{{ inputs.team }}.example.com/mcp"
-
-[mcp-servers.board]
-url = "{{ inputs.board_url }}"
-auth = {
-  type = "oauth",
-}
-
-[[step.cards]]
-kind = "mcp"
-description = "Lists the open cards."
-server = "board"
-tool = "list_cards"
-arguments = {
-  state = "open"
-}
-```
-
-Each team's address is a server of its own, so each is signed in to once.
-
 A step with a fixed token, as before this LRP, beside a server of the file:
 
 ```toml
@@ -197,4 +125,4 @@ arguments = {
 
 ## Compatibility
 
-Every file that loaded still loads and means the same. One behaviour is new and deliberate: a missing `env` variable of a server with `auth` fails the run before any step of its file starts, where a step's own missing variable fails only that step.
+Every file that loaded still loads and means the same. One behaviour is new: a missing `env` variable of a server with `auth` fails the run before any step of its file starts, where a step's own missing variable fails only that step.

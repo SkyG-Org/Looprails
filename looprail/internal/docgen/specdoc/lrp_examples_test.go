@@ -226,16 +226,14 @@ func TestLRP0026ExamplesLoad(t *testing.T) {
 	}
 	const top = "\n[metadata]\nspec_version = \"1.0.0\"\nname = \"x\"\n"
 	const code = "\n[[step.code]]\nkind = \"shell\"\ndescription = \"Codes.\"\nrun = [\"true\"]\n\n[step.code.outputs]\nsummary = { description = \"What changed.\", schema = { type = \"string\" } }\n"
-	build := strings.Replace(files[0], "[[step.lint]]\n", "[[step.lint]]\nneeds = [\"code\"]\n", 1)
-	notify := strings.Replace(files[1], "[[step.notify]]\n", "[[step.notify]]\nneeds = [\"code\"]\n", 1)
 	bad := strings.Split(files[2], "\n[[step.")
 	if len(bad) != 3 {
 		t.Fatalf("the bad example has %d steps, want 3", len(bad))
 	}
 	const coder = "\n[agents.coder]\nlifetime = \"step\"\n\n[[agents.coder.llm]]\nprovider = \"claude\"\n"
 	got, err := checkExamples([]example{
-		{Name: "build", TOML: top + code + "\n" + build},
-		{Name: "notify", TOML: top + code + "\n" + notify},
+		{Name: "build", TOML: top + "\n" + files[0]},
+		{Name: "notify", TOML: top + code + "\n" + files[1]},
 		{Name: "bad timeout", TOML: top + "\n" + bad[0], Rule: "timeout", Err: `step.bad-timeout.timeout: "0s" is not a duration above zero`},
 		{Name: "bad retries", TOML: top + "\n[[step." + bad[1] + coder, Files: map[string]string{"briefs/fix.md": "Fix the build.\n"}, Rule: "kind-has-no", Err: "step.bad-retries.retries: an agent step has no retries"},
 		{Name: "bad delay", TOML: top + "\n[[step." + bad[2], Rule: "retry-delay-alone", Err: "step.bad-delay.retry_delay: there is no retry to pause before"},

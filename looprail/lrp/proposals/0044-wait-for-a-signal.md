@@ -13,10 +13,6 @@ migration:
 
 Some waits end when another system says so: a scheduler that has tested a batch, or a CI job that reports its own result. Such a system should be able to release the run directly, with no file to agree on and no command that watches.
 
-Today the only way is a `human` step ([LRP-0012](#lrp-0012-human-steps)) that the system answers. It shows as a question to a person, who can answer it first.
-
-This LRP adds the condition `until.signal` to the `wait` kind of [LRP-0041](#lrp-0041-wait-steps), and says what a signal is. It is a `feature`.
-
 ## Specification
 
 ### The field
@@ -27,9 +23,9 @@ This LRP adds the condition `until.signal` to the `wait` kind of [LRP-0041](#lrp
 
 ### Load rules
 
-| Rule | Fails when |
-| ---- | ---------- |
-| `wait-until-signal` | `until.signal` is not `true`. `false` fails: a step with no signal sets another condition. |
+The file fails to load in these cases.
+
+- `until.signal` is not `true`. `false` fails: a step with no signal sets another condition.
 
 A step on `until.signal` declares no outputs.
 
@@ -54,9 +50,7 @@ A signal is taken or refused, and the sender is told which, and why when it is r
 | Unknown, of another kind, or a wait on another condition | Refused. |
 | A step of a run that has ended | Refused. |
 
-- The first signal a waiting step takes settles it. A second one is refused, since the step has settled.
-- A refused signal changes nothing.
-- A signal can come before the run reaches the step, when the outside system is done first. It is refused, so a sender that may be early sends again until its signal is taken.
+- Refused signals have no effect.
 
 ### A stopped run
 
@@ -108,4 +102,4 @@ Files that fail to load:
 
 Every file that loads today still loads and means the same. `until` is a field of the `wait` kind alone, which [LRP-0041](#lrp-0041-wait-steps) adds, so no file used `until.signal`.
 
-How a signal is sent is not part of the format, by [LRP-0000](#lrp-0000-spec-proposals): the command line, the `--std` protocol and the MCP tools each offer it, and may change with no LRP.
+Signal delivery is outside the file format.
