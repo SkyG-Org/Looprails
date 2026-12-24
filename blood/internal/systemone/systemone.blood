@@ -3,13 +3,13 @@
 /// translates between that and the three wire formats the presets speak.
 /// It knows nothing of looprail files. The fake server is in systemonetest.
 ///
-/// HTTPS is not implemented. Transport supplies one POST, and PlainHttp, its
-/// one implementation, speaks plain HTTP to 127.0.0.1 alone, for the fake:
-/// it refuses every other endpoint, the presets' HTTPS ones too, before it
-/// sends anything. Blood's TLS is unaudited and the owner has yet to choose
-/// the production HTTPS transport, which goes behind Transport. Blood cannot
-/// store a closure, so decide_with_wait takes the retry wait at the call.
-/// Cancellation uses a task token.
+/// Transport supplies one POST, and HttpClient, its implementation, sends it
+/// through the http.Client the root provides: looprail.httpclient's Guard
+/// over pkg/http's client, which reaches the presets' HTTPS endpoints on
+/// pkg/tls and speaks plain HTTP to this machine alone, for the fake.
+/// Blood's own documentation calls that TLS unaudited, and the owner chose
+/// to use it. Blood cannot store a closure, so decide_with_wait takes the
+/// retry wait at the call. Cancellation uses a task token.
 namespace looprail.systemone
 
 /// A yes or no question.

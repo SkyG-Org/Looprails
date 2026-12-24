@@ -14,7 +14,9 @@ priv fn other_package(line: str) -> str {
     let at: u64 = 0
     while (try line.find_from("looprail.", at)) is .Ok(found) {
         let rest: view str = line[found..]
-        if !rest.starts_with("looprail.systemone.") || rest.starts_with("looprail.systemone.systemonetest.") {
+        // looprail.httpd stands in for Go's net/http/httptest.
+        let ours = rest.starts_with("looprail.systemone.") && !rest.starts_with("looprail.systemone.systemonetest.")
+        if !ours && !rest.starts_with("looprail.httpd.") {
             return rest.to_owned()
         }
         at = found + 1
@@ -52,7 +54,7 @@ fn post(c: looprail.systemone.Client, body: str) -> Reply needs { looprail.syste
 }
 
 test "custom models and a malformed OpenAI level" {
-    provide { std.sys.Host, std.tasks.PoolTasks, looprail.systemone.PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.systemone.HttpClient } {
         let opts = Options { key: "other", models: ["custom"], format: "openai-decisions", path: "/custom" }
         assert with_server(opts) { s, client =>
             let bad = post(client, r#"{"model":"custom","input":"s","questions":[{"type":"score","name":"x","levels":[{},{"label":"yes"}]}]}"#)
@@ -66,7 +68,7 @@ test "custom models and a malformed OpenAI level" {
 }
 
 test "the fake limits the recorded request body before decoding" {
-    provide { std.sys.Host, std.tasks.PoolTasks, looprail.systemone.PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.systemone.HttpClient } {
         assert with_server(Options {}) { s, client =>
             let reply = post(client, std.text.repeat(" ", looprail.systemone.MAX_REQUEST_BODY + 1))
             let history = calls(s)
@@ -77,7 +79,7 @@ test "the fake limits the recorded request body before decoding" {
 }
 
 test "an unrouted request consumes only a general script" {
-    provide { std.sys.Host, std.tasks.PoolTasks, looprail.systemone.PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, looprail.systemone.HttpClient } {
         assert with_server(Options {}) { s, client =>
             let body = r#"{"model":"jev-latest"}"#
             let other = client.clone()

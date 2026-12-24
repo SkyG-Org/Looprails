@@ -1,7 +1,8 @@
 /// Package systemonetest is a fake decision-model server for tests. It
-/// speaks one wire format, System One by default. Blood tasks cannot
-/// outlive their scope, so with_server runs the test with a listening
-/// server and closes it when the test returns.
+/// speaks one wire format, System One by default. It serves on
+/// looprail.httpd, Blood's pkg/http, as Go's fake does on httptest. Blood
+/// tasks cannot outlive their scope, so with_server serves while the test
+/// runs and stops the server when the test returns.
 namespace looprail.systemone.systemonetest
 
 /// Key the fake accepts by default.
@@ -64,7 +65,8 @@ pub struct Call {
 }
 
 /// State shared behind one mutex. A generation identifies calls held
-/// together so a fresh hold cannot catch calls already released.
+/// together so a fresh hold cannot catch calls already released. A held
+/// call has its reply ready under its request's id in waiting.
 pub struct Server {
     priv opts: Options
     priv answers: Map<str, looprail.systemone.Answer> = Map.new()
@@ -77,7 +79,11 @@ pub struct Server {
     priv peak: u64 = 0
     priv held: bool = false
     priv generation: u64 = 0
+    priv waiting: Map<u64, Held> = Map.new()
 }
+
+/// A held call's reply and the generation that releases it.
+struct Held { reply: Reply, generation: u64 }
 
 /// Overrides the answer to name, even with an answer that does not fit.
 pub fn set_answer(s: std.sync.Mutex<Server>, name: str, a: looprail.systemone.Answer) {
@@ -131,106 +137,148 @@ pub fn release(s: std.sync.Mutex<Server>) {
 }
 
 /// Runs use_server with the server and a client aimed at its full URL.
-/// The listener and any held connections belong to this scope.
+/// The server and the calls it holds belong to this scope: use_server runs
+/// in a fork, while the server serves on this task.
 pub fn with_server(opts: Options, use_server: (std.sync.Mutex<Server>, looprail.systemone.Client) -> bool) -> bool
-    needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let o = opts.clone()
     if o.path == "" { o.path = DEFAULT_PATH }
     if o.key == "" { o.key = DEFAULT_KEY }
     if o.format == "" { o.format = looprail.systemone.FORMAT_SYSTEM_ONE }
-    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 128 })?
-    defer std.sys.Net.close_quiet(move listener)
-    std.sys.Net.set_nonblocking(listener, true)?
-    let port = std.sys.Net.local_port(listener)?
-    let client = looprail.systemone.Client { endpoint: "http://127.0.0.1:$port${o.path}", format: o.format.clone(),
+    // Bodies past the limit still arrive, so the fake records them cut, as
+    // Go's MaxBytesReader does. A tick lets held calls look again.
+    let config = http.ServerConfig { config: http.Config { max_body: 2 * looprail.systemone.MAX_REQUEST_BODY }, drain_ms: 100u64 }
+    let (bound, handle) = http.BoundServer.bind(looprail.httpd.ticking(config))?
+    let client = looprail.systemone.Client { endpoint: "${looprail.httpd.base_url(handle)}${o.path}", format: o.format.clone(),
         auth_header: o.auth_header.clone(), key: o.key.clone() }
+    handle.release()
     let server = std.sync.Mutex.new(Server { opts: o })
     defer { let _ = std.sync.Mutex.into_inner(move server) }
-    let stop = std.tasks.CancelSource.new()
-    defer std.tasks.CancelSource.close(move stop)
-    scope {
-        let worker = fork { serve(listener, server, stop.token()) }
-        let ok = use_server(server, client)
-        stop.cancel()
-        let served = std.tasks.Task.join_ok(move worker)
-        ok && served
+    let stop = std.sync.Atomic.new(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    serve(server, stop, move bound, client, use_server)?
+}
+
+/// Serves bound with the fake on s on this task, while use_server runs in
+/// a fork, then stops the server gracefully through stop, as
+/// looprail.httpd.with_server does.
+fn serve(s: std.sync.Mutex<Server>, stop: std.sync.Atomic<bool>, move bound: http.BoundServer, client: looprail.systemone.Client,
+    use_server: (std.sync.Mutex<Server>, looprail.systemone.Client) -> bool) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { Fake(s), http.SseHub.None, looprail.httpd.StopWhen(stop), http.WorkerLane.None, http.PipeLane.None } {
+        scope {
+            let task = fork {
+                let ok = use_server(s, client)
+                stop.store(true, .Release)
+                ok
+            }
+            let failure: Option<std.sys.IoError> = .None
+            let conflict: Option<str> = .None
+            try { bound.run()? } catch {
+                std.sys.IoError { kind, path } => failure = .Some(std.sys.io(kind, path)),
+                other => conflict = .Some(std.text.show(other)),
+            }
+            let ok = std.tasks.Task.join_ok(move task)
+            if failure is .Some(e) { fail e }
+            if conflict is .Some(c) { fail std.sys.io(std.sys.IoKind.Invalid, "the fake's routes conflict: $c") }
+            ok
+        }
     }
 }
 
-struct Pending { fd: std.os.Fd, index: u64, generation: u64 }
+/// The fake as pkg/http serves it: every method and path reach handle.
+priv layer Fake(s: std.sync.Mutex<Server>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 0
+        for m in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Delete, http.Method.Patch] {
+            b.add(m, "/", id)?
+            b.add(m, "/*rest", id + 1)?
+            id += 2
+        }
+    }
 
-fn enter(s: std.sync.Mutex<Server>, msg: looprail.systemone.Message) -> (u64, u64) {
-    let words = msg.first.split(" ")
-    let path = (words.get(1) ?? "").split("?")
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let index = enter(s, req)
+        let (reply, held) = s.with { mut server =>
+            let call = server.history[index].clone()
+            let r = respond(mut server, call)
+            if server.held {
+                server.waiting.insert(meta.request_id, Held { reply: r.clone(), generation: server.generation + 1 })
+            } else {
+                server.active -= 1
+            }
+            (r, server.held)
+        }
+        if held {
+            let head = http.ResponseHead.new(reply.status.to_u16())
+            if reply.location != "" { head = head.with_header("Location", reply.location) ?? http.ResponseHead.new(reply.status.to_u16()) }
+            return http.Outcome.Pull { head: head.with_content_type("application/json") ?? http.ResponseHead.new(reply.status.to_u16()) }
+        }
+        let response = http.Response.bytes(reply.status.to_u16(), std.bytes.of_str(reply.body)).with_content_type("application/json")
+        if reply.location != "" { response = response.with_header("Location", reply.location) }
+        http.Outcome.Reply(response)
+    }
+
+    // A held call waits for its release, then leaves before its answer goes.
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        // 0: nothing waits under the id, 1: still held, 2: released.
+        let (step, body): (u8, str) = s.with { mut server =>
+            let waits = match server.waiting.get_view(meta.request_id) {
+                .Some(h) => server.held && h.generation == server.generation + 1,
+                .None => return (0u8, ""),
+            }
+            if waits { return (1u8, "") }
+            let held = server.waiting.remove(meta.request_id) ?? Held { reply: Reply { status: 0 }, generation: 0 }
+            server.active -= 1
+            (2u8, held.reply.body)
+        }
+        if step == 1u8 { return http.PullStep.Wait }
+        out.push_str(body)
+        http.PullStep.Done
+    }
+
+    // A held call whose client went away leaves too.
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        s.with { mut server =>
+            if server.waiting.remove(meta.request_id) is .Some(_) { server.active -= 1 }
+        }
+    }
+}
+
+/// The request's headers, with lower case names, from its head's bytes.
+fn headers_of(req: http.Request) -> Map<str, str> {
+    let span = req.head.headers
+    let off = span.off.to_u64()
+    let text = std.text.from_utf8_lossy(req.rx.view_of()[off..off + span.len.to_u64()])
+    let headers = Map.new<str, str>()
+    for line in text.split("\r\n") {
+        if (try line.find(":")) is .Ok(k) {
+            headers.insert(std.text.ascii_lower_str(line[..k].clone()), line[k + 1..].clone().trim())
+        }
+    }
+    headers
+}
+
+/// Records the call req makes and counts it in flight, returning its index.
+fn enter(s: std.sync.Mutex<Server>, req: http.Request) -> u64 {
+    let raw = std.text.from_utf8_lossy(req.path())
     let decoded = ""
-    if (try std.url.decode_segment(path[0], mut decoded)).is_err() { decoded = path[0].clone() }
-    let text = looprail.systemone.go_text(msg.body.view_of())
+    if (try std.url.decode_segment(raw, mut decoded)).is_err() { decoded = raw.clone() }
+    let all = req.body_bytes()
+    let truncated = all.len() > looprail.systemone.MAX_REQUEST_BODY
+    let kept = if truncated { all[..looprail.systemone.MAX_REQUEST_BODY] } else { all }
+    let text = looprail.systemone.go_text(kept)
     let model = if (try looprail.systemone.document(text)) is .Ok(doc) { looprail.systemone.text_field(doc.root(), "model") } else { "" }
+    let headers = headers_of(req)
     s.with { mut server =>
         let header = if server.opts.auth_header == "" { "authorization" } else { std.text.ascii_lower_str(server.opts.auth_header) }
         let index = server.history.len()
-        server.history.push(Call { method: words.get(0) ?? "", path: decoded.clone(), model: model.clone(),
-            authorization: msg.headers.lookup(header) ?? "", headers: msg.headers.clone(), body: text.clone(), truncated: msg.truncated })
+        server.history.push(Call { method: http.method_name(req.method()), path: decoded.clone(), model: model.clone(),
+            authorization: headers.lookup(header) ?? "", headers: headers.clone(), body: text.clone(), truncated })
         server.active += 1
         server.peak = std.num.max(server.peak, server.active)
-        (index, if server.held { server.generation + 1 } else { 0 })
+        index
     }
-}
-
-fn finish(s: std.sync.Mutex<Server>, move p: Pending, ctx: std.tasks.CancelToken)
-    needs { std.sys.Net, std.tasks.Tasks } {
-    let Pending { fd, index, .. } = move p
-    defer std.sys.Net.close_quiet(move fd)
-    let reply = s.with { mut server =>
-        let call = server.history[index].clone()
-        let r = respond(mut server, call)
-        server.active -= 1
-        r
-    }
-    let location = if reply.location == "" { "" } else { "Location: ${reply.location}\r\n" }
-    let head = "HTTP/1.1 ${reply.status} ${status_text(reply.status)}\r\n${location}Content-Type: application/json\r\nContent-Length: ${reply.body.len()}\r\nConnection: close\r\n\r\n"
-    let _ = (try looprail.systemone.send_http(fd, head, reply.body, ctx)).is_ok()
-}
-
-fn disconnected(fd: std.os.Fd) -> bool needs { std.sys.Net } {
-    let buf = std.bytes.Bytes.new()
-    let result = try std.sys.Net.recv_upto(fd, mut buf, 1)
-    match result { .Ok(n) => n == 0, .Err(e) => !(e.kind is .WouldBlock) }
-}
-
-fn serve(listener: std.os.Fd, s: std.sync.Mutex<Server>, ctx: std.tasks.CancelToken) -> bool
-    needs { std.sys.Net, std.tasks.Tasks } {
-    let held = Vec.new_linear<Pending>()
-    let ok = true
-    while !ctx.is_cancelled() {
-        let accepted = try std.sys.Net.accept_nonblocking(listener)
-        match move accepted {
-            .Ok(fd) => {
-                let msg = try looprail.systemone.read_http(fd, looprail.systemone.MAX_REQUEST_BODY, ctx)
-                if msg is .Ok(m) {
-                    let (index, generation) = enter(s, m)
-                    held.push_linear(Pending { fd, index, generation })
-                } else {
-                    std.sys.Net.close_quiet(move fd)
-                }
-            }
-            .Err(e) => {
-                if !(e.kind is .WouldBlock) { ok = false; break }
-                let _ = ctx.wait_timeout(1_000_000)
-            }
-        }
-        let generation = s.with { server => server.generation + 1 }
-        let batch = std.mem.replace(mut held, Vec.new_linear<Pending>())
-        for p in move batch {
-            if p.generation == generation && !disconnected(p.fd) {
-                held.push_linear(move p)
-            } else {
-                finish(s, move p, ctx)
-            }
-        }
-    }
-    for p in move held { finish(s, move p, ctx) }
-    ok
 }
 
 fn next_scripted(mut s: Server, routed: bool, model: str) -> Option<Reply> {

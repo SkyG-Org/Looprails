@@ -1,0 +1,141 @@
+diff -ru a/http/client/layers.blood b/http/client/layers.blood
+--- a/http/client/layers.blood
++++ b/http/client/layers.blood
+@@ -830,6 +830,7 @@
+ }
+ 
+ /// Where one batch request stands between attempts.
++@derive(Copy)
+ priv struct RetryItem {
+     /// When the next attempt is due, or `None` while none is waiting.
+     priv ready_ns: Option<u64>,
+diff -ru a/http/fetch.blood b/http/fetch.blood
+--- a/http/fetch.blood
++++ b/http/fetch.blood
+@@ -750,6 +750,7 @@
+     priv phase: TimeoutPhase,
+ }
+ 
++@derive(Copy)
+ priv struct FetchPhaseBudget {
+     priv connect_ms: u64,
+     priv headers_ms: u64,
+diff -ru a/http/h1/conn.blood b/http/h1/conn.blood
+--- a/http/h1/conn.blood
++++ b/http/h1/conn.blood
+@@ -978,8 +978,7 @@
+     let rem: u64 = if c.at <= c.rx.len() { c.rx.len() - c.at } else { 0 }
+     if c.at > 0 {
+         if rem > 0 {
+-            c.rx.copy_within(0, c.at, rem)
+-            c.rx.truncate(rem)
++            c.rx.consume(c.at)
+         } else {
+             c.rx.clear()
+         }
+diff -ru a/http/h1/egress_reactor.blood b/http/h1/egress_reactor.blood
+--- a/http/h1/egress_reactor.blood
++++ b/http/h1/egress_reactor.blood
+@@ -599,8 +599,11 @@
+ 
+ priv fn reactor_bind_slot(mut h: ReactorHub, slot: u32, wid: WaitId) {
+     let s: u64 = slot.to_u64()
+-    while h.slot_waiter.len() <= s {
+-        h.slot_waiter.push(Option.None)
++    if h.slot_waiter.len() <= s {
++        h.slot_waiter.reserve(s + 1 - h.slot_waiter.len())
++        while h.slot_waiter.len() <= s {
++            h.slot_waiter.push(Option.None)
++        }
+     }
+     h.slot_waiter[s] = Option.Some(wid)
+ }
+diff -ru a/http/h2/send.blood b/http/h2/send.blood
+--- a/http/h2/send.blood
++++ b/http/h2/send.blood
+@@ -963,7 +963,7 @@
+ /// into `out` and then call [[H2Conn.finish_grpc_ok_into]]. Returns .None without touching
+ /// the stream or `out` when the stream is ineligible (header limits, busy body or windows too small),
+ /// letting the caller fall back to its scratch buffer.
+-pub fn H2Conn.begin_grpc_ok_into(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) -> Option<u64> fails { H2Error } {
++pub fn H2Conn.begin_grpc_ok_into(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) -> Option<u64> {
+     if !(c.cfg.mode is .Streaming) { return Option.None }
+     let .Some(slot) = h2_find(c, id) else { return Option.None }
+     if !(c.role is .Server) || c.phase is .Failed
+diff -ru a/http/server/offload.blood b/http/server/offload.blood
+--- a/http/server/offload.blood
++++ b/http/server/offload.blood
+@@ -578,14 +578,11 @@
+     if http.field_value_end(date, 5u64, body_end) != body_end {
+         return false
+     }
+-    let has_vchar: bool = false
+     for i: u64 in 5u64..body_end {
+         if !http.is_ows(date[i]) {
+-            has_vchar = true
+-            break
++            break true
+         }
+-    }
+-    has_vchar
++    } else { false }
+ }
+ 
+ /// Appends a complete RFC 9112 `503 Service Unavailable` response (`text/plain`,
+diff -ru a/http/server/pipe.blood b/http/server/pipe.blood
+--- a/http/server/pipe.blood
++++ b/http/server/pipe.blood
+@@ -600,14 +600,11 @@
+         let was_cancelled: bool = if !cancel_set.is_empty() {
+             cancel_set.contains(conn.raw())
+         } else {
+-            let hit: bool = false
+             for cid in cancels {
+                 if cid == conn {
+-                    hit = true
+-                    break
++                    break true
+                 }
+-            }
+-            hit
++            } else { false }
+         }
+         if was_cancelled {
+             client_request_zeroize(mut upstream)
+@@ -786,10 +783,9 @@
+ }
+ 
+ priv fn pipe_drop_pending_open(mut inn: PipeInner, conn: ConnId) {
+-    let has: bool = false
+-    for p in inn.pending_opens {
+-        if p.conn == conn { has = true; break }
+-    }
++    let has: bool = for p in inn.pending_opens {
++        if p.conn == conn { break true }
++    } else { false }
+     if !has { return }
+     let opens: Vec<PendingPipeOpen> = std.mem.replace<Vec<PendingPipeOpen>>(mut inn.pending_opens, [])
+     let kept: Vec<PendingPipeOpen> = Vec.with_capacity(opens.len() - 1u64)
+diff -ru a/http/server/reactor.blood b/http/server/reactor.blood
+--- a/http/server/reactor.blood
++++ b/http/server/reactor.blood
+@@ -654,16 +654,14 @@
+     r.pending_work = false
+     if r.requeue.len() > 0u64 {
+         for qev in r.requeue {
+-            let found: bool = false
+-            for i in 0u64..r.ready.len() {
++            let found: bool = for i in 0u64..r.ready.len() {
+                 if r.ready[i].token.raw == qev.token.raw {
+                     if qev.readable {
+                         r.ready[i].readable = true
+                     }
+-                    found = true
+-                    break
++                    break true
+                 }
+-            }
++            } else { false }
+             if !found {
+                 r.ready.push(qev)
+             }

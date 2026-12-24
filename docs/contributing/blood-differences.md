@@ -1,0 +1,77 @@
+# Where Blood differs from Go
+
+This page lists what the Blood packages under `blood/` do differently from the Go packages they port. [Porting a Go package to Blood](blood-porting.md) says how to port one, and each area's own page holds its detail.
+
+- On 2026-12-23 the owner chose Blood's deterministic level-9 gzip for `packfs`. Go packs the two files of `blood/internal/packfs/testdata/go.pack` in 325 bytes, and Blood in 323. Both packs unpack to the same records. Compare compressed bytes only between runs of the same implementation.
+- `packfs` reads a broken pack as Go does, with Go's error texts. Cut at a few points, Go's decoder hands over a few more or fewer bytes than Blood's, and the two name a different record: 7 of the 8,013 cuts of an 8 KB pack. A name that is not UTF-8 is written with U+FFFD in `packfs: <name>: unexpected EOF`, and a record longer than the pack fails where Go panics.
+- `packfs.FS` reads one at a time, behind a `std.sync.Mutex`: Blood has no `sync.OnceValues`.
+- `spec/rules` keeps its rules in a `Registry` value, since Blood has no package variable, and `new` fails with the text Go panics with. A `%d` of an error reads `%!d(error=<text>)`, where Go names the error's type.
+- `httpx.no_redirects` returns `Redirect.UseLastResponse`. The `systemone` client passes it to the transport with every POST.
+- `browser` names a signal as Go does on Linux, and leaves out Go's ` (core dumped)`.
+- `spec/tmpl` takes a `Value`, the kinds TOML and JSON decoding give, where Go takes any value. A Go type outside them, such as a named string type or a `[]string`, is no single value and equals nothing in Go: a Blood caller converts it to a `Value` first.
+- `spec/tmpl`'s `Expr` is a flat list of `Node`s, and its parser and `eval` walk it with stacks of their own. A `Value` nested about 100,000 deep still overflows the stack, since Blood clones and drops a recursive enum by recursion: 10,000, the depth Go's JSON decoder reads, fits.
+- `nixshell.Error.MissingNix` keeps the text of the lookup's error, where Go wraps the error for `errors.Is`. Its test of a relative folder names it by its path from the tests' folder: Blood 0.0.20 has no chdir.
+- `lrp` decodes its pack on every call that reads the embedded set: Blood has no package variable to keep it in. `load` takes a `packfs.FS`, and fails with no set, where Go's `Load` takes any `fs.FS` and returns the set it read beside its error.
+- `lrp` reads a file that is not UTF-8 with U+FFFD in place of each part that is not, where Go keeps the bytes, and an error quotes such a value with U+FFFD where Go writes `\xHH`. Every embedded file is UTF-8, as a test holds them, so no reader sees it. Go's `Proposal.Type` is `Proposal.kind`, since `type` is a word of Blood.
+- `tsbuild.fresh` finds the module only from the folder the test runs in, so run outside the checkout it checks nothing. Go's also finds it from the path its source was compiled at, so its test still fails on stale scripts from a folder outside the checkout. Blood's test holds `fresh_in` to checking nothing there instead.
+- `stamp` writes the same `ts_gen.go` as Go, and a `scripts.pack` of the same records in other bytes. It takes its folder from `std.sys.cwd`, the real path, where Go's `os.Getwd` keeps `$PWD` when it names the same folder.
+- `internal/front/tui` is a rewrite on Blood's `tui`, by the owner's decision of 2026-12-24, not a port of bubbletea and lipgloss. It keeps what a person can do and see, not Go's bytes: [The terminal UI on pkg/tui](blood-tui.md) lists each difference.
+- `scriptworker` gives every text of the worker as a `str`, each part that is no UTF-8 as U+FFFD, such as a printed line cut inside a character, where Go keeps the bytes. Its ops never start the worker, as Blood refuses a fork that starts a process through `procgroup`: they fail `Stopped`, and the task that forks them calls `start`. The spec loader's check is the `Check` service, as Blood's traits are pure.
+- `scriptworker`'s calls can fail on their own, where Go's cannot: a worker that dies fails every call in flight `Died`, and each later one `Stopped` until `start`. A call not answered within the grace after its cancel or deadline kills the worker, failing every call in flight `Hung`, where Go waits. `check` gives such a failure as the one problem, after `start_ns` and the grace at most.
+- A looprail reads as Blood's `toml` and `std.json` read it, by the owner's decision of 2026-12-24, and no code imitates BurntSushi/toml. [Blood's TOML and JSON beside Go's](blood-toml.md) lists every document and value that reads otherwise, for the LRP that must come before the cutover.
+- `internal/spec` owns its parts where Go's File points at them, holds the file's values as `toml.Value`, and matches keys exactly. [Blood's spec beside Go's](blood-spec.md) lists each difference, and which batch owns which file.
+- `internal/front/ui` takes Blood's libraries for widths, escapes, colour depth and styles, where Go's lipgloss, termenv and uniseg differ. [Blood's terminal output beside Go's](blood-ui.md) lists each difference, and what stays ours.
+- A package's embedded files are generated Blood consts and packs, not `go:embed`, as [Embedded files](blood-embed.md) says. A pack is base64 text decoded on each call, and a package that packs a folder, or holds files to theirs in a test, uses `packfs` where Go's imports only `embed`. Every const and pack record equals Go's, checked against the files, `lrp`'s `docs.pack` and both `scripts.pack` files on 2026-12-24. `render`'s `assets/*.*` is its three files by name, and a test fails when the glob matches another.
+- `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
+- `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
+- `gittest.isolate` sets one command's environment, the one it would have had less git's locating variables. Go's `Isolate` unsets them in the test process until the test ends, and Blood cannot change its own environment.
+- `ptytest.open` fails with `Failed.skip` set where Go's `Open` skips the test, and its `Terminal` is closed by the test, not at cleanup. A test passes on such a failure when `ptytest.skipped` says so, which it never does with `CI` set. `read_until` reads a descriptor that it is given the name of, and turns each byte that starts no character into U+FFFD.
+- A failure of `ptytest` quotes what was read as `std.text.push_quoted` does, not as Go's `%q`, and names an errno in the C library's words, such as `Input/output error`.
+- `install/pi` holds the extension in `embed_gen.blood`, which `looprail-dev gen` writes, as `docs/contributing/blood-embed.md` says. `embedded_names` and `embedded` stand for Go's `fs.FS`, and `files` gives each file with its text.
+- `install/pi`'s test of a large log's tail holds `logTail` to reading one `LOG_READ`, where Go's times it. Its test of the log time compares it with the newest file's time, where Go's compares it with the clock.
+
+### System One
+
+- `systemone.Transport` supplies a single POST, and `HttpClient` sends it through `looprail.httpclient`, Blood's `pkg/http` client with its unaudited TLS, which the owner chose on 2026-12-24. Plain HTTP goes to this machine alone. [HTTP in Blood](blood-http.md) lists what that client lacks beside Go's, such as proxies and IPv6.
+- A network failure reads `Post "<url>": ` and `pkg/http`'s cause, such as `connect: …`, where Go's names the dial, as in `dial tcp 127.0.0.1:1: connect: connection refused`.
+- The six live tests make no live call. They ask Go's questions of the fake on each preset's path and in its format, and check Go's answers, so they prove nothing of a provider, its key or its endpoint. With `LOOPRAIL_HARNESS_TESTS=1`, which asks for live calls, they fail.
+- `systemonetest.with_server` lends the server and client to a callback, which runs in a fork while `pkg/http` serves on the test's task. A held call is a pulled response that waits for its release, and the server looks again every 5 ms. Go's `httptest.Server` serves each connection in its own goroutine and closes at test cleanup.
+- The fake reads a body of up to 64 MiB and records its first 32 MiB, as Go's `MaxBytesReader` does. A bigger body gets `pkg/http`'s own 413, and no call is recorded.
+- `decide_with_wait` takes the wait at the call because Blood cannot store a closure. A task token supplies cancellation, and `Failure.Cancelled` stands for Go's wrapped `context.Canceled`. A deadline set with `with_timeout` reads `context canceled`, where Go's reads `context deadline exceeded`. A network cause keeps its scrubbed text, without Go's error identity.
+- A message hides the key again after the bytes that start no character are dropped. Go hides it only before, so a key split by such a byte shows in Go's message and not in Blood's.
+- Go reads the questions of a request in a random order, so with several invalid answers it names any one of them. Blood names the first in the order the request's questions were added.
+- An endpoint that Go's `url.Parse` refuses for something other than a control character fails in `PlainHttp` as a network error. Go's fails before the call, as an error of no `Kind`. The endpoints come from the presets, which parse.
+- `Answer.legend` holds each value as the JSON Go writes of it, where Go holds the decoded value.
+- `askhuman` checks form patterns through `spec/schema`, with the [regular expression differences](#regular-expressions) below. Its paths and upload names must be UTF-8. Blood's `Denied` reports “permission denied” even for a file operation Go reports as “operation not permitted”.
+- `askhuman` reads the host's Unix MIME tables on each lookup. Go loads them once and can register more types at run time. In place of the mailcap file in Nix Go's store, `types.blood` holds Go 1.27's lookups with mailcap 2.1.54, which it reads even on a host without that store path. On this repo's Nix shell all 4,153 extensions tried give Go's type. Refresh the table when Go or mailcap changes.
+- `askhuman.decode_request`, `encode_request` and their kin give Go's `encoding/json` results and error texts. The `std.Json` codec, for a record inside another, reads the same way but fails with a `std.json.Bad`, and writes `null` where Go's `json.Marshal` fails.
+- Go's `ParseForm` panics when a property repeats and the first copy's object item lists other column names than the last. `askhuman` lists those columns by name instead.
+
+### The --std protocol's events
+
+`internal/protocol/events` uses Blood's `std.json` with `@derive(std.Json)`, by the owner's decision of 2026-12-24. Its lines keep Go's member names, nesting, value kinds and presence rules, and decode then encode each golden example and each line of the bench fixture to the same JSON value. What differs:
+
+- A map's members come in the order the map holds them, where Go sorts them. A struct's come in Go's order.
+- A float64 field writes a whole number with `.0`, as `3.0`. HTML characters, U+2028 and U+2029 are written as they are, where Go escapes them as `\u003c` and the like.
+- A Go `omitempty` integer or boolean is an `Option`: `omit_empty` refuses a plain one. A producer writes `.None` for Go's zero, since `.Some(0)` and `.Some(false)` are written. A line read with such a member at 0 or false writes it back, where Go drops it.
+- A slice or map Go always writes is an `Option`, so `.None` writes Go's `null` and `.Some([])` writes `[]`. So is the value of a run event's `inputs`, which Go writes as `null` for a run with no values.
+- A time is its RFC 3339 text, unchecked and written back as read, where Go refuses one it cannot parse and writes `.000000000Z` as `Z`. Go's zero time is `ZERO_TIME`.
+- A decode refuses `null` for a string, number, boolean, list or map field that is no `Option`, which Go leaves as it was. It refuses a repeated member and matches names by case, where Go keeps the last and folds case. Its errors are std.json's. No client of the repo sends such a reply. Only `optools`' progress test writes one such event, a design with `"limits":null`, which Go never writes.
+- A line nests at most 128 levels, its own object counted, where Go reads 10,000. A deeper one fails as not a JSON object.
+- A new line's type is a new `LineValue` variant and a branch of `decode_as`: Blood has no reflection to decode a type an entry holds.
+- `table` builds the table on each call, since Blood has no package variable or init. The walk of each type's fields, `Protocol` and the JSON Schema are left for the second batch.
+- `new_scanner` reads a line of exactly `MAX_LINE_BYTES`, where Go's `bufio.Scanner` takes at most one byte less, and two less before `\r\n`.
+
+### Regular expressions
+
+LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `regexp` reads. `internal/spec/schema` reads them with the vendored `regex` instead, by the owner's decision of 2026-12-23, so a pattern can load, match and fail otherwise than in Go. The LRP that specifies this change must come before the cutover.
+
+- `regex.Matcher.compile` reads each pattern with `CompileOptions { budget: .Runtime }`: Unicode mode, ASCII POSIX classes and Blood's UCD 16.0.0 tables. Go 1.27's tables are Unicode 17.0.0.
+- A check asks only whether a pattern matches somewhere in the string, with `regex.is_match`, as Go's `MatchString` does. Leftmost-first and leftmost-longest pick other spans, never another answer, so no difference comes from them.
+- A refusal reads `"<re>" is not a regular expression looprail reads: <why>: \`<span>\``, where Go's reads `<code>: \`<expr>\``. Blood's span is the part of the pattern its refusal names, and is left out when it names none.
+
+| Difference | Listed in |
+| ---------- | --------- |
+| Patterns one reads and the other refuses, and how the lists were made | [Blood's regex beside Go's RE2](blood-regex.md) |
+| Patterns both refuse, each with Go's why and Blood's | [Patterns Go and Blood refuse in other words](blood-regex-errors.md) |
+| Patterns both read that match other subjects, and the scalars Unicode 17.0.0 changed | [Patterns Go and Blood read alike and match otherwise](blood-regex-matches.md) |

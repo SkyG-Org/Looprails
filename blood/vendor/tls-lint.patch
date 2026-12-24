@@ -1,0 +1,23 @@
+diff -ru a/tls/handshake/wire.blood b/tls/handshake/wire.blood
+--- a/tls/handshake/wire.blood
++++ b/tls/handshake/wire.blood
+@@ -601,7 +601,7 @@
+ /// Takes one whole message of the server's flight and moves `wait` on: the one place the
+ /// protected handshake changes state. Answers what was proved once the server's Finished
+ /// verified.
+-priv fn hs_flight_message(mut fl: Flight, mut wait: HsWait, msg: [u8], trailing: bool) -> Option<PeerInfo> fails { RuleBroken, CertRejected } {
++priv fn hs_flight_message(mut fl: Flight, mut wait: HsWait, msg: [u8], trailing: bool) -> Option<PeerInfo> fails { RuleBroken } {
+     match wait {
+         HsWait.EncryptedExtensions => {
+             hs_on_encrypted_extensions(mut fl, msg)?
+diff -ru a/tls/x509.blood b/tls/x509.blood
+--- a/tls/x509.blood
++++ b/tls/x509.blood
+@@ -484,6 +484,7 @@
+     if bad { fail BadDer { at: val.whole.off.to_u64() } }
+ }
+ /// What the extensions of one certificate said (§4.2).
++@derive(Copy)
+ priv struct X509Exts {
+     priv ca: bool = false
+     priv path_len: Option<u8> = .None

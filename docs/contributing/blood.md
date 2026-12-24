@@ -17,6 +17,7 @@ This page covers `blood/`, where the Go code under `looprail/` is being rewritte
 | `blood/internal/front/tui/` | The run's screen, rewritten on the vendored `tui`, as [The terminal UI on pkg/tui](blood-tui.md) says |
 | `blood/internal/scriptworker/` | The client of the Go program `looprail/cmd/looprail-scriptworker`, which runs jq and Starlark: [The script worker](blood-scriptworker.md). It has no Go package of its own |
 | `blood/<pkg>/` | The port of a package outside `internal/`, such as `bgtask`, `lrp` and `sitegen/highlight`, package and namespace `looprail.<pkg>`, such as `looprail.sitegen.highlight` |
+| `blood/internal/httpd/`, `blood/internal/httpclient/` | looprail's HTTP server and client over the vendored `http`, which stand in for Go's `net/http`, so they have no Go package at their path |
 | `blood/PARITY.md` | Each Go package's test count beside its Blood package's, which `looprail-dev blood parity` writes |
 
 - Blood has no imports, and a member can use another member's public names with no `Dep` in its `package.blood`. So a package's import rule is a test that reads its sources, as `internal/text`'s `it uses no other package of looprail` does.
@@ -50,6 +51,11 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 | `terminal` | `internal/front/ui`, for colour depth, styles and the terminal's answers | `pkg/terminal` of Blood v0.0.20, commit `aca318dd3399` |
 
 - A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, `terminal` and `ui.tokens`, whose tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
+| `http`, with `http.tls` in `vendor/http/tls` | `internal/httpd`, `internal/httpclient` and `systemone`: the HTTP server and client | `pkg/http` of Blood v0.0.20, commit `aca318dd3399`, less `h3` |
+| `tls`, with `tls.io` in `vendor/tls/io` | `http`'s HTTPS client | `pkg/tls` of Blood v0.0.20, commit `aca318dd3399` |
+| `schedule` | `http`'s retries | `pkg/schedule` of Blood v0.0.20, commit `aca318dd3399` |
+
+- A vendored copy holds the package's sources, `README.md` and Blood's `LICENSE`, and `regex`, whose UCD tables are Unicode's data, Blood's `UNICODE-LICENSE.txt` too.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` hold what looprail needs of `regex` and `toml`.
 - Its `package.blood` drops `test_deps` and `batches`, whose paths name Blood's own tree. A `Dep` on another vendored package gets a `.Path` source, as `tui`'s on `terminal` does.
 - It leaves out its `*_tests.blood`, so `blood-test` runs none of them: they test Blood, and some need its `verify` package. The tests of `internal/spec/schema` and `internal/spec/tomldoc` hold what looprail needs of `regex` and `toml`.
@@ -63,6 +69,11 @@ The checks run `blood` offline, so a package of Blood's own that a port uses is 
 - `blood lint` lints every member, and reads `blood-lint.json` only at the workspace's root, so no rule can be allowed for one package. `blood/vendor/regex-lint.patch` holds the changes that clear `regex`'s findings, none of which changes what it does.
 - `blood/vendor/tui-lint.patch` holds the same for `terminal`: it drops `Copy` from five large structs and reads one discarded `try`. Its `package.blood` names its `ansi` and `ui.tokens` by `.Path`.
 - `toml`, `jsonrpc`, `ansi` and `ui.tokens` have no finding and no change.
+- `http` leaves out `h3` and `refusals/`, Blood's compile-fail cases, and its `package.blood` drops `unloaded`, which names them. `tls` leaves out `tls-audit-onboarding.md`, and `http` and `tls/io` their `README.md`, whose long lines break the docs rules: read them in Blood's source.
+- `blood/vendor/http-lint.patch` and `tls-lint.patch` clear 11 of their 28 findings, none of which changes what they do. `schedule` has none.
+- The other 17 are `large_copy_struct`, which `blood/blood-lint.json` allows for the whole workspace. Dropping `Copy` from those structs cascades into fixed arrays of `tls`'s curve arithmetic and into every user of its `Cert`, a rewrite of unaudited cryptography.
+- `vendor/tls/io` and `vendor/http/tls` are packages of their own, so `members` names them: `vendor/*` takes one level.
+- Blood's own documentation calls `tls` and `http`'s TLS early pre-alpha and unaudited. The owner chose on 2026-12-24 to make looprail's HTTPS on them. Updating `tls` is a deliberate act: read its changes before you bump the commit above. [HTTP in Blood](blood-http.md) says what looprail adds over `http` and what it lacks beside Go's.
 - `looprail-dev blood parity` lists each as a Blood package with no Go one, and counts it as ported in the total.
 
 To update one, after a toolchain bump:
@@ -71,6 +82,7 @@ To update one, after a toolchain bump:
 2. Replace `blood/vendor/<pkg>/` with it, less its `*_tests.blood`, and keep `LICENSE` and `UNICODE-LICENSE.txt`, which are at the root of Blood's source. Drop `test_deps` and `batches` from its `package.blood`.
 3. For `regex`, apply `regex-lint.patch` with `patch -p1` in `blood/vendor/`, and for `terminal` and `fuzzy` `tui-lint.patch`, or fix the findings `looprail-dev check blood-lint` names and write the patch again. Give `tui` and `terminal` their `.Path` sources again.
 3. For `regex` and `terminal`, apply `regex-lint.patch` and `tui-lint.patch` with `patch -p1` in `blood/vendor/`, or fix the findings `looprail-dev check blood-lint` names and write the patch again.
+3. For `regex`, `http` and `tls`, apply `<pkg>-lint.patch` with `patch -p1` in `blood/vendor/`, or fix the findings `looprail-dev check blood-lint` names and write the patch again.
 4. Set the commit in the table above, then run `looprail-dev check blood-check`, `blood-lint` and `blood-test`. A change in what `regex` reads or matches fails `internal/spec/schema`'s pattern tests: update the pages [Where Blood differs from Go](blood-porting.md#where-blood-differs-from-go) links to.
 
 ## The toolchain

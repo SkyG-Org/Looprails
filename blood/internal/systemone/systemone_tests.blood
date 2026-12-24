@@ -91,7 +91,7 @@ fn same_json(got: str, want: str) -> bool {
 }
 
 test "fake answers fit the questions" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             let result = quick(c, three())
             let .Ok(res) = result else { return false }
@@ -124,7 +124,7 @@ test "lookup of provider presets" {
 }
 
 test "key header" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options { auth_header: "x-goog-api-key" }) { s, c =>
             quick(c, one_noul()).is_ok() && looprail.systemone.systemonetest.calls(s)[0].authorization == "test-key"
         }?
@@ -143,7 +143,7 @@ test "failover" {
 }
 
 test "decide sends the request" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         let cases = [
             (noul(), r#"{"type":"noul","instructions":"Is this about billing?"}"#),
             (choice(), r#"{"type":"choice","instructions":"What is the tone?","criteria":{"angry":"Upset","calm":"Polite"}}"#),
@@ -166,7 +166,7 @@ test "decide sends the request" {
 }
 
 test "decide sends structured state" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             let req = one_noul()
             req.state = .Json(r#"{"subject":"Duplicate charge"}"#)
@@ -208,7 +208,7 @@ fn equal_answer(a: Answer, b: Answer) -> bool {
 }
 
 test "decide decodes each answer" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             let n = Answer { kind: "noul", noul: 0.0 }
             let t = expected_choice(0.7, ["calm", "angry"], [0.8, 0.2])
@@ -227,7 +227,7 @@ test "decide decodes each answer" {
 }
 
 test "fake enforces the question rules" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         let many = Question { kind: "choice" }
         for i in 0..MAX_CHOICES + 1 { many.choices.insert(std.text.repeat("c", i + 1), "a choice") }
         let levels = Question { kind: "score" }
@@ -239,7 +239,7 @@ test "fake enforces the question rules" {
 }
 
 test "decide rejects an answer that does not fit" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for body in ["not json", r#"{"model":"m","answers":{},"usage":{}}"#,
             r#"{"model":"m","answers":{"billing":{"type":"choice","choice":"a","confidence":1,"probabilities":{"a":1}}},"usage":{}}"#,
             r#"{"model":"m","answers":{"billing":{"type":"noul"}},"usage":{}}"#] {
@@ -263,7 +263,7 @@ test "answer without a required field" {
 }
 
 test "decide refuses an oversized response" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: std.text.repeat(" ", (16 << 20) + 1) }])
             let result = quick(c, one_noul())
@@ -280,7 +280,7 @@ fn observed(c: Client, mut waits: Vec<u64>) -> Result<Response, Failure> needs {
 }
 
 test "rejected key" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             let client = c.clone()
             client.key = "another-key"
@@ -291,7 +291,7 @@ test "rejected key" {
 }
 
 test "unknown model from the fake" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { _s, c =>
             let req = one_noul()
             req.model = "jev-0"
@@ -323,7 +323,7 @@ test "decide error classes" {
         (400i64, r#"{"error":{"type":"authentication_error","message":"Bad key"}}"#, Kind.KeyRejected, "Bad key"),
         (418i64, r#"bad gateway"#, Kind.Unexpected, "bad gateway"),
     ]
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for item in cases {
             let (status, body, kind, message) = item
             assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
@@ -338,7 +338,7 @@ test "decide error classes" {
 }
 
 test "network failure" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         errdefer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -354,9 +354,9 @@ test "network failure" {
 }
 
 // A supplied client would follow a redirect unless decide overrides it.
-layer Following: Transport needs { std.sys.Net, std.tasks.Tasks } {
+layer Following: Transport needs { http.Client, std.tasks.Tasks } {
     fn post(request: Post, ctx: std.tasks.CancelToken) -> HttpResponse fails { Network } {
-        provide { PlainHttp } {
+        provide { HttpClient } {
             let response = Transport.post(request, ctx)?
             if response.status == 307 && request.redirect.is_none() {
                 let next = request.clone()
@@ -369,7 +369,7 @@ layer Following: Transport needs { std.sys.Net, std.tasks.Tasks } {
 }
 
 test "redirect is not followed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Following } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, Following } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options { path: "/systemone", key: "k" }) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 307, location: "/elsewhere" }])
             failed(quick(c, one_noul()), .Unexpected, 307) && looprail.systemone.systemonetest.calls(s).len() == 1
@@ -378,7 +378,7 @@ test "redirect is not followed" {
 }
 
 test "retries until an answer" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for status in [429i64, 500i64, 503i64, 529i64] {
             assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
                 looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status }, looprail.systemone.systemonetest.Reply { status }])
@@ -393,7 +393,7 @@ test "retries until an answer" {
 }
 
 test "overloaded after the retries" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 429 }, looprail.systemone.systemonetest.Reply { status: 529 }, looprail.systemone.systemonetest.Reply { status: 429 },
                 looprail.systemone.systemonetest.Reply { status: 529, body: r#"{"detail":"Try later"}"# }, looprail.systemone.systemonetest.Reply { status: 429 }])
@@ -407,7 +407,7 @@ test "overloaded after the retries" {
 }
 
 test "a retry ends on another error" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 429 }, looprail.systemone.systemonetest.Reply { status: 422 }])
             failed(quick(c, one_noul()), .RequestRejected, 422) && looprail.systemone.systemonetest.calls(s).len() == 2
@@ -416,7 +416,7 @@ test "a retry ends on another error" {
 }
 
 test "cancel during an injected wait" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 429 }])
             let stop = std.tasks.CancelSource.new()
@@ -443,7 +443,7 @@ fn cancelled(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Clie
 }
 
 test "cancel during the default wait" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.fail_model(s, "jev-latest", looprail.systemone.systemonetest.Reply { status: 529 })
             cancelled(s, c, false)
@@ -452,7 +452,7 @@ test "cancel during the default wait" {
 }
 
 test "cancel during a call" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.hold(s)
             cancelled(s, c, true)
@@ -469,7 +469,7 @@ layer DialFailure: Transport {
 test "key stays out of errors" {
     let key = looprail.systemone.systemonetest.DEFAULT_KEY
     let prefix = std.text.repeat("x", 295)
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for r in [looprail.systemone.systemonetest.Reply { status: 401, body: "{\"detail\":\"Bad key $key\"}" },
             looprail.systemone.systemonetest.Reply { status: 400, body: "{\"detail\":\"$prefix$key\"}" },
             looprail.systemone.systemonetest.Reply { status: 418, body: "Bearer $key" },
@@ -496,7 +496,7 @@ test "key stays out of errors" {
 }
 
 test "fake scripts one model" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.script_model(s, "jev-1.13.0", [looprail.systemone.systemonetest.Reply { status: 422 }])
             looprail.systemone.systemonetest.fail_model(s, "jev-1.13.0", looprail.systemone.systemonetest.Reply { status: 400 })
@@ -509,7 +509,7 @@ test "fake scripts one model" {
 }
 
 test "fake records a rejected call" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             let client = c.clone()
             client.key = "wrong"
@@ -521,7 +521,10 @@ test "fake records a rejected call" {
     }
 }
 
-fn held_calls(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Client) -> bool needs { Transport, std.tasks.Tasks, std.sys.Clock } {
+// Each held call has a client of its own: std frees a Shared that two
+// tasks release behind a fence ThreadSanitizer cannot see.
+fn held_calls(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Client) -> bool
+    needs { Transport, std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let done = std.sync.Atomic.new(0u64)
     defer { let _ = std.sync.Atomic.into_inner(move done) }
     looprail.systemone.systemonetest.hold(s)
@@ -529,7 +532,7 @@ fn held_calls(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Cli
         let tasks = Vec.new_linear()
         for _i in 0..3 {
             tasks.push_linear(fork {
-                let r = quick(c, one_noul())
+                let r = provide { http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } { quick(c, one_noul()) }
                 let _ = done.fetch_add(1, .SeqCst)
                 r.is_ok()
             })
@@ -547,7 +550,7 @@ fn held_calls(s: std.sync.Mutex<looprail.systemone.systemonetest.Server>, c: Cli
 }
 
 test "fake holds calls" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c => held_calls(s, c) }?
     }
 }
@@ -570,13 +573,18 @@ test "refusal precedes missing answers and uses the first name in key order" {
     if r is .Err(e) { assert e.text() == "the model refused to answer (status 200): question \"a\": first" }
 }
 
-test "plain HTTP refuses HTTPS and off-machine endpoints" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
-        for endpoint in ["https://127.0.0.1", "http://example.invalid", "https://api.typesafe.ai/v1/systemone",
-            "http://127.0.0.1@example.invalid/", "http://127.0.0.1.example.invalid/", "http://user@127.0.0.1/", "HTTPS://127.0.0.1/"] {
+test "plain HTTP goes to this machine alone, and HTTPS goes out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
+        for endpoint in ["http://example.invalid", "http://127.0.0.1.example.invalid/", "http://192.0.2.1/v1/systemone", "HTTP://10.0.0.1/"] {
             let result = quick(Client { endpoint: endpoint.clone() }, one_noul())
             assert failed(result, .Network, 0)
-            if result is .Err(e) { assert e.text().contains("PlainHttp requires http://127.0.0.1") }
+            if result is .Err(e) { assert e.text().contains("http is not allowed") }
+        }
+        // HTTPS is tried: nothing listens on port 1, so the connection fails.
+        for endpoint in ["https://127.0.0.1:1/", "HTTPS://127.0.0.1:1/"] {
+            let result = quick(Client { endpoint: endpoint.clone() }, one_noul())
+            assert failed(result, .Network, 0)
+            if result is .Err(e) { assert !e.text().contains("http is not allowed") && e.text().contains("connect") }
         }
     }
 }
@@ -602,7 +610,7 @@ test "malformed responses name the Go wire field and hide a clipped key" {
 }
 
 test "a non-cancellation wait error stops retries" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(looprail.systemone.systemonetest.Options {}) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 500 }])
             let stop = std.tasks.CancelSource.new()

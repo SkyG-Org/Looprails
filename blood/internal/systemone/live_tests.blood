@@ -8,7 +8,7 @@ namespace looprail.systemone
 // nothing of a provider, its key or its HTTPS endpoint, so with
 // LOOPRAIL_HARNESS_TESTS=1, which asks for live calls, they fail.
 fn live_decide(provider: str, model: str, alpha: bool) -> bool
-    needs { std.sys.Net, std.tasks.Tasks, Transport, std.sys.Env } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, Transport, std.sys.Env } fails { std.sys.IoError } {
     if (std.os.env("LOOPRAIL_HARNESS_TESTS") ?? "") == "1" { return false }
     let opts = preset_options(provider)
     if alpha { opts.path = "/api/alpha/decisions" }
@@ -35,38 +35,38 @@ fn live_decide(provider: str, model: str, alpha: bool) -> bool
 }
 
 test "live typesafe questions on loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert live_decide("typesafe", "jev-latest", false)?
     }
 }
 
 test "live commandcode questions on loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert live_decide("commandcode", "typesafe/jev", false)?
     }
 }
 
 test "live opencode questions on loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert live_decide("opencode", "jev-1.14", false)?
     }
 }
 
 test "live openrouter questions on loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert live_decide("openrouter", "typesafe/jev-1.14", false)?
         assert live_decide("openrouter", "typesafe/jev-1.14", true)?
     }
 }
 
 test "live openai questions on loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert live_decide("openai", "gpt-6-luna", false)?
     }
 }
 
 test "live google questions on loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert live_decide("google", "gemini-decision-1", false)?
     }
 }

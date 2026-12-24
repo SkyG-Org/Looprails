@@ -1,0 +1,75 @@
+/// Package httpclient is looprail's HTTP client. Its interface is Blood's
+/// own http.Client service, from pkg/http, vendored under
+/// blood/vendor/http, and HTTPS runs on pkg/tls, vendored under
+/// blood/vendor/tls. Blood's own documentation calls that TLS early
+/// pre-alpha and unaudited; the owner chose on 2026-12-24 to use it all the
+/// same. It verifies every certificate against the system's roots and the
+/// host name, speaks TLS 1.3 alone, and has no setting that turns either
+/// check off, so neither has this package.
+///
+/// This package adds the one rule pkg/http leaves to its caller: plain HTTP
+/// goes only to this machine. Guard wraps any http.Client and refuses an
+/// http:// request whose host is not localhost or a loopback address, with
+/// RequestError.Insecure, before a byte is sent. A root provides it over
+/// http.Client.Reactor(reactor_config()), the provider that streams,
+/// pools connections and times each phase out, and adds
+/// http.Client.Redirects to follow redirects: without it a client returns
+/// a redirect as it came, as Go's http.ErrUseLastResponse does. Put Guard
+/// after the provider and before Redirects, so that each hop passes it.
+/// Timeouts are the request's http.ClientTimeout, and cancelling the task
+/// that waits on a request ends it.
+namespace looprail.httpclient
+
+/// The settings of http.Client.Reactor under Guard. pkg/http refuses plain
+/// HTTP and private addresses unless asked: Guard refuses plain HTTP off
+/// the machine itself, and HTTPS may reach a private address, as Go's
+/// client does.
+pub fn reactor_config() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+}
+
+/// Whether a request to url may go: any https:// URL, and an http:// URL
+/// whose host is localhost or a loopback address. It reads url with
+/// http.parse_url, the parser the provider dials by, so the host it checks
+/// is the host the request reaches. A URL that parser refuses, or another
+/// scheme, goes on to the provider, which refuses it before it sends.
+pub fn allowed(url: str) -> bool {
+    let .Ok(u) = try http.parse_url(url) else { return true }
+    if !(u.scheme is http.Scheme.Http) { return true }
+    let host = if u.host.starts_with("[") && u.host.ends_with("]") { u.host[1..u.host.len() - 1].clone() } else { u.host.clone() }
+    looprail.httpx.loopback(host)
+}
+
+/// The failure Guard gives a request it refuses.
+pub fn refused(req: http.ClientRequest) -> http.ClientError {
+    http.ClientError.Request { method: req.method, url: req.url.clone(), kind: http.RequestError.Insecure }
+}
+
+/// Refuses plain HTTP off this machine, then hands the request on.
+pub layer Guard: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if !allowed(req.url) { fail refused(req) }
+        http.Client.open(req)?
+    }
+
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let passed: Vec<http.ClientRequest> = []
+        for req in reqs {
+            if allowed(req.url) { passed.push(req.clone()) }
+        }
+        let answers = http.Client.execute_all(passed, max_in_flight)
+        answers.reverse()
+        let out: Vec<Result<http.ClientResponse, http.ClientError>> = []
+        for req in reqs {
+            if allowed(req.url) {
+                let .Ok(answer) = try answers.pop() else { continue }
+                out.push(answer)
+            } else {
+                out.push(.Err(refused(req)))
+            }
+        }
+        out
+    }
+
+    ..
+}

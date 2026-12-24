@@ -53,7 +53,7 @@ fn fixture_answers(res: Response, p: Preset) -> bool {
 }
 
 test "presets decode their answers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for p in presets() {
             let opts = preset_options(p.provider)
             let raw = std.sys.Fs.read_text("$FIXTURES/answers/${p.provider}.json")?
@@ -68,7 +68,7 @@ test "presets decode their answers" {
 }
 
 test "presets answer from the fake" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for p in presets() {
             assert looprail.systemone.systemonetest.with_server(preset_options(p.provider)) { _s, c =>
                 let req = trio(p.model)
@@ -84,7 +84,7 @@ test "presets answer from the fake" {
 }
 
 test "OpenRouter alpha route" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         let opts = preset_options("openrouter")
         opts.path = "/api/alpha/decisions"
         assert looprail.systemone.systemonetest.with_server(opts) { s, c =>
@@ -99,7 +99,7 @@ test "JSON state" {
         ("openai", r#"{"model":"m","input":[{"role":"user","content":[{"type":"input_json","data":{"subject":"Duplicate charge"}}]}],"questions":[{"type":"predicate","name":"billing","instructions":"Is this about billing?"}]}"#),
         ("google", r#"{"model":"m","input":"{\"subject\":\"Duplicate charge\"}","questions":{"billing":{"type":"noul","instructions":"Is this about billing?"}}}"#),
     ]
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for item in cases {
             let (provider, want) = item
             assert looprail.systemone.systemonetest.with_server(preset_options(provider)) { s, c =>
@@ -123,7 +123,7 @@ struct ErrorCase {
 }
 
 test "provider errors" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         let cases = std.json.decode<Vec<ErrorCase>>(std.sys.Fs.read_text("$FIXTURES/errors.json")?)?
         assert !cases.is_empty()
         for item in cases {
@@ -153,7 +153,7 @@ test "refusal from either format" {
         ("openai", r#"{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"billing","probability":0.5},{"type":"refusal","name":"tone","refusal":"I can't help with that."}],"usage":{}}"#),
         ("typesafe", r#"{"model":"jev-1.14.0","answers":{"billing":{"type":"noul","noul":0.5},"tone":{"type":"refusal","refusal":"I can't help with that."}}}"#),
     ]
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for item in cases {
             let (provider, body) = item
             assert looprail.systemone.systemonetest.with_server(preset_options(provider)) { s, c =>
@@ -169,7 +169,7 @@ test "refusal from either format" {
 }
 
 test "OpenAI answers that do not fit" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for body in [
             r#"{"answers":[{"type":"predicate","name":"billing"}]}"#,
             r#"{"answers":[{"type":"choice","name":"billing","choice":"a","confidence":1}]}"#,
@@ -186,7 +186,7 @@ test "OpenAI answers that do not fit" {
 }
 
 test "Gemini answers leniently" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         assert looprail.systemone.systemonetest.with_server(preset_options("google")) { s, c =>
             looprail.systemone.systemonetest.script(s, [looprail.systemone.systemonetest.Reply { status: 200, body: r#"{"model":"gemini-decision-1","answers":{"tone":{"type":"choice","choice":"calm"},"billing":{"type":"noul","noul":0.4,"confidence":0.7}}}"# }])
             let req = one_noul()
@@ -199,7 +199,7 @@ test "Gemini answers leniently" {
 }
 
 test "fake speaks each format" {
-    provide { std.sys.Host, std.tasks.PoolTasks, PlainHttp } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(looprail.httpclient.reactor_config()), looprail.httpclient.Guard, HttpClient } {
         for item in [("openai", Question { kind: "score", levels: ["only"] }, 400i64), ("google", Question { kind: "box" }, 422i64)] {
             let (provider, bad, status) = item
             assert looprail.systemone.systemonetest.with_server(preset_options(provider)) { _s, c =>
