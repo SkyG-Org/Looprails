@@ -17,12 +17,19 @@
 // builds from the loaded file and every looprail it runs, so the page
 // parses no TOML. Every environment value and secret the file writes is
 // masked here, as Hidden, so that none is anywhere in the written page.
+//
+// HTML and Folder write the one file: assets/page.html.tmpl, the shell,
+// with the shared tokens and the page's own sheet in one style, the icon
+// sprite, the definition document in one JSON block, and one script of the
+// shared modules and the page's TypeScript, ../ts/linemap/, compiled by go
+// generate (page.go). The scripts draw everything inside the shell from
+// the document; nothing on the page is fetched. VISUALS.md maps each
+// element the page draws to the field it shows and the function that
+// draws it, and a browser test per row holds it.
 package linemap
 
 import (
-	"bytes"
 	"encoding/json"
-	"html"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
@@ -37,23 +44,13 @@ type Entry struct {
 
 // HTML draws f, whose looprail steps must already be loaded.
 func HTML(f *spec.File) ([]byte, error) {
-	return page(f.Name), nil
+	return draw(f.Name, build(f))
 }
 
 // Folder draws the files of the folder at path as one page. A looprail
 // step's path is relative to base, as it was when the files loaded.
 func Folder(path, base string, entries []Entry) ([]byte, error) {
-	return page(path), nil
-}
-
-// page is the placeholder the line map takes the place of: a page titled
-// title that says it is not built yet.
-func page(title string) []byte {
-	var b bytes.Buffer
-	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>")
-	b.WriteString(html.EscapeString(title))
-	b.WriteString("</title>\n</head>\n<body data-render=\"linemap\">\n<p>looprail render: the new page is not built yet.</p>\n</body>\n</html>\n")
-	return b.Bytes()
+	return draw(path, buildFolder(path, base, entries))
 }
 
 // Document is the definition document of f, whose looprail steps must

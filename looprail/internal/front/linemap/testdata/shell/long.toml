@@ -1,0 +1,14 @@
+[metadata]
+spec_version = "1.3.0"
+name = "A looprail with a name long enough to wrap on a phone, and then some"
+description = "A description long enough that a phone clips it to two lines: it goes on about what the looprail does, step by step, so that the header has to clip it rather than push the menu off the side of the page, which it must never do."
+
+[state.count]
+description = "How many."
+schema = { type = "integer" }
+default = 0
+
+[[step.a_step_with_a_rather_long_name_that_does_not_break]]
+kind = "shell"
+description = "Counts."
+run = ["echo 1 > $LOOPRAIL_OUTPUTS"]
