@@ -41,6 +41,11 @@ This page says how to port one package of `looprail/` to its Blood package under
 - A package's embedded files are generated Blood consts and packs, not `go:embed`, as [Embedded files](blood-embed.md) says. A pack is base64 text decoded on each call, and a package that packs a folder, or holds files to theirs in a test, uses `packfs` where Go's imports only `embed`. Every const and pack record equals Go's, checked against the files, `lrp`'s `docs.pack` and both `scripts.pack` files on 2026-12-24. `render`'s `assets/*.*` is its three files by name, and a test fails when the glob matches another.
 - `internal/agent/harness` reads the harness within its calls, takes Go's func fields as a pure `Hooks` trait and Go's context as a `Ctx`. `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
 - `internal/agent/harness` reads the harness within its calls. A turn is `begin_prompt`, then `next`, which hands each event Go's hooks hear for the caller to act on. Go's context is a `Ctx`, and `acptest`'s fake is a binary its tests build. [Blood's harness beside Go's](blood-harness.md) lists each difference.
+- `gittest.isolate` sets one command's environment, the one it would have had less git's locating variables. Go's `Isolate` unsets them in the test process until the test ends, and Blood cannot change its own environment.
+- `ptytest.open` fails with `Failed.skip` set where Go's `Open` skips the test, and its `Terminal` is closed by the test, not at cleanup. A test passes on such a failure when `ptytest.skipped` says so, which it never does with `CI` set. `read_until` reads a descriptor that it is given the name of, and turns each byte that starts no character into U+FFFD.
+- A failure of `ptytest` quotes what was read as `std.text.push_quoted` does, not as Go's `%q`, and names an errno in the C library's words, such as `Input/output error`.
+- `install/pi` holds the extension in `embed_gen.blood`, which `looprail-dev gen` writes, as `docs/contributing/blood-embed.md` says. `embedded_names` and `embedded` stand for Go's `fs.FS`, and `files` gives each file with its text.
+- `install/pi`'s test of a large log's tail holds `logTail` to reading one `LOG_READ`, where Go's times it. Its test of the log time compares it with the newest file's time, where Go's compares it with the clock.
 
 ### System One
 
@@ -102,6 +107,8 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - `"$$"` in a string is one `$`, so `s.replace("$", "$$")` changes nothing: write `s.replace("$$", "$$$$")`.
 - `std.os.args()` leaves out the program's name: Go's `len(os.Args) < 3` is `args.len() < 2`.
 - `std.Malformed.at` from `std.text.from_utf8_slice` is the first byte that does not fit, which can be the one after a bad lead byte. Step with `std.bytes.utf8_step` to find each byte Go's `%q` writes as `\x`.
+- `std.bytes.utf8_step(b, i)` answers the length of the character at `i`, not the index after it. A `[u8]` has no `.slice`: write `b[i..j]`.
+- `@std.Json(rename: "tailMs")` names a field's JSON key: the attribute takes `key: value`, never `key = value`.
 - A fallible call inside `if … is` needs `(try f()) is .Ok(x)`, and `match try f() { … }` does not parse: bind the `try` to a `let` first.
 - A `Mutex.with` block in generic code is refused with `block_expand` once it calls anything on a `K` or `V`, and a struct that holds a `Mutex` cannot be shared with a `fork`. Lock a concrete state in free functions that take the `std.sync.Mutex<State>`, as `internal/memo` does.
 - `std.sync` has no read-write lock, and `type T = U` needs a `where` rule: there is no plain alias.
@@ -175,6 +182,9 @@ LRP-0031 makes `pattern` and the names of `patternProperties` RE2, which Go's `r
 - A fork may not reach `procgroup.new` or `join`: `worker_violation` names an `extern service` not declared `shareable`. Start a process before forking, as `scriptworker.start` is.
 - A layer whose state is a `view`, or that needs `std.sys.Env`, cannot implement a `shareable service`, and a fork cannot reach a layer of a plain service that holds state. Pass a provider as an enum value in an options struct instead, as `scriptworker.Locator` is.
 - `std.sys.Stat.mode` is the whole `st_mode`, file type bits too. `IoKind.message` and `Errno.message` are the C library's texts, and Go's are the same in lower case at their start.
+- `std.os.Libc.open` takes a mode after the flags, and std names no `O_NOCTTY`: it is `0o400` on Linux. `std.sys.Stdio.is_tty(raw)` is Go's `isatty`.
+- A child on a pseudo-terminal that it controls, as Go's `Setsid` and `Setctty` give it, comes from `posix_spawn` with `SPAWN_SETSID` and an `actions_open` of the terminal on fd 0 with no `O_NOCTTY`, as `internal/ptytest`'s tests do.
+- `std.sys.FsSys.getpid` is not in `std.sys.Host`. A test finds its own pid from `std.sys.Fs.resolve("/proc/self")`, as `install/pi`'s does.
 
 ## Formats
 

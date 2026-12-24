@@ -1,0 +1,168 @@
+/// Package ptytest opens pseudo-terminals for tests, on Linux only, and
+/// reads what a process wrote to one.
+///
+/// open gives the controlling end and the terminal end of a new
+/// pseudo-terminal, which close closes. It fails with a Failed whose skip is
+/// set on a system with no pseudo-terminal, and on any system but Linux,
+/// where Go's Open skips the test: Blood's tests have no skip, so a caller
+/// asserts skipped of the failure, which passes saying why on stderr, and
+/// fails when CI is set, as Go's tests that need a tool do there. A test
+/// that starts a process on the terminal end and never reads the
+/// controlling end drains it itself, so the process never blocks on a full
+/// terminal.
+///
+/// Go closes both ends when the test ends. A Blood Terminal is linear, so
+/// its test closes it, in a defer right after open.
+namespace looprail.ptytest
+
+/// The name of the controlling end, as Go's os.File names it in an error.
+pub const MASTER: str = "/dev/ptmx"
+
+/// TIOCSPTLCK and TIOCGPTN of Linux: unlock the terminal end of a new
+/// pseudo-terminal, and give its number.
+priv const TIOCSPTLCK: u64 = 0x40045431
+priv const TIOCGPTN: u64 = 0x80045430
+
+/// O_NOCTTY of Linux, which std does not name: opening the terminal end
+/// makes it no controlling terminal of this process.
+priv const O_NOCTTY: i32 = 0o400
+
+/// Why open or read_until failed, in the words of Go's test, with the C
+/// library's text of an errno: skip says Go's Open skips the test there,
+/// where it fails it elsewhere.
+pub struct Failed {
+    pub text: str,
+    pub skip: bool,
+}
+
+/// A new pseudo-terminal: master, its controlling end, opened from MASTER,
+/// and tty, its terminal end, opened from tty_name with no controlling
+/// terminal made of it. Both close on exec.
+pub linear struct Terminal {
+    pub master: std.os.Fd,
+    pub tty: std.os.Fd,
+    pub tty_name: str,
+}
+
+/// Opens a pseudo-terminal and returns its controlling end and its
+/// terminal end, which close closes.
+pub fn open() -> Terminal needs { std.os.Libc } fails { Failed } {
+    if !std.os.linux() {
+        fail Failed { text: "the test opens a pseudo-terminal on Linux only", skip: true }
+    }
+    let master = try std.os.Libc.open(MASTER, std.os.O_RDWR | std.os.O_CLOEXEC, 0u32)
+    let m = match master {
+        .Ok(raw) => raw,
+        .Err(e) => fail Failed { text: "no pseudo-terminal: open $MASTER: ${std.os.Errno { code: e.code }.message()}", skip: true },
+    }
+    let value = std.os.SockValue { bytes: [0; 128] }
+    let unlocked = try std.os.Libc.ioctl(m, TIOCSPTLCK, mut value)
+    if unlocked is .Err(e) {
+        std.os.close_quiet(std.os.from_raw(m))
+        fail Failed { text: std.os.Errno { code: e.code }.message(), skip: false }
+    }
+    let number = try std.os.Libc.ioctl(m, TIOCGPTN, mut value)
+    if number is .Err(e) {
+        std.os.close_quiet(std.os.from_raw(m))
+        fail Failed { text: std.os.Errno { code: e.code }.message(), skip: false }
+    }
+    let name = "/dev/pts/"
+    std.text.push_u64(mut name, value.load_u32_le(0).to_u64())
+    let tty = try std.os.Libc.open(name, std.os.O_RDWR | O_NOCTTY | std.os.O_CLOEXEC, 0u32)
+    match tty {
+        .Ok(t) => Terminal { master: std.os.from_raw(m), tty: std.os.from_raw(t), tty_name: name },
+        .Err(e) => {
+            std.os.close_quiet(std.os.from_raw(m))
+            fail Failed { text: "open $name: ${std.os.Errno { code: e.code }.message()}", skip: false }
+        },
+    }
+}
+
+/// Whether a test that open failed with f may pass with nothing checked, as
+/// Go's Open skips it: f says to skip, and CI is not set. It says why on
+/// stderr. Under CI, a pseudo-terminal is there, so a test that finds none
+/// fails.
+pub fn skipped(f: Failed) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    if !f.skip || (std.sys.Env.var("CI") ?? "") != "" {
+        std.sys.Stdio.eprintln("FAIL: ${f.text}")
+        return false
+    }
+    std.sys.Stdio.eprintln("SKIP: ${f.text}")
+    true
+}
+
+/// Closes both ends of t, as Go's cleanup does.
+pub fn close(move t: Terminal) needs { std.os.Libc } {
+    let Terminal { master, tty, .. } = move t
+    std.os.close_quiet(master)
+    std.os.close_quiet(tty)
+}
+
+/// Reads r, which Go's os.File would name name, until what it read holds
+/// end, and returns it, each byte that starts no character as U+FFFD. It
+/// fails as Go's test does when r ends first, with what it read quoted by
+/// std.text.push_quoted: read reports a pseudo-terminal's end as an error
+/// once no process holds its terminal end.
+pub fn read_until(r: std.os.Fd, name: str, end: str) -> str needs { std.os.Libc } fails { Failed } {
+    let raw = r.borrow().raw_fd()
+    let want = std.bytes.of_str(end)
+    let got: Vec<u8> = []
+    let buf: [u8; 256] = [0u8; 256]
+    while !holds(got, want) {
+        let read = try std.os.Libc.read(raw, mut buf)
+        match read {
+            .Ok(n) => {
+                if n <= 0 {
+                    fail Failed { text: "reading the terminal after ${quoted(got)}: EOF", skip: false }
+                }
+                for i in 0..n.to_u64() {
+                    got.push(buf[i])
+                }
+            },
+            .Err(e) => {
+                if e.code != std.os.EINTR {
+                    fail Failed { text: "reading the terminal after ${quoted(got)}: read $name: ${std.os.Errno { code: e.code }.message()}", skip: false }
+                }
+            },
+        }
+    }
+    lossy(got)
+}
+
+/// b as text, as lossy reads it, in double quotes, as std.text.push_quoted
+/// writes it.
+priv fn quoted(b: [u8]) -> str {
+    let out = ""
+    std.text.push_quoted(mut out, lossy(b))
+    out
+}
+
+/// Whether hay holds needle, as Go's bytes.Contains has it.
+priv fn holds(hay: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0 {
+        return true
+    }
+    if needle.len() > hay.len() {
+        return false
+    }
+    std.bytes.find(hay, 0, hay.len(), needle) < hay.len()
+}
+
+/// b as text, each byte that starts no character as U+FFFD, as Go's range
+/// over a string reads it.
+priv fn lossy(b: [u8]) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < b.len() {
+        let next = try std.bytes.utf8_step(b, i)
+        let end = if next is .Ok(n) { i + n } else { i }
+        if end == i {
+            std.text.push_scalar(mut out, 0xFFFD)
+            i += 1
+            continue
+        }
+        out.push(std.text.from_utf8_slice(b[i..end]) ?? "")
+        i = end
+    }
+    out
+}

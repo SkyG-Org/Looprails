@@ -1,0 +1,1316 @@
+namespace looprail.install.pi
+
+// The tests of Go's embed_test.go and state_test.go. They read index.ts and
+// package.json where Go's package keeps them, and run the extension under
+// node and tsc from PATH, as Go's do: where one is missing they pass with
+// nothing checked, saying why, as Go's skip, unless CI is set, which fails
+// them.
+
+/// The folder of Go's package, which holds the extension: from the
+/// workspace's folder, where looprail-dev runs blood, or the package's own.
+priv fn go_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/install/pi/pi.blood") ?? false { "../looprail/internal/install/pi" } else { "../../../../looprail/internal/install/pi" }
+}
+
+/// The folder of this package's sources, from where the test runs.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/install/pi/pi.blood") ?? false { "internal/install/pi" } else { "." }
+}
+
+/// Says on stderr that the test checks nothing, as Go's t.Skip does: blood
+/// test has no skip.
+priv fn skip(why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("SKIP: $why")
+}
+
+/// What a missing tool means, as Go's tests have it: under CI the test
+/// fails, and elsewhere it checks nothing.
+priv fn missing(what: str) needs { std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    if (std.sys.Env.var("CI") ?? "") != "" {
+        std.r#test.fail_msg("$what not found; nix develop provides it")
+    }
+    skip("$what not found; run the test in nix develop")
+}
+
+/// Whether CI is set, where a missing tool fails a test.
+priv fn under_ci() -> bool needs { std.sys.Env } {
+    (std.sys.Env.var("CI") ?? "") != ""
+}
+
+/// The path of the program name in PATH, as Go's exec.LookPath finds it.
+priv fn look_path(name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+        let d = if dir.is_empty() { "." } else { dir.clone() }
+        let p = std.path.join(d, name)
+        let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))
+        if st is .Ok(s) {
+            if s.kind is .File && (s.mode & 0o111u16) != 0u16 {
+                return .Some(p)
+            }
+        }
+    }
+    .None
+}
+
+/// What a program said: whether it exited 0, its stdout, and its stderr,
+/// or why it did not start.
+priv struct Ran {
+    ok: bool,
+    out: str,
+    err: str,
+}
+
+/// Runs argv with env, this process's when .None, and stdout and stderr
+/// apart.
+priv fn run(argv: Vec<str>, env: Option<Vec<str>>) -> Ran needs { std.sys.Host } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.env = env.clone()
+    let ran = try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        child.close_stdin()
+        child.close()?
+    } catch {
+        std.sys.IoError { kind, .. } => return Ran { ok: false, out: "", err: "${argv[0]}: ${kind.message()}" },
+    }
+    Ran { ok: ran.status is .Code { code: 0 }, out: ran.stdout, err: ran.stderr }
+}
+
+/// s as a JSON string.
+priv fn js(s: str) -> str {
+    std.json.encode(s.clone())
+}
+
+/// Writes text to path, making its folder first.
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.write_text(path, text)?
+}
+
+// ---- embed_test.go
+
+/// A file of a folder: its path from the folder, and its bytes.
+priv struct File {
+    name: str,
+    data: Vec<u8>,
+}
+
+/// The files of folder, but its Go sources, by their paths from it, in the
+/// order fs.WalkDir visits them.
+priv fn folder_files(folder: str) -> Vec<File> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<File> = []
+    let stack: Vec<str> = [""]
+    while !stack.is_empty() {
+        let rel = stack[stack.len() - 1].clone()
+        stack.truncate(stack.len() - 1)
+        let dir = std.path.join(folder, rel)
+        let entries = std.sys.Fs.list(dir)?
+        let names: Vec<str> = []
+        for e in move entries {
+            names.push(e.name)
+        }
+        names.sort()
+        let subs: Vec<str> = []
+        for name in names {
+            let p = if rel.is_empty() { name.clone() } else { "$rel/$name" }
+            let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(folder, p)))?
+            if st.kind is .Dir {
+                subs.push(p)
+            } else if !p.ends_with(".go") {
+                out.push(File { name: p.clone(), data: std.sys.Fs.read(std.path.join(folder, p))? })
+            }
+        }
+        // WalkDir goes into a folder where its name comes: the last one
+        // goes on the stack first.
+        let i = subs.len()
+        while i > 0 {
+            i -= 1
+            stack.push(subs[i].clone())
+        }
+    }
+    out
+}
+
+/// The Extensions of the manifest's pi table.
+@derive(std.Json)
+priv struct PiTable {
+    extensions: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct Manifest {
+    pi: PiTable = PiTable {},
+}
+
+test "the embedded package is every file in this folder" {
+    provide { std.sys.Host } {
+        let want = folder_files(go_dir())?
+        let want_names: Vec<str> = []
+        for f in want {
+            want_names.push(f.name.clone())
+        }
+        let got_names = embedded_names()
+        got_names.sort()
+        // The file looprail-dev gen writes: run it after the folder changes.
+        assert got_names == want_names
+        for f in want {
+            assert embedded(f.name) == .Some(std.text.from_utf8(f.data)?)
+        }
+        let listed: Vec<str> = []
+        let all = files()
+        for i in 0..all.len() {
+            let name = all[i].0.clone()
+            assert embedded(name) == .Some(all[i].1.clone())
+            listed.push(name)
+        }
+        assert listed == embedded_names()
+        let manifest = std.json.decode<Manifest>(embedded("package.json") ?? "")?
+        assert !manifest.pi.extensions.is_empty()
+        for e in manifest.pi.extensions {
+            assert embedded(std.path.normalize(e)).is_some()
+        }
+        assert embedded("index.ts").is_some()
+        assert embedded("./index.ts").is_none()
+        assert embedded("embed.go").is_none()
+    }
+}
+
+/// The first group of the first match of re in text, as Go's FindSubmatch
+/// gives it, or .None.
+priv fn submatch(re: str, text: str) -> Option<str> {
+    let compiled = try regex.Matcher.compile(re, regex.CompileOptions { budget: regex.BudgetMode.Runtime })
+    let .Ok(m) = compiled else { return .None }
+    let caps = m.captures(text)
+    let .Some(c) = caps else { return .None }
+    c.text(text, 1)
+}
+
+test "the tool pattern matches the server's tools" {
+    provide { std.sys.Host } {
+        let source = std.sys.Fs.read_text(std.path.join(go_dir(), "index.ts"))?
+        let found = submatch("(?m)^const TOOL = /(.+)/;$", source)
+        assert found.is_some()
+        let pattern = found ?? ""
+        let cases = [
+            ("mcp__looprail__start_looprail", "start_looprail"),
+            ("looprail_checks", "checks"),
+            ("mcp__other__start_looprail", ""),
+            ("read", ""),
+        ]
+        for (name, want) in cases {
+            assert (submatch(pattern, name) ?? "") == want
+        }
+    }
+}
+
+/// tsc, and the installed pi package, found from pi on PATH: its
+/// declarations are what the extension is checked against. .None when a
+/// tool is missing.
+priv fn pi_package() -> Option<(str, str)> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    let .Some(tsc) = look_path("tsc") else {
+        missing("tsc")
+        return .None
+    }
+    let .Some(bin) = look_path("pi") else {
+        missing("pi")
+        return .None
+    }
+    let real = std.sys.Fs.resolve(bin) ?? bin.clone()
+    let up = std.path.parent(std.path.parent(real) ?? "") ?? ""
+    let pkg = std.path.join(std.path.join(std.path.join(up, "lib"), "node_modules"), "pi-monorepo")
+    if !(std.sys.Fs.exists(std.path.join(std.path.join(pkg, "dist"), "index.d.ts")) ?? false) {
+        std.r#test.fail_msg("pi at $bin has no declarations")
+        return .None
+    }
+    .Some((tsc, pkg))
+}
+
+test "the extension type checks" {
+    provide { std.sys.Host } {
+        let found = pi_package()
+        let .Some((tsc, pkg)) = found else {
+            assert !under_ci()
+            return
+        }
+        let entry = std.sys.Fs.resolve(std.path.join(go_dir(), "index.ts"))?
+        let types = std.path.join(std.path.join(pkg, "node_modules"), "@types")
+        let decl = std.path.join(std.path.join(pkg, "dist"), "index.d.ts")
+        let modules = std.path.join(std.path.join(pkg, "node_modules"), "*")
+        let config = "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true,\"noUnusedLocals\":true,\"target\":\"ES2023\",\"lib\":[\"ES2023\"],\"module\":\"ESNext\",\"moduleResolution\":\"bundler\",\"allowImportingTsExtensions\":true,\"skipLibCheck\":true,\"types\":[\"node\"],\"typeRoots\":[${js(types)}],\"paths\":{\"@earendil-works/pi-coding-agent\":[${js(decl)}],\"*\":[${js(modules)}]}},\"files\":[${js(entry)}]}"
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("tsconfig.json")?
+        std.sys.write_text(path, config)?
+        let ran = run([tsc, "-p", path], .None)
+        assert ran.err == ""
+        assert ran.out == ""
+        assert ran.ok
+    }
+}
+
+/// node from PATH, which strips the types of a .ts file itself.
+priv fn node_path() -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    let found = look_path("node")
+    if found.is_none() {
+        missing("node")
+    }
+    found
+}
+
+/// src from the first from to the first to after it, as Go's cut has it,
+/// or .None.
+priv fn cut(src: str, from: str, to: str) -> Option<str> {
+    let i = try src.find(from)
+    let .Ok(at) = i else { return .None }
+    let j = try src.find_from(to, at)
+    let .Ok(end) = j else { return .None }
+    .Some(src[at..end].clone())
+}
+
+/// The extension's log readers, cut out of index.ts and run under node,
+/// which strips the types itself: index.ts as a whole needs pi's packages.
+/// It prints what openQuestion, logTime and logTail give for the run folder
+/// in argv[2], with LOG_READ and how many bytes logTail read, which Go's
+/// harness does not: Go's times logTail instead, which a loaded machine can
+/// make slow. The script is written in dir.
+priv fn logs_harness(dir: str) -> Option<(str, str)> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.test.Asserts } {
+    let .Some(node) = node_path() else { return .None }
+    let src = std.sys.Fs.read_text(std.path.join(go_dir(), "index.ts")) ?? ""
+    let pieces = [
+        ("const LOG_TAIL", "\n"),
+        ("type Question =", "\n"),
+        ("function questionKey", "\n}\n"),
+        ("// LOG_READ is", "function readJSON"),
+        ("function mtime", "\n}\n"),
+    ]
+    let cuts: Vec<str> = []
+    for (from, to) in pieces {
+        let .Some(c) = cut(src, from, to) else {
+            std.r#test.fail_msg("index.ts has no $from followed by its end")
+            return .None
+        }
+        cuts.push(c)
+    }
+    let body = "import * as nodeFs from \"node:fs\";\nimport * as path from \"node:path\";\n"
+    body.push("let readBytes = 0;\nconst fs = { ...nodeFs, readSync(fd: number, buf: Buffer, off: number, len: number, pos: number): number { readBytes += len; return nodeFs.readSync(fd, buf, off, len, pos); } };\n")
+    body.push(cuts[0])
+    body.push("\n")
+    body.push(cuts[1])
+    body.push("\n")
+    body.push(cuts[2])
+    body.push("\n}\n")
+    body.push(cuts[3])
+    body.push(cuts[4])
+    body.push("\n}\n")
+    body.push("const dir = process.argv[2];\n")
+    body.push("const tail = logTail(dir, process.argv[3] ?? \"\");\nconst tailRead = readBytes;\n")
+    body.push("console.log(JSON.stringify({ question: openQuestion(dir) ?? null, time: logTime(dir), tail, tailRead, logRead: LOG_READ }));\n")
+    let script = std.path.join(dir, "logs.ts")
+    if (try std.sys.write_text(script, body)).is_err() {
+        std.r#test.fail_msg("cannot write $script")
+        return .None
+    }
+    .Some((node, script))
+}
+
+@derive(std.Json)
+priv struct Question {
+    step: str = "",
+    item: Option<i64> = .None,
+    ask: str = "",
+}
+
+@derive(std.Json)
+priv struct LogsView {
+    question: Option<Question> = .None,
+    time: f64 = 0.0,
+    tail: Vec<str> = [],
+    /// How many bytes logTail read, and the extension's LOG_READ.
+    @std.Json(rename: "tailRead") tail_read: i64 = 0,
+    @std.Json(rename: "logRead") log_read: i64 = 0,
+}
+
+/// The extension's LOG_TAIL: how many records logTail gives, or 0.
+priv fn log_tail_size() -> u64 needs { std.sys.Fs } {
+    let source = std.sys.Fs.read_text(std.path.join(go_dir(), "index.ts")) ?? ""
+    let found = submatch("(?m)^const LOG_TAIL = (\\d+);$", source) ?? ""
+    std.num.parse_u64(found) ?? 0
+}
+
+/// What the harness gives for the run folder dir and step, or an empty
+/// view with why it failed in its tail.
+priv fn read_logs(node: str, script: str, dir: str, step: str) -> LogsView needs { std.sys.Host } {
+    let ran = run([node.clone(), script.clone(), dir.clone(), step.clone()], .None)
+    if !ran.ok {
+        return LogsView { tail: ["node: ${ran.out}${ran.err}"] }
+    }
+    let view = try std.json.decode<LogsView>(ran.out.clone())
+    match view {
+        .Ok(v) => v,
+        .Err(_) => LogsView { tail: ["not JSON: ${ran.out}${ran.err}"] },
+    }
+}
+
+/// Writes lines, each ended, to dir/logs/rel, and answers the path.
+priv fn write_log(dir: str, rel: str, lines: Vec<str>) -> str needs { std.sys.Fs } {
+    let p = std.path.join(std.path.join(dir, "logs"), rel)
+    let text = std.text.join(lines, "\n")
+    text.push("\n")
+    let _ = (try write(p, text)).is_ok()
+    p
+}
+
+/// One record of a log, as looprail writes it.
+priv fn rec(seq: u64, kind: str, step: str, item: str, text: str) -> str {
+    "{\"v\":1,\"seq\":$seq,\"at\":\"2026-01-01T00:00:00Z\",\"session\":1,\"source\":\"looprail\",\"kind\":\"$kind\",\"step\":\"$step\",\"loop\":0,\"item\":$item,\"block\":\"\",\"text\":${js(text)},\"data\":null}"
+}
+
+/// Whether v holds an open question of step and ask, item as it says.
+priv fn asks(v: LogsView, step: str, ask: str, item: Option<i64>) -> bool {
+    if v.question is .Some(q) {
+        return q.step == step && q.ask == ask && q.item == item
+    }
+    false
+}
+
+test "an open question is read from the run's logs" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let found = logs_harness(tmp.path())
+        let .Some((node, script)) = found else { return }
+        let dir = tmp.join("run")?
+        std.sys.Fs.make_dir_all(dir)?
+        let empty = read_logs(node, script, dir, "")
+        assert empty.question.is_none()
+        assert empty.time == 0.0
+        assert empty.tail.len() == 1
+        let _ = write_log(dir, "0001/looprail/000001.jsonl", [rec(1, "step", "ask", "null", "running"), "not json", rec(2, "question", "ask", "3", "Ship it?")])
+        // A step run's question is not the run's own.
+        let _ = write_log(dir, "0001/ask~0/000001.jsonl", [rec(3, "question", "other", "null", "Elsewhere?")])
+        assert asks(read_logs(node, script, dir, ""), "ask", "Ship it?", .Some(3))
+        // An answer for another item leaves it open; the same item closes it.
+        let _ = write_log(dir, "0001/looprail/000002.jsonl", [rec(4, "answer", "ask", "2", "yes")])
+        assert read_logs(node, script, dir, "").question.is_some()
+        let _ = write_log(dir, "0001/looprail/000003.jsonl", [rec(5, "answer", "ask", "3", "yes")])
+        assert read_logs(node, script, dir, "").question.is_none()
+        // A question of a later session is open again, and the highest file
+        // number is the newest even past 999999.
+        let _ = write_log(dir, "0002/looprail/000001.jsonl", [rec(6, "question", "ask", "null", "Again?")])
+        assert asks(read_logs(node, script, dir, ""), "ask", "Again?", .None)
+        let _ = write_log(dir, "0002/looprail/000002.jsonl", [rec(7, "answer", "ask", "null", "ok")])
+        assert read_logs(node, script, dir, "").question.is_none()
+    }
+}
+
+test "an open question is found before a long tail" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let found = logs_harness(tmp.path())
+        let .Some((node, script)) = found else { return }
+        let x1000: str = ""
+        for _i in 0..1000 {
+            x1000.push("x")
+        }
+        let filler: Vec<str> = []
+        for i in 0..400 {
+            filler.push(rec(10 + i, "step", "x", "null", x1000))
+        }
+        let dir = tmp.join("one")?
+        let lines: Vec<str> = [rec(1, "question", "old", "null", "Still open?")]
+        for f in filler {
+            lines.push(f.clone())
+        }
+        let _ = write_log(dir, "0001/looprail/000001.jsonl", lines)
+        assert asks(read_logs(node, script, dir, ""), "old", "Still open?", .None)
+        let answered = lines.clone()
+        answered.push(rec(500, "answer", "old", "null", "yes"))
+        let _ = write_log(dir, "0001/looprail/000001.jsonl", answered)
+        assert read_logs(node, script, dir, "").question.is_none()
+
+        let other = tmp.join("two")?
+        let _ = write_log(other, "0001/looprail/000001.jsonl", [rec(1, "question", "old", "null", "Gone?")])
+        let _ = write_log(other, "0002/looprail/000001.jsonl", filler)
+        assert read_logs(node, script, other, "").question.is_none()
+    }
+}
+
+test "the log tail of a large file is quick" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let found = logs_harness(tmp.path())
+        let .Some((node, script)) = found else { return }
+        let dir = tmp.join("run")?
+        let size = log_tail_size()
+        assert size > 0
+        let x1000: str = ""
+        for _i in 0..1000 {
+            x1000.push("x")
+        }
+        let lines: Vec<str> = []
+        let want: Vec<str> = []
+        for i in 0..1100 {
+            let text = x1000.clone()
+            if i >= 1100 - size {
+                text = "line $i"
+                want.push(text.clone())
+            }
+            lines.push(rec(i + 1, "stderr", "code", "null", text))
+        }
+        let file = write_log(dir, "0001/code~0/000001.jsonl", lines)
+        let v = read_logs(node, script, dir, "code")
+        assert v.tail == want
+        // Quick as Go's test has it, by what is read, not how long it took:
+        // one LOG_READ from the end of a file four times as long.
+        let size = std.sys.Fs.stat(file)?.len.to_i64()
+        assert v.log_read > 0
+        assert size > 4 * v.log_read
+        assert v.tail_read > 0
+        assert v.tail_read <= v.log_read
+    }
+}
+
+test "the log time is the newest run log file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let found = logs_harness(tmp.path())
+        let .Some((node, script)) = found else { return }
+        let dir = tmp.join("run")?
+        let old = std.sys.Clock.wall().ns - 3_600_000_000_000
+        let first = write_log(dir, "0001/looprail/000001.jsonl", [rec(1, "step", "a", "null", "running")])
+        let at = std.os.Timespec { sec: old / 1_000_000_000, nsec: old % 1_000_000_000 }
+        std.os.utimens(first, std.os.FileTimes { access: at, modified: at }, 0)?
+        let v = read_logs(node, script, dir, "")
+        assert v.time.to_i64() == old / 1_000_000
+        let second = write_log(dir, "0001/looprail/000002.jsonl", [rec(2, "step", "a", "null", "running")])
+        let fresh = read_logs(node, script, dir, "")
+        // The newest file's time, which Go's test holds to within a minute
+        // of now, a bound a loaded machine can miss.
+        let modified = std.sys.Fs.stat(second)?.modified.ns / 1_000_000
+        assert fresh.time.to_i64() > old / 1_000_000
+        assert fresh.time.to_i64() >= modified - 1
+        assert fresh.time.to_i64() <= modified + 1
+    }
+}
+
+test "the log tail is the running step's records" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let found = logs_harness(tmp.path())
+        let .Some((node, script)) = found else { return }
+        let dir = tmp.join("run")?
+        std.sys.Fs.make_dir_all(dir)?
+        let none = read_logs(node, script, dir, "code")
+        assert none.tail.len() == 1
+        assert none.tail[0].starts_with("(")
+        let _ = write_log(dir, "0001/code~0/000001.jsonl", [rec(1, "stderr", "code", "null", "from the old session")])
+        let _ = write_log(dir, "0002/code~0/000001.jsonl", [rec(2, "call", "code", "null", "a call"), rec(3, "stderr", "code", "null", "warming up"), "not json"])
+        let _ = write_log(dir, "0002/code~1/000001.jsonl", [rec(4, "output", "code", "null", "some output"), rec(5, "message", "code", "null", "chatter"), rec(6, "result", "code", "null", "exit 1")])
+        // The folder name's escaping does not matter, only the step.
+        let _ = write_log(dir, "0002/other~0/000001.jsonl", [rec(7, "stderr", "other", "null", "not this step")])
+        let _ = write_log(dir, "0002/ru%6E~0/000001.jsonl", [rec(8, "stderr", "code", "null", "in an odd folder")])
+        assert read_logs(node, script, dir, "code").tail == ["warming up", "some output", "exit 1", "in an odd folder"]
+        let quiet = read_logs(node, script, dir, "quiet")
+        assert quiet.tail.len() == 1
+        assert quiet.tail[0].starts_with("(")
+    }
+}
+
+/// r with the first "data":null given an id, as Go's strings.Replace of
+/// one.
+priv fn with_id(r: str, id: str) -> str {
+    let at = r.find("\"data\":null") ?? r.len()
+    if at == r.len() {
+        return r.clone()
+    }
+    "${r[..at].clone()}\"data\":{\"id\":\"$id\"}${r[(at + "\"data\":null".len())..].clone()}"
+}
+
+test "an open question matches answers by id" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let found = logs_harness(tmp.path())
+        let .Some((node, script)) = found else { return }
+        let dir = tmp.join("run")?
+        let _ = write_log(dir, "0001/looprail/000001.jsonl", [
+            with_id(rec(1, "question", "ask", "null", "First?"), "1-1"),
+            with_id(rec(2, "question", "ask", "null", "Second?"), "1-2"),
+            with_id(rec(3, "answer", "ask", "null", "yes"), "1-2"),
+        ])
+        assert asks(read_logs(node, script, dir, ""), "ask", "First?", .None)
+        let _ = write_log(dir, "0002/looprail/000001.jsonl", [rec(4, "step", "ask", "null", "running")])
+        assert read_logs(node, script, dir, "").question.is_none()
+    }
+}
+
+// ---- state_test.go
+
+/// driver runs index.ts whole under node, against a stub pi: it loads the
+/// extension, then takes the steps of the scenario file in argv[2] one by
+/// one, and prints what the extension did as JSON. Its clock and timers are
+/// its own, moved only by a tick step, and fs.watch reports a change only on
+/// a watch step, so a scenario runs the same every time.
+priv const DRIVER: str = r#"import fs from "node:fs";
+import * as path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+import { pathToFileURL } from "node:url";
+
+const scenario = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const here = path.dirname(process.argv[1]);
+
+let now = Date.now();
+Date.now = () => now;
+type Timer = { at: number; every?: number; fn: () => void };
+const timers = new Map<number, Timer>();
+let nextTimer = 1;
+let intervals = 0;
+const g = globalThis as any;
+g.setTimeout = (fn: () => void, ms?: number) => {
+	timers.set(nextTimer, { at: now + (ms ?? 0), fn });
+	return nextTimer++;
+};
+g.setInterval = (fn: () => void, ms: number) => {
+	intervals++;
+	timers.set(nextTimer, { at: now + ms, every: ms, fn });
+	return nextTimer++;
+};
+g.clearTimeout = g.clearInterval = (id: number) => timers.delete(id);
+function advance(ms: number) {
+	const until = now + ms;
+	for (;;) {
+		let next: [number, Timer] | undefined;
+		for (const e of timers) if (e[1].at <= until && (!next || e[1].at < next[1].at)) next = e;
+		if (!next) break;
+		now = next[1].at;
+		if (next[1].every) next[1].at += next[1].every;
+		else timers.delete(next[0]);
+		next[1].fn();
+	}
+	now = until;
+}
+
+const watchers = new Map<string, () => void>();
+(fs as any).watch = (dir: string, listener: () => void) => {
+	watchers.set(dir, listener);
+	return { on() { return this; }, close() { watchers.delete(dir); } };
+};
+syncBuiltinESMExports();
+
+let step = 0;
+const events: any[] = [];
+const record = (type: string, more: Record<string, unknown> = {}) => events.push({ step, type, ...more });
+
+let handlers = new Map<string, Function[]>();
+let commands = new Map<string, any>();
+const servers = new Set<string>();
+const pi = {
+	registerMcpServer(name: string) {
+		record("registerMcpServer", { text: name });
+		if (servers.has(name)) throw new Error("MCP server " + JSON.stringify(name) + " is already registered by extension");
+		servers.add(name);
+	},
+	getMcpServers() {
+		return [...servers].map((name) => ({ name }));
+	},
+	registerCommand(name: string, command: unknown) {
+		record("registerCommand", { text: name });
+		if (!commands.has(name)) commands.set(name, command);
+	},
+	registerToolRenderer() {},
+	on(event: string, fn: Function) {
+		if (!handlers.has(event)) handlers.set(event, []);
+		handlers.get(event)!.push(fn);
+	},
+	sendMessage(message: { content: string }) {
+		record("sendMessage", { text: message.content });
+	},
+	sendUserMessage(text: string) {
+		record("sendUserMessage", { text });
+	},
+	exec: async () => ({ code: 1, stdout: "", stderr: "no looprail in the driver" }),
+};
+
+const theme = { fg: (_color: string, s: string) => s, bold: (s: string) => s };
+let status: string | undefined;
+let widget: any;
+const ctx = {
+	cwd: scenario.cwd,
+	hasUI: true,
+	mode: "tui",
+	isIdle: () => true,
+	ui: {
+		theme,
+		notify(text: string) {
+			record("notify", { text });
+		},
+		setStatus(_key: string, text: string | undefined) {
+			status = text;
+		},
+		setWidget(_key: string, w: unknown) {
+			widget = w;
+		},
+		select: async () => undefined,
+		custom: async () => undefined,
+		input(title: string, _placeholder: string, opts?: { signal?: AbortSignal }) {
+			record("dialogOpened", { text: title });
+			return new Promise((resolve) => {
+				opts?.signal?.addEventListener("abort", () => {
+					record("dialogClosed");
+					resolve(undefined);
+				});
+			});
+		},
+	},
+};
+
+async function fire(event: string, data: unknown) {
+	for (const fn of handlers.get(event) ?? []) await fn(data, ctx);
+}
+
+let copies = 0;
+async function load() {
+	const mod = await import(pathToFileURL(path.join(here, "index.ts")).href + "?copy=" + copies++);
+	mod.default(pi);
+}
+
+function look() {
+	const lines: string[] = widget ? widget({ requestRender() {} }, theme).render(1000) : [];
+	const runs: Record<string, string> = {};
+	for (const line of lines) {
+		const m = /^\S+ (\S+) \S+ · ([a-z_]+) · /.exec(line);
+		if (m) runs[m[1]] = m[2];
+	}
+	record("look", { runs, status: status ?? "", widget: lines });
+}
+
+for (const s of scenario.steps) {
+	step++;
+	switch (s.do) {
+		case "load":
+			await load();
+			break;
+		case "start":
+			await fire("session_start", { type: "session_start", reason: "startup" });
+			break;
+		case "drop":
+			// pi throws a load of its extensions away with no shutdown, as
+			// after the first pass of its project trust check.
+			handlers = new Map();
+			commands = new Map();
+			servers.clear();
+			break;
+		case "reload":
+			// pi ends the session, loads its extensions again into a new
+			// runner and starts the session there.
+			await fire("session_shutdown", { type: "session_shutdown", reason: "reload" });
+			handlers = new Map();
+			commands = new Map();
+			servers.clear();
+			await load();
+			await fire("session_start", { type: "session_start", reason: "reload" });
+			break;
+		case "write": {
+			fs.mkdirSync(path.dirname(s.path), { recursive: true });
+			fs.writeFileSync(s.path, s.text);
+			if (s.age) {
+				const at = (Date.now() - s.age) / 1000;
+				fs.utimesSync(s.path, at, at);
+			}
+			break;
+		}
+		case "tool":
+			await fire("tool_result", { type: "tool_result", toolName: s.tool, content: [{ type: "text", text: JSON.stringify(s.status) }] });
+			break;
+		case "command":
+			// A dialog waits for the user: the command goes on in the
+			// background while the steps go on.
+			commands.get("looprail").handler(s.args, ctx);
+			await new Promise((resolve) => setImmediate(resolve));
+			break;
+		case "watch":
+			watchers.get(s.path)?.();
+			break;
+		case "tick":
+			advance(s.ms);
+			break;
+		case "look":
+			look();
+			break;
+		default:
+			throw new Error("unknown step " + JSON.stringify(s));
+	}
+	await new Promise((resolve) => setImmediate(resolve));
+}
+let active = 0;
+for (const t of timers.values()) if (t.every) active++;
+console.log(JSON.stringify({ events, intervals, active }));
+"#
+
+/// The parts of pi's packages index.ts uses at run time: the rest of its
+/// imports are types, which node strips.
+priv fn pi_stubs() -> Vec<(str, str)> {
+    [
+        ("@earendil-works/pi-tui/index.js", "export class Text {\n\tconstructor(text) { this.text = text; }\n\trender() { return [this.text]; }\n\tinvalidate() {}\n}\nexport const truncateToWidth = (s, width) => (s.length > width ? s.slice(0, width) : s);\nexport const visibleWidth = (s) => s.length;\nexport const matchesKey = (data, key) => data === key;\n"),
+        ("@earendil-works/pi-coding-agent/index.js", "export {};\n"),
+    ]
+}
+
+@derive(std.Json)
+priv struct DriveEvent {
+    step: i64 = 0,
+    r#type: str = "",
+    text: str = "",
+    runs: Map<str, str> = Map.new<str, str>(),
+    status: str = "",
+    widget: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct DriveResult {
+    events: Vec<DriveEvent> = [],
+    /// How many tickers were started, and how many still run at the end.
+    intervals: i64 = 0,
+    active: i64 = 0,
+}
+
+/// How many events of the type there are whose text holds every one of
+/// parts.
+priv fn count(r: DriveResult, typ: str, parts: [str]) -> u64 {
+    let n: u64 = 0
+    for e in r.events {
+        if e.r#type != typ {
+            continue
+        }
+        let all = true
+        for p in parts {
+            all = all && e.text.contains(p)
+        }
+        if all {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The last look step's runs, or .None when the scenario has no look step.
+priv fn last_runs(r: DriveResult) -> Option<Map<str, str>> {
+    let i = r.events.len()
+    while i > 0 {
+        i -= 1
+        if r.events[i].r#type == "look" {
+            return .Some(r.events[i].runs.clone())
+        }
+    }
+    .None
+}
+
+/// The last look step's widget lines, joined.
+priv fn last_widget(r: DriveResult) -> str {
+    let i = r.events.len()
+    while i > 0 {
+        i -= 1
+        if r.events[i].r#type == "look" {
+            return std.text.join(r.events[i].widget.clone(), "\n")
+        }
+    }
+    ""
+}
+
+/// The steps of one run of the driver, each a JSON object, in a project
+/// folder whose runs folder is runs.
+priv struct Scenario {
+    cwd: str,
+    runs: str,
+    started: str,
+    steps: Vec<str>,
+}
+
+priv fn Scenario.add(mut s: Scenario, step: str) {
+    s.steps.push(step.clone())
+}
+
+priv fn Scenario.act(mut s: Scenario, what: str) {
+    s.add("{\"do\":${js(what)}}")
+}
+
+priv fn Scenario.dir(s: Scenario, run: str) -> str {
+    std.path.join(s.runs, run)
+}
+
+priv fn Scenario.write(mut s: Scenario, path: str, text: str, age_ms: i64) {
+    s.add("{\"do\":\"write\",\"path\":${js(path)},\"text\":${js(text)},\"age\":$age_ms}")
+}
+
+/// Writes the run's state.json, ended with exit when it is set, age_ms old.
+priv fn Scenario.state(mut s: Scenario, run: str, exit: Option<i64>, age_ms: i64, steps: [str]) {
+    let st = "{\"loop\":\"demo\",\"file\":${js(std.path.join(s.cwd, "demo.toml"))},\"started\":${js(s.started)},\"steps\":"
+    if steps.is_empty() {
+        st.push("null")
+    } else {
+        st.push("[${std.text.join(steps.to_vec(), ",")}]")
+    }
+    if exit is .Some(code) {
+        st.push(",\"exit\":$code")
+    }
+    st.push("}")
+    let path = std.path.join(s.dir(run), "state.json")
+    s.write(path, st, age_ms)
+}
+
+/// Writes the first file of the run's own log, age_ms old.
+priv fn Scenario.run_log(mut s: Scenario, run: str, age_ms: i64, lines: [str]) {
+    let text = std.text.join(lines.to_vec(), "\n")
+    text.push("\n")
+    let path = std.path.join(std.path.join(std.path.join(std.path.join(s.dir(run), "logs"), "0001"), "looprail"), "000001.jsonl")
+    s.write(path, text, age_ms)
+}
+
+/// Writes the run's run.lock with the PID of the looprail running it.
+priv fn Scenario.lock(mut s: Scenario, run: str, pid: i64) {
+    let path = std.path.join(s.dir(run), "run.lock")
+    s.write(path, "$pid", 0)
+}
+
+priv fn Scenario.tool(mut s: Scenario, name: str, run: str, state: str) {
+    let step = "{\"do\":\"tool\",\"tool\":${js("mcp__looprail__$name")},\"status\":{\"run_id\":${js(run)},\"dir\":${js(s.dir(run))},\"state\":${js(state)},\"loop\":\"demo\"}}"
+    s.add(step)
+}
+
+priv fn Scenario.tick(mut s: Scenario) {
+    s.add("{\"do\":\"tick\",\"ms\":1000}")
+}
+
+priv fn Scenario.watch(mut s: Scenario, run: str) {
+    let step = "{\"do\":\"watch\",\"path\":${js(s.dir(run))}}"
+    s.add(step)
+}
+
+priv fn Scenario.command(mut s: Scenario, args: str) {
+    s.add("{\"do\":\"command\",\"args\":${js(args)}}")
+}
+
+/// Runs the scenario under node, with index.ts beside the driver and the
+/// stubs of pi's packages in node_modules, in dir: what it did, or why it
+/// failed.
+priv fn drive(node: str, dir: str, s: Scenario) -> Result<DriveResult, str> needs { std.sys.Host } {
+    let index = std.sys.Fs.read_text(std.path.join(go_dir(), "index.ts")) ?? ""
+    if index.is_empty() {
+        return .Err("cannot read index.ts")
+    }
+    let files: Vec<(str, str)> = [("package.json", "{\"type\": \"module\"}"), ("index.ts", index), ("drive.ts", DRIVER)]
+    for (rel, text) in pi_stubs() {
+        let pkg = rel[..(rel.rfind("/") ?? 0)].clone()
+        files.push(("node_modules/$pkg/package.json", "{\"name\": \"$pkg\", \"type\": \"module\", \"exports\": \"./index.js\"}"))
+        files.push(("node_modules/$rel", text.clone()))
+    }
+    files.push(("scenario.json", "{\"cwd\":${js(s.cwd)},\"steps\":[${std.text.join(s.steps, ",")}]}"))
+    for (rel, text) in files {
+        if (try write(std.path.join(dir, rel), text)).is_err() {
+            return .Err("cannot write $rel")
+        }
+    }
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        env.push("$k=$v")
+    }
+    env.push("LOOPRAIL_RUN_DIR=${s.runs}")
+    let ran = run([node.clone(), std.path.join(dir, "drive.ts"), std.path.join(dir, "scenario.json")], .Some(env))
+    if !ran.ok {
+        return .Err("node: ${ran.out}${ran.err}")
+    }
+    let decoded = try std.json.decode<DriveResult>(ran.out.clone())
+    match decoded {
+        .Ok(r) => .Ok(r),
+        .Err(_) => .Err("not JSON: ${ran.out}"),
+    }
+}
+
+/// The cases of Go's TestExtensionStateLogic, by name.
+@derive(Copy)
+priv enum Case {
+    FirstLook,
+    EndOfToolRun,
+    EndOfFoundRun,
+    QuestionOnce,
+    Resume,
+    Cancel,
+    HourOld,
+    TwoCopies,
+    LoadThrownAway,
+}
+
+priv fn Case.name(c: Case) -> str {
+    match c {
+        .FirstLook => "first look",
+        .EndOfToolRun => "end of a run a tool started",
+        .EndOfFoundRun => "end of a run found in the folder",
+        .QuestionOnce => "question asked once",
+        .Resume => "resume",
+        .Cancel => "cancel",
+        .HourOld => "a question an hour old",
+        .TwoCopies => "two copies",
+        .LoadThrownAway => "a load thrown away",
+    }
+}
+
+/// The pids the scenarios lock runs with: a live one, this process's, and
+/// one no process has, of a process that just exited.
+@derive(Copy)
+priv struct Pids {
+    live: i64,
+    dead: i64,
+}
+
+/// Builds the steps of case c.
+priv fn build(c: Case, mut s: Scenario, pids: Pids) {
+    let question = rec(2, "question", "ask", "null", "Ship it?")
+    let answer = rec(3, "answer", "ask", "null", "yes")
+    let failed = "{\"name\":\"code\",\"status\":\"failed\"}"
+    let hour: i64 = 3_600_000
+    match c {
+        // What the first look finds is not news: a run that ended before
+        // the session is left out, and one that already waits is shown
+        // without a word.
+        .FirstLook => {
+            s.state("done", .Some(0), 0, [])
+            s.state("waits", .None, 0, [])
+            s.run_log("waits", 0, [question])
+            s.act("load")
+            s.act("start")
+            s.tool("get_looprail_status", "done", "passed")
+            s.tick()
+            s.act("look")
+        },
+        .EndOfToolRun => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("start")
+            s.tool("start_looprail", "r1", "running")
+            s.tick()
+            s.state("r1", .Some(0), 0, [])
+            s.tick()
+            s.tick()
+            s.act("look")
+        },
+        // Another session or a terminal owns a run found in the folder:
+        // only the user is told it ended.
+        .EndOfFoundRun => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("start")
+            s.tick()
+            s.state("r1", .Some(1), 0, [])
+            s.tick()
+            s.act("look")
+        },
+        .QuestionOnce => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("start")
+            s.tool("start_looprail", "r1", "running")
+            s.tick()
+            s.run_log("r1", 0, [question])
+            s.tick()
+            s.tick()
+            s.state("r1", .None, 0, [])
+            s.tick()
+            s.act("look")
+        },
+        // A resume closes the open answer dialog, and the question it
+        // asked is not asked again while the log still holds it.
+        .Resume => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("start")
+            s.tool("start_looprail", "r1", "running")
+            s.tick()
+            s.run_log("r1", 0, [question])
+            s.tick()
+            s.command("answer")
+            s.tool("resume_looprail", "r1", "running")
+            s.tick()
+            s.tick()
+            s.act("look")
+        },
+        // A cancel the tool reported stays a cancel when the run's record
+        // then ends with an exit code.
+        .Cancel => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("start")
+            s.tool("start_looprail", "r1", "running")
+            s.tick()
+            s.tool("cancel_looprail", "r1", "cancelled")
+            s.state("r1", .Some(1), 0, [failed])
+            s.watch("r1")
+            s.tick()
+            s.act("look")
+        },
+        // A run waiting on a question writes nothing until it is answered,
+        // so its age does not hide it while its looprail lives.
+        .HourOld => {
+            s.state("waits", .None, hour, [])
+            s.run_log("waits", hour, [question.clone()])
+            s.lock("waits", pids.live)
+            s.state("answered", .None, hour, [])
+            s.run_log("answered", hour, [question.clone(), answer])
+            s.lock("answered", pids.live)
+            s.state("killed", .None, hour, [])
+            s.run_log("killed", hour, [question])
+            s.lock("killed", pids.dead)
+            s.state("quiet", .None, hour, [])
+            s.run_log("quiet", hour, [rec(1, "step", "a", "null", "running")])
+            s.lock("quiet", pids.live)
+            s.act("load")
+            s.act("start")
+            s.tick()
+            s.act("look")
+        },
+        // With a project and a global install, pi loads the extension
+        // twice: one copy runs. After a reload the new copy runs.
+        .TwoCopies => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("load")
+            s.act("start")
+            s.tool("start_looprail", "r1", "running")
+            s.tick()
+            s.state("r1", .Some(0), 0, [])
+            s.tick()
+            s.act("look")
+            s.act("reload")
+            s.tick()
+            s.act("look")
+        },
+        // pi's project trust check loads the global extensions once and
+        // throws that load away, with no shutdown, before the load that
+        // runs: a copy of that load still runs.
+        .LoadThrownAway => {
+            s.state("r1", .None, 0, [])
+            s.act("load")
+            s.act("drop")
+            s.act("load")
+            s.act("load")
+            s.act("start")
+            s.tool("start_looprail", "r1", "running")
+            s.tick()
+            s.state("r1", .Some(0), 0, [])
+            s.tick()
+            s.act("look")
+        },
+    }
+}
+
+/// Whether the last look holds only the run waits, waiting on a question.
+priv fn only_waits(r: DriveResult) -> bool {
+    let .Some(runs) = last_runs(r) else { return false }
+    runs.len() == 1 && (runs.lookup("waits") ?? "") == "needs_input"
+}
+
+/// The state the last look gives run, or "".
+priv fn run_state(r: DriveResult, run: str) -> str {
+    let .Some(runs) = last_runs(r) else { return "" }
+    runs.lookup(run) ?? ""
+}
+
+/// What is wrong with what case c did, or "" when nothing is.
+priv fn check(c: Case, r: DriveResult) -> str {
+    let wrong: Vec<str> = []
+    match c {
+        .FirstLook => {
+            if !only_waits(r) {
+                wrong.push("runs, want only waits, needs_input")
+            }
+            let n = count(r, "sendMessage", []) + count(r, "notify", [])
+            if n != 0 {
+                wrong.push("$n messages or notes on the first look")
+            }
+        },
+        .EndOfToolRun => {
+            let n = count(r, "sendMessage", ["r1", "passed"])
+            if n != 1 {
+                wrong.push("$n end messages, want 1")
+            }
+            if run_state(r, "r1") != "passed" {
+                wrong.push("r1 ${run_state(r, "r1")}, want passed")
+            }
+        },
+        .EndOfFoundRun => {
+            let n = count(r, "sendMessage", [])
+            if n != 0 {
+                wrong.push("$n messages to the model")
+            }
+            let notes = count(r, "notify", ["r1", "failed"])
+            if notes != 1 {
+                wrong.push("$notes end notes, want 1")
+            }
+        },
+        .QuestionOnce => {
+            let n = count(r, "sendMessage", ["waits for an answer", "Ship it?"])
+            if n != 1 {
+                wrong.push("$n questions to the model, want 1")
+            }
+            if run_state(r, "r1") != "needs_input" {
+                wrong.push("r1 ${run_state(r, "r1")}, want needs_input")
+            }
+        },
+        .Resume => {
+            let n = count(r, "sendMessage", ["Ship it?"])
+            if n != 1 {
+                wrong.push("$n questions to the model, want 1")
+            }
+            if count(r, "dialogOpened", ["Ship it?"]) != 1 || count(r, "dialogClosed", []) != 1 {
+                wrong.push("the dialog did not open and close")
+            }
+            if count(r, "sendUserMessage", []) != 0 {
+                wrong.push("the closed dialog answered")
+            }
+            if run_state(r, "r1") != "needs_input" {
+                wrong.push("r1 ${run_state(r, "r1")}, want needs_input")
+            }
+        },
+        .Cancel => {
+            if run_state(r, "r1") != "cancelled" {
+                wrong.push("r1 ${run_state(r, "r1")}, want cancelled")
+            }
+            if !last_widget(r).contains("code") {
+                wrong.push("the record was not read after the cancel")
+            }
+            if count(r, "sendMessage", []) + count(r, "notify", []) != 0 {
+                wrong.push("a cancel the model made was reported back")
+            }
+        },
+        .HourOld => {
+            if !only_waits(r) {
+                wrong.push("runs, want only waits, needs_input")
+            }
+        },
+        .TwoCopies => {
+            let servers = count(r, "registerMcpServer", [])
+            if servers != 2 {
+                wrong.push("$servers server registrations, want one before and one after the reload")
+            }
+            let commands = count(r, "registerCommand", [])
+            if commands != 2 {
+                wrong.push("$commands /looprail registrations, want one before and one after the reload")
+            }
+            if r.intervals != 2 || r.active != 1 {
+                wrong.push("${r.intervals} tickers started and ${r.active} running, want 2 and 1")
+            }
+            let n = count(r, "sendMessage", ["r1", "passed"])
+            if n != 1 {
+                wrong.push("$n end messages, want 1")
+            }
+        },
+        .LoadThrownAway => {
+            let servers = count(r, "registerMcpServer", [])
+            if servers != 2 {
+                wrong.push("$servers server registrations, want one in each load")
+            }
+            let commands = count(r, "registerCommand", [])
+            if commands != 2 {
+                wrong.push("$commands /looprail registrations, want one in each load")
+            }
+            if r.intervals != 1 || r.active != 1 {
+                wrong.push("${r.intervals} tickers started and ${r.active} running, want 1 and 1")
+            }
+            let n = count(r, "sendMessage", ["r1", "passed"])
+            if n != 1 {
+                wrong.push("$n end messages, want 1")
+            }
+            if run_state(r, "r1") != "passed" {
+                wrong.push("r1 ${run_state(r, "r1")}, want passed")
+            }
+        },
+    }
+    if last_runs(r).is_none() {
+        wrong.push("the scenario has no look step")
+    }
+    if wrong.is_empty() {
+        return ""
+    }
+    "${c.name()}: ${std.text.join(wrong, "; ")}"
+}
+
+/// This process's pid, from /proc/self, or 0.
+priv fn own_pid() -> i64 needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve("/proc/self") ?? ""
+    let at = real.rfind("/") ?? real.len()
+    if at >= real.len() {
+        return 0
+    }
+    std.num.parse_i64(real[(at + 1)..].clone()) ?? 0
+}
+
+@timeout(secs: 120)
+test "the extension's state logic" {
+    provide { std.sys.Host } {
+        let .Some(node) = node_path() else {
+            assert !under_ci()
+            return
+        }
+        // A PID no process has: one that just exited.
+        let gone = std.sys.spawn_io(std.sys.argv_command(["true"]), std.sys.SpawnOptions.piped())?
+        let dead = gone.pid().to_i64()
+        gone.close_stdin()
+        assert gone.wait()? is .Code { code: 0 }
+        let pids = Pids { live: own_pid(), dead }
+        assert pids.live > 0
+        let started = std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1_000_000_000 * 1_000_000_000 })
+        let cases = [Case.FirstLook, Case.EndOfToolRun, Case.EndOfFoundRun, Case.QuestionOnce, Case.Resume, Case.Cancel, Case.HourOld, Case.TwoCopies, Case.LoadThrownAway]
+        for c in cases {
+            let tmp = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            let cwd = tmp.join("cwd")?
+            std.sys.Fs.make_dir_all(cwd)?
+            let s = Scenario { cwd: cwd.clone(), runs: std.path.join(cwd, "runs"), started: started.clone(), steps: [] }
+            build(c, mut s, pids)
+            let driven = drive(node, tmp.join("drive")?, s)
+            let why = match driven {
+                .Ok(r) => check(c, r),
+                .Err(e) => "${c.name()}: $e",
+            }
+            assert why == ""
+        }
+    }
+}
+
+/// The first name LINE uses of a looprail package other than this one, or
+/// "". A workspace member can use another's public names with no Dep in its
+/// manifest, so only the code says what it uses.
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        if !rest.starts_with("looprail.install.pi.") && !rest.starts_with("looprail.install.pi ") {
+            return rest.to_owned()
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses no other package of looprail" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            // embed_gen.blood holds the extension's text, which names
+            // looprail. in its strings, and no code.
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" && entry.name != "embed_gen.blood" && entry.name != ".blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        assert other_package(line) == ""
+                    }
+                }
+            }
+        }
+        assert seen > 0
+    }
+}
