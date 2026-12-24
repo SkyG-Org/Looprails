@@ -1,0 +1,360 @@
+namespace looprail.spec.catalog
+
+// Go's catalog_test.go, the test that the package uses only the looprail
+// packages Go's catalog imports, and tests of the folder a scope's
+// looprails are read from, which Go's package leaves to its callers' tests.
+
+/// The script check the spec's loader needs. No file these tests load runs
+/// a script, so any check fails the load.
+layer NoScripts: looprail.scriptworker.Check {
+    fn check(runtime: str, name: str, text: str) -> Vec<str> {
+        ["the catalog's tests check no $runtime script: $name"]
+    }
+}
+
+/// The folder of this package's sources, from the folder blood runs in.
+priv fn source_dir() -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("internal/spec/catalog/catalog.blood") ?? false { "internal/spec/catalog" } else { "." }
+}
+
+/// The looprail packages Go's catalog imports, and this package itself.
+/// looprail.spec.schema is what the spec's inputs are made of, which Go
+/// reaches through spec's types, and looprail.scriptworker the check the
+/// spec's loader needs: imports.toml allows both. looprail.gostd stands with
+/// std, as Go imports its standard library freely. No other package under
+/// looprail.spec is allowed.
+priv fn allowed(rest: str) -> bool {
+    for p in ["looprail.harnessauth.", "looprail.mcpauth.", "looprail.protocol.events.", "looprail.scriptworker.", "looprail.gostd."] {
+        if rest.starts_with(p) {
+            return true
+        }
+    }
+    if !rest.starts_with("looprail.spec.") {
+        return false
+    }
+    let at: u64 = "looprail.spec.".len()
+    let end = at
+    while end < rest.len() && is_name_byte(rest.byte(end)) && rest.byte(end) != '.' {
+        end += 1
+    }
+    let first = if at < rest.len() { rest.byte(at) } else { 'A' }
+    let package = end < rest.len() && rest.byte(end) == '.' && first >= 'a' && first <= 'z'
+    if !package {
+        return true
+    }
+    let name: view str = rest[at..end]
+    name.to_owned() == "schema" || name.to_owned() == "catalog"
+}
+
+/// Whether b may stand before a name's dot, so that looprail. there is a
+/// field, as in h.looprail.clone(), and no package.
+priv fn is_name_byte(b: u8) -> bool {
+    b == '.' || b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+/// The first name line uses of a looprail package Go's catalog does not
+/// import, or "".
+priv fn other_package(line: str) -> str {
+    let at: u64 = 0
+    while (try line.find_from("looprail.", at)) is .Ok(found) {
+        let rest: view str = line[found..]
+        let tail = rest.to_owned()
+        if !(found > 0 && is_name_byte(line.byte(found - 1))) && !allowed(tail) {
+            return tail
+        }
+        at = found + 1
+    }
+    ""
+}
+
+test "it uses only the looprail packages Go's catalog imports" {
+    provide { std.sys.Host } {
+        let dir = source_dir()
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") && entry.name != "package.blood" {
+                seen += 1
+                let text = std.sys.Fs.read_text(std.path.join(dir, entry.name))?
+                for line in text.lines() {
+                    if !line.trim().starts_with("//") && !line.trim().starts_with("namespace ") {
+                        let other = other_package(line)
+                        std.test.assert_msg(other == "", "${entry.name} uses $other")
+                    }
+                }
+            }
+        }
+        assert seen > 0
+        assert other_package("looprail.front.model.View") != ""
+        assert other_package("looprail.spec.tomldoc.parse") != ""
+        assert other_package("looprail.spec.rules.Arg") != ""
+        assert other_package("looprail.spec.schema.sprint(looprail.spec.to_schema(x)), looprail.spec.MAX_RUN_BYTES") == ""
+        assert other_package("looprail.spec.File, looprail.mcpauth.kept") == ""
+        assert other_package("h.looprail.clone(), (looprail.front.x)") != ""
+        assert other_package("h.looprail.clone()") == ""
+    }
+}
+
+/// Writes each (name, text) of files into dir.
+fn write_all(dir: str, files: [(str, str)]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for x in files {
+        std.sys.write_text(looprail.gostd.join(dir, x.0), x.1)?
+    }
+}
+
+test "a broken file keeps its name" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-names")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        write_all(dir, [
+            ("named.toml", "[metadata]\nspec_version = \"1.0.0\"\nname = \"release\"\n[[step.a]]\nkind = \"nope\"\n"),
+            ("broken.toml", "[metadata]\nspec_version = \"1.0.0\"\nname = \"release\n"),
+            ("named.json", "{\"metadata\":{\"spec_version\":\"1.0.0\",\"name\":\"ship\"},\"step\":3}"),
+            ("blank.json", "{\"metadata\":{\"spec_version\":\"1.0.0\",\"name\":\"  \"}}"),
+        ])?
+        for want in [("named.toml", "release"), ("broken.toml", "broken"), ("named.json", "ship"), ("blank.json", "blank")] {
+            let got = name_of(looprail.gostd.join(dir, want.0))
+            std.test.assert_msg(got == want.1, "${want.0}: $got, want ${want.1}")
+        }
+    }
+}
+
+test "name_of reads the name as Go's decoders do" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-name-of")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let cases: Vec<(str, str, str)> = [
+            ("skip.json", "{\"metadata\":{\"name\":3,\"name\":\"after\"}}", "after"),
+            ("later.json", "{\"metadata\":5,\"Metadata\":{\"NAME\":\"folded\"}}", "folded"),
+            ("kept.json", "{\"metadata\":{\"name\":\"ok\"},\"metadata\":[1],\"metadata\":{\"name\":null}}", "ok"),
+            ("list.json", "[{\"metadata\":{\"name\":\"no\"}}]", "list"),
+            ("bad.json", "{\"metadata\":{\"name\":\"no\"}} trailing", "bad"),
+            ("upper.toml", "[METADATA]\nName = \"upper\"\n", "upper"),
+            ("number.toml", "[metadata]\nname = 3\n", "number"),
+            ("table.toml", "metadata = 5\n", "table"),
+            (".toml", "[metadata]\nname = \" \"\n", ""),
+        ]
+        for c in cases {
+            std.sys.write_text(looprail.gostd.join(dir, c.0), c.1)?
+            let got = name_of(looprail.gostd.join(dir, c.0))
+            std.test.assert_msg(got == c.2, "${c.0}: $got, want ${c.2}")
+        }
+        assert name_of(looprail.gostd.join(dir, "none.toml")) == "none"
+    }
+}
+
+/// The head of a looprail named name with one shell step.
+priv fn shell_file(name: str) -> str {
+    "[metadata]\nspec_version = \"1.2.6\"\nname = \"$name\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n"
+}
+
+test "a scope is the looprail files of its folder, by name, and links to files" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-scope")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let home = tmp.join("home")?
+        let dir = looprails_dir(project)
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all(looprail.gostd.join(dir, "sub.toml"))?
+        std.sys.Fs.make_dir_all(looprail.gostd.join(dir, "nested"))?
+        write_all(dir, [
+            ("b.toml", shell_file("bee")), ("A.TOML", shell_file("a")), ("c.Json", "{\"metadata\":{\"spec_version\":\"1.2.6\",\"name\":\"see\"},\"step\":3}"),
+            ("notes.md", "Notes."), ("toml", shell_file("bare")), ("nested/deep.toml", shell_file("deep")),
+        ])?
+        std.sys.write_text(tmp.join("outside.toml")?, shell_file("linked"))?
+        std.sys.Fs.symlink(tmp.join("outside.toml")?, looprail.gostd.join(dir, "link.toml"))?
+        std.sys.Fs.symlink(looprail.gostd.join(dir, "nested"), looprail.gostd.join(dir, "dirlink.toml"))?
+        std.sys.Fs.symlink(tmp.join("gone.toml")?, looprail.gostd.join(dir, "dangling.toml"))?
+        std.sys.Fs.symlink(looprail.gostd.join(dir, "loop.toml"), looprail.gostd.join(dir, "loop.toml"))?
+        let got = files(dir)?
+        let want: Vec<str> = []
+        for name in ["A.TOML", "b.toml", "c.Json", "link.toml"] {
+            want.push(looprail.gostd.join(dir, name))
+        }
+        std.test.assert_msg(got == want, "files: ${std.text.join(got, ", ")}")
+        let res = list(project, home, false)?
+        let names: Vec<str> = []
+        for l in res.looprails {
+            names.push("${l.name} ${l.scope} ${l.errors.is_some()}")
+        }
+        std.test.assert_msg(names == ["a project false", "bee project false", "see project true", "linked project false"].to_vec(), std.text.join(names, "; "))
+        assert res.clashes.is_empty()
+        let global = list(project, home, true)?
+        assert global.looprails.is_empty()
+        assert global.write_text() == "no looprails found\n"
+        let missing = try files(tmp.join("none")?)
+        assert missing.err().map({ move e => e.missing }) == .Some(true)
+    }
+}
+
+test "a scope that cannot be read fails, and a folder that is the home's is listed once" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-unread")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        std.sys.Fs.make_dir_all(looprail.gostd.join(project, ".agents"))?
+        std.sys.write_text(looprails_dir(project), "a file")?
+        let failed = try list(project, tmp.join("home")?, false)
+        let text = failed.err().map({ move e => e.text }) ?? ""
+        std.test.assert_msg(std.text.lower(text) == std.text.lower("open ${looprails_dir(project)}: not a directory"), text)
+        let home = tmp.join("home")?
+        let dir = looprails_dir(home)
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(looprail.gostd.join(dir, "x.toml"), shell_file("x"))?
+        let once = list(home, home, false)?
+        assert once.looprails.len() == 1
+        assert once.looprails[0].scope == SCOPE_GLOBAL
+        assert places(home, home).len() == 1
+        assert places(project, home).len() == 2
+        std.sys.Fs.symlink(looprail.gostd.join(dir, "loop"), looprail.gostd.join(dir, "loop"))?
+        let looped = try files(looprail.gostd.join(dir, "loop"))
+        let why = looped.err().map({ move e => e.text }) ?? ""
+        std.test.assert_msg(why.starts_with("open ") && std.text.lower(why).ends_with(": too many levels of symbolic links"), why)
+    }
+}
+
+test "a FIFO or a file too big in a scope fails to load and never hangs the listing" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-fifo")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let dir = looprails_dir(project)
+        std.sys.Fs.make_dir_all(dir)?
+        let big = looprail.gostd.join(dir, "big.toml")
+        let fifo = looprail.gostd.join(dir, "pipe.toml")
+        assert run_ok(["mkfifo", fifo.clone()])
+        assert run_ok(["truncate", "-s", "${looprail.spec.MAX_RUN_BYTES + 1}", big.clone()])
+        let res = list(project, tmp.join("home")?, false)?
+        assert res.looprails.len() == 2
+        let paths: Vec<str> = [big.clone(), fifo.clone()]
+        for i in 0..paths.len() {
+            let path = paths[i].clone()
+            let l = res.looprails[i].clone()
+            assert l.name == looprail.gostd.base_of(path).replace(".toml", "")
+            let errs = l.errors ?? []
+            std.test.assert_msg(errs.len() == 1 && errs[0].rule == "file-read" && errs[0].field == "", res.json())
+            std.test.assert_msg(errs[0].message.starts_with("open $path: ") && errs[0].message.len() > "open $path: ".len(), errs[0].message)
+            assert name_of(path) == l.name
+        }
+        assert !validate(fifo, project).valid
+        let found = find("pipe", project, tmp.join("home")?)?
+        assert found == [Match { scope: SCOPE_PROJECT, file: fifo }].to_vec()
+        let piped = tmp.join("piped")?
+        std.sys.Fs.make_dir_all(looprail.gostd.join(piped, ".agents"))?
+        assert run_ok(["mkfifo", looprails_dir(piped)])
+        let failed = try list(piped, tmp.join("home")?, false)
+        let e = failed.err() ?? DirError { text: "" }
+        std.test.assert_msg(!e.missing && e.text.starts_with("open ${looprails_dir(piped)}: "), e.text)
+        assert (try find("x", piped, tmp.join("home")?)).is_err()
+    }
+}
+
+/// Whether argv, a tool of the dev shell's coreutils, ran and exited 0.
+priv fn run_ok(argv: [str]) -> bool needs { std.sys.Process } {
+    let ran = try std.sys.run_argvs([argv.to_vec()], 1)
+    match ran {
+        .Ok(outs) => outs.len() == 1 && outs[0].status is .Code { code: 0 },
+        .Err(_) => false,
+    }
+}
+
+@timeout(secs: 600)
+test "a scope of 100,000 other files lists its looprails and their clashes" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-many")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let dir = looprails_dir(project)
+        std.sys.Fs.make_dir_all(dir)?
+        let count: u64 = 100_000
+        for i in 0..count {
+            let fd = std.sys.Fs.open(looprail.gostd.join(dir, "note-$i.md"), std.sys.OpenHow.CreateNew)?
+            std.sys.Fs.close(move fd)?
+        }
+        for i in 0..20 {
+            std.sys.write_text(looprail.gostd.join(dir, "rail-$i.toml"), shell_file("rail-${i % 10}"))?
+        }
+        let res = list(project, tmp.join("home")?, false)?
+        assert res.looprails.len() == 20
+        assert res.clashes.len() == 10
+        for l in res.looprails {
+            assert l.clash
+        }
+        assert res.clashes[0].name == "rail-0"
+        assert res.clashes[0].files == [looprail.gostd.join(dir, "rail-0.toml"), looprail.gostd.join(dir, "rail-10.toml")].to_vec()
+    }
+}
+
+test "validate and list write what is wrong as Go does" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-validate")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let dir = looprails_dir(project)
+        std.sys.Fs.make_dir_all(dir)?
+        write_all(dir, [
+            ("ok.toml", "[metadata]\nspec_version = \"1.2.6\"\nname = \"ok\"\ndescription = \"Does it.\"\n\n[inputs.static]\ncount = { description = \"How many.\", schema = { type = \"integer\" }, default = 2 }\nslug = { description = \"A slug.\", schema = { type = \"string\" } }\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"A.\"\nrun = [\"true\"]\n"),
+            ("bad.toml", "[metadata]\nspec_version = \"1.2.6\"\nname = \"ok\"\n\n[[step.a]]\nkind = \"nope\"\n"),
+        ])?
+        let good = validate(looprail.gostd.join(dir, "ok.toml"), project)
+        std.test.assert_msg(good.valid, good.text())
+        assert good.text() == "${looprail.gostd.join(dir, "ok.toml")} is valid\n"
+        assert good.json().contains("\"errors\": []")
+        let bad = validate(looprail.gostd.join(dir, "bad.toml"), project)
+        assert !bad.valid && !bad.errors.is_empty()
+        assert bad.text() == "${looprail.gostd.join(dir, "bad.toml")} is not valid:\n${bad.error_text()}\n"
+        let res = list(project, tmp.join("home")?, false)?
+        let text = res.write_text()
+        let want = "${looprail.gostd.join(dir, "bad.toml")} (project) is not valid:\n"
+        std.test.assert_msg(text.starts_with(want), text)
+        std.test.assert_msg(text.contains("ok (project) ${looprail.gostd.join(dir, "ok.toml")}\n  Does it.\n  input count: integer, default 2\n    How many.\n  input slug: string, required\n    A slug.\n  step a (shell)\n    A.\n"), text)
+        std.test.assert_msg(text.ends_with("clash: ok is the name of ${looprail.gostd.join(dir, "bad.toml")} and ${looprail.gostd.join(dir, "ok.toml")}\n"), text)
+        let found = find("ok", project, tmp.join("home")?)?
+        assert found.len() == 2
+    }
+}
+
+/// A looprail named name whose one step runs the looprail at next.
+priv fn runner_file(name: str, next: str) -> str {
+    "[metadata]\nspec_version = \"1.2.6\"\nname = \"$name\"\n\n[[step.c]]\nkind = \"looprail\"\ndescription = \"C.\"\nlooprail = \"$next\"\n"
+}
+
+@timeout(secs: 600)
+test "a chain of looprails as deep as the spec loads is listed with its errors and logins" {
+    provide { std.sys.Host, NoScripts } {
+        let tmp = std.r#test.TempDir.with_prefix("catalog-deep")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        let dir = looprails_dir(project)
+        let chain = looprail.gostd.join(project, "chain")
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all(chain)?
+        let depth: u64 = looprail.spec.MAX_RUN_DEPTH - 1
+        write_all(dir, [("top.toml", runner_file("top", "chain/c0.toml")), ("broken.toml", runner_file("broken", "chain/b0.toml"))])?
+        for i in 0..depth {
+            write_all(chain, [("c$i.toml", runner_file("c$i", "chain/c${i + 1}.toml")), ("b$i.toml", runner_file("b$i", "chain/b${i + 1}.toml"))])?
+        }
+        let end = "${top("end")}\n[mcp-servers.tracker]\nurl = \"https://needed.example.com/mcp\"\nauth = { type = \"oauth\" }\n\n[[step.find]]\nkind = \"mcp\"\ndescription = \"Finds.\"\nserver = \"tracker\"\ntool = \"search\"\n"
+        write_all(chain, [("c$depth.toml", end), ("b$depth.toml", "${top("end")}\n[[step.x]]\nkind = \"nope\"\n")])?
+        let res = list(project, tmp.join("home")?, false)?
+        res.logins(looprail.mcpauth.Store { dir: tmp.join("auth")? }, looprail.harnessauth.Store { dir: tmp.join("records")? }, { _name => .None })
+        assert res.looprails.len() == 2
+        let bad = res.looprails[0].clone()
+        let good = res.looprails[1].clone()
+        assert bad.name == "broken" && good.name == "top"
+        let levels: u64 = 0
+        let errs = bad.errors ?? []
+        while !errs.is_empty() {
+            levels += 1
+            errs = errs[0].errors.clone()
+        }
+        std.test.assert_msg(levels == depth + 2, "the errors nest $levels deep")
+        std.test.assert_msg(good.login == LOGIN_NEEDED && good.servers.len() == 1, "top: ${good.login}")
+        assert good.servers[0].step.split("/").len() == depth + 1
+        let js = res.json()
+        std.test.assert_msg(js.contains("\"needed\"") && js.contains("\"top\""), "the JSON has no login")
+        assert res.write_text().contains("step c (looprail)")
+    }
+}

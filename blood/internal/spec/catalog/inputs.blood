@@ -1,0 +1,40 @@
+namespace looprail.spec.catalog
+
+// The static inputs of a listed looprail as the inputs event shows them,
+// Go's events.Fields. Until events.fields takes the spec's Input, as its
+// spec_input.blood says, each input is made its SpecInput here: its
+// default and each schema keyword as std.json's value, read back from the
+// JSON that spec/schema writes of it. A value std.json cannot read, as a
+// float that is no number or one nested deeper than std.json.MAX_DEPTH,
+// is null, where Go's listing writes no JSON at all.
+
+/// The inputs as the inputs event shows them.
+priv fn fields_of(inputs: [looprail.spec.Input]) -> Vec<looprail.protocol.events.Field> {
+    let specs: Vec<looprail.protocol.events.SpecInput> = []
+    for d in inputs {
+        let schema: Map<str, std.json.Value> = Map.new()
+        if d.decl.schema is .Some(s) {
+            let table = s.table()
+            for k in table.keys_view() {
+                let .Some(v) = table.get_view(k) else { continue }
+                schema.insert(k.clone(), json_of(v.to_owned()))
+            }
+        }
+        let default: Option<std.json.Value> = .None
+        if d.decl.default is .Some(given) {
+            default = .Some(json_of(looprail.spec.to_schema(given)))
+        }
+        specs.push(looprail.protocol.events.SpecInput { name: d.name.clone(), description: d.decl.description.clone(), default, schema })
+    }
+    looprail.protocol.events.fields(specs)
+}
+
+/// v as std.json's value, null when std.json cannot read what spec/schema
+/// writes of it.
+priv fn json_of(v: looprail.spec.schema.Value) -> std.json.Value {
+    let parsed = try std.json.Value.parse(looprail.spec.schema.json_text(v))
+    match move parsed {
+        .Ok(x) => x,
+        .Err(_) => std.json.Value.Null,
+    }
+}
