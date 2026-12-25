@@ -5,6 +5,7 @@
 # without the network.
 use std/assert
 use fixmain.nu *
+use shared.nu [scratch-dir]
 
 const fixmain = path self | path dirname | path join fixmain.nu
 const workflow = path self | path dirname | path join .. .. .. .github workflows main-checks.yml
@@ -255,7 +256,15 @@ def "test push-fix pushes a passing fix to main, and nothing while a check fails
     assert equal (^git -C $r.origin rev-parse main | str trim) $commit "a failing fix is never pushed"
 
     let message = fix-message $commit "https://example.com/run/7" "Fixed the race in X."
-    let fixed = push-fix $path $commit [] $message
+    let cache = tmp cache
+    let fixed = with-env { XDG_CACHE_HOME: $cache } {
+      let scratch = scratch-dir (^git -C $path rev-parse --show-toplevel | str trim) --fs-type tmpfs
+      mkdir $scratch
+      let fixed = push-fix $path $commit [] $message
+      assert not ($scratch | path exists) "the pushed checkout's scratch folder is kept"
+      $fixed
+    }
+    rm --recursive --force $cache
     assert equal (^git -C $r.origin rev-parse main | str trim) $fixed.pushed
     assert equal (^git -C $r.origin log -1 --format=%B main | str trim) $"Fix main-checks on ($commit | str substring 0..<9)\n\nhttps://example.com/run/7\n\nFixed the race in X."
     assert equal (^git -C $r.origin rev-parse $"($fixed.pushed)^" | str trim) $commit "the fix sits on the commit it fixes"
