@@ -45,14 +45,15 @@ A step of `kind = "looprail"` may set `input` to an object. Its keys name the ch
 
 **If you omit `input`, the current rules stay in effect.** A single call passes the caller's inputs that match the child's by name. With `for_each`, the matching fields come from each item instead. A non-object item supplies the field `item`.
 
-**If you write `input`, you choose the whole argument list.** Only the names you list are passed. For every name you leave out, the child uses its own default. Leaving out a required input is an error.
+**Specifying `input` disables all implicit input passing by name.** This applies even to `input = {}`. LoopRail passes only the arguments listed in `input`. It never fills in omitted arguments from the caller's inputs or from a `for_each` item, even when the names match. An omitted argument uses the child's default. If it has no default, the call fails to load.
 
-For example, suppose the caller has `base = "release"` and the child declares `base` with a default of `"main"`. Assume all other child inputs have defaults.
+For example, suppose the caller has `base = "release"` and the child defaults to `issue = 0` and `base = "main"`. Assume all other child inputs have defaults.
 
 | What you write on a single call | Child's `base` | Why |
 | --- | --- | --- |
 | Omit the field | `"release"` | The name matches. |
 | `input = {}` | `"main"` | The empty object passes no arguments. |
+| `input = { issue = 123 }` | `"main"` | Only `issue` is passed. The caller's `base` is ignored. |
 | `input = { base = "staging" }` | `"staging"` | The call supplies a value. |
 
 ### Where values come from
@@ -120,6 +121,8 @@ Suppose `state.tickets` contains `[{"number": 123}, {"number": 456}]` and the ca
 | --- | --- | --- | --- |
 | First ticket | `123` | `"release"` | `false` |
 | Second ticket | `456` | `"release"` | `false` |
+
+If a ticket also contains `"close": true` and you remove `close` from the mapping, the child uses its own default for `close`. To pass the ticket's value, write `close = "{{ each.close }}"` in TOML.
 
 ## Compatibility
 
