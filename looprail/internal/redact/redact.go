@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -115,23 +116,16 @@ func secretValue(s string, sep, sepEnd int, v string) bool {
 // Exact is the replacer that hides the run's own secrets: values, a
 // variable's name to its value, each as [env.NAME], and labelled, a value
 // to its label, each as [label], with the length of the longest text it
-// replaces. Each value is hidden as it is and in the forms JSON, a query
-// and a path escape it to, so text that repeats it escaped hides it too. A
-// value of both is hidden as the variable. A longer text is hidden first,
-// so a value that holds another is hidden whole.
+// replaces. Each value is hidden as it is and in each of Forms, so text
+// that repeats it quoted or escaped hides it too. A value of both is
+// hidden as the variable. A longer text is hidden first, so a value that
+// holds another is hidden whole.
 func Exact(values, labelled map[string]string) (*strings.Replacer, int) {
 	type form struct{ text, shown string }
 	var forms []form
 	add := func(v, shown string) {
-		if v == "" {
-			return
-		}
-		forms = append(forms, form{v, shown})
-		quoted, _ := json.Marshal(v)
-		for _, f := range []string{string(quoted[1 : len(quoted)-1]), url.QueryEscape(v), url.PathEscape(v)} {
-			if f != v {
-				forms = append(forms, form{f, shown})
-			}
+		for _, f := range Forms(v) {
+			forms = append(forms, form{f, shown})
 		}
 	}
 	env := map[string]bool{}
@@ -157,3 +151,52 @@ func Exact(values, labelled map[string]string) (*strings.Replacer, int) {
 	}
 	return strings.NewReplacer(pairs...), longest
 }
+
+// Forms are the texts v shows as, each once, v first: v as it is, its URL
+// forms, which are url.QueryEscape, url.PathEscape and url.URL.EscapedPath
+// for a path that holds v as one segment, and each of those quoted once or
+// twice. A quoting is what JSON, with or without its HTML escapes, and
+// strconv.Quote write inside the quotes, and a JSON one also with / as \/.
+// An empty v has none.
+func Forms(v string) []string {
+	if v == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var forms []string
+	add := func(f string) {
+		if f != "" && !seen[f] {
+			seen[f] = true
+			forms = append(forms, f)
+		}
+	}
+	quotings := func(s string) []string {
+		h, p := jsonInner(s, true), jsonInner(s, false)
+		q := strconv.Quote(s)
+		return []string{h, p, slashed(h), slashed(p), q[1 : len(q)-1]}
+	}
+	for _, b := range []string{v, url.QueryEscape(v), url.PathEscape(v), (&url.URL{Path: "/" + v}).EscapedPath()[1:]} {
+		add(b)
+		for _, once := range quotings(b) {
+			add(once)
+			for _, twice := range quotings(once) {
+				add(twice)
+			}
+		}
+	}
+	return forms
+}
+
+// jsonInner is s as a JSON string without its quotes, with or without the
+// HTML escapes of <, > and &.
+func jsonInner(s string, html bool) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(html)
+	_ = enc.Encode(s)
+	out := strings.TrimSuffix(b.String(), "\n")
+	return out[1 : len(out)-1]
+}
+
+// slashed is JSON text with each / written as \/, as PHP writes it.
+func slashed(s string) string { return strings.ReplaceAll(s, "/", `\/`) }
