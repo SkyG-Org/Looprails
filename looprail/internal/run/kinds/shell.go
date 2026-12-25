@@ -63,7 +63,7 @@ func (sh Shell) Run(ctx context.Context, t *engine.Task) engine.Result {
 	if within == nil {
 		within = withTimeLimit
 	}
-	return attempts(ctx, t, within, r.attempt)
+	return r.secrets.hideResult(attempts(ctx, t, within, r.attempt))
 }
 
 // commandList is the commands a step runs in order through sh -c: the field
@@ -149,19 +149,9 @@ func (r *shellRun) close() { r.log.Close() }
 
 // note writes a line of looprail's own into output.log.
 func (r *shellRun) note(format string, args ...any) {
-	w := r.logWriter()
+	w := r.secrets.writer(r.log)
 	fmt.Fprintf(w, format+"\n", args...)
 	closeLog(w)
-}
-
-// logWriter is what writes into output.log: the file itself, or, when the
-// step has secrets, a writer that hides them and must be closed with
-// closeLog.
-func (r *shellRun) logWriter() io.Writer {
-	if r.secrets == nil {
-		return r.log
-	}
-	return &hidingWriter{hide: r.secrets.Hide, w: r.log}
 }
 
 func closeLog(w io.Writer) {
@@ -328,9 +318,9 @@ func (r *shellRun) command(ctx context.Context, a attempt, i int, line string) r
 		group.Release()
 		return ran{err: err}
 	}
-	file := r.logWriter()
 	end := &tail{}
-	out := io.MultiWriter(file, t.Output, end)
+	file := r.secrets.writer(io.MultiWriter(r.log, end))
+	out := io.MultiWriter(file, t.Output)
 	cmd := shellCommand(ctx, line)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = t.Cwd, r.env, out, out
 	group.Join(cmd)

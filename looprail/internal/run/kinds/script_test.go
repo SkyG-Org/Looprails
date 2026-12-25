@@ -148,6 +148,49 @@ func TestAScriptsRejectedOutputIsInItsLog(t *testing.T) {
 	}
 }
 
+// A script on an external runtime hides the values of the variables the
+// MCP servers name, as a shell step does: in output.log, in the task log's
+// records, in its error and in the events.
+func TestAScriptHidesTheMCPServersSecrets(t *testing.T) {
+	const secret = "s3cret-gh-token"
+	t.Setenv("LOOPRAIL_TEST_GH_TOKEN", secret)
+	t.Setenv(MCPServersEnv, `[{"name":"gh","command":"gh-mcp","env":["LOOPRAIL_TEST_GH_TOKEN"]}]`)
+	for _, c := range []struct{ name, script, log, err string }{
+		{"stderr", `echo "token $LOOPRAIL_TEST_GH_TOKEN" >&2; exit 1`, "token [env.LOOPRAIL_TEST_GH_TOKEN]\n", "token [env.LOOPRAIL_TEST_GH_TOKEN]"},
+		{"stdout", `printf 'token %s' "$LOOPRAIL_TEST_GH_TOKEN"`, "looprail: the command printed:\ntoken [env.LOOPRAIL_TEST_GH_TOKEN]\n", "printed text that is not JSON"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runLooprail(t, shRuntime+`
+[[step.s]]
+kind = "script"
+description = "Prints the token."
+runtime = "sh"
+script = '''
+`+c.script+`
+'''
+`, nil)
+			if got := r.st.get("s").Error; r.code != 1 || strings.Contains(got, secret) || !strings.Contains(got, c.err) {
+				t.Errorf("exit %d, error %q; want it to fail holding %q and not the secret", r.code, got, c.err)
+			}
+			if got := outputLog(t, r.runDir, "s"); strings.Contains(got, secret) || !strings.Contains(got, c.log) {
+				t.Errorf("output.log holds %q, want %q and not the secret", got, c.log)
+			}
+			recs := shellRecords(t, r.runDir, "s~1")
+			if len(recs) == 0 {
+				t.Fatal("no records of the step")
+			}
+			for _, rec := range recs {
+				if strings.Contains(rec.Text, secret) || strings.Contains(string(rec.Data), secret) {
+					t.Errorf("record %+v holds the secret", rec)
+				}
+			}
+			if b, err := json.Marshal(r.st.events); err != nil || strings.Contains(string(b), secret) {
+				t.Errorf("the events hold the secret: %v", err)
+			}
+		})
+	}
+}
+
 // A script step that declares no outputs ignores its result, which must
 // still be one JSON value.
 func TestAScriptWithNoOutputsIgnoresItsResult(t *testing.T) {

@@ -124,6 +124,24 @@ func (s *secrets) result(r engine.Result) engine.Result {
 	return r
 }
 
+// hideResult is result, or r as it is when s is nil, as a step with no
+// secrets has.
+func (s *secrets) hideResult(r engine.Result) engine.Result {
+	if s == nil {
+		return r
+	}
+	return s.result(r)
+}
+
+// writer is w, or, when s is not nil, a writer that hides the values in
+// what goes to w, a line at a time, and must be closed with closeLog.
+func (s *secrets) writer(w io.Writer) io.Writer {
+	if s == nil {
+		return w
+	}
+	return &hidingWriter{hide: s.Hide, w: w}
+}
+
 // scope resolves env references from the values, and the rest through the
 // task's scope.
 func (s *secrets) scope(r tmpl.Resolver) envScope {
