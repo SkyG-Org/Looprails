@@ -6,6 +6,12 @@ namespace looprail.linemap.words {
   // count is n and the noun, as one word or many, or '' for none.
   const count = (n: number, one: string, many: string): string => (n ? n + ' ' + (n === 1 ? one : many) : '');
 
+  // many is n and the noun, as one word or many, "0 steps" for none.
+  export const many = (n: number, one: string, more: string): string => n + ' ' + (n === 1 ? one : more);
+
+  // base is the file name a path ends in.
+  export const base = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() || path;
+
   // glance is the line at a glance, one part per fact, the counts of zero
   // left out: "12 steps in 11 stages", "up to 8 at once", "2 gates",
   // "1 way back", "1 way on", "1 ask of a person", "1 nested looprail".

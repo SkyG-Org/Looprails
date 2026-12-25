@@ -8,7 +8,8 @@
 // card's ✕ and a tap on the empty map end it. A redraw keeps the focus on
 // the stop it was on, and a focused stop is not dimmed. Under reduced motion nothing
 // animates, with a stop picked too, and a file with an on_fail draws its
-// way back, so its drift is among what holds still.
+// way back, so its drift is among what holds still. Enter on a nested chip
+// dives and puts the focus on Back, and Enter on Back comes back.
 (() => {
   const errors = [];
   addEventListener('error', (e) => errors.push('error: ' + e.message));
@@ -168,6 +169,25 @@
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) still();
     strip('clear').click();
     await tick();
+
+    // Enter on a nested chip dives, at the top at once, and puts the focus
+    // on Back; Enter on Back comes back, with the focus on the chip. A
+    // button takes Enter as a click.
+    const chip = $('#lm-page-map .lm-map button.nest[data-nest]');
+    if (chip) {
+      const nest = chip.dataset.nest;
+      chip.focus();
+      chip.click();
+      await tick();
+      const back = $('#lm-trail button.lm-back');
+      want('Back after Enter on a nested chip', !!back, true);
+      want('the focus after Enter on a nested chip', document.activeElement === back, true);
+      want('the scroll after a dive', scrollY, 0);
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) still();
+      back.click();
+      await tick();
+      want('the focus after Enter on Back', document.activeElement?.dataset?.nest, nest);
+    }
 
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const d = JSON.parse(document.getElementById('looprail-definition').textContent);

@@ -28,8 +28,10 @@ namespace looprail.linemap.map {
 
   const app = () => looprail.linemap.app;
 
-  // shell is the page's parts, written once.
+  // shell is the page's parts, written once: the head, which is T3 when
+  // dived in and hidden at the root, the bar, the map and its key.
   const shell =
+    '<div class="lm-mhead" id="lm-mhead" hidden></div>' +
     '<div class="lm-bar" id="lm-bar"><div class="lm-strip lm-glance" id="lm-strip" aria-live="polite"></div></div>' +
     '<div class="lm-mhost" id="lm-mhost"><div class="lm-mscroll"><div class="lm-map"></div></div></div>' +
     '<div class="lm-legend" id="lm-legend"></div>';
@@ -49,6 +51,9 @@ namespace looprail.linemap.map {
     if (!host.querySelector('#lm-mhost')) looprail.markup.put(host, shell);
     listen();
     const place = app().current();
+    const head = host.querySelector<HTMLElement>('#lm-mhead')!;
+    head.hidden = !place.at.length;
+    looprail.markup.put(head, looprail.linemap.trail.childHead(looprail.linemap.data.doc(), place.file, place.at));
     const box = host.querySelector<HTMLElement>('#lm-mhost')!;
     const map = box.querySelector<HTMLElement>('.lm-map')!;
     const avail = box.clientWidth;
