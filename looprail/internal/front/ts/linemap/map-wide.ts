@@ -12,8 +12,10 @@ namespace looprail.linemap.wide {
   // geo is how big the pieces are: the width of a stage, a disc, the gap
   // between lanes, the radius of the bend into a lane, how far the tracks
   // of a fan run to each side of its stop and how far apart they are, and
-  // the width of a stop's words.
-  export const geo = { pitch: 100, disc: 42, gap: 88, r: 37, fan: 82, fd: 9, words: 98, nest: 188 };
+  // the width of a stop's words, the width of a stage with a looprail
+  // step's nested chip, and the gap between lanes of a map where that chip
+  // shares its stage with another lane, so it covers no stop below it.
+  export const geo = { pitch: 100, disc: 42, gap: 88, r: 37, fan: 82, fd: 9, words: 98, nest: 188, nestGap: 168 };
 
   export interface Columns {
     // w is the width of each stage, x the middle of each, W the whole.
@@ -24,14 +26,14 @@ namespace looprail.linemap.wide {
 
   // columns is where each stage of f sits along the line: 100 px a stage,
   // 110 with two lanes, 126 with more, 238 with a fan, 188 with a looprail
-  // step's nested chip.
+  // step's nested chip (L13).
   export function columns(f: FileDef): Columns {
     const L = layout.of(f);
     const w = L.cols.map((col) => {
       let x = geo.pitch;
       if (col.length > 1) x = Math.max(x, geo.pitch + 10 + (col.length > 2 ? 16 : 0));
       if (col.some((n) => n.real && layout.fanCount(f, data.step(f, n.id)))) x = Math.max(x, 2 * geo.fan + 2 * geo.r);
-      if (col.some((n) => n.real && data.step(f, n.id)?.runs)) x = Math.max(x, geo.nest);
+      if (col.some((n) => n.real && marks.nests(data.step(f, n.id)))) x = Math.max(x, geo.nest);
       return x;
     });
     const x = [w[0] / 2];
@@ -55,6 +57,7 @@ namespace looprail.linemap.wide {
     const X = (id: string): number => C.x[node(id).stage];
     const isUp = (id: string): boolean => node(id).k > 1 && node(id).pos === -(node(id).k - 1) / 2;
     const fanN = (id: string): number => layout.fanCount(f, data.step(f, id));
+    const gap = L.cols.some((col) => col.length > 1 && col.some((n) => n.real && marks.nests(data.step(f, n.id)))) ? G.nestGap : G.gap;
 
     // The stops first, so their words can be measured.
     let h = '';
@@ -62,13 +65,14 @@ namespace looprail.linemap.wide {
       const s = data.step(f, id);
       const up = isUp(id);
       const fan = fanN(id);
-      const y = node(id).pos * G.gap;
+      const y = node(id).pos * gap;
       const fh = fan ? Math.max(G.disc, (fan - 1) * G.fd + 30) : 0;
       const edge = fan ? fh / 2 : half;
       const pos = up ? 'bottom:' + marks.f1(-(y + edge)) + 'px' : 'top:' + marks.f1(y - edge) + 'px';
       const look = { narrow: false, fan, disc: fan ? 'height:' + fh + 'px' : '', picked: picked === marks.key(at, id) };
-      const wide = s?.runs ? ' nestw' : fan ? ' fanw' : '';
-      h += '<div class="sw' + (up ? ' up' : '') + wide + '" style="left:' + marks.f1(X(id)) + 'px;' + pos + '">' + marks.stop(f, at, id, look) + '</div>';
+      const nest = marks.nests(s);
+      const wide = nest ? ' nestw' : fan ? ' fanw' : '';
+      h += '<div class="sw' + (up ? ' up' : '') + wide + '" style="left:' + marks.f1(X(id)) + 'px;' + pos + '">' + marks.stop(f, at, id, look) + (nest ? marks.nestChip(at, s!) : '') + '</div>';
     }
     map.className = 'lm-map hmap';
     map.style.zoom = '';
@@ -93,8 +97,8 @@ namespace looprail.linemap.wide {
         sB[g] = half;
       }
       for (const n of col) {
-        sT[g] = Math.min(sT[g], n.pos * G.gap - 6);
-        sB[g] = Math.max(sB[g], n.pos * G.gap + 6);
+        sT[g] = Math.min(sT[g], n.pos * gap - 6);
+        sB[g] = Math.max(sB[g], n.pos * gap + 6);
       }
     });
 
@@ -105,7 +109,7 @@ namespace looprail.linemap.wide {
       const n = node(id);
       const x = C.x[n.stage];
       const f2 = n.real && fanN(id) ? G.fan : 0;
-      return { x, c: n.pos * G.gap, i: x - f2, o: x + f2, n };
+      return { x, c: n.pos * gap, i: x - f2, o: x + f2, n };
     };
     for (const e of L.edges) {
       const A = P(e.a);
