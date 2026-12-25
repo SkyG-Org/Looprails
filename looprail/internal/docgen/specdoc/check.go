@@ -280,8 +280,9 @@ func ruleExamples(examples []example) (map[string][]example, error) {
 // for neither, on one whose LRP is not implemented or accepted at its
 // version, and on a spec.Version below the highest entry. It checks each
 // entry of spec.KindFieldSince the same way, and fails on one for a field
-// that is not common or that its kind may not set. places are the fields
-// fields.go describes, and the loader must name them the same.
+// its kind may not set: neither a common field it allows nor one of its
+// own. places are the fields fields.go describes, and the loader must name
+// them the same.
 func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error {
 	byNumber := map[int]lrp.Proposal{}
 	for _, p := range set.Proposals() {
@@ -306,8 +307,10 @@ func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error
 	for _, k := range slices.Sorted(maps.Keys(spec.KindFieldSince)) {
 		for f, s := range spec.KindFieldSince[k] {
 			place := "step." + f + " on " + k
-			if !slices.Contains(spec.CommonFields, f) || slices.Contains(spec.KindDenies[k], f) {
-				fail("KindFieldSince in spec/since.go has %s, which is no common field the kind may set; remove it", place)
+			common := slices.Contains(spec.CommonFields, f) && !slices.Contains(spec.KindDenies[k], f)
+			own := slices.Contains(spec.KindOptional[k], f) || slices.Contains(spec.KindFields[k], f)
+			if !common && !own {
+				fail("KindFieldSince in spec/since.go has %s, which is no field the kind may set; remove it", place)
 			}
 			entries[place] = s
 		}

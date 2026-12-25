@@ -149,11 +149,17 @@ func (e InputError) Error() string {
 // CheckInputs checks the values a caller passed against the static inputs
 // and fills in defaults.
 func (f *File) CheckInputs(given map[string]any) (map[string]any, []InputError) {
+	return f.checkInputs(given, false)
+}
+
+// checkInputs is CheckInputs, which with nullGiven checks a null given
+// against the schema, as a value passed, instead of filling in the default.
+func (f *File) checkInputs(given map[string]any, nullGiven bool) (map[string]any, []InputError) {
 	values := make(map[string]any, len(f.Static))
 	var errs []InputError
 	for _, in := range f.Static {
 		v, ok := given[in.Name]
-		if !ok || v == nil {
+		if !ok || v == nil && !nullGiven {
 			if in.Default == nil {
 				errs = append(errs, InputError{Field: in.Name, Msg: "is required", Missing: true})
 				continue

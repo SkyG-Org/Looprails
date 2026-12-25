@@ -253,7 +253,11 @@
 <p class="idesc">{{ . }}</p>
 {{- end }}
 {{- with .Source }}
+{{- if $.Written }}
+<p class="from">Passed as {{ if $.SourceID }}<a href="#{{ $.SourceID }}"><code>{{ . }}</code></a>{{ else }}<code>{{ . }}</code>{{ end }}.</p>
+{{- else }}
 <p class="from">{{ if $.SourceID }}Taken from <a href="#{{ $.SourceID }}">{{ . }}</a>.{{ else }}{{ . }}{{ end }}</p>
+{{- end }}
 {{- end }}
 {{- end }}
 {{- define "card" }}

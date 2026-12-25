@@ -236,9 +236,10 @@ func signInNeeded(ctx context.Context, s *harnessauth.Session, hs []harnessauth.
 
 // listServers are the servers with auth of f, with inputs, and those of
 // the looprails it runs, each with the inputs its run gets: the inputs of
-// the same names. unknown names each server whose address comes from
-// inputs only the run knows, as those of a looprail run once per for_each
-// item.
+// the same names, or the arguments of a step that sets input. unknown
+// names each server whose address comes from inputs only the run knows, as
+// those of a looprail run once per for_each item, or given by an argument
+// that references more than the caller's inputs.
 func listServers(f *spec.File, inputs map[string]any, env environ) (servers []mcpauth.Server, unknown []string, err error) {
 	var walk func(f *spec.File, given map[string]any, known bool, under string) error
 	walk = func(f *spec.File, given map[string]any, known bool, under string) error {
@@ -262,13 +263,8 @@ func listServers(f *spec.File, inputs map[string]any, env environ) (servers []mc
 			if st.Kind != spec.KindLooprail || st.Child == nil {
 				continue
 			}
-			child := map[string]any{}
-			for _, in := range st.Child.Static {
-				if v, ok := all[in.Name]; ok {
-					child[in.Name] = v
-				}
-			}
-			if err := walk(st.Child, child, known && st.ForEach == "", under+st.Name+"/"); err != nil {
+			child, given := childGiven(st, all)
+			if err := walk(st.Child, child, known && given && st.ForEach == "", under+st.Name+"/"); err != nil {
 				return err
 			}
 		}
@@ -276,6 +272,35 @@ func listServers(f *spec.File, inputs map[string]any, env environ) (servers []mc
 	}
 	err = walk(f, inputs, true, "")
 	return servers, unknown, err
+}
+
+// childGiven are the inputs the looprail step st gives the looprail it
+// runs, from all, its file's inputs: those of the same names, or the
+// arguments of its input. An argument that references more than all holds
+// is left out, as the sign-in's form did not ask for it, and false says
+// one the child's server addresses need is not known before the run.
+func childGiven(st *spec.Step, all map[string]any) (map[string]any, bool) {
+	child := map[string]any{}
+	if !st.HasCallInput() {
+		for _, in := range st.Child.Static {
+			if v, ok := all[in.Name]; ok {
+				child[in.Name] = v
+			}
+		}
+		return child, true
+	}
+	need := addressInputs(st.Child)
+	for name, arg := range st.CallArguments() {
+		v, err := spec.RenderValue(arg, spec.InputValues(all))
+		if err != nil {
+			if need[name] {
+				return map[string]any{}, false
+			}
+			continue
+		}
+		child[name] = v
+	}
+	return child, true
 }
 
 // allInputs are f's inputs from given, with each derived input whose
@@ -297,9 +322,9 @@ func allInputs(f *spec.File, given map[string]any) (map[string]any, error) {
 }
 
 // addressInputs are the static inputs a server's address needs, of f or of
-// a looprail it runs once with the inputs of the same names: those its
-// url, headers and client read, and those a derived input they read is
-// made of.
+// a looprail it runs once with the inputs of the same names, or with
+// arguments that reference them: those its url, headers and client read,
+// and those a derived input they read is made of.
 func addressInputs(f *spec.File) map[string]bool {
 	read := map[string]bool{}
 	for _, s := range f.AuthServers() {
@@ -311,8 +336,19 @@ func addressInputs(f *spec.File) map[string]bool {
 		if st.Kind != spec.KindLooprail || st.Child == nil || st.ForEach != "" {
 			continue
 		}
-		for name := range addressInputs(st.Child) {
-			read[name] = true
+		for name, needed := range addressInputs(st.Child) {
+			if !st.HasCallInput() {
+				read[name] = true
+				continue
+			}
+			if !needed {
+				continue
+			}
+			for _, r := range st.ArgumentRefs(name) {
+				if len(r.Parts) == 2 && r.Parts[0] == "inputs" {
+					read[r.Parts[1]] = true
+				}
+			}
 		}
 	}
 	need := map[string]bool{}
