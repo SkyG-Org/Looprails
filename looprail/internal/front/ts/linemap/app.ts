@@ -1,5 +1,8 @@
 // The page: the place it shows (address.ts), the redraw of the shell from
-// the definition document, and the reader's moves between its three pages.
+// the definition document, and the reader's moves between its three pages
+// and into and out of the looprails its looprail steps run. Dived in, all
+// three pages draw the looprail at the end of the dive, with the same code
+// as the root's, under the trail bar (trail.ts).
 // Only one page is in the document's flow; the two others are hidden. A
 // move to another page is one entry of the browser's history, and comes
 // up at its top with no animation; Back, Forward and a reload come back to
@@ -72,6 +75,29 @@ namespace looprail.linemap.app {
     }
   }
 
+  // heading is the head of the State or the Setup page, which names the
+  // looprail shown, the child's once dived in; the pages' own contents
+  // come under it.
+  function heading(page: 'state' | 'setup', f: FileDef): string {
+    const esc = looprail.escape.esc;
+    const name = '<b>' + esc(f.name) + '</b>';
+    const say =
+      page === 'state'
+        ? f.state?.length
+          ? 'The <code>[state.*]</code> keys ' + name + ' keeps across its steps, and the steps that touch each.'
+          : name + ' keeps no state.'
+        : 'What ' + name + ', <code>' + esc(looprail.linemap.words.base(f.path)) + '</code>, sets up around its steps.';
+    return '<div class="lm-phead" data-head="' + page + '"><h2>' + address.pages[page] + '</h2><p>' + say + '</p></div>';
+  }
+
+  // heads writes the head of the State or the Setup page when it shows.
+  function heads(): void {
+    const f = shown();
+    if (place.page === 'map') return;
+    const host = document.getElementById('lm-page-' + place.page);
+    if (host) looprail.markup.put(host, f ? heading(place.page, f) : '');
+  }
+
   // render draws the page from place, and keeps the keyboard focus on the
   // same control: it finds it again by its data- attributes, inside the
   // same region. Unless keep is set, it writes the address in place of the
@@ -90,6 +116,8 @@ namespace looprail.linemap.app {
     }
     head();
     pages();
+    looprail.linemap.trail.drawBar(document.getElementById('lm-trail')!, data.doc(), place);
+    heads();
     if (place.page === 'map') looprail.linemap.map.draw(document.getElementById('lm-page-map')!);
     stick();
     if (again && zone && !zone.contains(document.activeElement)) zone.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
@@ -116,21 +144,62 @@ namespace looprail.linemap.app {
   // by /, in the spotlight, or ends the spotlight for null, which closes
   // its full card too. A full card that is not open has no view, so the
   // next one opens in the Card view. The spotlight and the marks of a
-  // state key exclude each other. It shows the Line map, as a new entry of the history when
-  // another page showed, from its top; else it brings the stop and its
-  // card into view, unless o.still is set. What a pick shows is drawn from
-  // place.sel.
+  // state key exclude each other. A stop that sits in another looprail
+  // than the one shown dives there first, and a key that names no stop
+  // ends the spotlight. It shows the Line map, as a new entry of the
+  // history when another page or looprail showed, from its top; else it
+  // brings the stop and its card into view, unless o.still is set. What a
+  // pick shows is drawn from place.sel.
   export function select(key: string | null, o: Select = {}): void {
     const was = place.page;
+    const parts = key ? key.split('/') : [];
+    const at = parts.slice(0, -1);
+    const f = data.at(data.doc(), place.file, at);
+    if (!f || !data.isStop(f, parts[parts.length - 1] || '')) key = null;
+    const moved = !!key && !same(at, place.at);
+    if (moved) {
+      place.at = at;
+      place.state = null;
+      place.block = null;
+    }
     place.sel = key;
     place.card = !!key && !!o.card;
     place.view = place.card ? o.view || place.view : 'card';
     if (key) place.touch = null;
     place.page = 'map';
     render(true);
-    write(was !== 'map');
-    if (was !== 'map') settle(true);
+    write(was !== 'map' || moved);
+    if (was !== 'map' || moved) settle(true);
     else if (!o.still) inView();
+  }
+
+  const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
+
+  // dive shows the looprail at the end of at, the steps dived through from
+  // the file the page starts from, or the root for at that names none:
+  // diving in from a nested chip, out with Back, or to a crumb of the
+  // trail. It keeps the page shown, ends the spotlight, the marks of a
+  // state key and the State page's key, and is one new entry of the
+  // history, from the top, at once. The focus goes to Back, or at the
+  // root to the chip of the step it came out of.
+  export function dive(at: string[]): void {
+    const from = place.at;
+    place.at = data.at(data.doc(), place.file, at) ? at : [];
+    place.sel = null;
+    place.touch = null;
+    place.state = null;
+    place.card = false;
+    place.view = 'card';
+    place.block = null;
+    render(true);
+    write(true);
+    settle(true);
+    const out = from.length > place.at.length && same(from.slice(0, place.at.length), place.at) ? looprail.linemap.marks.key(place.at, from[place.at.length]) : null;
+    const to =
+      document.querySelector<HTMLElement>('#lm-trail .lm-back') ||
+      (out ? [...document.querySelectorAll<HTMLElement>('#lm-page-map .nest[data-nest]')].find((el) => el.dataset.nest === out) : null) ||
+      document.querySelector<HTMLElement>('#lm-page-map .st.stop');
+    to?.focus({ preventScroll: true });
   }
 
   // setView shows the full card in view, Card or TOML: with a stop in the
@@ -205,8 +274,17 @@ namespace looprail.linemap.app {
     render();
     settle(true);
     document.addEventListener('click', (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const to = e.target instanceof Element ? e.target.closest<HTMLElement>('.lm-head a[data-page]') : null;
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !(e.target instanceof Element)) return;
+      const t = e.target;
+      const nest = t.closest<HTMLElement>('#lm-page-map .lm-map button.nest[data-nest]');
+      const up = t.closest<HTMLElement>('#lm-trail [data-at]');
+      if (nest || up) {
+        e.preventDefault();
+        const at = (nest ? nest.dataset.nest : up!.dataset.at) || '';
+        dive(at ? at.split('/') : []);
+        return;
+      }
+      const to = t.closest<HTMLElement>('.lm-head a[data-page]');
       const page = to?.dataset.page;
       if (page === 'map' || page === 'state' || page === 'setup') {
         e.preventDefault();
