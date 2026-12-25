@@ -284,7 +284,7 @@ Any number of these attach to one run, and a question one answers closes on the 
 
 ## Runs whose process died
 
-- The runner holds `run.lock`, with its PID in it, until its last event. A reply from another process is appended only while it is held, and refused while it is free, so a PID left behind never gets one. `looprail mcp` holds `mcp.lock` while the runner of a run it started lives.
+- The runner holds `run.lock`, with its PID in it, until its last event. Another process takes a PID for the runner only while it holds that lock itself, as Linux's `/proc/<pid>/fd` proves, so a PID left behind gets no reply and no signal. A runner of another user is an error, and one in another PID namespace reads as not running. With no `/proc`, as on macOS, a held lock and its PID are trusted. PID 1 and the caller are never signalled. `looprail mcp` holds `mcp.lock` while the runner of a run it started lives.
 - A record with no exit code and no lock held belongs to a process that died. `runs status --watch` then says so, prints the command that continues the run, and exits 1. `looprail mcp` lists the run as `interrupted`, and never while a process still holds `run.lock` or `mcp.lock`: such a run belonging to another process is reported as running.
 
 ## Where the temp folders go

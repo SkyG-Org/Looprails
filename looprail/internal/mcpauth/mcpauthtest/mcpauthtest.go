@@ -57,6 +57,10 @@ type Options struct {
 	// LateClientCheck has the authorize endpoint sign in any client, so
 	// only the token endpoint refuses one the server does not know.
 	LateClientCheck bool
+	// RegisterStatus, when set, is the status the registration endpoint
+	// answers every client with, and RegisterBody its body, as it is.
+	RegisterStatus int
+	RegisterBody   string
 }
 
 // Server is the MCP server, at URL, and its authorization server, at
@@ -209,6 +213,12 @@ func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	if s.opts.RegisterStatus != 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(s.opts.RegisterStatus)
+		w.Write([]byte(s.opts.RegisterBody))
+		return
+	}
 	var meta oauthex.ClientRegistrationMetadata
 	if err := json.NewDecoder(r.Body).Decode(&meta); err != nil || len(meta.RedirectURIs) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_client_metadata"})
