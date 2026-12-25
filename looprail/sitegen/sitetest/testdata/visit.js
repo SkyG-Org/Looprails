@@ -9,7 +9,7 @@
 // command and the title, clicks every release link, the hero's buttons,
 // Pause and Kill twice each, a link to the guide, and a release link and a
 // hero button the page does not hold, scrolls to the Read section and back,
-// then leaves twice. It marks the body data-test="passed" when guard.js
+// sending the page a scroll event each time, then leaves twice. It marks the body data-test="passed" when guard.js
 // noted nothing, no cookie and no storage key but the release's is set,
 // every post was a keepalive fetch with no credentials, and, with quiet in
 // the query, nothing was posted.
@@ -78,9 +78,14 @@
         click($('#pause'));
         click($('#kill'));
         click($('#kill'));
+        // The browser sends its scroll event on a frame, which under virtual
+        // time can come after the sleep ends, so each scroll is told to the
+        // page at once, as home.js does.
         $('#read').scrollIntoView({ block: 'start', behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
         await sleep(400);
         scrollTo({ top: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('scroll'));
         await sleep(400);
         window.dispatchEvent(new PageTransitionEvent('pagehide'));
         window.dispatchEvent(new PageTransitionEvent('pagehide'));

@@ -6,7 +6,7 @@ Each row is one element the page draws: what it shows, where the looprail file s
 
 Beside the rows, `map_test.go` holds four things.
 
-- `TestEveryLooprailFileDraws` draws every looprail file of `.agents/looprails/` and `docs/examples/` and every fixture. Its checks in the browser (`testdata/checks/any.js`) run in the one load of each page at each width and motion mode that the two walks below make, before the walk.
+- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width and motion mode that the two walks below make, before the walk, so running this test alone does not run them.
 - `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends.
 - `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked too. The web check runs each of the two walks on its own, so that each stays within its timeout.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.

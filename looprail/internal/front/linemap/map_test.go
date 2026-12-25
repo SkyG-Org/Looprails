@@ -99,8 +99,9 @@ func looprails(t *testing.T) []drawn {
 	return all
 }
 
-// Every looprail of looprails loads and draws a page that carries its
-// definition document. Its checks in the browser, testdata/checks/any.js,
+// Every looprail of looprails renders a page whose definition document
+// shows a looprail. This test loads no page in a browser, so run alone it
+// does not check how a page draws. Those checks, testdata/checks/any.js,
 // run first in the one load of each page at each width and motion mode
 // that TestTheKeyboardWalksTheLine and
 // TestTheWalkHoldsStillUnderReducedMotion make: no script error, both

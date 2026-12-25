@@ -3,7 +3,8 @@
 // also with a stop picked. It runs first in the head, so it sees every
 // error of the page's own scripts. A check put after it in the head, as
 // keys.js is, sets window.afterAny to the checks it runs once these pass,
-// and an error of the page while they run fails the load too.
+// and an error of the page while they run fails the load too. When one of
+// those checks fails, the page's errors are added to its failure.
 (() => {
   const errors = [];
   addEventListener('error', (e) => errors.push('error: ' + e.message));
@@ -38,7 +39,16 @@
     if (!location.hash.includes('sel=')) throw new Error('pressing a stop picks nothing');
     lineIs(f, 'with a stop picked');
     fits('with a stop picked');
-    if (window.afterAny) await window.afterAny();
+    if (window.afterAny) {
+      try {
+        await window.afterAny();
+      } catch (e) {
+        // A page error while the walk runs is most often why the walk
+        // failed, so it goes with the walk's own failure.
+        const failure = String(e.message || e);
+        throw new Error(errors.length ? failure + '; with ' + errors.join('; ') : failure);
+      }
+    }
     if (errors.length) throw new Error(errors.join('; '));
   };
 
