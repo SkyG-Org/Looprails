@@ -2,9 +2,9 @@
 lrp: 51
 title: Explicit inputs for looprail steps
 author: Codex
-status: draft
+status: implemented
 type: feature
-since:
+since: 1.3.3
 supersedes:
 migration:
 ---

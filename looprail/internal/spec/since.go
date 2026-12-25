@@ -111,12 +111,15 @@ var SinceTable = sinceByLRP(map[string]map[int][]string{"0.1.0": {
 	49: {"step.each_key", "step.each_needs"},
 }})
 
-// KindFieldSince holds, by kind and then field, a common field a kind may
-// set only from a later spec version than the field's own, and the LRP that
-// let it: a file whose spec_version is lower may not set it on that kind.
+// KindFieldSince holds, by kind and then field, a field a kind may set only
+// from a later spec version than the field's own, and the LRP that let it:
+// a file whose spec_version is lower may not set it on that kind.
 // Its entries are checked as SinceTable's are.
 var KindFieldSince = map[string]map[string]Since{
-	KindLooprail: {"when": {Version: "1.3.2", LRP: 52}},
+	KindLooprail: {
+		"when":  {Version: "1.3.2", LRP: 52},
+		"input": {Version: "1.3.3", LRP: 51},
+	},
 }
 
 // sinceByLRP turns the places each LRP brought in, by the spec version
