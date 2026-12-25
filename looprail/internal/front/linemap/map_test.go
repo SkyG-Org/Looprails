@@ -99,16 +99,20 @@ func looprails(t *testing.T) []drawn {
 	return all
 }
 
-// Every looprail of looprails draws at both widths with no script error,
-// both termini and one stop per step, and nothing wider than the window,
-// with no stop picked and with one.
+// Every looprail of looprails renders a page whose definition document
+// shows a looprail. This test loads no page in a browser, so run alone it
+// does not check how a page draws. Those checks, testdata/checks/any.js,
+// run first in the one load of each page at each width and motion mode
+// that TestTheKeyboardWalksTheLine and
+// TestTheWalkHoldsStillUnderReducedMotion make: no script error, both
+// termini, one stop per step and nothing wider than the window, with no
+// stop picked and with one, and after the walk the same in every looprail
+// step dived into, at any depth, and the line left back after Back.
 func TestEveryLooprailFileDraws(t *testing.T) {
 	for _, p := range looprails(t) {
-		for _, size := range widths {
-			t.Run(p.name+"@"+size, func(t *testing.T) {
-				t.Parallel()
-				browse(t, size, checked(t, p.page, "any.js", nil, ""))
-			})
+		d := pageDocument(t, p.page)
+		if d.Files[d.Root] == nil {
+			t.Errorf("%s: the page shows no looprail", p.name)
 		}
 	}
 }
@@ -162,13 +166,14 @@ func TestALooprailWithNoStepDraws(t *testing.T) {
 }
 
 // The keyboard walks the line of every looprail of looprails at both
-// widths, as section 8 of the design says.
+// widths, as section 8 of the design says, once the checks of any.js that
+// TestEveryLooprailFileDraws names pass in the same load.
 func TestTheKeyboardWalksTheLine(t *testing.T) {
 	for _, p := range looprails(t) {
 		for _, size := range widths {
 			t.Run(p.name+"@"+size, func(t *testing.T) {
 				t.Parallel()
-				browse(t, size, checked(t, p.page, "keys.js", nil, ""))
+				browse(t, size, checked(t, p.page, "any.js+keys.js", nil, ""))
 			})
 		}
 	}
@@ -191,7 +196,7 @@ func TestTheWalkHoldsStillUnderReducedMotion(t *testing.T) {
 		for _, size := range widths {
 			t.Run(p.name+"@"+size, func(t *testing.T) {
 				t.Parallel()
-				browse(t, size, checked(t, p.page, "keys.js", nil, ""), browsertest.ReducedMotion)
+				browse(t, size, checked(t, p.page, "any.js+keys.js", nil, ""), browsertest.ReducedMotion)
 			})
 		}
 	}

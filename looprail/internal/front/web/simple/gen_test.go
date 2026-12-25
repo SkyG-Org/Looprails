@@ -2,6 +2,8 @@ package simple
 
 import (
 	"encoding/json"
+	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -796,9 +798,9 @@ func manyItems(t *testing.T, n int) (*model.Run, *Waits, time.Time) {
 }
 
 // The Gen view of each shape, and of each recorded run that has an
-// operator, draws in the light and the dark theme, at a phone's 380 px and
-// at a desktop's 1280 px: the page is never wider than the window, and
-// the view fits one screen on a desktop and two on a phone.
+// operator, draws in the light and the dark theme, in a frame of a phone's
+// 380 px and of a desktop's 1280 px: the page is never wider than the
+// frame, and the view fits one screen on a desktop and two on a phone.
 func TestTheGenViewAtAPhonesWidthInEachTheme(t *testing.T) {
 	browsertest.Chromium(t)
 	g := newGenRun(t)
@@ -835,19 +837,37 @@ document.addEventListener('DOMContentLoaded', function () { setTimeout(function 
   if (gen && foot) { var tall = foot.getBoundingClientRect().bottom - gen.getBoundingClientRect().top, screens = w < 600 ? 2 : 1; if (tall > screens * h) fail('the view is ' + Math.round(tall) + 'px tall, over ' + screens + ' screens of ' + h); }
   if (!document.body.dataset.failure) document.body.dataset.test = 'passed';
 }, 0); });</script>`
+	// Each view at each size is a frame of one page, which loads once in
+	// each theme, rather than a page in a window of that size: a frame's
+	// viewport is its own, as a window's is.
+	var host strings.Builder
+	host.WriteString(`<!doctype html><html><head><meta charset="utf-8"><script>
+addEventListener('load', function () { setTimeout(function () {
+  var bad = [];
+  document.querySelectorAll('iframe').forEach(function (f) {
+    var b = f.contentDocument && f.contentDocument.body;
+    if (!b || b.dataset.test !== 'passed') bad.push(f.title + ': ' + ((b && b.dataset.failure) || 'the checks did not finish'));
+  });
+  if (bad.length) document.body.dataset.failure = bad.join('; '); else document.body.dataset.test = 'passed';
+}, 100); });
+</script></head><body style="margin:0">`)
 	for i, v := range views {
 		b, err := Page(v)
 		if err != nil {
 			t.Fatal(err)
 		}
-		file := filepath.Join(t.TempDir(), "gen-"+strconv.Itoa(i)+".html")
-		if err := os.WriteFile(file, []byte(strings.Replace(string(b), "<head>", "<head>"+probe, 1)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		doc := html.EscapeString(strings.Replace(string(b), "<head>", "<head>"+probe, 1))
 		for _, size := range []string{"1280,800", "380,800"} {
-			for _, opts := range [][]browsertest.Option{nil, {browsertest.Dark}} {
-				browsertest.Browse(t, 4*time.Second, size, "file://"+file, opts...)
-			}
+			w, h, _ := strings.Cut(size, ",")
+			fmt.Fprintf(&host, `<iframe title="view %d at %s" width="%s" height="%s" style="display:block;border:0" srcdoc="%s"></iframe>`, i, size, w, h, doc)
 		}
+	}
+	host.WriteString(`</body></html>`)
+	file := filepath.Join(t.TempDir(), "gen.html")
+	if err := os.WriteFile(file, []byte(host.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range [][]browsertest.Option{nil, {browsertest.Dark}} {
+		browsertest.Browse(t, 8*time.Second, "1300,900", "file://"+file, opts...)
 	}
 }
