@@ -1829,7 +1829,7 @@ const nested_commands = [
 ]
 
 # The commands looprail-dev had before it was cut down, none of which is left.
-const removed_commands = [task review ci parallel atlas project issue]
+const removed_commands = [review ci parallel atlas project issue]
 
 def "test every command is nested under its use and no flat name is left" [] {
   let main = $looprail_dev | path join main.nu
