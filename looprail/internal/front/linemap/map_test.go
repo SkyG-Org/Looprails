@@ -113,6 +113,30 @@ func TestEveryLooprailFileDraws(t *testing.T) {
 	}
 }
 
+// Every looprail step of every looprail of looprails, at any depth, runs a
+// file of its page's definition document, so the nested chip never draws
+// its "file not found" form for a file spec accepted.
+func TestEveryLooprailStepRunsAFileOfTheDocument(t *testing.T) {
+	seen := 0
+	for _, p := range looprails(t) {
+		d := pageDocument(t, p.page)
+		for key, f := range d.Files {
+			for _, s := range f.Steps {
+				if s.Kind != "looprail" && s.Runs == nil {
+					continue
+				}
+				seen++
+				if s.Runs == nil || d.Files[s.Runs.File] == nil {
+					t.Errorf("%s: %s: step %s runs %+v, no file of the document", p.name, key, s.Name, s.Runs)
+				}
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no looprail has a looprail step")
+	}
+}
+
 // A looprail with no step, which no file can be since spec refuses one,
 // still draws both termini, joined by one track, with no script error. The
 // page is the first looprail of looprails with its steps and outputs taken
