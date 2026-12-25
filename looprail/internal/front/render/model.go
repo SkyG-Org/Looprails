@@ -30,7 +30,14 @@ const (
 	stateMode = "state"
 )
 
-var pageIDs = append([]string{indexID, overviewID, "prev", "next", "counter", "picker", "arrow", "arrow-fail", "arrow-hot"}, iconIDs()...)
+// pageIDs are the ids the page's own elements take, in page.html.tmpl and
+// in the elements its scripts add, which no looprail or step may take. The
+// live page's scripts keep the same list, without the icons, as TAKEN in
+// live-design.ts, and TestPageIDsAreReserved checks the two agree.
+var pageIDs = append([]string{indexID, overviewID, "prev", "next", "counter", "picker", "arrow", "arrow-fail", "arrow-hot",
+	"runbar", "requests", "theme-open", "theme-dialog", "thm-title", "thm-mode", "thm-mode-hint", "thm-style", "thm-vision", "thm-vision-hint", "lrpick",
+	"lrq-title", "lrq-panel", "lrq-error", "lrq-text", "lrq-fix", "lrc-title", "lrc-sub", "lrm-title", "lrm-sub", "lio-title", "lop-box",
+	"rout-title", "runkill-title", "runkill-words", "signal-title", "signal-words"}, iconIDs()...)
 
 // inputsKind is the kind of the node that holds a looprail's inputs, which
 // is not a step.

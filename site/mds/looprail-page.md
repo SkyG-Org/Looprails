@@ -34,7 +34,7 @@ The Line view shows how the steps run. The Setup view shows their configuration.
 The feature flag [`features.enable_new_render`](configuration.md#feature-flags), off by default, switches the page `looprail render` writes, for a file and for a folder. On, it writes the new page, the looprail's definition as a line map, with the looprails it runs to dive into. Off, it writes the page this guide describes.
 
 - Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
-- The new page is still being built. It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
+- The new page is still being built. It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, the bar of a dive, below, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
 - The Line map draws the line from `inputs` to `outputs`, one stop per step, under a bar that sums it up, as "8 steps in 6 stages · up to 4 at once · 2 gates". A folded Key to the map under it names each shape and mark.
   - It runs left to right when it fits its box, and top to bottom when it does not, such as on a phone. The page itself never scrolls sideways.
   - Steps that run at once sit side by side, a [gate](glossary.md#gate) has a bar across the line, and a step with a [`when`](glossary.md#when) a dashed ring. A dashed arrow goes back to the step its [`on_fail`](glossary.md#on_fail) names.
@@ -42,6 +42,9 @@ The feature flag [`features.enable_new_render`](configuration.md#feature-flags),
   - Each stop is a button: the arrow keys walk the line, Home and End go to its ends, and pressing a stop puts it in the spotlight, which the address keeps, so Back, Forward and a reload come back to it.
   - In the spotlight, the stop stays full and the rest of the line dims. The bar names the stop and where it sits, as "step 3 of 8", with ← and → to the stop before and after and ✕ to end it. A card opens at the stop: on a phone in the line under it, on a wide screen under the whole line. It says what the stop needs, what it unlocks and what starts with it, each a link to that step, and the `when`, `until`, `timeout`, `accept_exit`, `on_fail`, `for_each`, `cwd`, `agent`, `brief` and `looprail` it sets, as written. Its state keys open the State page at that key.
   - The arrow keys on a stop move the spotlight with the focus. Pressing the stop again, Escape, a tap on the empty map or either ✕ ends it, and the focus goes back to the stop.
+  - A `looprail` step shows a dashed chip under its stop, with the file it runs, its step count and Dive in.
+  - Diving in shows the looprail it runs on the Line map, State and Setup, under a bar with Back and a trail of the looprails dived through. Each crumb in the trail is a link to its level.
+  - The address keeps the dive, as `at`, so Back, Forward and a reload come back to it.
 - It changes nothing on the live pages of `run --web` and `runs status --web`.
 
 ## The live pages

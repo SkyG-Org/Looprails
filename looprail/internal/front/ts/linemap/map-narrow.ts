@@ -1,5 +1,6 @@
 // The narrow map: the line top to bottom, one row per stop, the whole row
-// a button. The line runs down a gutter on the left, 92 px wide and 30 px
+// a button, with a looprail step's nested chip under its row, full width,
+// after its spotlight card when it has one. The line runs down a gutter on the left, 92 px wide and 30 px
 // wider per lane beyond two, up to 136 px; the words sit to the right and
 // wrap. The tracks are drawn last, through the discs where the rows put
 // them, in one SVG, which is aria-hidden.
@@ -46,7 +47,9 @@ namespace looprail.linemap.narrow {
           picked: picked === marks.key(at, n.id),
         };
         const spot = look.picked ? looprail.linemap.spotlight.card(f, at, n.id, false) : '';
-        h += '<div class="vw' + (fan ? ' fanrow' : '') + (spot ? ' spotted' : '') + '">' + marks.stop(f, at, n.id, look) + spot + '</div>';
+        const s = data.step(f, n.id);
+        const nest = marks.nests(s) ? '<div class="vnest">' + marks.nestChip(at, s!) + '</div>' : '';
+        h += '<div class="vw' + (fan ? ' fanrow' : '') + (spot ? ' spotted' : '') + '">' + marks.stop(f, at, n.id, look) + spot + nest + '</div>';
       }
     }
     map.className = 'lm-map vmap';
