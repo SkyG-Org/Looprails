@@ -1631,7 +1631,7 @@ def "test worktree add records the ticket, its commits carry it once, and worktr
   do { cd $path; main branch commit "(issue-5): Fix it - Sync the docs (#5)" } | ignore
   assert equal (^git -C $path log --format=%s origin/main..HEAD | lines) [
     "(issue-5): Fix it - Sync the docs (#5)"
-    "(issue-5): Checkpoint coder changes (#5)"
+    "(issue-5): Fix it - Checkpoint coder changes (#5)"
   ]
   ^git -C $path push -q origin $"($branch):main"
   do { cd $top; main worktree remove $path }
