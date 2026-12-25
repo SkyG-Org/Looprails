@@ -9,10 +9,10 @@
 // command and the title, clicks every release link, the hero's buttons,
 // Pause and Kill twice each, a link to the guide, and a release link and a
 // hero button the page does not hold, scrolls to the Read section and back,
-// sending the page a scroll event each time, then leaves twice. It marks the body data-test="passed" when guard.js
-// noted nothing, no cookie and no storage key but the release's is set,
-// every post was a keepalive fetch with no credentials, and, with quiet in
-// the query, nothing was posted.
+// sending the page a scroll event each time, then leaves twice. It marks the
+// body data-test="passed" when guard.js noted nothing, no cookie and no
+// storage key but the release's is set, every post was a keepalive fetch
+// with no credentials, and, with quiet in the query, nothing was posted.
 (function () {
     'use strict';
     var query = new URLSearchParams(location.search),
@@ -79,8 +79,9 @@
         click($('#kill'));
         click($('#kill'));
         // The browser sends its scroll event on a frame, which under virtual
-        // time can come after the sleep ends, so each scroll is told to the
-        // page at once, as home.js does.
+        // time can come after the sleep ends now that Home builds quickly,
+        // and the depth event for Read is then never sent. So each scroll is
+        // told to the page at once, as home.js does.
         $('#read').scrollIntoView({ block: 'start', behavior: 'instant' });
         window.dispatchEvent(new Event('scroll'));
         await sleep(400);
