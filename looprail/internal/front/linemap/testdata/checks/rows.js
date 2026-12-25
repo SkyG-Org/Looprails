@@ -4,6 +4,8 @@
 // row is drawn so, else what is wrong. The body gets the answers as JSON,
 // in data-rows, and data-dived when the page dived into a looprail step.
 // TestEveryRowHasASubTest reads the ids of rows below.
+const errs = [];
+addEventListener('error', (e) => errs.push(e.message));
 addEventListener('load', () => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
@@ -126,6 +128,106 @@ addEventListener('load', () => {
     const c = getComputedStyle(probe).color;
     probe.remove();
     return c;
+  };
+  // What the spotlight should show, from the document.
+  const order = () => stops().map((b) => b.dataset.step);
+  const narrowMap = () => !wide();
+  const sel = () => {
+    const m = /[#&]sel=([^&]*)/.exec(location.hash);
+    return m ? decodeURIComponent(m[1]) : null;
+  };
+  // spot picks the stop id, runs fn on it, and ends the spotlight again.
+  const spot = (id, fn) => {
+    stopOf(id).click();
+    try {
+      if (sel() !== id) return 'pressing ' + id + ' puts ' + sel() + ' in the spotlight: ' + location.hash + ' ' + errs.join('; ');
+      return fn(stopOf(id), $$('#lm-page-map .spot'));
+    } finally {
+      if (sel()) $('#lm-strip [data-role="clear"]').click();
+    }
+  };
+  // perStop are the checks of the rows that look at every stop picked.
+  // Each answers '' for the stop id, its stop b and its spotlight card, or
+  // what is wrong. each runs them all in one pass, picking each stop once,
+  // since the browser stops writing the address after a few hundred
+  // writes in a short time, and answers the first complaint of row.
+  let perStop = {};
+  let found = null;
+  const each = (row) => {
+    if (!found) {
+      found = {};
+      for (const id of order()) {
+        spot(id, (b, cards) => {
+          for (const [r, fn] of Object.entries(perStop)) {
+            if (found[r]) continue;
+            const bad = cards.length === 1 ? fn(id, stopOf(id), cards[0]) : 'with ' + id + ' picked there are ' + cards.length + ' spotlight cards';
+            if (bad) found[r] = id + ': ' + bad;
+          }
+          return '';
+        });
+      }
+    }
+    return found[row] || '';
+  };
+  const where = (id) => (byName.has(id) ? 'step ' + byName.get(id).number + ' of ' + steps.length : id === 'inputs' ? 'where the line starts' : 'where the line ends');
+  const describe = (id) => (byName.has(id) ? byName.get(id).description || '' : id === 'inputs' ? 'What ' + root.name + ' takes in.' : 'What a run gives back.');
+  const dependents = (id) => steps.filter((s) => s.needs.includes(id)).map((s) => s.name);
+  const peers = (id) => steps.filter((s) => s.name !== id && stageOf(s.name) === stageOf(id)).map((s) => s.name);
+  const remarkKeys = (s) => {
+    const has = (k) => s.keys.some((x) => x.key === k);
+    return [
+      s.when !== undefined && 'when',
+      s.until && 'until',
+      s.timeout && 'timeout',
+      has('accept_exit') && 'accept_exit',
+      s.on_fail && 'on_fail',
+      s.for_each && 'for_each',
+      has('cwd') && 'cwd',
+      s.agent && 'agent',
+      s.brief && 'brief',
+      s.runs && 'looprail',
+    ].filter(Boolean);
+  };
+  const remarkText = (s, k) => {
+    const key = s.keys.find((x) => x.key === k);
+    return { when: s.when, until: s.until && s.until.text, timeout: s.timeout, for_each: s.for_each && s.for_each.text, brief: s.brief && s.brief.path, looprail: s.runs && s.runs.path }[k] ?? (key ? key.text : '');
+  };
+  const cardRows = (card) => [...card.querySelectorAll('.sp-f > div')].map((r) => [r.querySelector('dt').textContent, r.querySelector('dd')]);
+  const linksOf = (dd) => (dd.textContent === 'nothing' ? [] : [...dd.querySelectorAll('a.sl')].map((a) => a.dataset.key));
+  const chipsOf = (s) => {
+    const out = s.state_update.map((u) => (u.how === 'set' ? '=' : '+') + u.name);
+    for (const k of new Set(s.reads.filter((r) => r.scope === 'state').map((r) => r.name))) out.push('eye' + k);
+    return out;
+  };
+  // mapDims fails unless, with id picked, every other stop is dimmed, a
+  // neighbour less than the rest, and the tracks that touch it are full.
+  const mapDims = (id) => {
+    const near = new Set();
+    for (const t of tracks) {
+      const [a, b] = t.split('>');
+      if (a === id) near.add(b);
+      if (b === id) near.add(a);
+    }
+    for (const s of steps) {
+      if (s.on_fail && s.on_fail.step === id) near.add(s.name);
+      if (s.name === id && s.on_fail) near.add(s.on_fail.step);
+    }
+    near.delete(id);
+    const op = (el) => parseFloat(css(el, 'opacity'));
+    if (stopOf(id).getAttribute('aria-pressed') !== 'true') return id + ' is not pressed';
+    if (op(stopOf(id)) !== 1) return 'the picked stop is at ' + op(stopOf(id));
+    for (const b of stops()) {
+      const other = b.dataset.step;
+      if (other === id) continue;
+      if (b.getAttribute('aria-pressed') !== 'false') return other + ' is pressed too';
+      if (!(op(b) < 1)) return other + ' is not dimmed';
+      for (const c of stops()) if (near.has(other) && !near.has(c.dataset.step) && c.dataset.step !== id && !(op(b) > op(c))) return 'the neighbour ' + other + ' is no brighter than ' + c.dataset.step;
+    }
+    for (const p of $$('#lm-page-map .lm-map .e[data-a]')) {
+      const touches = p.dataset.a === id || p.dataset.b === id;
+      if (touches !== (op(p) === 1)) return 'a track from ' + p.dataset.a + ' to ' + p.dataset.b + ' is at ' + op(p);
+    }
+    return '';
   };
   const legendGroup = (name) => $('#lm-legend .lg[data-group="' + name + '"]');
   const items = (name) => [...legendGroup(name).querySelectorAll('.lgi')].map((el) => el.textContent.trim());
@@ -329,6 +431,8 @@ addEventListener('load', () => {
       b.click();
       const on = stopOf('inputs');
       if (on.getAttribute('aria-pressed') !== 'true' || !location.hash.includes('sel=inputs')) return 'pressing inputs does not pick it: ' + location.hash;
+      const dim = mapDims('inputs');
+      if (dim) return dim;
       on.click();
       const off = stopOf('inputs');
       if (off.getAttribute('aria-pressed') !== 'false' || location.hash.includes('sel=')) return 'pressing the picked stop does not end the pick: ' + location.hash;
@@ -367,6 +471,98 @@ addEventListener('load', () => {
       if (!root) return '';
       return opened(() => is('the state marks of the key', items('State').join(' | '), '=sets | +appends | a template reads | reads the whole state file | →becomes an output'));
     },
+    B4: () => {
+      if (!root) return '';
+      const strip = $('#lm-strip');
+      const bad = each('B4');
+      if (bad) return bad;
+      return strip.classList.contains('lm-glance') && strip.querySelector('.gl') ? '' : 'the glance does not come back when the spotlight ends';
+    },
+    P1: () => {
+      if (!root) return $$('#lm-page-map .spot').length ? 'a page with no file draws a spotlight card' : '';
+      if ($$('#lm-page-map .spot').length) return 'a spotlight card shows with nothing picked';
+      return each('P1');
+    },
+    P2: () => {
+      if (!root) return '';
+      return each('P2');
+    },
+    P3: () => {
+      if (!root) return '';
+      const bad = each('P3');
+      if (bad) return bad;
+      const id = order()[0];
+      stopOf(id).click();
+      $('#lm-page-map .spot button.sp-x[data-clear]').click();
+      return sel() ? 'the card ✕ leaves ' + sel() + ' in the spotlight' : is('the focus after the card ✕', document.activeElement?.dataset?.step, id);
+    },
+    P4: () => {
+      if (!root) return '';
+      return each('P4');
+    },
+    P5: () => {
+      if (!root) return '';
+      const bad = each('P5');
+      if (bad) return bad;
+      // A link moves the spotlight.
+      const linked = steps.find((s) => s.needs.some((n) => byName.has(n)) || dependents(s.name).length);
+      if (!linked) return '';
+      stopOf(linked.name).click();
+      const a = $('#lm-page-map .spot a.sl[data-key]');
+      const to = a.dataset.key;
+      a.click();
+      const moved = sel();
+      $('#lm-strip [data-role="clear"]').click();
+      return is('the spotlight after a link', moved, to);
+    },
+    P6: () => {
+      if (!root) return '';
+      return each('P6');
+    },
+    P7: () => {
+      if (!root) return '';
+      const bad = each('P7');
+      const chipped = steps.find((s) => chipsOf(s).length);
+      if (bad || !chipped) return bad;
+      stopOf(chipped.name).click();
+      const chip = $('#lm-page-map .spot button.sc[data-state]');
+      const key = chip.dataset.state;
+      chip.click();
+      const page = $$('[data-page-of]').find((el) => !el.hidden);
+      const on = page ? page.dataset.pageOf : '';
+      const hash = location.hash;
+      $('nav.lm-menu a[data-page="map"]').click();
+      $('#lm-strip [data-role="clear"]')?.click();
+      return is('the page a state chip opens', on, 'state') || (hash.startsWith('#state=' + encodeURIComponent(key)) ? '' : 'a state chip goes to ' + hash);
+    },
+    P8: () => {
+      if (!root) return '';
+      const bad = each('P8');
+      if (bad) return bad;
+      const id = order()[0];
+      stopOf(id).click();
+      $('#lm-page-map .spot [data-card]:not([data-view])').click();
+      const full = location.hash;
+      $('#lm-page-map .spot [data-card][data-view="toml"]').click();
+      const toml = location.hash;
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const closed = location.hash;
+      const focus = document.activeElement;
+      $('#lm-page-map .spot [data-card][data-view="toml"]').click();
+      $('#lm-strip [data-role="clear"]').click();
+      const ended = location.hash;
+      stopOf(id).click();
+      $('#lm-page-map .spot [data-card]:not([data-view])').click();
+      const again = location.hash;
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      $('#lm-strip [data-role="clear"]').click();
+      if (!/&card=1(&|$)/.test(full) || /view=toml/.test(full)) return 'Full card writes ' + full;
+      if (!/&card=1&view=toml$/.test(toml)) return 'TOML writes ' + toml;
+      if (/card=1|view=/.test(closed) || !/[#&]sel=/.test(closed)) return 'Escape on the full card writes ' + closed;
+      if (/sel=|card=1|view=/.test(ended)) return 'the strip\'s ✕ after TOML writes ' + ended;
+      if (/view=toml/.test(again)) return 'Full card after TOML and ✕ writes ' + again;
+      return focus && focus.matches('.spot [data-card]:not([data-view])') ? '' : 'Escape on the full card leaves the focus on ' + (focus && focus.outerHTML.slice(0, 60));
+    },
     // Z1 runs before H5, which dives.
     Z1: () => foot(root ? root.path : none) || is('the title', document.title, (root ? root.name : none) + ': Line map - looprail'),
     H5: async () => {
@@ -382,6 +578,102 @@ addEventListener('load', () => {
         foot(child.path)
       );
     },
+  };
+
+  perStop = {
+    B4: (id) => {
+        const strip = $('#lm-strip');
+        const ids = order();
+        const i = ids.indexOf(id);
+        if (!strip.classList.contains('lm-now') || strip.querySelector('.gl')) return 'the strip still shows the glance';
+        if (strip.getAttribute('aria-live') !== 'polite') return 'the strip is not aria-live="polite"';
+        const words = is('the cap', strip.querySelector('.pk-n .cap')?.textContent, 'Spotlight') || is('the name', strip.querySelector('.pk-n .nm')?.textContent, id) || is('where it sits', strip.querySelector('.pk-w')?.textContent, where(id));
+        if (words) return words;
+        if (!strip.querySelector('.pk-i svg')) return 'the strip has no shape of the stop';
+        const [prev, next, clear] = ['prev', 'next', 'clear'].map((r) => strip.querySelector('.pk-b button[data-role="' + r + '"]'));
+        if (!prev || !next || !clear) return 'the strip lacks one of ← → ✕';
+        if (prev.textContent !== '←' || next.textContent !== '→' || clear.textContent !== '✕') return 'the strip buttons read ' + [prev, next, clear].map((b) => b.textContent).join(' ');
+        if (prev.disabled !== (i === 0) || next.disabled !== (i === ids.length - 1)) return '← is ' + (prev.disabled ? '' : 'not ') + 'disabled and → ' + (next.disabled ? '' : 'not ') + 'disabled';
+        if (!prev.disabled && prev.dataset.key !== ids[i - 1]) return '← goes to ' + prev.dataset.key;
+        if (!next.disabled && next.dataset.key !== ids[i + 1]) return '→ goes to ' + next.dataset.key;
+        return [prev, next, clear].map(big).find(Boolean) || '';
+      },
+    P1: (id, b, card) => {
+        if (card.getAttribute('role') !== 'group' || card.getAttribute('aria-label') !== id + ', in the spotlight') return 'the card is ' + card.getAttribute('role') + ' labelled ' + card.getAttribute('aria-label');
+        if (css(card, 'border-top-color') !== accent()) return 'the card has no --accent border';
+        if (document.documentElement.scrollWidth > innerWidth) return 'the page is ' + document.documentElement.scrollWidth + ' px wide';
+        if (narrowMap()) return card.previousElementSibling === b ? '' : 'the card is not the next sibling of its row';
+        const top = card.getBoundingClientRect().top;
+        for (const st of stops()) for (const el of st.querySelectorAll('.si, .nm, .kd')) if (el.getBoundingClientRect().bottom > top + 0.5) return 'the card covers ' + st.dataset.step;
+        return '';
+      },
+    P2: (id, b, card) => {
+        const head = card.querySelector('.sp-h');
+        const lead = $$('#lm-page-map .lm-map path.spl');
+        if (narrowMap()) return head || lead.length ? 'the narrow card has a head row or a lead' : '';
+        if (!head || !head.querySelector('svg') || head.querySelector('.nm')?.textContent !== id || !head.querySelector('.pill')) return 'the card has no head row of shape, name and kind';
+        if (lead.length !== 1) return 'there are ' + lead.length + ' leads';
+        const [from, to] = pointsOf(lead[0], 1);
+        const disc = discOf(id);
+        if (from.x < disc.left || from.x > disc.right) return 'the lead starts at x ' + Math.round(from.x) + ', off the stop';
+        return Math.abs(to.y - card.getBoundingClientRect().top) > 14 ? 'the lead ends ' + Math.round(card.getBoundingClientRect().top - to.y) + ' px from the card' : '';
+      },
+    P3: (id, b, card) => {
+        const x = card.querySelector('button.sp-x[data-clear]');
+        if (!x) return 'the card has no ✕';
+        if (x.textContent !== '✕' || x.getAttribute('aria-label') !== 'End the spotlight') return 'the card ✕ reads ' + x.textContent + ' ' + x.getAttribute('aria-label');
+        return big(x);
+      },
+    P4: (id, b, card) => is('the description', card.querySelector('.sp-d')?.textContent, describe(id)),
+    P5: (id, b, card) => {
+        const rows = cardRows(card);
+        const s = byName.get(id);
+        const named = rows.filter((r) => ['needs', 'unlocks', 'at once with'].includes(r[0]));
+        if (!s) return named.length ? 'a terminus lists ' + named.map((r) => r[0]).join(', ') : '';
+        const want = [['needs', s.needs], ['unlocks', dependents(id)], ['at once with', peers(id)]].filter((r) => r[0] !== 'at once with' || r[1].length);
+        const got = is('the rows', named.map((r) => r[0]).join(), want.map((r) => r[0]).join());
+        if (got) return got;
+        for (const [i, [name, list]] of want.entries()) {
+          const bad = is('the ' + name, linksOf(named[i][1]).join(), list.join());
+          if (bad) return bad;
+        }
+        return rows.slice(0, named.length).map((r) => r[0]).join() === named.map((r) => r[0]).join() ? '' : 'the rows of needs come after the remarks';
+      },
+    P6: (id, b, card) => {
+        const s = byName.get(id);
+        const rows = cardRows(card).slice(s ? 2 + (peers(id).length ? 1 : 0) : 0);
+        const bad = is('the remarks', rows.map((r) => r[0]).join(), s ? remarkKeys(s).join() : '');
+        if (bad) return bad;
+        for (const [k, dd] of rows) {
+          const t = String(remarkText(s, k));
+          if (t.includes(d.hidden) && !dd.querySelector('.t-hid')) return k + ' shows no placeholder for its masked value';
+          if (!t.includes(d.hidden) && dd.querySelector('.t-hid')) return k + ' shows a placeholder for a value that is not masked';
+          if (k === 'on_fail') {
+            const m = s.on_fail.max_loops ? ' · max_loops ' + s.on_fail.max_loops : '';
+            if (dd.textContent !== s.on_fail.step + m) return 'on_fail reads ' + dd.textContent;
+          } else if (k === 'agent') {
+            if (dd.textContent !== s.agent) return 'agent reads ' + dd.textContent;
+          } else if (!t.includes(d.hidden) && !t.includes(dd.textContent.replace(/^"|"$/g, ''))) return k + ' reads ' + JSON.stringify(dd.textContent) + ', not as written: ' + JSON.stringify(t);
+          if (!t.includes(d.hidden) && k !== 'on_fail' && k !== 'agent' && !dd.querySelector('code .hl')) return k + ' does not go through syntax.ts';
+        }
+        return '';
+      },
+    P7: (id, b, card) => {
+        const s = byName.get(id);
+        const got = [...card.querySelectorAll('.chips button.sc[data-state]')].map((c) => (c.querySelector('i') ? c.querySelector('i').textContent : c.querySelector('svg') ? 'eye' : '?') + c.dataset.state);
+        const want = s ? chipsOf(s) : [];
+        const wrong = is('the state chips', got.join(' '), want.join(' '));
+        if (wrong) return wrong;
+        const whole = card.querySelectorAll('.chips span.sc.imp').length;
+        if (whole !== (s && s.reads_state_file ? 1 : 0)) return 'the card has ' + whole + ' whole-state-file chips';
+        return '';
+      },
+    P8: (id, b, card) => {
+        const btns = [...card.querySelectorAll('.sp-b button[data-card]')];
+        if (btns.map((x) => x.textContent).join() !== 'Full card,TOML') return 'the card buttons read ' + btns.map((x) => x.textContent).join();
+        if (btns.some((x) => x.dataset.card !== id) || btns[0].dataset.view !== undefined || btns[1].dataset.view !== 'toml') return 'the card buttons open ' + btns.map((x) => x.dataset.card + ' ' + x.dataset.view).join();
+        return btns.map(big).find(Boolean) || '';
+      },
   };
 
   setTimeout(async () => {

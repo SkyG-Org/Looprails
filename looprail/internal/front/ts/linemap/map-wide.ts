@@ -44,7 +44,8 @@ namespace looprail.linemap.wide {
     return columns(f).W;
   }
 
-  // draw draws f, the looprail at the end of at, into map, scaled by zoom.
+  // draw draws f, the looprail at the end of at, into map, scaled by zoom,
+  // with the spotlight card of the stop picked, if any, under the line.
   export function draw(map: HTMLElement, f: FileDef, at: string[], zoom: number, picked: string | null): void {
     const G = geo;
     const L = layout.of(f);
@@ -71,6 +72,7 @@ namespace looprail.linemap.wide {
     }
     map.className = 'lm-map hmap';
     map.style.zoom = '';
+    map.style.setProperty('--zoom', String(zoom));
     map.style.width = marks.f1(C.W) + 'px';
     map.style.height = '';
     looprail.markup.put(map, '<svg class="trk" width="' + marks.f1(C.W) + '" height="10" aria-hidden="true" focusable="false"></svg><div class="lay">' + h + '</div>');
@@ -170,13 +172,23 @@ namespace looprail.linemap.wide {
       else minT = Math.min(minT, y - 12);
     }
 
+    // The spotlight card, under all of it.
+    const spot = looprail.linemap.spotlight.idOf(f, at, picked);
+    let lead = '';
+    if (spot) {
+      const sw = [...lay.querySelectorAll<HTMLElement>(':scope > .sw')].find((el) => el.querySelector<HTMLElement>('.st')!.dataset.step === spot)!;
+      const placed = looprail.linemap.spotlight.place(lay, f, at, spot, X(spot), sw.offsetTop + sw.offsetHeight, maxB, C.W);
+      lead = placed.lead;
+      maxB = placed.bottom;
+    }
+
     const Y = 10 - minT;
     const H = Y + maxB + 8;
     lay.style.top = marks.f1(Y) + 'px';
     map.style.height = marks.f1(H) + 'px';
     const svg = map.querySelector('svg.trk')!;
     svg.setAttribute('height', marks.f1(H));
-    looprail.markup.put(svg, looprail.kit.defs('lm') + '<g transform="translate(0 ' + marks.f1(Y) + ')">' + p + top + '</g>');
+    looprail.markup.put(svg, looprail.kit.defs('lm') + '<g transform="translate(0 ' + marks.f1(Y) + ')">' + p + top + lead + '</g>');
     map.style.zoom = String(zoom);
   }
 }

@@ -5,8 +5,7 @@ namespace looprail.linemap.legend {
   const esc = looprail.escape.esc;
   const kit = looprail.kit;
 
-  const eye =
-    '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/></svg>';
+  const eye = looprail.linemap.marks.eye;
   const line = (cls: string): string => '<svg class="ln" viewBox="0 0 30 12" aria-hidden="true"><path class="' + cls + '" d="M1 6H29"/></svg>';
   const dot = (cls: string): string => '<svg class="ln dot" viewBox="0 0 12 12" aria-hidden="true"><circle class="' + cls + '" cx="6" cy="6" r="4.5"/></svg>';
   const group = (name: string, items: string[]): string =>
