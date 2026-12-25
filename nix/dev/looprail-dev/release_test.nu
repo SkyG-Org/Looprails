@@ -146,15 +146,20 @@ def "test release docs commits and pushes main only when the docs changed" [] {
   rm --recursive --force $top $origin
 }
 
-def "test publishing needs every binary and SHA256SUMS, and the body opens with the favicon" [] {
+def "test publishing needs every compressed binary and SHA256SUMS, and the body opens with the favicon" [] {
   let dir = ^mktemp -d -t looprail-release-dist.XXXXXX | str trim
   let targets = [{ os: linux, arch: amd64 } { os: darwin, arch: arm64 }]
-  "bin\n" | save ($dir | path join looprail-linux-amd64)
+  "bin\n" | save ($dir | path join looprail-linux-amd64.gz)
   assert error { release-files $dir $targets }
   "bin\n" | save ($dir | path join looprail-darwin-arm64)
+  assert error { release-files $dir $targets } "a raw binary stands in for its .gz"
+  "bin\n" | save ($dir | path join looprail-darwin-arm64.gz)
   assert error { release-files $dir $targets }
   "sums\n" | save ($dir | path join SHA256SUMS)
-  assert equal (release-files $dir $targets | each {|f| $f | path basename }) [looprail-linux-amd64 looprail-darwin-arm64 SHA256SUMS]
+  assert equal (release-files $dir $targets | each {|f| $f | path basename }) [looprail-linux-amd64.gz looprail-darwin-arm64.gz SHA256SUMS]
+  "#!/bin/sh\necho '2026.12.2+abc (linux/amd64)'\n" | save --force ($dir | path join looprail)
+  ^gzip -9 -n ($dir | path join looprail)
+  assert equal (asset-version ($dir | path join looprail.gz)) "2026.12.2+abc" "the build reads the version of the decompressed binary"
   rm --recursive --force $dir
   let targets_file = $looprail_dev | path join .. .. packages release-targets.json
   assert ((host-target) in (open $targets_file)) "this machine's target is not a release target"
@@ -171,7 +176,7 @@ def main [] {
     { name: "only a stable version of HEAD is a release version", run: { test only a stable version of HEAD is a release version } }
     { name: "check finds the last release, what changed since it, and stops on a released date or red checks", run: { test check finds the last release, what changed since it, and stops on a released date or red checks } }
     { name: "release docs commits and pushes main only when the docs changed", run: { test release docs commits and pushes main only when the docs changed } }
-    { name: "publishing needs every binary and SHA256SUMS, and the body opens with the favicon", run: { test publishing needs every binary and SHA256SUMS, and the body opens with the favicon } }
+    { name: "publishing needs every compressed binary and SHA256SUMS, and the body opens with the favicon", run: { test publishing needs every compressed binary and SHA256SUMS, and the body opens with the favicon } }
   ]
   let failed = $tests | each {|t|
     try { do $t.run; print $"ok  ($t.name)"; null } catch {|e| print --stderr $"FAIL ($t.name): ($e.msg)"; $t.name }

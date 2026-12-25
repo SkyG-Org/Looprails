@@ -8,7 +8,7 @@
 # Pages; a release a GITHUB_TOKEN published would start no workflow.
 [metadata]
 name = "Release"
-description = "Releases looprail from main when it changed since the last release: checks main is green and has no release today, writes the notes, builds the release package and, once a person approves, publishes the GitHub release looprail-<YYYY.M.D> with the binaries and SHA256SUMS, which the site downloads from and whose publishing deploys the site to GitHub Pages."
+description = "Releases looprail from main when it changed since the last release: checks main is green and has no release today, writes the notes, builds the release package and, once a person approves, publishes the GitHub release looprail-<YYYY.M.D> with the gzip-compressed binaries and SHA256SUMS, which the site downloads from and whose publishing deploys the site to GitHub Pages."
 spec_version = "1.2.4"
 
 [config]
@@ -156,11 +156,11 @@ outputs = {
     schema = { type = "string", minLength = 1 }
   },
   dir = {
-    description = "The release package's output, which holds the binaries and SHA256SUMS.",
+    description = "The release package's output, which holds the gzip-compressed binaries, looprail-<os>-<arch>.gz, and SHA256SUMS.",
     schema = { type = "string", minLength = 1 }
   },
   sums = {
-    description = "The SHA256SUMS of the binaries.",
+    description = "The SHA256SUMS of the compressed binaries.",
     schema = { type = "string", minLength = 1 }
   }
 }
@@ -169,12 +169,12 @@ outputs = {
 kind = "human"
 description = "Shows a person the version, the commit, the notes and the checksums, and asks whether to publish."
 needs = ["notes", "build"]
-ask = "{{ steps.build.outputs.title }}, version {{ steps.build.outputs.version }}, tag {{ steps.build.outputs.tag }} on {{ steps.build.outputs.commit }}\n\n{{ steps.build.outputs.sums }}\n\n{{ steps.notes.outputs.notes }}\n\nPublish as the latest GitHub release with the binaries and SHA256SUMS?"
+ask = "{{ steps.build.outputs.title }}, version {{ steps.build.outputs.version }}, tag {{ steps.build.outputs.tag }} on {{ steps.build.outputs.commit }}\n\n{{ steps.build.outputs.sums }}\n\n{{ steps.notes.outputs.notes }}\n\nPublish as the latest GitHub release with the compressed binaries and SHA256SUMS?"
 input = { kind = "confirm" }
 
 [[step.publish]]
 kind = "shell"
-description = "Creates the GitHub release on HEAD, tagged looprail-<YYYY.M.D> and titled Looprails <YYYY.M.D>, marked latest, with the binaries and SHA256SUMS attached and the notes under the favicon and the name."
+description = "Creates the GitHub release on HEAD, tagged looprail-<YYYY.M.D> and titled Looprails <YYYY.M.D>, marked latest, with the compressed binaries looprail-<os>-<arch>.gz and SHA256SUMS attached and the notes under the favicon and the name."
 needs = ["approve"]
 when = "{{ steps.approve.outputs.answer }}"
 run = [

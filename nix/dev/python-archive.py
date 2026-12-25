@@ -14,7 +14,8 @@ check both run this file, so the rules live in one place.
         SRC is a writable copy of python/ with the license beside
         pyproject.toml. Stamps VERSION into its _version.py, builds the sdist
         and then the pure wheel from the sdist into SRC/dist. With --cli, DIR
-        holds looprail-OS-ARCH, the CLI of each target, stamped V, and a
+        holds looprail-OS-ARCH.gz, the gzip-compressed CLI of each target,
+        stamped V, as the looprail-release package holds them, and a
         platform wheel of each target is the pure wheel with that CLI at
         looprail/_bin/looprail. Checks them all, installs the pure wheel
         offline into a temporary target and imports it outside SRC, then, when
@@ -40,6 +41,7 @@ carry V; the release runs said for each target on a runner of that target.
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import os
@@ -553,11 +555,15 @@ def build(
     pure = next(dist.glob("*-py3-none-any.whl"))
     for target in targets:
         os_name, arch = target.split("/")
-        binary = Path(cli or "") / f"looprail-{os_name}-{arch}"
-        if not binary.is_file():
-            return [f"{binary} is missing: --cli holds no CLI for {target}"]
-        data = platform_wheel(pure, binary.read_bytes(), target)
-        if platform_wheel(pure, binary.read_bytes(), target) != data:
+        asset = Path(cli or "") / f"looprail-{os_name}-{arch}.gz"
+        if not asset.is_file():
+            return [f"{asset} is missing: --cli holds no CLI for {target}"]
+        try:
+            binary = gzip.decompress(asset.read_bytes())
+        except (OSError, EOFError) as e:
+            return [f"{asset} does not decompress: {e}"]
+        data = platform_wheel(pure, binary, target)
+        if platform_wheel(pure, binary, target) != data:
             return [f"the {target} wheel is not reproducible"]
         (dist / wheel_name(pure.name, target)).write_bytes(data)
     found = dist_problems(dist, version, targets, cli_version)

@@ -1,6 +1,6 @@
 # The wheels and sdist: the pure wheel, the sdist, and one platform wheel for
-# each target of release-targets.json, which carries that target's CLI from
-# cli, a looprail-release build. Its version is the CLI's for the same commit,
+# each target of release-targets.json, which carries that target's CLI,
+# decompressed from its .gz in cli, a looprail-release build. Its version is the CLI's for the same commit,
 # which python-archive.py checks against the wheel's. A release takes the
 # public version and the commit's day, and python-archive.py refuses a
 # version that is not that day or a post of it, so a tagged build cannot

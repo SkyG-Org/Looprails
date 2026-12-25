@@ -89,7 +89,7 @@ A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `20
 - `nix/packages/version.nix` builds both from the commit's UTC date, without the time or leading zeros, and its short rev, which ends in `-dirty` for an uncommitted tree. `-dev` is a pre-release, so it sorts below the stable version of its date, and the commit is build metadata. `release_test.nu` holds this.
 - There is no release counter: a version without `-dev` is stable, and only a release is stamped with one.
 - The default `looprail` package carries the `-dev` form, passed with `-X main.version`. A plain `go build` stays `dev`.
-- `looprail-release` (`nix/packages/looprail-release.nix`) builds the static binary of each target in `nix/packages/release-targets.json`, stamped with the stable form, and their `SHA256SUMS`. The release attaches its output, and the site's page and `install.sh` download it from the latest release, as [The website](site.md) says.
+- `looprail-release` (`nix/packages/looprail-release.nix`) builds the static binary of each target in `nix/packages/release-targets.json`, stamped with the stable form and compressed with `gzip -9 -n` as `looprail-<os>-<arch>.gz`, and the `SHA256SUMS` of those `.gz` files. `-n` keeps the name and the time out of each `.gz`, so the build is reproducible. The 31,000,000-byte budget in `nix/packages/looprail.nix` still holds the uncompressed binary. The release attaches its output, and the site's page and `install.sh` download it from the latest release, as [The website](site.md) says.
 - Telemetry stays off for `dev` and a `-dev` version. A stable version ending in `-dirty` sends, and reports that whole version; the update check still skips it.
 - Don't hardcode a version anywhere.
 
@@ -123,9 +123,9 @@ The PyPI job in that workflow is disabled until the organization's account is un
 
 1. `check` fast-forwards main and finds the last release, the newest GitHub release tagged `looprail-*`, or the `since` input. It stops the run when nothing under `release_paths` in `release.nu` changed since it, when today or HEAD's date has a release already, since there is one stable release a day, or when `main-checks` did not pass on HEAD.
 2. Once `check` passes, `notes` has an agent write the notes, `## Features` then `## Fixes and small changes`.
-3. Beside `notes`, `build` builds `looprail-release` at HEAD, and fails unless a binary prints a stable version of HEAD.
+3. Beside `notes`, `build` builds `looprail-release` at HEAD, and fails unless this machine's binary, decompressed from its `.gz`, prints a stable version of HEAD.
 4. `approve` shows a person the version, the commit, the checksums and the notes. Publishing requires confirmation.
-5. `publish` creates the GitHub release on HEAD, tagged `looprail-<YYYY.M.D>` and titled `Looprails <YYYY.M.D>`, marked latest, with the binaries and `SHA256SUMS`. Its body opens with `assets/favicon.svg` beside the name, then the notes. A test holds that file equal to the pages' favicon.
+5. `publish` creates the GitHub release on HEAD, tagged `looprail-<YYYY.M.D>` and titled `Looprails <YYYY.M.D>`, marked latest, with the compressed binaries, `looprail-<os>-<arch>.gz`, and `SHA256SUMS`, and no uncompressed binary. `install.sh` checks a `.gz` against `SHA256SUMS` before it decompresses it. Its body opens with `assets/favicon.svg` beside the name, then the notes. A test holds that file equal to the pages' favicon.
 
 The release does not sync the docs. `looprail-dev release docs` commits and pushes what a docs-sync run left changed on main, when you run one by hand.
 
