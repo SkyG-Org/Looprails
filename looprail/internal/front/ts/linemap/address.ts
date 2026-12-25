@@ -9,7 +9,8 @@
 //   sel=<path>/<stop>  the stop in the spotlight, after the steps it sits in
 //   touch=<key>        the state key whose steps are marked
 //   card=1             the full card is open
-//   view=toml          the full card shows the source, only with card=1
+//   view=toml          the full card shows the source: with card=1, or
+//                      the overview's, on the Line map with nothing picked
 //   block=<table>      the block of the Setup page a table link goes to
 //
 // Every part is read against the document, and one that names nothing in
@@ -69,6 +70,11 @@ namespace looprail.linemap.address {
 
   const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
 
+  // viewed says p shows a full card that has a view: the open full card of
+  // the stop in the spotlight, or the overview, which the Line map shows
+  // while nothing is picked.
+  const viewed = (p: Place): boolean => (p.sel ? p.card : p.page === 'map');
+
   // start is the place a page with no address shows: the Line map of the
   // first file it can show.
   export function start(d: Definition): Place {
@@ -114,7 +120,7 @@ namespace looprail.linemap.address {
     p.touch = p.sel ? null : key('touch');
     p.page = page || (q.has('state') ? 'state' : 'map');
     p.card = !!p.sel && q.get('card') === '1';
-    p.view = p.card && q.get('view') === 'toml' ? 'toml' : 'card';
+    p.view = viewed(p) && q.get('view') === 'toml' ? 'toml' : 'card';
     const block = q.has('block') ? decode(q.get('block')!) : null;
     if (p.page === 'setup' && block && shown.tables?.some((t) => t.name === block)) p.block = block;
     return p;
@@ -131,7 +137,7 @@ namespace looprail.linemap.address {
     if (p.sel) parts.push('sel=' + enc(p.sel.split('/')));
     if (p.touch) parts.push('touch=' + encodeURIComponent(p.touch));
     if (p.sel && p.card) parts.push('card=1');
-    if (p.sel && p.card && p.view === 'toml') parts.push('view=toml');
+    if (viewed(p) && p.view === 'toml') parts.push('view=toml');
     if (p.page === 'setup' && p.block) parts.push('block=' + encodeURIComponent(p.block));
     return '#' + parts.join('&');
   }

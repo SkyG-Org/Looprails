@@ -777,8 +777,12 @@ addEventListener('load', () => {
       // The overview's TOML view is [metadata] and [config].
       insp().querySelector('[data-role="view"][data-view="toml"]').click();
       const got = figures((root.tables || []).filter((t) => t.name === 'metadata' || t.name === 'config').map((t) => t.source_span), 'The looprail');
+      // The address keeps the overview's view, so a reload comes back to it.
+      const kept = location.hash.split('&').includes('view=toml');
       insp().querySelector('[data-role="view"][data-view="card"]').click();
-      return got ? 'the overview: ' + got : '';
+      if (got) return 'the overview: ' + got;
+      if (!kept) return "the address lacks the overview's TOML view: " + location.hash;
+      return location.hash.split('&').includes('view=toml') ? "the address keeps the overview's TOML view after Card" : '';
     },
     // Z1 runs before H5, which dives.
     Z1: () => foot(root ? root.path : none) || is('the title', document.title, (root ? root.name : none) + ': Line map - looprail'),

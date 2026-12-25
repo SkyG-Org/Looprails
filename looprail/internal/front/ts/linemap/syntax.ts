@@ -24,9 +24,9 @@ namespace looprail.linemap.syntax {
   }
 
   // hidden is the masked value as one span, which says why it is not
-  // shown.
-  export function hidden(): string {
-    return '<span class="t-hid" title="looprail render does not write this value into the page">' + esc(mask) + '</span>';
+  // shown: text, else what hide() set.
+  export function hidden(text: string = mask): string {
+    return '<span class="t-hid" title="looprail render does not write this value into the page">' + esc(text) + '</span>';
   }
 
   // put is t escaped, with the mask in place of each seal.

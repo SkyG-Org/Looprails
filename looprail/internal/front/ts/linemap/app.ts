@@ -134,7 +134,8 @@ namespace looprail.linemap.app {
   }
 
   // setView shows the full card in view, Card or TOML: with a stop in the
-  // spotlight, its full card opens in it, so the address keeps the view.
+  // spotlight, its full card opens in it; with none, the overview shows
+  // in it. The address keeps the view either way.
   export function setView(view: 'card' | 'toml'): void {
     place.view = view;
     if (place.sel) place.card = true;

@@ -44,7 +44,7 @@ namespace looprail.linemap.card {
   // it, as a table masked whole, is the placeholder alone.
   function value(s: StepDef, key: string, text: string, draw: (t: string) => string, hidden: string): string {
     if (!hidden || !text.includes(hidden)) return code(draw(text));
-    const hid = '<span class="t-hid" title="looprail render does not write this value into the page">' + esc(hidden) + '</span>';
+    const hid = syntax.hidden(hidden);
     const rest = text.split(hidden);
     const only = rest.every((t) => /^[\s#"']*$/.test(t));
     const shown = only ? hid : code(rest.map((t) => (t ? draw(t) : '')).join(hid));
@@ -207,7 +207,7 @@ namespace looprail.linemap.card {
           let v = '';
           if (e.value === undefined) v = '';
           else if (e.value === hidden || masked(e.value, hidden)) {
-            v = syntax.hidden() + (e.takes?.length ? ' · takes ' + e.takes.map((n) => '<code>' + esc(n) + '</code>').join(', ') : '');
+            v = syntax.hidden(hidden) + (e.takes?.length ? ' · takes ' + e.takes.map((n) => '<code>' + esc(n) + '</code>').join(', ') : '');
           } else v = code(syntax.text(e.value));
           return '<div><dt><code>' + esc(e.name) + '</code></dt><dd>' + v + '</dd></div>';
         })

@@ -83,7 +83,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 - At 900 px and wider it is a panel under the map, `#lm-insp`, which shows the looprail's overview while nothing is picked.
 - Below 900 px it is a bottom sheet over the scrim `#lm-scrim`, open only with `card=1` in the address.
 - "Full card" and "TOML" on the spotlight card open it. Close, the scrim and Escape close the sheet and leave the spotlight on, with the focus on "Full card".
-- The Card / TOML switch writes `view=toml` in the address, with `card=1`, so Back, Forward and a reload come back to it.
+- The Card / TOML switch writes `view=toml` in the address, with `card=1` for a stop's card and alone for the overview, so Back, Forward and a reload come back to it.
 - Every value is coloured by `syntax.ts`, each kind of token by its own `--syn-*` variable (7.11).
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
