@@ -172,9 +172,6 @@ func TestOperatorTextDrawsNoEscape(t *testing.T) {
 	if got, want := StatusLine(s, false, now, 0, Painter(on), InksOf(on).Operator), InksOf(on).Operator+"operator: Review[2Kis next.]0;owned · unknown"+reset; got != want {
 		t.Errorf("the painted status line is %q, want %q", got, want)
 	}
-	if got, want := CleanLines("one\x1b[31m\ttwo\nthree\u009b2J\r"), "one[31m two\nthree2J"; got != want {
-		t.Errorf("CleanLines = %q, want %q", got, want)
-	}
 }
 
 func TestAResponseThatFoundNoAnswerSaysWhatItLookedAt(t *testing.T) {

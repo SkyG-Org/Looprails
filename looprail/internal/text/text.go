@@ -2,13 +2,16 @@
 // for every caller. Every function counts runes, never splits one, and
 // marks a cut with the one ellipsis, "…": Clip for prose, ClipHard for a
 // fixed width, ClipBytes for a byte bound, FirstLine, OneLine and Elapsed.
-// Every caller cuts through it. It imports nothing of looprail.
+// Every caller cuts through it. Clean and CleanLines drop the control
+// characters of text a file or an agent wrote before a terminal shows it.
+// It imports nothing of looprail.
 package text
 
 import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -95,4 +98,29 @@ func Elapsed(start, end *time.Time, now time.Time) string {
 		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 	}
 	return fmt.Sprintf("%ds", int(d.Seconds()))
+}
+
+// CleanLines is s with each of its lines cleaned as Clean cleans s: it
+// keeps its newlines and draws no escape.
+func CleanLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = Clean(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Clean turns tabs and newlines into spaces and drops other control
+// characters, the escape among them, so text a file or an agent wrote stays
+// on one line and cannot move the cursor or repaint the terminal.
+func Clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
