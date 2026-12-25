@@ -5,7 +5,7 @@
 [metadata]
 name = "Implement"
 description = "Only implements a coding change and ensures that all deterministic gates are followed"
-spec_version = "1.2.1"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -177,13 +177,30 @@ The coder stopped and needs a person:
 Reply with your decision. It goes back to the coder, and to the reviewers so they do not raise it again. Reply stop to end the run."""
 
 [[step.record]]
-kind = "shell"
+kind = "script"
 description = "Adds what the coder stopped on and the person's answer to the state's answers, for the coder's next round."
 needs = ["answer"]
 when = "{{ steps.code.outputs.blocked != '' }}"
-run = [
-  '''jq -nr --arg question {{ steps.code.outputs.blocked }} --arg answer {{ steps.answer.outputs.answer }} '"answers+=" + ({question: $question, answer: $answer} | tojson)' >> "$LOOPRAIL_STATE_UPDATES"''',
-]
+runtime = "jq"
+input = {
+  question = "{{ steps.code.outputs.blocked }}",
+  answer = "{{ steps.answer.outputs.answer }}"
+}
+script = "{answer: {question, answer}}"
+outputs = {
+  answer = {
+    description = "The question and its answer.",
+    schema = {
+      type = "object",
+      required = ["question", "answer"],
+      properties = {
+        question = { type = "string" },
+        answer = { type = "string" }
+      }
+    }
+  }
+}
+state_update = { append = [{ answers = "{{ outputs.answer }}" }] }
 
 [[step.unblocked]]
 kind = "shell-gate"
@@ -220,11 +237,12 @@ looprail = ".agents/looprails/checks.toml"
 state_update = { set = { failures = "{{ outputs.failures }}" } }
 
 [[step.passing]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when no check or test failed, and otherwise sends the failures back to the coder."
 needs = ["checks"]
-run = ["test \"$(jq '.failures | length' $LOOPRAIL_STATE)\" = 0"]
-accept_exit = [0]
+runtime = "jq"
+input = { failures = "{{ state.failures }}" }
+script = "(.failures | length) == 0"
 on_fail = "code"
 max_loops = 20
 

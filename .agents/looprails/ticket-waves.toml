@@ -5,7 +5,7 @@
 [metadata]
 name = "Ticket Waves"
 description = "Takes tickets in waves, runs ticket-single on every ticket of a wave at the same time, and starts the next wave only when every ticket before it has landed: its issue is closed, or, when it merges into another branch than main, its pull request into that branch is merged. With wave_issues, it closes each wave's issue once every ticket of the wave has landed."
-spec_version = "1.2.4"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -122,20 +122,42 @@ when = "{{ inputs.check_main }}"
 run = ["looprail-dev fix-main check {{ inputs.base }}"]
 accept_exit = [0]
 
-[[step.plan]]
+[[step.open-before]]
 kind = "shell"
-description = "Finds the first wave with an open ticket and turns its open tickets into ticket-single runs."
+description = "Fetches the ticket numbers that are still open."
 needs = ["main-green"]
 run = [
-  '''looprail-dev wave open --base {{ inputs.base }} > "$LOOPRAIL_OUTPUTS.open" && jq --slurpfile run "$LOOPRAIL_CURRENT_RUN_DIR/state.json" --arg root {{ inputs.worktrees_root }} --arg base {{ inputs.base }} --argjson close {{ inputs.close }} '
-    map(.number) as $open
-    | $run[0].inputs.waves as $w
+  "looprail-dev wave open --numbers --base {{ inputs.base }} > $LOOPRAIL_OUTPUTS"
+]
+outputs = {
+  open = {
+    description = "Open ticket numbers.",
+    schema = { type = "array", items = { type = "integer" } }
+  }
+}
+
+[[step.plan]]
+kind = "script"
+description = "Finds the first wave with an open ticket and turns its open tickets into ticket-single runs."
+needs = ["open-before"]
+runtime = "jq"
+input = {
+  open = "{{ steps.open-before.outputs.open }}",
+  waves = "{{ inputs.waves }}",
+  root = "{{ inputs.worktrees_root }}",
+  base = "{{ inputs.base }}",
+  close = "{{ inputs.close }}"
+}
+script = '''
+.root as $root | .base as $base | .close as $close
+| .open as $open
+    | .waves as $w
     | ([range($w | length) | select(any($w[.][]; IN($open[])))] | first // -1) as $i
     | {
         wave: ($i + 1),
         items: (if $i < 0 then [] else $w[$i] | map(select(IN($open[])) | {issue: ., worktrees_root: $root, base: $base, close: $close}) end)
-      }' "$LOOPRAIL_OUTPUTS.open" > $LOOPRAIL_OUTPUTS''',
-]
+      }
+'''
 outputs = {
   wave = {
     description = "The number of the wave that runs now, from 1, or 0 when no ticket is open.",
@@ -172,20 +194,39 @@ description = "Closes, as completed, each wave issue of wave_issues whose ticket
 needs = ["single-ticket"]
 run = ["looprail-dev wave close --base {{ inputs.base }}"]
 
-[[step.more]]
-kind = "shell-gate"
-description = "Passes when no wave is left to run, or a ticket up to this wave has not landed, so no wave builds on a change that is not on its base; sends the run back to plan when every ticket so far has landed and a later wave has one that has not."
+[[step.open-after]]
+kind = "shell"
+description = "Fetches the ticket numbers that are still open."
 needs = ["close-waves"]
 run = [
-  '''looprail-dev wave open --base {{ inputs.base }} > "$LOOPRAIL_OUTPUTS.open" && jq -e --slurpfile run "$LOOPRAIL_CURRENT_RUN_DIR/state.json" --argjson wave {{ steps.plan.outputs.wave }} '
-    map(.number) as $open
-    | $run[0].inputs.waves as $w
+  "looprail-dev wave open --numbers --base {{ inputs.base }} > $LOOPRAIL_OUTPUTS"
+]
+outputs = {
+  open = {
+    description = "Open ticket numbers.",
+    schema = { type = "array", items = { type = "integer" } }
+  }
+}
+
+[[step.more]]
+kind = "script-gate"
+description = "Passes when no wave is left to run, or a ticket up to this wave has not landed, so no wave builds on a change that is not on its base; sends the run back to plan when every ticket so far has landed and a later wave has one that has not."
+needs = ["open-after"]
+runtime = "jq"
+input = {
+  open = "{{ steps.open-after.outputs.open }}",
+  waves = "{{ inputs.waves }}",
+  wave = "{{ steps.plan.outputs.wave }}"
+}
+script = '''
+.wave as $wave
+| .open as $open
+    | .waves as $w
     | $wave == 0
       or any($w[:$wave][][]; IN($open[]))
-      or (any($w[$wave:][][]; IN($open[])) | not)' "$LOOPRAIL_OUTPUTS.open" > /dev/null''',
-]
-accept_exit = [0]
-on_fail = "plan"
+      or (any($w[$wave:][][]; IN($open[])) | not)
+'''
+on_fail = "open-before"
 max_loops = 60
 
 [[step.report]]

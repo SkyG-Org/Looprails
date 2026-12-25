@@ -9,7 +9,7 @@
 [metadata]
 name = "Ticket Batch"
 description = "Takes ready tickets: asks whether to plan waves by file overlap or run all tickets in parallel in one wave, asks a person, then runs the waves into main, each ticket on its own pull request into main that closes its issue, a wave starting once every ticket of the wave before it is closed; sets every landed ticket to Done, and fails when a ticket is still open."
-spec_version = "1.2.4"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -160,13 +160,13 @@ One parallel wave skips planning and runs all ready tickets together. Changes to
 input = { kind = "choice", options = ["Plan waves", "One parallel wave"] }
 
 [[step.parallel]]
-kind = "shell"
+kind = "script"
 description = "Groups all ready tickets into a single wave for approval."
 needs = ["schedule"]
 when = '{{ steps.schedule.outputs.answer == "One parallel wave" }}'
-run = [
-  """jq -n --args '{waves: [$ARGS.positional | map(tonumber)], summary: ("One parallel wave without overlap checks: #" + ($ARGS.positional | join(", #")))}' -- {{ inputs.tickets }} > "$LOOPRAIL_OUTPUTS" """
-]
+runtime = "jq"
+input = { tickets = "{{ inputs.tickets }}" }
+script = '{waves: [.tickets], summary: ("One parallel wave without overlap checks: #" + (.tickets | join(", #")))}'
 outputs = {
   waves = {
     description = "The one wave, which holds all ready issue numbers.",
@@ -300,12 +300,16 @@ run = ["looprail-dev fix-main check main"]
 accept_exit = [0]
 
 [[step.waves-item]]
-kind = "shell"
+kind = "script"
 description = "Hands the approved waves and worktrees folder to ticket-waves, with the CI check already handled. A declined batch produces an empty list."
 needs = ["approve", "main-green"]
-run = [
-  '''jq --argjson approved {{ steps.approve.outputs.answer }} --arg root {{ inputs.worktrees_root }} '{items: [select($approved) | {waves: .checked_waves, worktrees_root: $root, check_main: false}]}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-]
+runtime = "jq"
+input = {
+  approved = "{{ steps.approve.outputs.answer }}",
+  root = "{{ inputs.worktrees_root }}",
+  checked_waves = "{{ state.checked_waves }}"
+}
+script = "{items: [select(.approved) | {waves: .checked_waves, worktrees_root: .root, check_main: false}]}"
 outputs = {
   items = {
     description = "One item with the waves, the worktrees folder and check_main, which ticket-waves takes as inputs.",
@@ -353,16 +357,16 @@ description = "Sets the project Status of every ticket that landed, its issue cl
 needs = ["run-waves"]
 run = ["looprail-dev planned done {{ inputs.tickets }} > /dev/null"]
 
-[[step.landed]]
-kind = "shell-gate"
+[[step.result]]
+kind = "script"
 when = "{{ steps.approve.outputs.answer }}"
-description = "Gives how many tickets are left open and the report's path, and passes when every ticket has landed on main, its issue closed; fails the run otherwise, after the landed ones were set to Done."
+description = "Gives how many tickets are left open and the report's path."
 needs = ["update-tickets"]
-run = [
-  '''jq 'if (.open_left | length) == 0 or (.report | length) == 0 then error("ticket-waves gave no count of open tickets or no report, so the batch did not finish.") else {open: .open_left[0], report: .report[0]} end' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-  "jq -e '.open_left == [0]' \"$LOOPRAIL_STATE\" > /dev/null",
-]
-accept_exit = [0]
+runtime = "jq"
+input = { open_left = "{{ state.open_left }}", report = "{{ state.report }}" }
+script = '''
+if (.open_left | length) == 0 or (.report | length) == 0 then error("ticket-waves gave no count of open tickets or no report, so the batch did not finish.") else {open: .open_left[0], report: .report[0]} end
+'''
 outputs = {
   open = {
     description = "How many tickets are still open, 0 when every wave landed on main.",
@@ -374,10 +378,19 @@ outputs = {
   }
 }
 
+[[step.landed]]
+kind = "script-gate"
+when = "{{ steps.approve.outputs.answer }}"
+description = "Passes only when the batch reported no open tickets."
+needs = ["result"]
+runtime = "jq"
+input = { open_left = "{{ state.open_left }}" }
+script = ".open_left == [0]"
+
 [outputs.open]
 description = "How many tickets are still open, 0 when every ticket landed on main."
-from = "{{ steps.landed.outputs.open }}"
+from = "{{ steps.result.outputs.open }}"
 
 [outputs.report]
 description = "The path of ticket-waves' report file, which lists each wave's tickets and their state."
-from = "{{ steps.landed.outputs.report }}"
+from = "{{ steps.result.outputs.report }}"

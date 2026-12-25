@@ -5,7 +5,7 @@
 [metadata]
 name = "Single Ticket in Waves"
 description = "Takes one open GitHub issue that is too big for one coder: scopes it into waves of sub-issues under it, opens a ticket branch and a draft pull request for it, runs the waves into that branch, merges main into it and fixes what breaks, then merges the pull request, the only one that closes the issue, and removes the worktree."
-spec_version = "1.2.4"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -127,12 +127,12 @@ run = ["looprail-dev fix-main check main"]
 accept_exit = [0]
 
 [[step.scope-item]]
-kind = "shell"
+kind = "script"
 description = "Makes the one item plan-waves takes: the issue to scope, filed as sub-issues of itself instead of under a new parent."
 needs = ["main-green"]
-run = [
-  '''jq -n --argjson issue {{ inputs.issue }} '{items: [{issue: $issue, create_issue: true, parent: $issue}]}' > "$LOOPRAIL_OUTPUTS"''',
-]
+runtime = "jq"
+input = { issue = "{{ inputs.issue }}" }
+script = "{items: [{issue: .issue, create_issue: true, parent: .issue}]}"
 outputs = {
   items = {
     description = "One item with the issue, create_issue and the parent, which plan-waves takes as inputs.",
@@ -240,12 +240,17 @@ outputs = {
 }
 
 [[step.waves-item]]
-kind = "shell"
+kind = "script"
 description = "Makes the one item ticket-waves takes: the task issues of the waves, the wave issues, the worktrees folder, the ticket branch as the base the tasks merge into, and check_main false, as main-green checked already."
 needs = ["draft"]
-run = [
-  '''jq --arg root {{ inputs.worktrees_root }} --arg base {{ steps.ticket.outputs.branch }} '{items: [{waves: .waves, wave_issues: .wave_issues, worktrees_root: $root, base: $base, check_main: false}]}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-]
+runtime = "jq"
+input = {
+  root = "{{ inputs.worktrees_root }}",
+  base = "{{ steps.ticket.outputs.branch }}",
+  waves = "{{ state.waves }}",
+  wave_issues = "{{ state.wave_issues }}"
+}
+script = "{items: [{waves: .waves, wave_issues: .wave_issues, worktrees_root: .root, base: .base, check_main: false}]}"
 outputs = {
   items = {
     description = "One item with the waves, the wave issues, the worktrees folder, the base and check_main, which ticket-waves takes as inputs.",
@@ -293,11 +298,12 @@ looprail = ".agents/looprails/ticket-waves.toml"
 state_update = { append = [{ open_left = "{{ outputs.open }}" }] }
 
 [[step.landed]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when every task has landed on the ticket branch, its issue closed or its pull request merged, and otherwise fails the run before anything lands on main."
 needs = ["run-waves"]
-run = ["jq -e '.open_left == [0]' \"$LOOPRAIL_STATE\" > /dev/null"]
-accept_exit = [0]
+runtime = "jq"
+input = { open_left = "{{ state.open_left }}" }
+script = ".open_left == [0]"
 
 [[step.sync]]
 kind = "shell"
@@ -324,12 +330,16 @@ looprail = ".agents/looprails/merge-main.toml"
 state_update = { append = [{ feedback = "{{ outputs.feedback }}" }] }
 
 [[step.resolve-round]]
-kind = "shell"
+kind = "script"
 description = "Hands the coder the task and the merge's feedback, or nothing when the merge left none."
 needs = ["merge"]
-run = [
-  '''jq --arg task {{ steps.ticket.outputs.task }} --arg worktree {{ steps.ticket.outputs.worktree }} '{items: (if (.feedback | length) == 0 then [] else [{task: $task, worktree: $worktree, feedback: .feedback}] end)}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-]
+runtime = "jq"
+input = {
+  task = "{{ steps.ticket.outputs.task }}",
+  worktree = "{{ steps.ticket.outputs.worktree }}",
+  feedback = "{{ state.feedback }}"
+}
+script = "{items: (if (.feedback | length) == 0 then [] else [{task: .task, worktree: .worktree, feedback: .feedback}] end)}"
 outputs = {
   items = {
     description = "One item with the task, the worktree and the merge's feedback, which implement takes as inputs; empty when the merge left none.",
@@ -366,11 +376,12 @@ for_each = "{{ steps.resolve-round.outputs.items }}"
 looprail = ".agents/looprails/implement.toml"
 
 [[step.merged]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when the merge was committed, and otherwise sends the run back to merge, which commits the merge the coder finished."
 needs = ["resolve"]
-run = ["test \"$(jq '.feedback | length' $LOOPRAIL_STATE)\" = 0"]
-accept_exit = [0]
+runtime = "jq"
+input = { feedback = "{{ state.feedback }}" }
+script = "(.feedback | length) == 0"
 on_fail = "merge-round"
 max_loops = 3
 

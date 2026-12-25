@@ -7,7 +7,7 @@
 [metadata]
 name = "CI Fix"
 description = "Reads main-checks on the last commit of origin/main, stops when it is green, pending or cancelled, and when it is red has a fixer fix it in a detached checkout of that commit for at most three rounds, each followed by the auto-fixes and every check, then pushes the fix straight to main once every check passes and main has not moved, or reports what each round tried with nothing pushed."
-spec_version = "1.0.0"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -108,10 +108,9 @@ schema = { type = "string" }
 #
 [[step.status]]
 kind = "shell"
-description = "Fetches origin/main and reads main-checks on its last commit; when it is red, pulls the failed jobs and the end of their logs and checks the commit out on a detached HEAD to fix it in. Keeps what it found, without the items, in the state's found."
+description = "Fetches origin/main and reads main-checks on its last commit; when it is red, pulls the failed jobs and the end of their logs and checks the commit out on a detached HEAD to fix it in."
 run = [
   "looprail-dev fix-main status {{ inputs.worktrees_root }} > $LOOPRAIL_OUTPUTS",
-  '''jq -r '"found=" + (del(.items) | tojson)' "$LOOPRAIL_OUTPUTS" >> "$LOOPRAIL_STATE_UPDATES"''',
 ]
 outputs = {
   commit = {
@@ -158,10 +157,29 @@ outputs = {
   }
 }
 
+[[step.remember]]
+kind = "script"
+description = "Keeps the CI result without the work items for the report."
+needs = ["status"]
+runtime = "jq"
+input = {
+  commit = "{{ steps.status.outputs.commit }}",
+  subject = "{{ steps.status.outputs.subject }}",
+  ci = "{{ steps.status.outputs.ci }}",
+  url = "{{ steps.status.outputs.url }}",
+  message = "{{ steps.status.outputs.message }}",
+  worktree = "{{ steps.status.outputs.worktree }}"
+}
+script = "{found: .}"
+outputs = {
+  found = { description = "The CI result.", schema = { type = "object" } }
+}
+state_update = { set = { found = "{{ outputs.found }}" } }
+
 [[step.fix]]
 kind = "agent"
 description = "The fixer fixes what made main-checks fail, or what the last round's checks found, and adds what it did to the state's tried."
-needs = ["status"]
+needs = ["remember"]
 for_each = "{{ steps.status.outputs.items }}"
 cwd = "{{ each.worktree }}"
 agent = { name = "fixer" }
@@ -199,13 +217,12 @@ looprail = ".agents/looprails/checks.toml"
 state_update = { append = [{ failures = "{{ outputs.failures }}" }] }
 
 [[step.passing]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when no check failed, or once the fixer has had three rounds, so push then finds the failures and pushes nothing; otherwise sends the failures back to the fixer. It passes at once when the run was not red."
 needs = ["checks"]
-run = [
-  "test \"$(jq '.tried | length' \"$LOOPRAIL_STATE\")\" -ge 3 || test \"$(jq '.failures | length' \"$LOOPRAIL_STATE\")\" = 0"
-]
-accept_exit = [0]
+runtime = "jq"
+input = { failures = "{{ state.failures }}", tried = "{{ state.tried }}" }
+script = "(.tried | length) >= 3 or (.failures | length) == 0"
 on_fail = "fix"
 max_loops = 2
 

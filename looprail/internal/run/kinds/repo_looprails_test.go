@@ -287,7 +287,6 @@ func TestSingleTicketFilesOnlyTheMustFixFindingsWithTheirEvidence(t *testing.T) 
 				var item map[string]any
 				code, s, _ := runRepoLooprail(t, rail.file, rail.inputs, map[string]func(int, *engine.Task) engine.Result{
 					"existing": outputs(map[string]any{"found": false, "url": "", "branch": "", "base": ""}),
-					"decide":   outputs(map[string]any{"reuse": ""}),
 					rail.step: outputs(map[string]any{"issue": 5, "title": "The ticket", "branch": "b", "worktree": ".", "task": "t", "start": "origin/main",
 						"catch_up": []any{}, "items": []any{map[string]any{"task": "t", "worktree": ".", "merge_main": "m", "base": "main", "remote": "origin/main"}}}),
 					"setup":       outputs(nil),

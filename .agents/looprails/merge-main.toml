@@ -5,7 +5,7 @@
 [metadata]
 name = "Merge Main"
 description = "Commits the work and merges origin/main in when main moved, checks a clean merge, and commits it or hands back what the coder must fix; with resolve, has the coder fix it and commits the finished merge instead."
-spec_version = "1.0.0"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -178,12 +178,20 @@ outputs = {
 state_update = { set = { feedback = "{{ outputs.feedback }}" } }
 
 [[step.resolve-round]]
-kind = "shell"
+kind = "script"
 description = "With resolve, hands the coder the task, the checkout and what settle left; otherwise, or when settle left nothing, hands it nothing."
 needs = ["settle"]
-run = [
-  '''jq --argjson resolve {{ inputs.resolve }} --arg task {{ inputs.task }} --argjson checkpoint {{ inputs.checkpoint }} --arg worktree {{ inputs.worktree }} '{items: (if ($resolve | not) or (.feedback | length) == 0 then [] elif $task == "" then error("resolve needs the task.") else [{task: $task, worktree: $worktree, checkpoint: $checkpoint, feedback: .feedback}] end)}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-]
+runtime = "jq"
+input = {
+  resolve = "{{ inputs.resolve }}",
+  task = "{{ inputs.task }}",
+  checkpoint = "{{ inputs.checkpoint }}",
+  worktree = "{{ inputs.worktree }}",
+  feedback = "{{ state.feedback }}"
+}
+script = '''
+{items: (if (.resolve | not) or (.feedback | length) == 0 then [] elif .task == "" then error("resolve needs the task.") else [{task: .task, worktree: .worktree, checkpoint: .checkpoint, feedback: .feedback}] end)}
+'''
 outputs = {
   items = {
     description = "One item with the task, the checkout and settle's feedback, which implement takes as inputs; empty without resolve or when settle left none.",
@@ -221,13 +229,12 @@ for_each = "{{ steps.resolve-round.outputs.items }}"
 looprail = ".agents/looprails/implement.toml"
 
 [[step.resolved]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes without resolve, or once settle left nothing, and otherwise sends the run back to merge, which commits the merge the coder finished."
 needs = ["resolve"]
-run = [
-  "test {{ inputs.resolve }} = false || test \"$(jq '.feedback | length' \"$LOOPRAIL_STATE\")\" = 0"
-]
-accept_exit = [0]
+runtime = "jq"
+input = { feedback = "{{ state.feedback }}", resolve = "{{ inputs.resolve }}" }
+script = "(.resolve | not) or (.feedback | length) == 0"
 on_fail = "merge"
 max_loops = 3
 

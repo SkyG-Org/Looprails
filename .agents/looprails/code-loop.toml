@@ -5,7 +5,7 @@
 [metadata]
 name = "Code Loop"
 description = "Commits the worktree first unless given a base, implements a task, merges origin/main in when asked, reviews the change since that commit, sends what the merge and the review leave for the coder back to implement, and after two rounds on the review hands its must_fix findings back with the optional_fix ones."
-spec_version = "1.0.0"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -150,14 +150,26 @@ outputs = {
 }
 
 [[step.round]]
-kind = "shell"
+kind = "script"
 description = "Hands implement the task and the checkout, with the state's feedback and decisions, then empties the state's feedback."
 needs = ["start"]
-run = [
-  '''jq --arg task {{ inputs.task }} --argjson checkpoint {{ inputs.checkpoint }} --arg worktree {{ inputs.worktree }} '{items: [{task: $task, worktree: $worktree, checkpoint: $checkpoint, feedback: .feedback, decisions: .decisions}]}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-  '''echo 'feedback=[]' >> "$LOOPRAIL_STATE_UPDATES"''',
-]
+runtime = "jq"
+input = {
+  task = "{{ inputs.task }}",
+  checkpoint = "{{ inputs.checkpoint }}",
+  worktree = "{{ inputs.worktree }}",
+  feedback = "{{ state.feedback }}",
+  decisions = "{{ state.decisions }}"
+}
+script = '''
+{items: [{task: .task, worktree: .worktree, checkpoint: .checkpoint, feedback: .feedback, decisions: .decisions}], feedback: []}
+'''
+state_update = { set = { feedback = "{{ outputs.feedback }}" } }
 outputs = {
+  feedback = {
+    description = "Clear the feedback after handing it to the coder.",
+    schema = { type = "array", items = { type = "object" } }
+  },
   items = {
     description = "One item with the task, the checkout, the feedback and the decisions, which implement takes as inputs.",
     schema = {
@@ -226,22 +238,27 @@ looprail = ".agents/looprails/merge-main.toml"
 state_update = { append = [{ feedback = "{{ outputs.feedback }}" }] }
 
 [[step.merged]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when the merge left no feedback, and otherwise sends it back to implement through round."
 needs = ["merge"]
-run = ["test \"$(jq '.feedback | length' $LOOPRAIL_STATE)\" = 0"]
-accept_exit = [0]
+runtime = "jq"
+input = { feedback = "{{ state.feedback }}" }
+script = "(.feedback | length) == 0"
 on_fail = "round"
 max_loops = 4
 
 [[step.review-round]]
-kind = "shell"
+kind = "script"
 description = "Adds the commit to diff from, the remote branch and every decision so far to each of implement's entries, which already hold the task, the checkout and the coder's summary, for review to take as inputs."
 needs = ["merged"]
 for_each = "{{ steps.implement.outputs }}"
-run = [
-  '''jq --arg base {{ steps.start.outputs.base }} --arg remote {{ inputs.remote }} '{base: $base, remote: $remote, decisions: .decisions}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
-]
+runtime = "jq"
+input = {
+  base = "{{ steps.start.outputs.base }}",
+  remote = "{{ inputs.remote }}",
+  decisions = "{{ state.decisions }}"
+}
+script = "{base: .base, remote: .remote, decisions: .decisions}"
 outputs = {
   decisions = {
     description = "What the coder stopped on and the person's answers, from every round so far; empty when there is nothing.",
@@ -281,13 +298,15 @@ state_update = {
 }
 
 [[step.reviewed]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when the review left no must_fix finding, or once the coder has had two rounds to fix them, so the third review's are handed back; otherwise sends the findings back to implement through round."
 needs = ["review"]
-run = [
-  "test {{ steps.review.loops }} -ge 3 || test \"$(jq '.feedback | length' $LOOPRAIL_STATE)\" = 0"
-]
-accept_exit = [0]
+runtime = "jq"
+input = {
+  feedback = "{{ state.feedback }}",
+  round = "{{ steps.review.loops }}"
+}
+script = ".round >= 3 or (.feedback | length) == 0"
 on_fail = "round"
 max_loops = 3
 
