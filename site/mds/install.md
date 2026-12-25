@@ -22,7 +22,7 @@ Or download it from the latest GitHub release. Every release is on the [releases
 Each binary is compressed with gzip, and `SHA256SUMS` holds the checksums of the `.gz` files. Check the download, then decompress it and put it on `PATH` as `looprail`:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS   # shasum -a 256 -c on macOS
+grep ' looprail-<os>-<arch>.gz$' SHA256SUMS | sha256sum -c   # on macOS: | shasum -a 256 -c
 gunzip looprail-<os>-<arch>.gz
 chmod +x looprail-<os>-<arch>
 mv looprail-<os>-<arch> ~/.local/bin/looprail   # or another folder on PATH
