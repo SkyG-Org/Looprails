@@ -79,7 +79,7 @@ The two pages of `run --web` and `runs status --web`, the [Simple page](glossary
 - Slots & totals, Inputs and the status bar each fold by a chevron, and each starts folded. Folded, Slots & totals shows the busy slots of all slots, the context tokens or the tokens in and out, and the code as `+added −removed`. Inputs shows how many are set, as `8 set`. The status bar shows the step and the estimate on one row, and the progress bar on a full row below.
 - Until the run has a limit slot, tokens or code changes, Slots & totals has nothing to show, and both pages hide its chevron.
 - The address names the open sections, as `?open=slots,inputs,now`. Each chevron click rewrites it in place, so a reload or a shared link opens the same sections. Every entry of the selector carries it with its `#…`, so the page it opens opens them too, at its view. Nothing else stores it.
-- As the page scrolls, only the title row and the status bar stay pinned. On the Expert page's desktop layout, whose panes scroll in place of the page, a pane scrolled down drops the other parts until it is back at its top.
+- As the page scrolls, only the title row and the status bar stay pinned. On the Expert page's desktop layout, whose panes scroll in place of the page, a pane scrolled down drops the other parts until it is back at its top. While a modal is open, scrolling it leaves the header as it is.
 - Under 700 px wide the button rows are centred and fill the width: Ask Operator by its ring alone, the selector across the width that is left and the Theme button on one row, and Pause and Stop… as two equal buttons. An open status bar folds to its thin form once the page scrolls.
 
 ## Setup, live
