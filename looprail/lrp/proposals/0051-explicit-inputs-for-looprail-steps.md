@@ -4,7 +4,7 @@ title: Explicit inputs for looprail steps
 author: Codex
 status: implemented
 type: feature
-since: 1.3.2
+since: 1.3.3
 supersedes:
 migration:
 ---

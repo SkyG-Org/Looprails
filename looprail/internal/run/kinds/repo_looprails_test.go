@@ -101,6 +101,9 @@ func TestImplementLoopsBackToCodeWhileChecksFail(t *testing.T) {
 			}
 			return engine.Result{Outputs: map[string]any{"summary": "done", "blocked": ""}}
 		},
+		// stage runs git add -A, which would stage the checkout the tests run in,
+		// and fails while another git process holds its index lock.
+		"stage": func(int, *engine.Task) engine.Result { return engine.Result{} },
 		"checks": func(call int, _ *engine.Task) engine.Result {
 			failures := []any{}
 			if call == 1 {

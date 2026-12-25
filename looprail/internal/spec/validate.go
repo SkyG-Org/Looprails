@@ -161,9 +161,10 @@ var BriefFields = []string{"brief", "brief_text"}
 var CommonFields = []string{"when", "cwd", "failover", "on_fail", "max_loops", "max_retries"}
 
 // KindDenies lists the common fields a kind may not set, and state_update
-// on a kind that has no outputs to put in the state.
+// on a kind that has no outputs to put in the state. A looprail step may
+// set when since LRP-0052, as KindFieldSince records.
 var KindDenies = map[string][]string{
-	KindLooprail:   CommonFields,
+	KindLooprail:   {"cwd", "failover", "on_fail", "max_loops", "max_retries"},
 	KindScriptGate: {"state_update"},
 }
 

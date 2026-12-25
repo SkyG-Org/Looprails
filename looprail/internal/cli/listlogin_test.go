@@ -198,7 +198,7 @@ server = "tracker"
 tool = "search"
 `)
 	parent := f.add(t, f.project, "parent.toml", `[metadata]
-spec_version = "1.3.2"
+spec_version = "1.3.3"
 name = "parent"
 
 [inputs.static]

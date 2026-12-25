@@ -21,7 +21,7 @@ run = ["echo {{ inputs.slug }} {{ inputs.parent }}"]
 `
 	// exCaller is the head of a caller with the inputs issue and title,
 	// at the spec that brought input on a looprail step in.
-	exCaller = "\n[metadata]\nspec_version = \"1.3.2\"\nname = \"batch\"\n\n[inputs.static]\nissue = { description = \"The issue.\", schema = { type = \"integer\" } }\ntitle = { description = \"The title.\", schema = { type = \"string\" } }\n" +
+	exCaller = "\n[metadata]\nspec_version = \"1.3.3\"\nname = \"batch\"\n\n[inputs.static]\nissue = { description = \"The issue.\", schema = { type = \"integer\" } }\ntitle = { description = \"The title.\", schema = { type = \"string\" } }\n" +
 		"\n[[step.plan]]\nkind = \"looprail\"\ndescription = \"Plans the issue.\"\nlooprail = \"plan-waves.toml\"\n"
 )
 
@@ -31,11 +31,11 @@ var exPlanFiles = map[string]string{"plan-waves.toml": exPlanWaves}
 // of its rules.
 var callInputExamples = []example{
 	{
-		Name: "looprail-input", Section: "looprail",
+		Name: "looprail-input", Section: "looprail-inputs",
 		Title: "`input` passes plan-waves.toml issue 123, say, as both `issue` and `parent`. The caller's `base` is not passed: `input` passes nothing by name.",
 		TOML: `
 [metadata]
-spec_version = "1.3.2"
+spec_version = "1.3.3"
 name = "batch"
 
 [inputs.static]

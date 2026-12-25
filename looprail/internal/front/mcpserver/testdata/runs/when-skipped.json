@@ -1,0 +1,164 @@
+{
+  "get_looprail_design": {
+    "event": "design",
+    "looprail": "caller",
+    "description": "Runs the batch when it is approved.",
+    "path": "/w/002/caller.toml",
+    "steps": [
+      {
+        "step": "batch",
+        "kind": "looprail",
+        "description": "Runs the approved batch.",
+        "runs": {
+          "looprail": "batch",
+          "description": "Records its call and reports.",
+          "path": "/w/002/batch.toml"
+        }
+      },
+      {
+        "step": "batch/record",
+        "kind": "shell",
+        "description": "Records the call."
+      },
+      {
+        "step": "status",
+        "kind": "shell",
+        "description": "Reads the batch's status.",
+        "needs": [
+          "batch"
+        ]
+      },
+      {
+        "step": "show",
+        "kind": "shell",
+        "description": "Prints the report of a batch that ran.",
+        "needs": [
+          "batch"
+        ],
+        "takes": [
+          {
+            "step": "batch",
+            "output": "report"
+          }
+        ]
+      }
+    ]
+  },
+  "get_looprail_inputs": {
+    "run_id": "when-skipped",
+    "runs": [
+      {
+        "prefix": "",
+        "sizes": {
+          "approved": 5
+        }
+      }
+    ]
+  },
+  "get_looprail_limits": {
+    "run_id": "when-skipped",
+    "limits": {}
+  },
+  "get_looprail_operator": {
+    "error": "run when-skipped has no operator"
+  },
+  "get_looprail_requests": {
+    "run_id": "when-skipped",
+    "requests": []
+  },
+  "get_looprail_state": {
+    "error": "run when-skipped has no [state]"
+  },
+  "get_looprail_status": {
+    "runs": [
+      {
+        "run_id": "when-skipped",
+        "looprail": "caller",
+        "state": "passed",
+        "started": "2026-11-24T00:00:00Z",
+        "session": 1,
+        "inputs": {
+          "": {
+            "approved": false
+          }
+        },
+        "end": "passed",
+        "line": "looprail-run: when-skipped passed 3/3",
+        "done": 3,
+        "total": 3,
+        "steps": [
+          {
+            "name": "batch",
+            "kind": "looprail",
+            "status": "skipped",
+            "input": "runs batch.toml",
+            "decision": "skipped"
+          },
+          {
+            "name": "status",
+            "kind": "shell",
+            "status": "passed",
+            "started": "2026-12-25T20:32:43.248508853Z",
+            "finished": "2026-12-25T20:32:43.253105144Z",
+            "elapsed": "0s",
+            "input": "Reads the batch's status. [needs batch]",
+            "loops": 1,
+            "log": "logs/0001/status~1",
+            "output_log": "steps/status/1/output.log"
+          },
+          {
+            "name": "show",
+            "kind": "shell",
+            "status": "skipped",
+            "input": "Prints the report of a batch that ran. [needs batch]",
+            "decision": "skipped"
+          }
+        ],
+        "pending": [],
+        "last_event": "2026-11-24T23:00:00Z",
+        "exit": 0,
+        "follow": {
+          "terminal": "looprail runs status --watch '/p/.looprail/runs/when-skipped'",
+          "browser": "looprail runs status --web '/p/.looprail/runs/when-skipped'"
+        },
+        "resumable": false,
+        "dir": "/p/.looprail/runs/when-skipped",
+        "logs": "logs",
+        "checkpoint": "checkpoint.json"
+      }
+    ],
+    "cursor": 7,
+    "next": "The run passed. Show the user its steps once more, with the tokens spent and the changes. There is nothing more to call."
+  },
+  "get_looprail_steps": {
+    "run_id": "when-skipped",
+    "steps": [
+      {
+        "name": "batch",
+        "kind": "looprail",
+        "status": "skipped",
+        "input": "runs batch.toml",
+        "decision": "skipped"
+      },
+      {
+        "name": "status",
+        "kind": "shell",
+        "status": "passed",
+        "started": "2026-12-25T20:32:43.248508853Z",
+        "finished": "2026-12-25T20:32:43.253105144Z",
+        "elapsed": "0s",
+        "input": "Reads the batch's status. [needs batch]",
+        "loops": 1,
+        "log": "logs/0001/status~1",
+        "output_log": "steps/status/1/output.log"
+      },
+      {
+        "name": "show",
+        "kind": "shell",
+        "status": "skipped",
+        "input": "Prints the report of a batch that ran. [needs batch]",
+        "decision": "skipped"
+      }
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+{"v":1,"seq":2,"at":"2026-12-25T20:32:47.71649377Z","session":1,"source":"shell","kind":"call","step":"record","loop":1,"item":null,"block":"2","text":"echo call \u003e\u003e calls; printf '{\"report\":\"done\"}' \u003e \"$LOOPRAIL_OUTPUTS\"","data":{"index":0}}
+{"v":1,"seq":4,"at":"2026-12-25T20:32:47.718380054Z","session":1,"source":"shell","kind":"result","step":"record","loop":1,"item":null,"block":"2","text":"exit 0","data":{"index":0,"exit":0}}

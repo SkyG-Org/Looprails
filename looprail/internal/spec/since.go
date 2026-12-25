@@ -111,12 +111,15 @@ var SinceTable = sinceByLRP(map[string]map[int][]string{"0.1.0": {
 	49: {"step.each_key", "step.each_needs"},
 }})
 
-// KindFieldSince holds, by kind and then by field, each field a kind took
-// up in a spec version later than the field entered the format in, with
-// the LRP that let the kind set it. A file with a spec_version may set no
-// such field on a step of that kind whose version is higher.
+// KindFieldSince holds, by kind and then field, a field a kind may set only
+// from a later spec version than the field's own, and the LRP that let it:
+// a file whose spec_version is lower may not set it on that kind.
+// Its entries are checked as SinceTable's are.
 var KindFieldSince = map[string]map[string]Since{
-	KindLooprail: {"input": {Version: "1.3.2", LRP: 51}},
+	KindLooprail: {
+		"when":  {Version: "1.3.2", LRP: 52},
+		"input": {Version: "1.3.3", LRP: 51},
+	},
 }
 
 // sinceByLRP turns the places each LRP brought in, by the spec version
@@ -316,27 +319,28 @@ func (v *validator) since() {
 	if err != nil {
 		return
 	}
-	check := func(field, what string, s Since, ok bool) {
-		if !ok {
-			return
-		}
+	gate := func(field, what string, s Since) {
 		need, err := ParseVersion(s.Version)
 		if err == nil && need.Compare(declared) > 0 {
 			v.add(field, ruleSpecSince, what, need, declared)
 		}
 	}
-	for _, u := range v.f.fields {
-		s, ok := SinceTable[u.place]
-		check(u.field, "", s, ok)
-	}
-	for _, st := range v.f.Steps {
-		if _, ok := KindFields[st.Kind]; ok {
-			s, ok := SinceTable[KindPlace(st.Kind)]
-			check(st.Field+".kind", "the kind "+st.Kind+" ", s, ok)
+	check := func(field, what, place string) {
+		if s, ok := SinceTable[place]; ok {
+			gate(field, what, s)
 		}
-		for _, f := range setFields(st) {
-			s, ok := KindFieldSince[st.Kind][f]
-			check(st.Field+"."+f, f+" on "+article(st.Kind)+" step ", s, ok)
+	}
+	for _, u := range v.f.fields {
+		check(u.field, "", u.place)
+	}
+	for _, s := range v.f.Steps {
+		if _, ok := KindFields[s.Kind]; ok {
+			check(s.Field+".kind", "the kind "+s.Kind+" ", KindPlace(s.Kind))
+		}
+		for _, f := range setFields(s) {
+			if since, ok := KindFieldSince[s.Kind][f]; ok {
+				gate(s.Field+"."+f, "`"+f+"` on a "+s.Kind+" step ", since)
+			}
 		}
 	}
 }

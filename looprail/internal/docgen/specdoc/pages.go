@@ -64,6 +64,7 @@ var subjectsAfterKinds = []Page{
 	{Name: "providers", Title: "Providers", Summary: "Who runs an agent's model: the built-in and extra ACP harnesses, and the providers removed in 1.0.0."},
 	{Name: "briefs", Title: "Briefs", Summary: "An agent step's prompt, a file or text in the looprail, and how a changed brief stops a run from continuing."},
 	{Name: "outputs", Title: "Outputs", Summary: "What a step sets for later steps to read, and how each kind sets it."},
+	{Name: "looprail-inputs", Title: "Looprail inputs", Summary: "What a looprail step passes the looprail it runs: its inputs by name, or the arguments its `input` lists."},
 	{Name: "looprail-outputs", Title: "Looprail outputs", Summary: "What a looprail hands back to the looprail step that runs it: the top-level `[outputs]` table."},
 	{Name: "state", Title: "State", Summary: "Values that live for the whole run, which steps read, agent and shell steps change, and any step sets from its outputs: the top-level `[state]` table."},
 	{Name: "references", Title: "References", Summary: "References in templates and `for_each`, and ordering the items of a `for_each` step with `each_key` and `each_needs`."},

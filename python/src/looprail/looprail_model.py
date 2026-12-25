@@ -755,10 +755,10 @@ class Step(_Model):
     `input`, not both. See [Input](#input). On a script or script-gate step, any value, the one JSON
     value the script receives, whose strings are templates rendered as an api step's `body` is, and
     which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps). On a
-    looprail step, since spec 1.3.2, a table of the arguments it passes the looprail it runs, each
+    looprail step, since spec 1.3.3, a table of the arguments it passes the looprail it runs, each
     key an input of that looprail and each value rendered as a script step's input is, which may not
     reference `env`. Set, even as `{}`, it passes nothing by name, and every input it leaves out
-    takes its default. See [Inputs of the looprail](#inputs-of-the-looprail).
+    takes its default. See [Looprail inputs](#looprail-inputs).
     """
 
     kind: StepKind

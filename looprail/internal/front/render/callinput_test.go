@@ -27,7 +27,7 @@ run = ["echo {{ inputs.issue }} {{ inputs.parent }} {{ inputs.create_issue }} {{
 `
 
 const callBatch = `[metadata]
-spec_version = "1.3.2"
+spec_version = "1.3.3"
 name = "Batch"
 [inputs.static]
 issue = { description = "The issue.", schema = { type = "integer" }, default = 123 }
