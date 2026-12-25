@@ -684,12 +684,26 @@ max_loops = 2
 // item that passed is kept, the skipped one stays skipped without its child
 // ever starting, and the failed one runs again. The items are ordered, as
 // only ordered items keep the ones that passed across a retry (LRP-0049).
+// D needs C, so it first runs in the retry, and hands back A's ticket.
+//
+// The failed attempt applies what its children handed back, A's ticket, as
+// a failed looprail step does. A kept item does not apply its outputs again
+// (state.md, "Each time"): neither a person's retry nor a run stopped at the
+// question and continued puts A's ticket in twice, and D's equal one is
+// D's own.
 func TestARetriedLooprailStepKeepsItsSkippedItems(t *testing.T) {
-	dir := writeLooprails(t, map[string]string{"batch.toml": batchChild, "caller.toml": batchHead + `
+	for _, c := range []struct {
+		name string
+		// resume is how the run goes on after C fails: a person's retry, or
+		// a stop at the question and a continued run.
+		resume string
+	}{{"retry", engine.ActionRetry}, {"stop and continue", engine.ActionStop}} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := writeLooprails(t, map[string]string{"batch.toml": batchChild, "caller.toml": batchHead + `
 [state.tickets]
 description = "The tickets. B has no ticket, which batch.toml needs, so it would fail if it ran."
 schema = { type = "array", items = { type = "object" } }
-default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = [], run = true, ticket = 3 }]
+default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = [], run = true, ticket = 3 }, { name = "D", needs = ["C"], run = true, ticket = 1 }]
 [state.ran]
 description = "The tickets whose outputs were applied, in order."
 schema = { type = "array", items = { type = "integer" } }
@@ -704,44 +718,103 @@ each_needs = "{{ each.needs }}"
 when = "{{ each.run }}"
 state_update = { append = [{ ran = "{{ outputs.ticket }}" }] }
 `})
-	inDir(t, dir)
-	front := &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
-	retried := false
-	front.answer = func(q engine.Question) engine.Answer {
-		if q.Step == "batch" && !retried {
-			retried = true
-			return engine.Answer{Action: engine.ActionRetry}
-		}
-		return engine.Answer{Action: engine.ActionStop}
+			inDir(t, dir)
+			front := &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
+			asked := false
+			front.answer = func(q engine.Question) engine.Answer {
+				if q.Step == "batch" && !asked {
+					asked = true
+					return engine.Answer{Action: c.resume}
+				}
+				return engine.Answer{Action: engine.ActionStop}
+			}
+			var report Report
+			config := Config{File: loadIn(t, dir, "caller.toml"), Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: Fresh, Front: front, Output: io.Discard, Report: &report}
+			code, err := Run(context.Background(), config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !asked {
+				t.Fatal("the person was never asked about batch")
+			}
+			if c.resume == engine.ActionStop {
+				if code == 0 {
+					t.Fatal("the run passed, want it stopped at the question")
+				}
+				if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1)}) {
+					t.Errorf("the stopped run's ran is %v, want A's ticket alone", got)
+				}
+				front = &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
+				report = Report{}
+				config.Mode, config.Front = Continue, front
+				if code, err = Run(context.Background(), config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+			var got []string
+			for i := range 4 {
+				got = append(got, front.lastStatus("batch", i))
+			}
+			if want := []string{engine.Passed, engine.Skipped, engine.Passed, engine.Passed}; !slices.Equal(got, want) {
+				t.Errorf("the items are %v, want %v", got, want)
+			}
+			calls := strings.Split(strings.TrimSpace(readOr("calls", "")), "\n")
+			slices.Sort(calls)
+			if want := []string{"call 1", "call 1", "call 3", "call 3"}; !slices.Equal(calls, want) {
+				t.Errorf("the child was called %q, want A and D once, B never and C twice", calls)
+			}
+			if front.heard("batch[1]/") {
+				t.Error("the front heard of a step of the skipped item's child")
+			}
+			if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1), int64(3), int64(1)}) {
+				t.Errorf("the state's ran is %v, want [1 3 1]: A's on the failed attempt, then C's and D's, never B's nor A's again", got)
+			}
+		})
 	}
-	var report Report
-	code, err := Run(context.Background(), Config{File: loadIn(t, dir, "caller.toml"), Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: Fresh, Front: front, Output: io.Discard, Report: &report})
-	if err != nil || code != 0 {
-		t.Fatalf("exit %d, %v", code, err)
+}
+
+// A gate's on_fail that sends the run back to a looprail step runs its
+// items afresh: each that passed in the visit before runs again and
+// applies its outputs again (state.md, "Each time").
+func TestALooprailStepAppliesItsItemsAgainOnAFreshLoop(t *testing.T) {
+	code, _, report := batchRun(t, `
+[state.tickets]
+description = "The tickets."
+schema = { type = "array", items = { type = "object" } }
+default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = ["A"], run = true, ticket = 5 }]
+[state.ran]
+description = "The tickets whose outputs were applied, in order."
+schema = { type = "array", items = { type = "integer" } }
+default = []
+[[step.batch]]
+kind = "looprail"
+description = "Runs the approved tickets."
+looprail = "batch.toml"
+for_each = "{{ state.tickets }}"
+each_key = "{{ each.name }}"
+each_needs = "{{ each.needs }}"
+when = "{{ each.run }}"
+state_update = { append = [{ ran = "{{ outputs.ticket }}" }] }
+[[step.again]]
+kind = "shell-gate"
+description = "Sends the run back to batch once."
+needs = ["batch"]
+run = ["test -f looped || { touch looped; exit 1; }"]
+accept_exit = [0]
+on_fail = "batch"
+max_loops = 1
+`, map[string]any{}, nil)
+	if code != 0 {
+		t.Fatalf("exit %d", code)
 	}
-	if !retried {
-		t.Error("batch was never retried")
+	if got := readOr("calls", ""); got != "call 1\ncall 5\ncall 1\ncall 5\n" {
+		t.Errorf("the child was called %q, want A and C on each visit", got)
 	}
-	var got []string
-	for i := range 3 {
-		got = append(got, front.lastStatus("batch", i))
-	}
-	if want := []string{engine.Passed, engine.Skipped, engine.Passed}; !slices.Equal(got, want) {
-		t.Errorf("the items are %v, want %v", got, want)
-	}
-	calls := strings.Split(strings.TrimSpace(readOr("calls", "")), "\n")
-	slices.Sort(calls)
-	if want := []string{"call 1", "call 3", "call 3"}; !slices.Equal(calls, want) {
-		t.Errorf("the child was called %q, want A once, B never and C twice", calls)
-	}
-	if front.heard("batch[1]/") {
-		t.Error("the front heard of a step of the skipped item's child")
-	}
-	// The failed attempt applies what its child handed back, A's ticket, as
-	// a failed looprail step does. The retry applies A's again, as it kept A,
-	// and C's (state.md, "Each time"). B, skipped, applies nothing either time.
-	if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1), int64(1), int64(3)}) {
-		t.Errorf("the state's ran is %v, want [1 1 3]: A's on the failed attempt, then A's and C's on the retry, and never B's", got)
+	if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1), int64(5), int64(1), int64(5)}) {
+		t.Errorf("the state's ran is %v, want A's and C's tickets on each visit", got)
 	}
 }
 

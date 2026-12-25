@@ -42,6 +42,10 @@ type StepCheckpoint struct {
 	Active bool `json:"active,omitempty"`
 	// Items are the for_each items that finished, by index.
 	Items map[string]ItemState `json:"items,omitempty"`
+	// Applied are the indexes of Items whose state_update the run's state
+	// already holds, from the attempt they passed in, so that a retry or a
+	// continued run that keeps them does not apply it again.
+	Applied []int `json:"applied,omitempty"`
 	// Units are the shell commands that exited 0, by unit: "step" for the
 	// step itself, or an item's index.
 	Units map[string]*UnitProgress `json:"units,omitempty"`
@@ -150,6 +154,7 @@ func (c *checkpoints) save() {
 	for name, s := range c.steps {
 		copied := *s
 		copied.Items = maps.Clone(s.Items)
+		copied.Applied = slices.Clone(s.Applied)
 		copied.Units = make(map[string]*UnitProgress, len(s.Units))
 		for k, u := range s.Units {
 			cu := *u
@@ -208,11 +213,11 @@ func (c *checkpoints) begin(st StepState, ordered bool) {
 	e := c.entry(st.Name)
 	switch {
 	case !e.Active || e.Loops != st.Loops:
-		e.Items, e.Units = nil, nil
+		e.Items, e.Applied, e.Units = nil, nil, nil
 	case e.Retry != st.Retry && ordered:
 		e.Units = nil
 	case e.Retry != st.Retry:
-		e.Items, e.Units = nil, nil
+		e.Items, e.Applied, e.Units = nil, nil, nil
 	}
 	e.Status, e.Active, e.Loops, e.Retry, e.Returns = Pending, true, st.Loops, st.Retry, st.Returns
 	if st.Kind == spec.KindLooprail || st.Kind == spec.KindWait {
@@ -235,11 +240,11 @@ func (c *checkpoints) settle(st StepState, ordered bool) {
 	inLoop := was != nil && was.Active && was.Loops == st.Loops
 	switch {
 	case inLoop && st.Status == Failed && was.Retry == st.Retry && (st.Kind == spec.KindLooprail || ordered):
-		e.Active, e.Retry, e.Items = true, st.Retry, was.Items
+		e.Active, e.Retry, e.Items, e.Applied = true, st.Retry, was.Items, was.Applied
 	case inLoop && st.Status == Pending && st.Retry > was.Retry && ordered:
 		// A person's retry of a step whose items are ordered keeps the
 		// items that passed, which begin then carries into the retry.
-		e.Active, e.Retry, e.Items = true, was.Retry, was.Items
+		e.Active, e.Retry, e.Items, e.Applied = true, was.Retry, was.Items, was.Applied
 	}
 	if st.Status == Passed || st.Status == Skipped {
 		e.Status, e.Accepted, e.Outputs, e.Entries = st.Status, st.Accepted, st.Outputs, st.Entries
@@ -355,4 +360,35 @@ func (c *checkpoints) itemDone(name string, loop int, it ItemState) {
 	e.Items[strconv.Itoa(it.Index)] = it
 	delete(e.Units, strconv.Itoa(it.Index))
 	c.save()
+}
+
+// applied reports whether the run's state already holds the state_update
+// of item i of run loop of a step: the item passed in an earlier attempt of
+// the loop, which applied it, and was kept.
+func (c *checkpoints) applied(name string, loop, i int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.current(name, loop)
+	if e == nil {
+		return false
+	}
+	_, ok := e.Items[strconv.Itoa(i)]
+	return ok && slices.Contains(e.Applied, i)
+}
+
+// markApplied records, for the next save, that the run's state holds the
+// state_update of the items of run loop of a step that passed. A failed
+// item is not kept, so it runs again and applies what it ends with then.
+func (c *checkpoints) markApplied(name string, loop int, items []int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.current(name, loop)
+	if e == nil {
+		return
+	}
+	for _, i := range items {
+		if _, ok := e.Items[strconv.Itoa(i)]; ok && !slices.Contains(e.Applied, i) {
+			e.Applied = append(e.Applied, i)
+		}
+	}
 }
