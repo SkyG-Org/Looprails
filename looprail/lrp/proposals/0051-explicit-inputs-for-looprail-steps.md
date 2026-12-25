@@ -11,41 +11,73 @@ migration:
 
 ## Motivation
 
-A ticket planner takes an issue number, a parent number and a flag that tells it to file the plan. A caller wants to use the same issue for both numbers and set the flag to true. Inheriting inputs by name supplies only the issue.
+**Add one optional field, `input`, to a step that calls another looprail.** It lets you pass arguments directly to the looprail you call.
 
-Today the caller builds a one-element array and uses `for_each`. That makes a single plan a list of results. An explicit mapping lets the caller pass arguments and read the plan directly. It also lets a wave pass each ticket number together with a base branch chosen by the caller.
+Suppose you have issue 123. You want `plan-waves.toml` to plan that issue and file the work under the same issue. Today you need a separate step to build a list of one item and a `for_each` to pass it. With this proposal you can write the call directly.
+
+```toml
+[[step.plan]]
+kind = "looprail"
+description = "Plan the issue and file the work under it."
+looprail = ".agents/looprails/plan-waves.toml"
+input = {
+  issue = "{{ inputs.issue }}",
+  parent = "{{ inputs.issue }}",
+  create_issue = true
+}
+```
+
+Read each line of `input` from left to right. The name on the left belongs to the child, the looprail being called. The value on the right comes from the caller.
+
+| Child input | Where the value comes from | Value the child receives |
+| --- | --- | --- |
+| `issue` | The caller's issue number | `123` |
+| `parent` | The same issue number | `123` |
+| `create_issue` | A constant in the call | `true` |
+
+The child runs once. A later step can read its plan directly as `{{ steps.plan.outputs.waves }}`.
 
 ## Specification
 
-A step of `kind = "looprail"` may set `input` to an object. This extends the input rules of [LRP-0015](#lrp-0015-looprail-steps). The keys are literal names of the child's static inputs. Each value is a JSON value.
+### What gets passed
 
-### Which arguments the child receives
+A step of `kind = "looprail"` may set `input` to an object. Its keys name the child's static inputs.
 
-| Caller writes | Once | With `for_each` |
+**If you omit `input`, the current rules stay in effect.** A single call passes the caller's inputs that match the child's by name. With `for_each`, the matching fields come from each item instead. A non-object item supplies the field `item`.
+
+**If you write `input`, you choose the whole argument list.** Only the names you list are passed. For every name you leave out, the child uses its own default. Leaving out a required input is an error.
+
+For example, suppose the caller has `base = "release"` and the child declares `base` with a default of `"main"`. Assume all other child inputs have defaults.
+
+| What you write on a single call | Child's `base` | Why |
 | --- | --- | --- |
-| No `input` | Inherit the caller's same-named inputs. | Take the item's same-named fields, with a scalar item supplied as `item`. |
-| An `input` object | Render the object once for the call. | Render the object separately for each item that runs. |
+| Omit the field | `"release"` | The name matches. |
+| `input = {}` | `"main"` | The empty object passes no arguments. |
+| `input = { base = "staging" }` | `"staging"` | The call supplies a value. |
 
-An explicit object supplies the entire argument list. Omitted names use the child's defaults. Even `input = {}` disables inheritance. A supplied value, including JSON null, must satisfy its schema. The child evaluates its own derived inputs as usual.
+### Where values come from
 
-Strings in values, including those in nested objects and arrays, follow the template rules of [script input](#lrp-0047-script-steps). A single reference preserves its type. A reference embedded in text produces text. Object keys are never templated. All references resolve in the caller.
+Values can be constants or references to the caller's inputs, state or earlier step outputs. Inside `for_each`, they can also refer to the current item. The child computes its own derived inputs as usual.
+
+The same [template rules as script inputs](#lrp-0047-script-steps) apply throughout nested objects and arrays. Keys are literal. A reference alone keeps its type. For issue 123, `"{{ inputs.issue }}"` passes the integer `123`, while `"Issue {{ inputs.issue }}"` passes the string `"Issue 123"`.
 
 ### Checks and failures
 
-- At load, reject a non-object `input`, a key naming an unknown or derived child input, or an omitted static input without a default. These checks apply to explicit mappings even if the call may run zero times.
-- Check references at load under the caller's usual dependency and scope rules. Reject `env` references and any use of `each` without `for_each`.
-- Reject literal values outside the child's schema and statically incompatible types. For example, an integer reference cannot supply a string. Check the rendered value against the full schema before each child starts, including constraints such as bounds that depend on the value.
-- A missing referenced value or invalid rendered argument fails that call before the child runs. Name the calling step, argument and, for a repeated call, the item. The usual item failure rules apply. A skipped call renders no arguments.
+At load, reject an explicit `input` if any of these conditions holds, even when the step may run zero times.
 
-### Iteration and outputs
+- The field is not an object, a key names an unknown or derived child input, or a required child input is missing.
+- A reference violates the caller's scope or dependency rules, refers to `env`, or uses `each` without `for_each`.
+- A literal violates the child's schema or a reference has a known incompatible type.
 
-Mapping arguments leaves the original item intact. Item dependencies and agent overrides still read that item. The entry handed to the next step still combines the original item and the child's outputs. Mapped arguments add no fields to the entry.
+Before each child starts, resolve the references and check every supplied value against the child's full schema. For example, an integer may still fall outside the permitted range. An explicit JSON `null` is a supplied value and must satisfy the schema.
 
-A call without `for_each` still exposes individual child outputs. With `for_each` it still exposes a list, even for one item. Repeating a call renders its mapping again with the values available to that attempt.
+A missing referenced value or invalid argument fails that call before the child starts. The error identifies the calling step, the argument and, for a repeated call, the item. A skipped call evaluates no arguments. Each new attempt evaluates them again.
 
 ## Examples
 
-The child declares integer inputs `issue` and `parent`, a boolean `create_issue` and an output `waves`. Previously the caller needed two steps.
+### Replacing a one-item loop
+
+Here is the current workaround for the call in the motivation. The first step exists solely to pass three arguments to the second.
 
 ```toml
 [[step.arguments]]
@@ -60,21 +92,15 @@ outputs = { items = { description = "The planning call.", schema = { type = "arr
 kind = "looprail"
 description = "Plan the ticket."
 needs = ["arguments"]
-looprail = "plan.toml"
+looprail = ".agents/looprails/plan-waves.toml"
 for_each = "{{ steps.arguments.outputs.items }}"
 ```
 
-With the mapping, a consumer that needs `plan` can read `{{ steps.plan.outputs.waves }}`.
+Replace both steps with the single `plan` step above. Consumers that read the list `{{ steps.plan.outputs }}` now read individual outputs such as `{{ steps.plan.outputs.waves }}`.
 
-```toml
-[[step.plan]]
-kind = "looprail"
-description = "Plan the ticket under its own issue."
-looprail = "plan.toml"
-input = { issue = "{{ inputs.issue }}", parent = "{{ inputs.issue }}", create_issue = true }
-```
+### Calling once per ticket
 
-For a list of tickets, the caller can rename an item field and supply a shared base. The JSON step below runs once per ticket.
+Suppose `state.tickets` contains `[{"number": 123}, {"number": 456}]` and the caller's `base` is `"release"`. This JSON step calls `ticket.toml` twice.
 
 ```json
 {
@@ -82,10 +108,23 @@ For a list of tickets, the caller can rename an item field and supply a shared b
   "description": "Land each ticket on the selected branch.",
   "looprail": "ticket.toml",
   "for_each": "{{ state.tickets }}",
-  "input": {"issue": "{{ each.number }}", "base": "{{ inputs.base }}", "close": false}
+  "input": {
+    "issue": "{{ each.number }}",
+    "base": "{{ inputs.base }}",
+    "close": false
+  }
 }
 ```
 
+| Call | `issue` | `base` | `close` |
+| --- | --- | --- | --- |
+| First ticket | `123` | `"release"` | `false` |
+| Second ticket | `456` | `"release"` | `false` |
+
 ## Compatibility
 
-Existing calls omit `input` and keep their meaning. A file using the field on a looprail step must declare a spec version that supports it. The child needs no change. When replacing a one-item loop with a single call, update consumers that previously read a list.
+Existing calls keep their meaning. Only the caller using the new field needs to declare a spec version that supports it.
+
+The usual `for_each` rules for dependencies, agent overrides, failures and output order still apply. Dependencies and overrides use the original item. Each result entry contains the original item's fields plus the child's outputs. Passing `number` as `issue` above leaves `number` in the entry and adds no `issue` field by itself.
+
+A single call exposes individual outputs. A call with `for_each` still returns a list, even when only one item runs.
