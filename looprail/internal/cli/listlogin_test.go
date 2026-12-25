@@ -174,7 +174,9 @@ for_each = "{{ steps.plan.outputs.items }}"
 // A looprail step that sets input gives the looprail it runs its
 // arguments, not the inputs of the same names: the sign-in works out the
 // address from the caller's inputs the arguments reference, asks only for
-// those, and leaves unknown a server whose argument references a step.
+// those, so an argument from an input it did not ask for keeps nothing
+// from signing in, and leaves unknown a server whose argument references a
+// step.
 func TestTheListSignsInWithTheArgumentsOfAnExplicitInput(t *testing.T) {
 	f := newListFixture(t)
 	f.add(t, f.project, "child.toml", `[metadata]
@@ -183,6 +185,7 @@ name = "child"
 
 [inputs.static]
 host = { description = "The host.", schema = { type = "string" } }
+issue = { description = "The issue.", schema = { type = "integer" }, default = 0 }
 
 [mcp-servers.tracker]
 url = "https://{{ inputs.host }}/mcp"
@@ -201,12 +204,13 @@ name = "parent"
 [inputs.static]
 domain = { description = "The domain.", schema = { type = "string" } }
 host = { description = "Not the child's host.", schema = { type = "string" }, default = "wrong.example.com" }
+issue = { description = "The issue, which no address needs.", schema = { type = "integer" } }
 
 [[step.once]]
 kind = "looprail"
 description = "Runs it once."
 looprail = ".agents/looprails/child.toml"
-input = { host = "issues.{{ inputs.domain }}" }
+input = { host = "issues.{{ inputs.domain }}", issue = "{{ inputs.issue }}" }
 
 [[step.plan]]
 kind = "shell"
@@ -227,8 +231,8 @@ input = { host = "{{ steps.plan.outputs.host }}" }
 	if errs != nil {
 		t.Fatal(errs)
 	}
-	if need := addressInputs(file); !need["domain"] || need["host"] {
-		t.Errorf("the address needs %v, want domain and not host", need)
+	if need := addressInputs(file); !need["domain"] || need["host"] || need["issue"] {
+		t.Errorf("the address needs %v, want domain and not host or issue", need)
 	}
 	servers, unknown, err := listServers(file, map[string]any{"domain": "example.com"}, environ{})
 	if err != nil {

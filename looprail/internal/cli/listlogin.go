@@ -276,11 +276,12 @@ func listServers(f *spec.File, inputs map[string]any, env environ) (servers []mc
 
 // childGiven are the inputs the looprail step st gives the looprail it
 // runs, from all, its file's inputs: those of the same names, or the
-// arguments of its input. false says they are not known before the run,
-// as when an argument references more than all holds.
+// arguments of its input. An argument that references more than all holds
+// is left out, as the sign-in's form did not ask for it, and false says
+// one the child's server addresses need is not known before the run.
 func childGiven(st *spec.Step, all map[string]any) (map[string]any, bool) {
+	child := map[string]any{}
 	if !st.HasCallInput() {
-		child := map[string]any{}
 		for _, in := range st.Child.Static {
 			if v, ok := all[in.Name]; ok {
 				child[in.Name] = v
@@ -288,11 +289,18 @@ func childGiven(st *spec.Step, all map[string]any) (map[string]any, bool) {
 		}
 		return child, true
 	}
-	values, _, err := st.CallInputs(st.Child, inputsOnly(all))
-	if err != nil {
-		return map[string]any{}, false
+	need := addressInputs(st.Child)
+	for name, arg := range st.CallArguments() {
+		v, err := spec.RenderValue(arg, inputsOnly(all))
+		if err != nil {
+			if need[name] {
+				return map[string]any{}, false
+			}
+			continue
+		}
+		child[name] = v
 	}
-	return values, true
+	return child, true
 }
 
 // inputsOnly resolves the references to a file's inputs, and no other.
@@ -339,9 +347,12 @@ func addressInputs(f *spec.File) map[string]bool {
 		if st.Kind != spec.KindLooprail || st.Child == nil || st.ForEach != "" {
 			continue
 		}
-		for name := range addressInputs(st.Child) {
+		for name, needed := range addressInputs(st.Child) {
 			if !st.HasCallInput() {
 				read[name] = true
+				continue
+			}
+			if !needed {
 				continue
 			}
 			for _, r := range st.ArgumentRefs(name) {

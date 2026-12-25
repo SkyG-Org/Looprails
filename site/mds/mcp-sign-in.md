@@ -30,7 +30,7 @@ The form lists each server with its address, its authorization server and its sc
 - Space opens the row, which leads with a `! login` line naming each server and where it stands.
 - `l` on the row signs in, asking first for only the inputs a server's address needs, and runs no step. The mark goes once the grants are there, but for a server whose address comes from the inputs.
 - Esc, `q` or ctrl+c leaves the sign-in screen at once, even while a server does not answer, and cancels the sign-in.
-- A server whose address comes from the inputs always may need a login: each address gets a grant of its own, and `l` always offers the sign-in. A looprail that a looprail step runs gets the inputs of the same names. When the step sets `input`, it gets only those arguments: the sign-in asks for just the inputs they reference, and a server whose address comes from one that references a step or the state may need a login. One run once per `for_each` item takes its inputs from the run, so the run signs in to its servers.
+- A server whose address comes from the inputs always may need a login: each address gets a grant of its own, and `l` always offers the sign-in. A looprail that a looprail step runs gets the inputs of the same names. When the step sets `input`, it gets only those arguments: the sign-in asks for just the inputs that the arguments its servers' addresses need reference, and a server whose address comes from one that references a step or the state may need a login. One run once per `for_each` item takes its inputs from the run, so the run signs in to its servers.
 - `--json` gives such a looprail its `login`, `needed`, `may-need` or `signed-in`, and its `servers`, each with its own.
 
 ## Where grants are kept
