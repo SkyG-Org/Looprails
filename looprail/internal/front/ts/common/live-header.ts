@@ -168,8 +168,12 @@ namespace looprail.header {
   // moved is when a person last turned a wheel, swiped or pressed a key.
   let moved = 0;
 
-  // scrolled marks how far the page, or a pane of it, has scrolled.
+  // scrolled marks how far the page, or a pane of it, has scrolled. While
+  // a modal is open the header keeps what it was: a modal's body scrolls
+  // too, and dropping the header would resize the modal under it, which
+  // undoes its scroll and brings the header back, and so on each tick.
   function scrolled(h: HTMLElement, e: Event): void {
+    if (document.body.classList.contains('lm-open')) return;
     const page = document.scrollingElement || document.documentElement;
     if (e.target === document || e.target === page) {
       h.classList.toggle('scrolled', page.scrollTop > 8);
