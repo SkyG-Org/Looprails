@@ -321,14 +321,19 @@ addEventListener('load', () => {
   const refName = (r) => (r.scope === 'steps' ? ['steps', r.step, r.field || 'outputs', r.name].filter(Boolean).join('.') : r.name ? r.scope + '.' + r.name : r.scope);
   const confKeys = (s) => {
     const out = [];
+    const api = s.kind === 'api';
     for (const k of remarkKeys(s)) {
+      if (api && k === 'timeout') continue;
       out.push(k);
       const a = k === 'agent' && (root.agents || []).find((x) => x.name === s.agent);
       if (a) out.push('lifetime', ...(a.llm.length ? ['llm'] : []));
     }
-    const first = ['method', 'url', 'run', 'input', 'ask'];
+    // 7.1: an api step shows method and url, then headers and body, then
+    // the attempt keys.
+    const first = api ? ['method', 'url', 'headers', 'body', 'timeout', 'retries', 'retry_delay'] : ['method', 'url', 'run', 'input', 'ask'];
     const rest = [];
     for (const k of s.keys) if (!rest.includes(k.key) && k.key !== 'accept_exit' && k.key !== 'cwd') rest.push(k.key);
+    if (api && s.timeout && !rest.includes('timeout')) rest.push('timeout');
     const at = (k) => (first.includes(k) ? first.indexOf(k) : first.length);
     return out.concat(rest.sort((a, b) => at(a) - at(b)));
   };
@@ -2350,6 +2355,16 @@ addEventListener('load', () => {
           } else if (hid || dd.textContent !== (e.value || '')) return key + ' ' + e.name + ' reads ' + dd.textContent + ', want ' + e.value;
         }
       }
+      // The agent's lifetime and llm rows are written as the file is.
+      const a = s.agent && (root.agents || []).find((x) => x.name === s.agent);
+      if (a) {
+        const got = ['lifetime', 'llm'].flatMap((k) => [...(ddOf(sec, k)?.querySelectorAll('code.hl') || [])].map((c) => c.textContent));
+        const json = root.format === 'json';
+        const want = [a.lifetime, ...a.llm].map((v, i) => (json || !i ? JSON.stringify(v) : null));
+        for (const [i, w] of want.entries()) {
+          if (w !== null ? got[i] !== w : !(got[i] || '').includes(' = ')) return 'the agent row ' + i + ' reads ' + got[i] + ' in a ' + (json ? 'JSON' : 'TOML') + ' looprail';
+        }
+      }
       for (const k of s.keys.filter((x) => x.role === 'shell' && !x.text.includes(d.hidden))) {
         if (![...ddOf(sec, k.key).querySelectorAll('pre')].some((p) => p.textContent === k.text)) return k.key + ' does not read ' + JSON.stringify(k.text);
       }
@@ -2470,6 +2485,7 @@ addEventListener('load', () => {
         if (code.getAttribute('tabindex') !== '0') return 'the lines take no focus';
         if (!code.querySelector('.hl')) return 'the lines are not coloured';
         for (const t of code.querySelectorAll('.t-tbl')) if (!/^\[/.test(t.textContent)) return 'a table header reads ' + t.textContent;
+        if (root.format !== 'json' && /^\s*#/m.test(code.textContent) && !code.querySelector('.t-com')) return 'a comment of the lines is not coloured as one';
       }
       return tokensRight(insp());
     },
