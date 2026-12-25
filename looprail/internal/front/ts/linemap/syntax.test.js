@@ -28,6 +28,7 @@ const samples = [
   '',
   'a <b> & "{{ c }}"',
   "grep -n --count \"$HOME/x\" '{{ inputs.a }}' 3 | wc -l && echo ${N} $? >> out.txt",
+  'make 2>&1 &> log >&2 <&- & echo',
   '[step.x]\nkind = "shell" # a comment\nrun = ["echo {{ steps.a.outputs.b }}"]\nn = 3\nok = true\n[[step.y.llm]]\nmodel = """long\nlines"""',
   '{ "a": [1, 2.5, -3e2], "b": null, "c": "{{ each.item }}" }',
   '# A heading\n\nSome **bold** and `code` with {{ inputs.x }}.\n- one\n1. two\n```sh\necho hi\n```',
@@ -77,6 +78,32 @@ test('a shell command: its command words, flags, variables, strings, numbers, op
   assert.match(html, /<span class="t-str">&quot;<span class="t-var">\$HOME<\/span>\/x&quot;<\/span>/);
   assert.match(html, /<span class="t-ph">/);
   assert.ok(!tokens(html).some(([, t]) => t === 'plain'), 'a bare argument is plain');
+});
+
+test('a shell redirect is one operator and starts no command', () => {
+  const s = 'make test 2>&1 -v && go vet &> out.log -x >&2 <&- 2> err.txt & echo done';
+  const html = syntax.shell(s);
+  assert.equal(text(html), s);
+  for (const [cls, t] of [
+    ['op', '2>&1'],
+    ['op', '&>'],
+    ['op', '>&2'],
+    ['op', '<&-'],
+    ['op', '2>'],
+    ['op', '&'],
+    ['flag', '-v'],
+    ['flag', '-x'],
+    ['cmd', 'make'],
+    ['cmd', 'go'],
+    ['cmd', 'echo'],
+  ])
+    assert.ok(has(html, cls, t), cls + ' ' + t + ' in ' + html);
+  assert.deepEqual(
+    tokens(html)
+      .filter(([c]) => c === 'cmd')
+      .map(([, t]) => t),
+    ['make', 'go', 'echo'],
+  );
 });
 
 test('TOML: table headers, keys, strings, numbers, constants, comments and punctuation', () => {

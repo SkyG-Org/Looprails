@@ -100,13 +100,14 @@ namespace looprail.linemap.syntax {
 
   // command is a shell command: the first word of each part is the
   // command, then its flags, numbers, strings, $variables, paths and
-  // operators; a bare argument stays plain.
+  // operators; a bare argument stays plain. A redirect, such as 2>&1,
+  // &>, >&2 or <&-, is one operator and starts no command.
   function command(s: string): string {
     let out = '';
     let head = true;
     let joined = false;
     const re =
-      /(\uE000)|(\s+)|(\{\{[\s\S]*?\}\})|("(?:[^"\\]|\\.)*"|'[^']*')|(\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[@*#?$!0-9])|(&&|\|\||>>|[|;<>&])|(--?[A-Za-z][\w-]*)|(\b\d+\b)|([^\s"'|;<>&$\uE000]+)|([\s\S])/g;
+      /(\uE000)|(\s+)|(\{\{[\s\S]*?\}\})|("(?:[^"\\]|\\.)*"|'[^']*')|(\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[@*#?$!0-9])|(\d*(?:&>>?|[<>]&(?:\d+-?|-)?|>>|[<>])|&&|\|\||[|;&])|(--?[A-Za-z][\w-]*)|(\b\d+\b)|([^\s"'|;<>&$\uE000]+)|([\s\S])/g;
     const variables = (t: string): string => t.replace(/\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[@*#?$!0-9]|[^$]+|\$/g, (x) => (x[0] === '$' && x.length > 1 ? sp('var', x) : put(x)));
     for (let m = re.exec(s); m; m = re.exec(s)) {
       if (m[2]) {
