@@ -1,18 +1,10 @@
 name: main-checks
 
-# Runs on every push to main. A new commit on a branch cancels the run still
-# going for the older one. workflow_dispatch runs it by hand on any branch.
-# .agents/looprails/ci-fix.toml reads this workflow's run on main's last commit.
-# When that run failed, ci-fix fixes it, runs every check locally, and pushes
-# the fix straight to main, which starts a new run here. It skips a run that is
-# still going, and pushes nothing when the checks still fail after three rounds.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-# The runners start under steam-run, which exports LD_PRELOAD (extest, 32-bit). Every
-# process then prints an ld.so error on stderr, which breaks tests that compare output.
 env:
   LD_PRELOAD: ""
 
@@ -23,11 +15,29 @@ concurrency:
   group: main-checks-${{ github.ref }}
   cancel-in-progress: true
 
-# The runners are the self-hosted NixOS runners. Nix is already installed there,
-# so every tool comes from the flake through `nix develop`.
 jobs:
+  list-checks:
+    runs-on: [self-hosted, nixos]
+    timeout-minutes: 10
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: List registered checks
+        id: list
+        run: |
+          list=$(nix develop --command bash -o pipefail -c 'looprail-dev check list | jq -c "[.checks[].name]"')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
   checks:
-    name: checks (every looprail-dev check, security included)
+    name: check ${{ matrix.check }}
+    needs: list-checks
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.list-checks.outputs.list) }}
     runs-on: [self-hosted, nixos]
     timeout-minutes: 45
     steps:
@@ -35,8 +45,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: looprail-dev check all
-        run: nix develop --command looprail-dev check all
+      - name: Run check
+        env:
+          CHECK: ${{ matrix.check }}
+        run: nix develop --command looprail-dev check "$CHECK"
 
   lint:
     name: lint and generated files
@@ -46,10 +58,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      # The auto-fixes format, tidy go.mod and regenerate the generated files.
-      # git diff sees only the tracked files they rewrote, so git status also
-      # fails on a file they created, such as a new generated file nobody added.
-      # Together they cover gen --check.
       - name: The auto-fixes rewrite nothing
         run: |
           nix develop --command looprail-dev auto-fix all
@@ -61,10 +69,6 @@ jobs:
             exit 1
           fi
 
-  # CI runs the tests only under -race, which runs every test the non-race build
-  # does. Each Go package is its own job, so the runner, which shares the Go
-  # build cache and the nix store between jobs, runs them side by side, and a
-  # failed package can be rerun alone. `looprail-dev test` stays non-race locally.
   packages:
     name: go packages
     runs-on: [self-hosted, nixos]
@@ -75,9 +79,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      # Every package `go list ./...` finds, as a JSON list of paths relative to
-      # the module, such as ./internal/cli. pipefail keeps a failed go list from
-      # leaving a short list, which would drop packages without failing.
       - name: List the Go packages
         id: list
         run: |
@@ -103,8 +104,6 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         run: nix develop --command bash -c 'cd looprail && go generate ./... && go test -race -count=1 -timeout=30m "$PACKAGE"'
 
-  # One result for the whole matrix: it fails when any race job failed, or when
-  # the packages could not be listed, which skips them all.
   test:
     name: tests (-race)
     needs: [packages, race]
