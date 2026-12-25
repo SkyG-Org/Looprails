@@ -173,14 +173,16 @@ func recordPID(lock *os.File) error {
 // an error unless that process holds RunLock, so a PID left behind is never
 // named. On Linux the kernel says who holds it: the process with the PID
 // RunLock records must hold the lock through its own open of that very
-// file. Elsewhere, with no fdinfo in /proc to ask, Owner trusts a held lock
-// and the PID it records, so a probe of the lock by another process at the
-// moment a dead run's PID is reused can still name that PID.
+// file. Elsewhere, and on a Linux whose /proc lists no flock in fdinfo,
+// Owner trusts a held lock and the PID it records, so a probe of the lock
+// by another process at the moment a dead run's PID is reused can still
+// name that PID.
 //
 // On Linux the caller must be able to read /proc/<pid>/fd of the runner:
 // a runner of another user is an error that says so, and a runner in
 // another PID namespace, as in another container sharing the run folder,
-// reads as no process running the run.
+// reads as no process running the run. Code that asks only whether a
+// process runs the run, and names or signals none, asks Running.
 func Owner(dir string) (int, error) {
 	pid, fi, err := recordedPID(dir)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -17,14 +18,16 @@ import (
 // names: one of its fds is that file, by device and inode, and its fdinfo
 // lists a write flock pid took on that inode. A probe of the lock by
 // another process takes it through an open of its own, so it never shows
-// here. With no fdinfo in /proc, holds trusts the lock and its PID.
+// here. Where /proc lists no flock in fdinfo, as with no /proc, an old
+// kernel or a sandbox that emulates /proc, holds trusts the lock and its
+// PID.
 //
 // It is an error when the fds of pid exist but this process may not read
 // them, as when pid belongs to another user: then nothing says who holds
 // the lock. A pid that is not in this PID namespace, as a runner in another
 // container, has no fds here, and holds says it holds nothing.
 func holds(pid int, fi os.FileInfo) (bool, error) {
-	if _, err := os.Stat("/proc/self/fdinfo"); err != nil {
+	if !fdinfoLocks() {
 		return true, nil
 	}
 	want, ok := fi.Sys().(*syscall.Stat_t)
@@ -49,6 +52,35 @@ func holds(pid int, fi os.FileInfo) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// fdinfoLocks says /proc lists the flocks of this process in its fdinfo:
+// it takes one on a file of its own and looks for it there.
+var fdinfoLocks = sync.OnceValue(func() bool {
+	f, err := probeFile()
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var st syscall.Stat_t
+	if syscall.Fstat(int(f.Fd()), &st) != nil || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return false
+	}
+	return flocked(filepath.Join("/proc/self/fdinfo", strconv.Itoa(int(f.Fd()))), os.Getpid(), st.Ino)
+})
+
+// probeFile is a file only this process opens, in memory when the kernel
+// can make one there.
+func probeFile() (*os.File, error) {
+	if fd, err := unix.MemfdCreate("looprail-lock-probe", unix.MFD_CLOEXEC); err == nil {
+		return os.NewFile(uintptr(fd), "looprail-lock-probe"), nil
+	}
+	f, err := os.CreateTemp("", "looprail-lock-probe-")
+	if err != nil {
+		return nil, err
+	}
+	os.Remove(f.Name())
+	return f, nil
 }
 
 // flocked says the fdinfo file at path lists a write flock that pid took on
