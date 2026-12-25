@@ -100,9 +100,30 @@ func TestRelativeKeepsAPathButNoOtherScheme(t *testing.T) {
 		"[a](javascript:alert(1))":   "a",
 		"[a](//example.com/x)":       "a",
 		"[a](data:text/html,x)":      "a",
+		"[a](guide/)":                `<a href="guide/">a</a>`,
+		"[a](/docs/x)":               `<a href="/docs/x">a</a>`,
 	} {
 		if got := md.Inline(in); got != want {
 			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
+	}
+}
+
+// A browser reads a backslash as a slash, and drops an href's leading
+// spaces and every tab in it, so each of these opens another host.
+func TestRelativeRefusesAnotherHost(t *testing.T) {
+	md := MD{Relative: true}
+	for _, in := range []string{
+		`[a](/\evil.example/x)`,
+		`[a](\\evil.example/x)`,
+		`[a](< //evil.example/x>)`,
+		`[a](//evil.example/x)`,
+		`[a](/\/evil.example)`,
+		`[a](\/evil.example)`,
+		"[a](</\t/evil.example>)",
+	} {
+		if got := md.Inline(in); got != "a" {
+			t.Errorf("%s: got %s, want a", in, got)
 		}
 	}
 }
