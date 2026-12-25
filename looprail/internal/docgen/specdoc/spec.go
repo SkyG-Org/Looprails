@@ -68,7 +68,8 @@ func (m *model) schema() ([]byte, error) {
 }
 
 // inputByKind lets a step's input hold any value, as a script or script-gate step's does,
-// and has a step of any other kind hold the human input it decodes as.
+// has a looprail step's hold an object, its arguments, and has a step of
+// any other kind hold the human input it decodes as.
 func inputByKind(step map[string]any) {
 	input := step["properties"].(map[string]any)["input"].(map[string]any)
 	ref := input["$ref"]
@@ -77,11 +78,16 @@ func inputByKind(step map[string]any) {
 	for _, r := range step["allOf"].([]any) {
 		rule := r.(map[string]any)
 		kind := rule["if"].(map[string]any)["properties"]
-		if kind == nil || kind.(map[string]any)["kind"].(map[string]any)["const"] != spec.KindHuman {
+		if kind == nil {
 			continue
 		}
 		props := rule["then"].(map[string]any)["properties"].(map[string]any)
-		props["input"] = map[string]any{"$ref": ref}
+		switch kind.(map[string]any)["kind"].(map[string]any)["const"] {
+		case spec.KindHuman:
+			props["input"] = map[string]any{"$ref": ref}
+		case spec.KindLooprail:
+			props["input"] = map[string]any{"type": "object"}
+		}
 	}
 }
 

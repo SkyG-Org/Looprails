@@ -278,8 +278,9 @@ func ruleExamples(examples []example) (map[string][]example, error) {
 }
 
 // checkSince fails on a field or kind with no entry in since, on an entry
-// for neither, on one whose LRP is not implemented or accepted at its
-// version, and on a spec.Version below the highest entry. places are the
+// for neither, on an entry of spec.KindFieldSince for a field its kind does
+// not set, on one whose LRP is not implemented or accepted at its version,
+// and on a spec.Version below the highest entry. places are the
 // fields fields.go describes, and the loader must name them the same.
 func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error {
 	byNumber := map[int]lrp.Proposal{}
@@ -301,15 +302,11 @@ func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error
 		}
 	}
 	highest, at := spec.SpecVersion{}, ""
-	for _, place := range slices.Sorted(maps.Keys(since)) {
-		s := since[place]
-		if !kinds[place] && !slices.Contains(places, place) {
-			fail("SinceTable in spec/since.go has %s, which is no field or kind; remove it", place)
-		}
+	entry := func(place string, s spec.Since) {
 		v, err := spec.ParseVersion(s.Version)
 		if err != nil {
 			fail("the since of %s: %v", place, err)
-			continue
+			return
 		}
 		if v.Compare(highest) > 0 {
 			highest, at = v, place
@@ -322,6 +319,20 @@ func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error
 			fail("the since of %s names %s, which is %s; name an implemented or accepted LRP", place, lrp.ID(s.LRP), p.Status)
 		case p.Since != "" && p.Since != s.Version:
 			fail("the since of %s is %s, but %s was implemented in %s", place, s.Version, lrp.ID(s.LRP), p.Since)
+		}
+	}
+	for _, place := range slices.Sorted(maps.Keys(since)) {
+		if !kinds[place] && !slices.Contains(places, place) {
+			fail("SinceTable in spec/since.go has %s, which is no field or kind; remove it", place)
+		}
+		entry(place, since[place])
+	}
+	for _, kind := range slices.Sorted(maps.Keys(spec.KindFieldSince)) {
+		for _, field := range slices.Sorted(maps.Keys(spec.KindFieldSince[kind])) {
+			if !slices.Contains(spec.KindOptional[kind], field) && !slices.Contains(spec.KindFields[kind], field) {
+				fail("KindFieldSince in spec/since.go has %s on the kind %s, which that kind does not set; remove it", field, kind)
+			}
+			entry(field+" on the kind "+kind, spec.KindFieldSince[kind][field])
 		}
 	}
 	if at != "" && spec.Current().Compare(highest) < 0 {

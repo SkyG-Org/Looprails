@@ -137,7 +137,7 @@ var KindOptional = map[string][]string{
 	KindAgentGate:  {"brief", "brief_text", "env", "idle_limit"},
 	KindAPI:        append([]string{"method", "headers", "body"}, AttemptFields...),
 	KindMCP:        {"url", "headers", "command", "server", "env", "arguments"},
-	KindLooprail:   {"override"},
+	KindLooprail:   {"override", "input"},
 	KindHuman:      {"choices", "input"},
 	KindWait:       AttemptFields,
 	KindScript:     append([]string{"script", "file", "input"}, AttemptFields...),

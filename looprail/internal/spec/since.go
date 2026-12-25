@@ -111,6 +111,14 @@ var SinceTable = sinceByLRP(map[string]map[int][]string{"0.1.0": {
 	49: {"step.each_key", "step.each_needs"},
 }})
 
+// KindFieldSince holds, by kind and then by field, each field a kind took
+// up in a spec version later than the field entered the format in, with
+// the LRP that let the kind set it. A file with a spec_version may set no
+// such field on a step of that kind whose version is higher.
+var KindFieldSince = map[string]map[string]Since{
+	KindLooprail: {"input": {Version: "1.3.2", LRP: 51}},
+}
+
 // sinceByLRP turns the places each LRP brought in, by the spec version
 // that implemented it, into SinceTable.
 func sinceByLRP(byVersion map[string]map[int][]string) map[string]Since {
@@ -308,8 +316,7 @@ func (v *validator) since() {
 	if err != nil {
 		return
 	}
-	check := func(field, what, place string) {
-		s, ok := SinceTable[place]
+	check := func(field, what string, s Since, ok bool) {
 		if !ok {
 			return
 		}
@@ -319,11 +326,17 @@ func (v *validator) since() {
 		}
 	}
 	for _, u := range v.f.fields {
-		check(u.field, "", u.place)
+		s, ok := SinceTable[u.place]
+		check(u.field, "", s, ok)
 	}
-	for _, s := range v.f.Steps {
-		if _, ok := KindFields[s.Kind]; ok {
-			check(s.Field+".kind", "the kind "+s.Kind+" ", KindPlace(s.Kind))
+	for _, st := range v.f.Steps {
+		if _, ok := KindFields[st.Kind]; ok {
+			s, ok := SinceTable[KindPlace(st.Kind)]
+			check(st.Field+".kind", "the kind "+st.Kind+" ", s, ok)
+		}
+		for _, f := range setFields(st) {
+			s, ok := KindFieldSince[st.Kind][f]
+			check(st.Field+"."+f, f+" on "+article(st.Kind)+" step ", s, ok)
 		}
 	}
 }

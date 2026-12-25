@@ -11,12 +11,24 @@ A looprail step runs another looprail file.
 
 ## Inputs of the looprail
 
+A step without `input` passes the looprail's inputs by name:
+
 - **Without `for_each`**, it gets this run's inputs of the same names.
 - **With `for_each`**, it runs once per item, all at the same time.
   - Item fields named like the looprail's static inputs are its inputs.
   - Other fields are left out. So an item may carry fields, such as `hard` below, that only an override's `match` reads.
   - An item that is not an object is the field `item`.
-- Inputs are checked like the caller's. A missing or wrong one fails that item.
+
+A step that sets `input` passes only the arguments it lists, since spec 1.3.2 ([LRP-0051](#lrp-0051-explicit-inputs-for-looprail-steps)):
+
+- **Keys** name the looprail's static inputs. A derived input is worked out by the looprail itself.
+- **Nothing by name.** Even `input = {}` passes nothing from this run's inputs or from an item. An input left out takes its default, and one with no default fails at load.
+- **Values** are rendered as a script step's `input` is. A reference alone keeps its type, so `"{{ inputs.issue }}"` passes the integer `123`, while `"Issue {{ inputs.issue }}"` passes the string `"Issue 123"`. A value may reference this run's inputs, its state and the outputs of the steps it needs, and with `for_each` the current item as `each`, but never `env`.
+- **At load**, a value with no reference must pass the input's schema, and a reference whose type is known must be of the type the input takes.
+- **With `for_each`**, the values are rendered once per item. Overrides, `each_key`, `each_needs` and the step's entries still read the item as it is, so an argument adds no field to an entry.
+- **Each attempt** renders the values again, from this run as it is then. A skipped step renders none.
+
+Inputs are checked like the caller's. A missing or wrong one fails that call, or that item, before the looprail starts, and the error names the step, the argument and the item.
 
 ## Overrides
 
@@ -33,6 +45,6 @@ An override swaps the agent for some `for_each` items. Write it as `[[step.<name
 {% table "override" %}
 {% examples "looprail" %}
 
-{% rulesOf "looprail-steps" "overrides" %}
+{% rulesOf "looprail-steps" "looprail-inputs" "overrides" %}
 
-{% lrps 15 %}
+{% lrps 15 51 %}

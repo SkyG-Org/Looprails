@@ -71,6 +71,9 @@ func (v *validator) refs(s *Step) {
 	if s.RunsScript() && s.ScriptInput != nil {
 		v.scriptRefs(sc, s.Field+".input", s.ScriptInput)
 	}
+	if s.HasCallInput() {
+		v.callInput(sc, s)
+	}
 	if s.Kind == KindWait && s.Until != nil {
 		v.waitRefs(sc, s)
 	}

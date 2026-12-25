@@ -4,7 +4,7 @@
 system:
 let
   p = nixpkgs.legacyPackages.${system};
-  maxSize = 31000000;
+  maxSize = 31100000;
 in
 p.buildGoModule.override { go = import ./go.nix { pkgs = p; }; } {
   pname = "looprail";
