@@ -3,9 +3,12 @@
 // reading order, so Tab reaches them so; the arrow keys walk the line, Home
 // and End go to the termini; pressing a stop picks it and pressing it again
 // ends the pick; a pick moves with the focus; Escape ends it and leaves the
-// focus on its stop, but does nothing while the Theme dialog is open. Under
-// reduced motion nothing animates, and a file with an on_fail draws its way
-// back, so its drift is among what holds still.
+// focus on its stop, but does nothing while the Theme dialog is open.
+// Another stop, the strip's ← and → move the spotlight; the strip's ✕, the
+// card's ✕ and a tap on the empty map end it. A redraw keeps the focus on
+// the stop it was on, and a focused stop is not dimmed. Under reduced motion nothing
+// animates, with a stop picked too, and a file with an on_fail draws its
+// way back, so its drift is among what holds still.
 (() => {
   const errors = [];
   addEventListener('error', (e) => errors.push('error: ' + e.message));
@@ -14,6 +17,7 @@
   const tick = () => new Promise((r) => setTimeout(r, 30));
   const stops = () => $$('#lm-page-map .lm-map .st.stop');
   const focused = () => document.activeElement?.dataset?.step;
+  const stopOf = (id) => stops().find((b) => b.dataset.step === id);
   const press = async (key) => {
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     await tick();
@@ -98,6 +102,72 @@
     await tick();
     want('the pick after pressing the picked stop', sel(), null);
     want('the focus after pressing the picked stop', focused(), order[1]);
+
+    // The other ways to move the spotlight, and to end it: another stop,
+    // the strip's ← and →, which keep the focus, or ✕ once the end is
+    // reached; the strip's ✕, the card's ✕ and a tap on the empty map,
+    // which put the focus back on the stop.
+    const strip = (role) => $('#lm-strip button[data-role="' + role + '"]');
+    const role = () => document.activeElement?.dataset?.role;
+    const last = order.length - 1;
+    stopOf(order[last]).click();
+    await tick();
+    stopOf(order[1]).click();
+    await tick();
+    want('the pick after another stop', sel(), order[1]);
+    want('the stops pressed after another stop', $$('#lm-page-map .st.stop[aria-pressed="true"]').map((b) => b.dataset.step).join(), order[1]);
+    strip('prev').focus();
+    strip('prev').click();
+    await tick();
+    want('the pick after ←', sel(), order[0]);
+    want('← on the first stop', strip('prev').disabled, true);
+    want('the focus after ← to the first stop', role(), 'clear');
+    strip('next').focus();
+    strip('next').click();
+    await tick();
+    want('the pick after →', sel(), order[1]);
+    want('the focus after →', role(), 'next');
+    for (let i = 2; i <= last; i++) {
+      strip('next').click();
+      await tick();
+    }
+    want('the pick after → to the end', sel(), order[last]);
+    want('→ on the last stop', strip('next').disabled, true);
+    want('the focus after → to the last stop', role(), 'clear');
+    strip('clear').click();
+    await tick();
+    want('the pick after the strip ✕', sel(), null);
+    want('the focus after the strip ✕', focused(), order[last]);
+    want('the strip after the strip ✕', !!$('#lm-strip .gl'), true);
+    stopOf(order[0]).click();
+    await tick();
+    $('#lm-page-map .spot button.sp-x').click();
+    await tick();
+    want('the pick after the card ✕', sel(), null);
+    want('the focus after the card ✕', focused(), order[0]);
+    stopOf(order[0]).click();
+    await tick();
+    $('#lm-page-map .lm-map').click();
+    await tick();
+    want('the pick after a tap on the empty map', sel(), null);
+    want('the focus after a tap on the empty map', focused(), order[0]);
+    stopOf(order[0]).click();
+    await tick();
+    $('#lm-page-map .spot .sp-d').click();
+    await tick();
+    want('the pick after a tap on the card', sel(), order[0]);
+    // A redraw with no new pick keeps the focus on a neighbour stop, though
+    // the strip's → and the card's link carry its key too; and a stop with
+    // the keyboard focus is not dimmed, so its ring shows.
+    stopOf(order[1]).focus();
+    looprail.linemap.app.render(true);
+    await tick();
+    want('the focus on a neighbour after a redraw', focused(), order[1]);
+    want('the focus after a redraw is on a stop', document.activeElement.matches('.st.stop'), true);
+    if (document.activeElement.matches(':focus-visible')) want('the opacity of a focused stop', getComputedStyle(document.activeElement).opacity, '1');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) still();
+    strip('clear').click();
+    await tick();
 
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const d = JSON.parse(document.getElementById('looprail-definition').textContent);

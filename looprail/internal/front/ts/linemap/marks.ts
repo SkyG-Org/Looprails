@@ -14,6 +14,10 @@ namespace looprail.linemap.marks {
   const end = (px: number): string =>
     '<svg class="end" width="' + px + '" height="' + px + '" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><circle cx="16" cy="16" r="4.5"/></svg>';
 
+  // eye is the mark of a template that reads a state key.
+  export const eye =
+    '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/></svg>';
+
   // f1 is n to one decimal, as a path writes it.
   export const f1 = (n: number): string => String(Math.round(n * 10) / 10);
 
@@ -43,6 +47,13 @@ namespace looprail.linemap.marks {
   // with --edge, so a kind the page does not know still draws.
   function fallback(kind: string): string {
     return painted(kind) ? '' : '--f-' + kind + ': var(--edge)';
+  }
+
+  // tint is the style attribute that fills the stop id with --edge when
+  // the theme has no colour for its kind, or ''.
+  export function tint(f: FileDef, id: string): string {
+    const paint = data.step(f, id) ? fallback(kindOf(f, id)) : '';
+    return paint ? ' style="' + esc(paint) + '"' : '';
   }
 
   // picture is what sits in a stop's disc, px wide.
@@ -91,8 +102,6 @@ namespace looprail.linemap.marks {
   // the 42 px disc with the kind's picture, a capsule when it fans, and its
   // words. Pressing it picks it.
   export function stop(f: FileDef, at: string[], id: string, o: StopLook): string {
-    const kind = kindOf(f, id);
-    const paint = data.step(f, id) ? fallback(kind) : '';
     const disc = '<span class="si"' + (o.disc ? ' style="' + o.disc + '"' : '') + '>' + picture(f, id, 28) + '</span>';
     const words = o.narrow ? '<span class="vt">' + label(f, id, true) + '</span>' : '<span class="sl-t">' + label(f, id, false) + '</span>';
     return (
@@ -107,12 +116,31 @@ namespace looprail.linemap.marks {
       '" aria-pressed="' +
       o.picked +
       '"' +
-      (paint ? ' style="' + esc(paint) + '"' : '') +
+      tint(f, id) +
       '>' +
       (o.narrow ? '<span class="vr">' + disc + '</span>' : disc) +
       words +
       '</button>'
     );
+  }
+
+  // P7: stateChips are the state keys s touches, one chip each: =
+  // it sets the key, + it appends to it, the eye a template of it reads
+  // it; then a dashed eye when its command reads the whole state file. As
+  // buttons, each chip of a key opens the State page at it; the dashed eye
+  // names no key, so it stays a span.
+  export function stateChips(s: StepDef, tag: 'span' | 'button'): string {
+    const open = (k: string, title: string): string =>
+      '<' + tag + (tag === 'button' ? ' type="button"' : '') + ' class="sc" data-state="' + esc(k) + '" title="' + esc(title) + '">';
+    let h = '';
+    for (const u of s.state_update) {
+      const set = u.how === 'set';
+      h += open(u.name, 'state_update ' + (set ? 'sets' : 'appends to') + ' state.' + u.name) + '<i>' + (set ? '=' : '+') + '</i>' + esc(u.name) + '</' + tag + '>';
+    }
+    const read = [...new Set(s.reads.filter((r) => r.scope === 'state').map((r) => r.name))];
+    for (const k of read) h += open(k, 'A template of this step reads state.' + k) + eye + esc(k) + '</' + tag + '>';
+    if (s.reads_state_file) h += '<span class="sc imp" title="Its command reads the whole state file, $LOOPRAIL_STATE">' + eye + '$LOOPRAIL_STATE</span>';
+    return h;
   }
 
   // roundedPath is a line through pts with its corners rounded by r, as a

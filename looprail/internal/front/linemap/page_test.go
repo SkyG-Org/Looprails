@@ -287,7 +287,7 @@ func TestTheShell(t *testing.T) {
 		{"state", "#state", "state", "#state"},
 		{"setup", "#setup", "setup", "#setup"},
 		{"state key", "#state=" + key, "state", "#state=" + key},
-		{"unknown parts", "#setup&at=nowhere&layers=facts+none+cond&sel=nowhere/x&touch=" + key + "&card=1&view=toml&block=nowhere&file=x", "setup", "#setup&layers=cond+facts&touch=" + key + "&view=toml"},
+		{"unknown parts", "#setup&at=nowhere&layers=facts+none+cond&sel=nowhere/x&touch=" + key + "&card=1&view=toml&block=nowhere&file=x", "setup", "#setup&layers=cond+facts&touch=" + key},
 		{"a pick", "#state&sel=" + looprail + "&card=1", "state", "#state&sel=" + looprail + "&card=1"},
 		{"dived in", "#setup&at=" + looprail, "setup", "#setup&at=" + looprail},
 		{"unknown page", "#nowhere", "map", "#map"},

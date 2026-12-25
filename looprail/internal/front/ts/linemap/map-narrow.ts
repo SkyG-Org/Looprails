@@ -21,7 +21,9 @@ namespace looprail.linemap.narrow {
     y: number;
   }
 
-  // draw draws f, the looprail at the end of at, into map.
+  // draw draws f, the looprail at the end of at, into map, with the
+  // spotlight card of the stop picked, if any, in the line right under its
+  // row.
   export function draw(map: HTMLElement, f: FileDef, at: string[], picked: string | null): void {
     const L = layout.of(f);
     const maxK = Math.max(...L.cols.map((c) => c.length));
@@ -43,11 +45,13 @@ namespace looprail.linemap.narrow {
           disc: 'margin-left:' + marks.f1(tx(n.id) - (fan ? fw / 2 : half)) + 'px' + (fan ? ';width:' + marks.f1(fw) + 'px' : ''),
           picked: picked === marks.key(at, n.id),
         };
-        h += '<div class="vw' + (fan ? ' fanrow' : '') + '">' + marks.stop(f, at, n.id, look) + '</div>';
+        const spot = look.picked ? looprail.linemap.spotlight.card(f, at, n.id, false) : '';
+        h += '<div class="vw' + (fan ? ' fanrow' : '') + (spot ? ' spotted' : '') + '">' + marks.stop(f, at, n.id, look) + spot + '</div>';
       }
     }
     map.className = 'lm-map vmap';
     map.style.zoom = '';
+    map.style.removeProperty('--zoom');
     map.style.width = '';
     map.style.height = '';
     map.style.setProperty('--gw', GW + 'px');

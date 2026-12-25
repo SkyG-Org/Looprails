@@ -175,6 +175,21 @@ namespace looprail.linemap.layout {
     return out;
   }
 
+  // dependents are the steps of f that need the step name, in file order:
+  // what it unlocks.
+  export function dependents(f: FileDef, name: string): string[] {
+    return f.steps.filter((s) => s.needs.includes(name)).map((s) => s.name);
+  }
+
+  // atOnce are the other steps of f in the stage of the step name, in file
+  // order: the steps that start with it. A terminus has none.
+  export function atOnce(f: FileDef, name: string): string[] {
+    const stage = stages(f);
+    const g = stage.get(name);
+    if (!g) return [];
+    return f.steps.filter((s) => s.name !== name && stage.get(s.name) === g).map((s) => s.name);
+  }
+
   // edges is the pieces of every track of f.
   export function edges(f: FileDef): Edge[] {
     return of(f).edges;
@@ -187,10 +202,10 @@ namespace looprail.linemap.layout {
     return caps.length ? Math.min(...caps) : null;
   }
 
-  // atOnce is how many items of s's for_each the file says can run at
-  // once: the smaller of its limit and the most items, and null when it
+  // eachAtOnce is how many items of s's for_each the file says can run
+  // at once: the smaller of its limit and the most items, and null when it
   // gives neither or s fans out into no tracks.
-  export function atOnce(f: FileDef, s: StepDef): number | null {
+  export function eachAtOnce(f: FileDef, s: StepDef): number | null {
     if (!s.for_each || s.runs || s.kind === 'looprail') return null;
     const caps = [limit(f, s), s.for_each.max_items ?? null].filter((n): n is number => n !== null);
     return caps.length ? Math.min(...caps) : null;
@@ -203,7 +218,7 @@ namespace looprail.linemap.layout {
   // draws a stacked ring instead.
   export function fanCount(f: FileDef, s: StepDef | undefined): number {
     if (!s?.for_each || s.runs || s.kind === 'looprail') return 0;
-    const n = atOnce(f, s);
+    const n = eachAtOnce(f, s);
     return n === null ? 3 : Math.max(2, Math.min(8, n));
   }
 }

@@ -39,7 +39,9 @@ The feature flag [`features.enable_new_render`](configuration.md#feature-flags),
   - It runs left to right when it fits its box, and top to bottom when it does not, such as on a phone. The page itself never scrolls sideways.
   - Steps that run at once sit side by side, a [gate](glossary.md#gate) has a bar across the line, and a step with a [`when`](glossary.md#when) a dashed ring. A dashed arrow goes back to the step its [`on_fail`](glossary.md#on_fail) names.
   - A [`for_each`](glossary.md#for_each) step fans into thin tracks, as many as it runs at once, or three when the file does not say; a `for_each` looprail step has a second ring instead.
-  - Each stop is a button: the arrow keys walk the line, Home and End go to its ends, and pressing a stop picks it, which the address keeps.
+  - Each stop is a button: the arrow keys walk the line, Home and End go to its ends, and pressing a stop puts it in the spotlight, which the address keeps, so Back, Forward and a reload come back to it.
+  - In the spotlight, the stop stays full and the rest of the line dims. The bar names the stop and where it sits, as "step 3 of 8", with ← and → to the stop before and after and ✕ to end it. A card opens at the stop: on a phone in the line under it, on a wide screen under the whole line. It says what the stop needs, what it unlocks and what starts with it, each a link to that step, and the `when`, `until`, `timeout`, `accept_exit`, `on_fail`, `for_each`, `cwd`, `agent`, `brief` and `looprail` it sets, as written. Its state keys open the State page at that key.
+  - The arrow keys on a stop move the spotlight with the focus. Pressing the stop again, Escape, a tap on the empty map or either ✕ ends it, and the focus goes back to the stop.
 - It changes nothing on the live pages of `run --web` and `runs status --web`.
 
 ## The live pages

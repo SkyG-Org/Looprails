@@ -17,9 +17,11 @@ namespace looprail.linemap.app {
   export const narrow = '(max-width: 899px)';
 
   // zones are the regions a redraw keeps the focus in, and marks the
-  // attributes it finds the control that had it by, inside the same one.
+  // attributes it finds the control that had it by, with its tag, inside
+  // the same one. data-step and data-role tell a stop from the strip's
+  // ← → and from a card's link, which carry the same data-key.
   const zones = ['.lm-head', '#lm-trail', '#lm-page-map', '#lm-page-state', '#lm-page-setup', '.lm-foot'];
-  const marks = ['data-page', 'data-key', 'data-nest', 'data-layer', 'data-at', 'data-view', 'data-card', 'data-state', 'data-block'];
+  const marks = ['data-page', 'data-key', 'data-step', 'data-role', 'data-nest', 'data-layer', 'data-at', 'data-view', 'data-card', 'data-state', 'data-block'];
 
   let place: Place;
 
@@ -83,6 +85,7 @@ namespace looprail.linemap.app {
         .filter((n) => had.hasAttribute(n))
         .map((n) => '[' + n + '="' + CSS.escape(had.getAttribute(n) || '') + '"]')
         .join('');
+      if (again) again = had.tagName.toLowerCase() + again;
       zone = zones.map((z) => had.closest(z)).find((z) => z) || null;
     }
     head();
@@ -101,14 +104,52 @@ namespace looprail.linemap.app {
     if (top && bar) bar.style.setProperty('--stick', (getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0) + 'px');
   }
 
-  // pick puts the stop of key, the steps it sits in and its name joined
-  // by /, in the spotlight, or ends the spotlight for null. What a pick
-  // shows is drawn from place.sel.
-  export function pick(key: string | null): void {
+  export interface Select {
+    // card opens the full card of the stop, in view.
+    card?: boolean;
+    view?: 'card' | 'toml';
+    // still leaves the scroll where it is.
+    still?: boolean;
+  }
+
+  // select puts the stop of key, the steps it sits in and its name joined
+  // by /, in the spotlight, or ends the spotlight for null, which closes
+  // its full card too. A full card that is not open has no view, so the
+  // next one opens in the Card view. The spotlight and the marks of a
+  // state key exclude each other. It shows the Line map, as a new entry of the history when
+  // another page showed, from its top; else it brings the stop and its
+  // card into view, unless o.still is set. What a pick shows is drawn from
+  // place.sel.
+  export function select(key: string | null, o: Select = {}): void {
+    const was = place.page;
     place.sel = key;
-    place.card = false;
+    place.card = !!key && !!o.card;
+    place.view = place.card ? o.view || place.view : 'card';
     if (key) place.touch = null;
-    render();
+    place.page = 'map';
+    render(true);
+    write(was !== 'map');
+    if (was !== 'map') settle(true);
+    else if (!o.still) inView();
+  }
+
+  // setState shows the State page at the state key k.
+  export function setState(k: string): void {
+    place.state = k;
+    setPage('state');
+  }
+
+  // addressOf is the address of the Line map with the stop of key in the
+  // spotlight.
+  export function addressOf(key: string): string {
+    return address.write({ ...place, page: 'map', sel: key, touch: null, card: false }, data.doc());
+  }
+
+  // inView brings the stop in the spotlight and its card into view.
+  function inView(): void {
+    if (place.page !== 'map' || !place.sel) return;
+    document.querySelector('#lm-page-map .spot')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.querySelector('#lm-page-map .st.stop.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // write puts place in the address: as a new entry of the history when
@@ -121,15 +162,17 @@ namespace looprail.linemap.app {
   }
 
   // settle brings what the address points at into view: the top of the
-  // page when top is set, at once.
+  // page when top is set, at once, then the stop in the spotlight.
   export function settle(top: boolean): void {
     if (top) window.scrollTo(0, 0);
+    inView();
   }
 
   // setPage shows page, from its top, as a new entry of the history.
   export function setPage(page: Page): void {
     place.page = page;
     place.card = false;
+    place.view = 'card';
     if (page !== 'state') place.state = null;
     if (page !== 'setup') place.block = null;
     render(true);

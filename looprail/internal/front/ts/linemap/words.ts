@@ -18,7 +18,7 @@ namespace looprail.linemap.words {
     const most = Math.max(
       1,
       ...L.cols.slice(1, -1).map((col) => col.filter((nd) => nd.real).length),
-      ...f.steps.map((s) => layout.atOnce(f, s) || 0),
+      ...f.steps.map((s) => layout.eachAtOnce(f, s) || 0),
     );
     const kind = (k: string): number => f.steps.filter((s) => s.kind === k).length;
     return [

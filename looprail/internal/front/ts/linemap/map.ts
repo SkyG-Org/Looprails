@@ -5,17 +5,19 @@
 // inside its own box; narrow otherwise. The page decides again when the
 // window's width changes.
 //
-// A stop is a button: pressing it picks it, as sel in the address, and
-// pressing the picked one ends the pick. On a stop the arrow keys walk the
-// line in its order, Home and End go to the termini, and a pick moves with
-// the focus. The tracks that touch the stop under the pointer or the
-// keyboard's focus turn --accent.
+// A stop is a button: pressing it puts it in the spotlight (spotlight.ts),
+// as sel in the address. On a stop the arrow keys walk the line in its
+// order, Home and End go to the termini, and the spotlight moves with the
+// focus; the strip's ← and → and the card's links move it too. Pressing
+// the picked stop ends it, as do Escape, a tap on the empty map and either
+// ✕, and the focus goes back to its stop. Escape first closes the full
+// card, when it is open. The tracks that touch the stop under the pointer
+// or the keyboard's focus turn --accent.
 namespace looprail.linemap.map {
   type FileDef = looprail.linemap.data.FileDef;
-  const esc = looprail.escape.esc;
   const layout = looprail.linemap.layout;
   const marks = looprail.linemap.marks;
-  const words = looprail.linemap.words;
+  const spotlight = looprail.linemap.spotlight;
 
   // fit is the least share of the wide map's natural width its box must
   // have to draw it wide, which is also the least it is scaled to, and
@@ -32,11 +34,6 @@ namespace looprail.linemap.map {
     '<div class="lm-mhost" id="lm-mhost"><div class="lm-mscroll"><div class="lm-map"></div></div></div>' +
     '<div class="lm-legend" id="lm-legend"></div>';
 
-  // B3: strip writes the glance at the line, its parts joined by " · ".
-  function strip(el: HTMLElement, f: FileDef): void {
-    looprail.markup.put(el, '<p class="gl">' + words.glance(f).map(esc).join('<span class="sep"> · </span>') + '</p>');
-  }
-
   // wideFits says f draws wide in a box of width box.
   export function wideFits(f: FileDef, box: number): boolean {
     return box >= fit * looprail.linemap.wide.width(f) || box >= roomy;
@@ -52,7 +49,6 @@ namespace looprail.linemap.map {
     if (!host.querySelector('#lm-mhost')) looprail.markup.put(host, shell);
     listen();
     const place = app().current();
-    strip(host.querySelector<HTMLElement>('#lm-strip')!, f);
     const box = host.querySelector<HTMLElement>('#lm-mhost')!;
     const map = box.querySelector<HTMLElement>('.lm-map')!;
     const avail = box.clientWidth;
@@ -60,6 +56,9 @@ namespace looprail.linemap.map {
     if (wideFits(f, avail)) looprail.linemap.wide.draw(map, f, place.at, Math.max(fit, Math.min(most, avail / W)), place.sel);
     else looprail.linemap.narrow.draw(map, f, place.at, place.sel);
     box.dataset.map = map.classList.contains('hmap') ? 'wide' : 'narrow';
+    const picked = spotlight.idOf(f, place.at, place.sel);
+    spotlight.drawStrip(host.querySelector<HTMLElement>('#lm-strip')!, f, place.at, picked);
+    spotlight.mark(map, f, picked);
     looprail.linemap.legend.draw(host.querySelector<HTMLElement>('#lm-legend')!, f);
   }
 
@@ -90,17 +89,40 @@ namespace looprail.linemap.map {
     ['End', Infinity],
   ]);
 
+  // end ends the spotlight, and puts the focus back on its stop.
+  function end(): void {
+    const sel = app().current().sel;
+    app().select(null, { still: true });
+    if (sel) focusStop(sel);
+  }
+
   let listening = false;
 
   function listen(): void {
     if (listening) return;
     listening = true;
     document.addEventListener('click', (e: MouseEvent) => {
-      const st = stopOf(e.target);
-      if (!st || e.defaultPrevented) return;
-      e.preventDefault();
-      const key = st.dataset.key!;
-      app().pick(app().current().sel === key ? null : key);
+      if (e.defaultPrevented || !(e.target instanceof Element)) return;
+      const t = e.target;
+      const st = stopOf(t);
+      if (st) {
+        e.preventDefault();
+        const key = st.dataset.key!;
+        if (app().current().sel === key) end();
+        else app().select(key);
+        return;
+      }
+      if (!t.closest('#lm-page-map')) return;
+      const hit = (sel: string): HTMLElement | null => t.closest<HTMLElement>(sel);
+      let el: HTMLElement | null;
+      if (hit('[data-clear]')) end();
+      else if ((el = hit('#lm-strip [data-role][data-key]'))) app().select(el.dataset.key!);
+      else if ((el = hit('.spot [data-card]'))) app().select(el.dataset.card!, { card: true, view: el.dataset.view === 'toml' ? 'toml' : 'card' });
+      else if ((el = hit('.spot button.sc[data-state]'))) app().setState(el.dataset.state!);
+      else if ((el = hit('.spot a.sl[data-key]'))) {
+        e.preventDefault();
+        app().select(el.dataset.key!);
+      } else if (app().current().sel && hit('#lm-mhost') && !hit('.st, .spot, button, a')) end();
     });
     document.addEventListener('keydown', (e: KeyboardEvent) => {
       const from = stopOf(e.target);
@@ -112,17 +134,16 @@ namespace looprail.linemap.map {
         const i = order.indexOf(from.dataset.step!);
         const to = marks.key(app().current().at, order[Math.max(0, Math.min(order.length - 1, i + d))]);
         e.preventDefault();
-        if (app().current().sel) app().pick(to);
+        if (app().current().sel) app().select(to, { still: true });
         focusStop(to);
         return;
       }
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
-        const sel = app().current().sel;
-        if (sel) {
-          app().pick(null);
-          focusStop(sel);
-        }
-      }
+      if (e.key !== 'Escape' || document.querySelector('dialog[open]') || app().current().page !== 'map') return;
+      const place = app().current();
+      if (place.sel && place.card) {
+        app().select(place.sel, { still: true });
+        document.querySelector<HTMLElement>('#lm-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
+      } else if (place.sel) end();
     });
     document.addEventListener('pointerover', (e: PointerEvent) => near(stopOf(e.target)?.dataset.step || null));
     document.addEventListener('focusin', (e: FocusEvent) => {

@@ -9,7 +9,7 @@
 //   sel=<path>/<stop>  the stop in the spotlight, after the steps it sits in
 //   touch=<key>        the state key whose steps are marked
 //   card=1             the full card is open
-//   view=toml          the full card shows the source
+//   view=toml          the full card shows the source, only with card=1
 //   block=<table>      the block of the Setup page a table link goes to
 //
 // Every part is read against the document, and one that names nothing in
@@ -112,9 +112,9 @@ namespace looprail.linemap.address {
     };
     p.state = key('state');
     p.touch = p.sel ? null : key('touch');
-    p.page = page || (q.has('state') && !p.sel ? 'state' : 'map');
+    p.page = page || (q.has('state') ? 'state' : 'map');
     p.card = !!p.sel && q.get('card') === '1';
-    p.view = q.get('view') === 'toml' ? 'toml' : 'card';
+    p.view = p.card && q.get('view') === 'toml' ? 'toml' : 'card';
     const block = q.has('block') ? decode(q.get('block')!) : null;
     if (p.page === 'setup' && block && shown.tables?.some((t) => t.name === block)) p.block = block;
     return p;
@@ -131,7 +131,7 @@ namespace looprail.linemap.address {
     if (p.sel) parts.push('sel=' + enc(p.sel.split('/')));
     if (p.touch) parts.push('touch=' + encodeURIComponent(p.touch));
     if (p.sel && p.card) parts.push('card=1');
-    if (p.view === 'toml') parts.push('view=toml');
+    if (p.sel && p.card && p.view === 'toml') parts.push('view=toml');
     if (p.page === 'setup' && p.block) parts.push('block=' + encodeURIComponent(p.block));
     return '#' + parts.join('&');
   }

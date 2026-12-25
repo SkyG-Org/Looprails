@@ -45,9 +45,20 @@ test('a part that names nothing in the document is dropped', () => {
 });
 
 test('every part reads back as it was written', () => {
-  for (const hash of ['#map&at=each&sel=each/work&card=1&view=toml', '#map&layers=state&touch=seen', '#setup&block=config', '#map&sel=outputs', '#state=done&at=each']) {
+  for (const hash of ['#map&at=each&sel=each/work&card=1&view=toml', '#map&layers=state&touch=seen', '#setup&block=config', '#map&sel=outputs', '#state=done&at=each', '#state=seen&sel=list']) {
     assert.equal(address.write(address.read(hash, doc), doc), hash);
   }
+});
+
+test('a view comes only with an open full card', () => {
+  for (const hash of ['#map&view=toml', '#map&sel=list&view=toml']) {
+    const p = address.read(hash, doc);
+    assert.equal(p.view, 'card', hash);
+    assert.equal(address.write(p, doc), hash.replace('&view=toml', ''));
+  }
+  const p = address.read('#map&sel=list&card=1&view=toml', doc);
+  assert.equal(address.write({ ...p, card: false }, doc), '#map&sel=list');
+  assert.equal(address.write({ ...p, sel: null, card: false }, doc), '#map');
 });
 
 test('the spotlight and the marks of a state key exclude each other', () => {

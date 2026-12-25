@@ -62,7 +62,17 @@ test('a for_each fans into what the file allows at once, or three', () => {
   assert.equal(fan(each({})), 3);
   assert.equal(fan(each({ kind: 'looprail', runs: { file: 'b.toml', path: 'b.toml' } })), 0);
   assert.equal(fan(step('y')), 0);
-  assert.equal(layout.atOnce(file([each({})]), each({})), null);
+  assert.equal(layout.eachAtOnce(file([each({})]), each({})), null);
+});
+
+test('a step unlocks the steps that need it, and starts with the others of its stage', () => {
+  const f = file([step('a'), step('b', { needs: ['a'] }), step('c', { needs: ['a'] }), step('d', { needs: ['b', 'c'] }), step('e')]);
+  assert.deepEqual(layout.dependents(f, 'a'), ['b', 'c']);
+  assert.deepEqual(layout.dependents(f, 'd'), []);
+  assert.deepEqual(layout.atOnce(f, 'b'), ['c']);
+  assert.deepEqual(layout.atOnce(f, 'a'), ['e']);
+  assert.deepEqual(layout.atOnce(f, 'd'), []);
+  assert.deepEqual(layout.atOnce(f, 'inputs'), []);
 });
 
 test('the glance leaves out what is zero, and states no number the file does not give', () => {
