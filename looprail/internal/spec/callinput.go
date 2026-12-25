@@ -30,39 +30,26 @@ func (s *Step) CallArguments() map[string]any {
 
 // ArgumentRefs lists the references the value a looprail step's input
 // gives the input name holds, in the order its strings are written, and
-// none when the step sets no input or does not give it.
+// none when the step sets no input or does not give it. They are the
+// templates the validator parsed under input.<name>, so the file must have
+// loaded.
 func (s *Step) ArgumentRefs(name string) []tmpl.Ref {
-	return valueRefs(s.CallArguments()[name])
+	if !s.HasCallInput() {
+		return nil
+	}
+	return s.templateRefs(s.Field + ".input." + tmpl.QuoteName(name))
 }
 
-func valueRefs(v any) []tmpl.Ref {
-	switch v := v.(type) {
-	case string:
-		t, err := tmpl.Parse(v)
-		if err != nil {
-			return nil
+// templateRefs lists the references of the templates the validator parsed
+// at field or inside it, such as field.key or field[0].
+func (s *Step) templateRefs(field string) []tmpl.Ref {
+	var out []tmpl.Ref
+	for _, ft := range s.templates {
+		if rest, ok := strings.CutPrefix(ft.field, field); ok && (rest == "" || rest[0] == '.' || rest[0] == '[') {
+			out = append(out, ft.t.Refs()...)
 		}
-		return t.Refs()
-	case map[string]any:
-		var out []tmpl.Ref
-		for _, k := range sortedKeys(v) {
-			out = append(out, valueRefs(v[k])...)
-		}
-		return out
-	case []any:
-		var out []tmpl.Ref
-		for _, e := range v {
-			out = append(out, valueRefs(e)...)
-		}
-		return out
-	case []map[string]any:
-		var out []tmpl.Ref
-		for _, e := range v {
-			out = append(out, valueRefs(e)...)
-		}
-		return out
 	}
-	return nil
+	return out
 }
 
 // callInput checks a looprail step's input: a table whose templates
@@ -76,22 +63,28 @@ func (v *validator) callInput(sc scope, s *Step) {
 		v.add(field, ruleRunInput, "must be a table of the looprail's input names to the values they take, such as { issue = \"{{ inputs.issue }}\" }")
 		return
 	}
-	v.inputRefs(sc, field, args, ruleRunInputRef)
-	if s.Child == nil {
-		return
-	}
 	child := s.Child
 	for _, name := range sortedKeys(args) {
 		at := field + "." + tmpl.QuoteName(name)
+		before := len(v.errs)
+		v.inputRefs(sc, at, args[name], ruleRunInputRef)
+		if child == nil {
+			continue
+		}
 		i := slices.IndexFunc(child.Static, func(in Input) bool { return in.Name == name })
 		switch {
 		case i >= 0:
-			v.argument(sc, at, s.Looprail, &child.Static[i], args[name])
+			if len(v.errs) == before {
+				v.argument(sc, s, at, &child.Static[i], args[name])
+			}
 		case slices.ContainsFunc(child.Derived, func(d Derived) bool { return d.Name == name }):
 			v.add(at, ruleRunInput, fmt.Sprintf("%q is a derived input of %s, which works it out itself; pass the static inputs it is made from", name, s.Looprail))
 		default:
 			v.add(at, ruleRunInput, fmt.Sprintf("%s has no input %q; %s", s.Looprail, name, describeStatic(child)))
 		}
+	}
+	if child == nil {
+		return
 	}
 	for _, in := range child.Static {
 		if _, given := args[in.Name]; !given && in.Default == nil {
@@ -114,14 +107,16 @@ func describeStatic(f *File) string {
 // argument checks one value of a looprail step's input against the input it
 // gives: a value with no reference passes its schema, one reference alone
 // is of a type the schema can take, a text with references is a string, and
-// a table or list holding references is of the schema's type.
-func (v *validator) argument(sc scope, field, looprail string, in *Input, value any) {
+// a table or list holding references is of the schema's type. Its
+// templates have parsed, and are the ones s records at field.
+func (v *validator) argument(sc scope, s *Step, field string, in *Input, value any) {
 	if in.Schema == nil {
 		return
 	}
+	looprail := s.Looprail
 	want := in.Schema.Kind()
 	takes := fmt.Sprintf("the input %s of %s takes %s", in.Name, looprail, typeWords(in.Schema))
-	if !hasRefs(value) {
+	if len(s.templateRefs(field)) == 0 {
 		// A string with no reference renders as itself.
 		if _, err := in.Schema.Check(value); err != nil {
 			v.add(field, ruleRunInputType, fmt.Sprintf("the input %s of %s cannot take %s: %v", in.Name, looprail, show(value), err))
@@ -130,7 +125,7 @@ func (v *validator) argument(sc scope, field, looprail string, in *Input, value 
 	}
 	text, isText := value.(string)
 	if !isText {
-		if got := schemaKindOf(value); want != schema.KindUnknown && got != want {
+		if got := schema.ValueKind(value); want != schema.KindUnknown && got != want {
 			v.add(field, ruleRunInputType, fmt.Sprintf("%s holds %s, but %s", show(value), article(string(got)), takes))
 		}
 		return
@@ -153,41 +148,6 @@ func (v *validator) argument(sc scope, field, looprail string, in *Input, value 
 	if got := d.Schema.Kind(); got != schema.KindUnknown && want != schema.KindUnknown && got != want {
 		v.add(field, ruleRunInputType, fmt.Sprintf("{{ %s }} is %s, but %s", r, typeWords(d.Schema), takes))
 	}
-}
-
-// hasRefs tells whether a string inside value holds a reference, or a
-// template that does not parse.
-func hasRefs(value any) bool {
-	switch value := value.(type) {
-	case string:
-		t, err := tmpl.Parse(value)
-		return err != nil || len(t.Refs()) > 0
-	case map[string]any:
-		for _, e := range value {
-			if hasRefs(e) {
-				return true
-			}
-		}
-	case []any:
-		return slices.ContainsFunc(value, hasRefs)
-	case []map[string]any:
-		for _, e := range value {
-			if hasRefs(e) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func schemaKindOf(value any) schema.Kind {
-	switch value.(type) {
-	case map[string]any:
-		return schema.KindObject
-	case []any, []map[string]any:
-		return schema.KindArray
-	}
-	return schema.KindUnknown
 }
 
 // CallInputs are the static inputs of the looprail child, which the

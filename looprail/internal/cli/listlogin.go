@@ -291,7 +291,7 @@ func childGiven(st *spec.Step, all map[string]any) (map[string]any, bool) {
 	}
 	need := addressInputs(st.Child)
 	for name, arg := range st.CallArguments() {
-		v, err := spec.RenderValue(arg, inputsOnly(all))
+		v, err := spec.RenderValue(arg, spec.InputValues(all))
 		if err != nil {
 			if need[name] {
 				return map[string]any{}, false
@@ -301,17 +301,6 @@ func childGiven(st *spec.Step, all map[string]any) (map[string]any, bool) {
 		child[name] = v
 	}
 	return child, true
-}
-
-// inputsOnly resolves the references to a file's inputs, and no other.
-type inputsOnly map[string]any
-
-func (in inputsOnly) Resolve(r tmpl.Ref) (any, bool, error) {
-	if len(r.Parts) != 2 || r.Parts[0] != "inputs" {
-		return nil, false, fmt.Errorf("{{ %s }} is not known before the run", r)
-	}
-	v, ok := in[r.Parts[1]]
-	return v, ok, nil
 }
 
 // allInputs are f's inputs from given, with each derived input whose

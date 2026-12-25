@@ -1097,6 +1097,29 @@ func TestAnInvalidArgumentFailsItsItemBeforeTheChildStarts(t *testing.T) {
 	}
 }
 
+// An item its when skips never renders its arguments: the argument -1,
+// below the child's minimum, does not fail it, and its child never starts.
+func TestASkippedItemDoesNotRenderItsArguments(t *testing.T) {
+	work := t.TempDir()
+	list := `
+[[step.list]]
+kind = "shell"
+description = "Lists the tickets."
+run = ["printf '{\"items\":[{\"number\":1,\"run\":true},{\"number\":-1,\"run\":false}]}' > \"$LOOPRAIL_OUTPUTS\""]
+[step.list.outputs]
+items = { description = "The tickets.", schema = { type = "array", items = { type = "object", properties = { number = { type = "integer" }, run = { type = "boolean" } } } } }
+`
+	p := newCall(t, "batch.toml", callHead+list+eachPlan+"when = \"{{ each.run }}\"\ninput = { issue = \"{{ each.number }}\" }\n", callChildAt(work))
+	if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
+		t.Fatalf("run: exit %d, %v", code, err)
+	}
+	p.want("plan", one(0), engine.Passed, "")
+	p.want("plan", one(1), engine.Skipped, "")
+	if got := readLog(t, work); got != "1 0 false main\n" {
+		t.Errorf("log %q, want item 0's child alone", got)
+	}
+}
+
 // A retried item renders its arguments again, from the caller's state as
 // it is, and the item that passed before it does not run again.
 func TestARetriedItemRendersItsArgumentsAgain(t *testing.T) {
