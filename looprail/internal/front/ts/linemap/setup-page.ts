@@ -137,7 +137,7 @@ namespace looprail.linemap.setupPage {
   // read: the step that makes it, and each step that reads it, with the
   // keys it is read in.
   export function travel(f: FileDef, at: string[]): string {
-    const lives = layout.lives(f);
+    const lives = layout.lives(f).filter((l) => l.what === 'output');
     if (!lives.length) return '';
     const items = lives.map((l) => {
       const o = data.step(f, l.step)?.outputs.find((x) => x.name === l.output);

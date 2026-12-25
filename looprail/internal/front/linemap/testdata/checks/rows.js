@@ -506,6 +506,136 @@ addEventListener('load', () => {
     return '';
   };
 
+  // The layers, from the document.
+  const allLayers = ['cond', 'state', 'life', 'facts'];
+  const op = (el) => parseFloat(css(el, 'opacity'));
+  const inMap = (sel) => $$(sel.split(',').map((x) => '#lm-page-map .lm-map ' + x.trim()).join(', '));
+  const whenWords = (w) =>
+    w
+      .replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, '')
+      .replace(/\bsteps\.[\w-]+\.outputs\./g, '')
+      .replace(/\b(inputs|state)\./g, '')
+      .replace(/!=/g, '≠')
+      .replace(/==/g, '=')
+      .replace(/&&/g, 'and')
+      .replace(/\|\|/g, 'or');
+  // zonesOf are the zones the Conditions layer should draw round the
+  // stages of the root: each stage of two or more steps, and each stage
+  // of one step that fans out.
+  const zonesOf = () => {
+    const out = [];
+    for (let g = 1; g <= stages(); g++) {
+      const real = steps.filter((s) => stageOf(s.name) === g);
+      const names = real.map((s) => s.name);
+      if (real.length === 1 && fanOf(real[0])) {
+        const lim = limitOf(real[0]);
+        out.push({ g, names, fan: true, top: 'for each item' + (lim === null ? '' : ' · up to ' + lim + ' at once'), bottom: 'all join', skip: null });
+        continue;
+      }
+      if (real.length < 2) continue;
+      const n = real.length;
+      const oneOf = real.every((s) => names.every((o) => o === s.name || (s.one_of || []).includes(o)));
+      const same = real[0].when !== undefined && real.every((s) => s.when === real[0].when);
+      const joiner = steps.find((s) => names.every((x) => s.needs.includes(x)));
+      const fork = real.every((s) => s.needs.length === 1 && s.needs[0] === real[0].needs[0]) ? real[0].needs[0] : null;
+      out.push({
+        g,
+        names,
+        fan: false,
+        top: oneOf ? 'one of ' + n : (same ? 'when ' + whenWords(real[0].when) + ' · ' : '') + n + ' at once',
+        bottom: !oneOf && joiner ? 'all ' + n + ' join' + (same ? ' · or all skipped' : '') : '',
+        skip: same && fork && byName.has(fork) && joiner && stageOf(joiner.name) === g + 1 ? [fork, joiner.name] : null,
+      });
+    }
+    return out;
+  };
+  const zoned = (id) => zonesOf().some((z) => !z.fan && z.names.includes(id));
+  // livesOf is what the Lifetimes layer should show living across the
+  // root's stops.
+  const sessions = { run: 'one session for the whole run', step: 'a new session for each step that runs it', item: 'a new session for each for_each item' };
+  const livesOf = () => {
+    const out = [];
+    if (!steps.length) return out;
+    if ((root.tmpdirs || []).length) out.push({ name: root.tmpdirs.join(' · '), whole: true, spots: false, steps: [], colour: '--edge', text: root.tmpdirs.length === 1 ? 'a temp folder' : root.tmpdirs.length + ' temp folders' });
+    for (const a of root.agents || []) {
+      const users = steps.filter((s) => s.agent === a.name).map((s) => s.name);
+      const text = sessions[a.lifetime] || 'lifetime ' + a.lifetime;
+      if (a.lifetime === 'run' && (users.length || a.operator)) out.push({ name: a.name, whole: true, spots: false, steps: users, colour: '--f-agent', text });
+      else if (users.length) out.push({ name: a.name, whole: false, spots: true, steps: users, colour: '--f-agent', text });
+    }
+    for (const l of lives(root)) out.push({ name: l.step + '.' + l.output, whole: false, spots: false, steps: [l.step, ...l.readers.filter((n) => byName.has(n))], colour: '--f-' + byName.get(l.step).kind, text: '' });
+    return out;
+  };
+  const few = (names) => names.slice(0, 3).join(', ') + (names.length > 3 ? ', …' : '');
+  const tomlField = (text, name) => (new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"').exec(text) || [])[1] || '';
+  // factsOf are the short facts of the stop id of the root.
+  const factsOf = (id) => {
+    if (id === 'inputs') return (root.inputs || []).length ? [few(root.inputs.map((x) => x.name))] : ['takes no input'];
+    if (id === 'outputs') return (root.outputs || []).length ? [few(root.outputs.map((x) => x.name))] : ['gives nothing back'];
+    const s = byName.get(id);
+    const key = (k) => (s.keys.find((x) => x.key === k) || {}).text || '';
+    const out = [];
+    if (s.until) out.push('until ' + s.until.condition);
+    if (s.timeout) out.push('timeout ' + s.timeout);
+    const exit = key('accept_exit').replace(/^accept_exit\s*=\s*/, '').replace(/^\[\s*|\s*\]$/g, '');
+    if (exit) out.push('accept_exit ' + exit);
+    if (tomlField(key('input'), 'kind')) out.push(tomlField(key('input'), 'kind'));
+    if (s.agent) out.push(s.agent);
+    if (tomlField(key('decision-model'), 'name')) out.push(tomlField(key('decision-model'), 'name'));
+    for (const k of ['method', 'tool', 'runtime']) if (key(k)) out.push(key(k));
+    if (key('cwd')) out.push('cwd ' + key('cwd'));
+    if (s.brief) out.push('brief ' + base(s.brief.path));
+    if (s.for_each) out.push('for_each' + (s.for_each.max_items === undefined ? '' : ' · at most ' + s.for_each.max_items + (s.for_each.max_items === 1 ? ' item' : ' items')));
+    if (!out.length && s.outputs.length) out.push('gives ' + few(s.outputs.map((o) => o.name)));
+    return out;
+  };
+  // markers are the marks each layer draws on the line, and has says
+  // whether the root gives the layer anything to draw, on the map shown.
+  const markers = { cond: '.zone, .vzone, .wn, .lpl, .lpn, .e.skip', state: '.srow, .sm, .vt .chips .sc', life: '.lf, .rail, .lkey', facts: '.st .no, .st .tg, .st .vd' };
+  const touchesState = (s) => s.state_update.length || s.reads.some((r) => r.scope === 'state') || s.reads_state_file;
+  const has = {
+    cond: () => zonesOf().length > 0 || steps.some((s) => (s.when !== undefined && !zoned(s.name)) || (s.on_fail && (byName.has(s.on_fail.step) || s.on_fail.step === s.name))),
+    state: () => (wide() ? (root.state || []).length > 0 : steps.some(touchesState)),
+    life: () => livesOf().length > 0,
+    facts: () => true,
+  };
+  // keysOf are the state keys of the root the stop id touches.
+  const keysOf = (id) =>
+    new Set((root.state || []).filter((k) => [...k.set_by, ...k.appended_by, ...k.read_by, ...k.file_read_by].includes(id) || (id === 'outputs' && k.outputs.length)).map((k) => k.name));
+  // rowMarks are the marks of the ledger row of the state key k, by how.
+  const rowMarks = (k) => {
+    const row = inMap('button.srow').find((b) => b.dataset.state === k.name);
+    return row ? [...row.querySelectorAll('.sm')] : null;
+  };
+  const near = (a, b, pad) => Math.abs(a - b) <= pad;
+  const xOf = (id) => {
+    const r = discOf(id);
+    return (r.left + r.right) / 2;
+  };
+  const yOf = (id) => {
+    const r = discOf(id);
+    return (r.top + r.bottom) / 2;
+  };
+  // markIs fails unless the marks of how in the row of each state key are
+  // one for each step of list(k), under its stop, with glyph.
+  const markIs = (how, list, glyph) => {
+    for (const k of root.state || []) {
+      const ms = rowMarks(k);
+      if (!ms) return 'state.' + k.name + ' has no row';
+      const got = ms.filter((m) => m.dataset.how === how);
+      const want = list(k);
+      if (got.length !== want.length) return 'state.' + k.name + ' has ' + got.length + ' ' + how + ' marks, want ' + want.length;
+      for (const m of got) {
+        if (glyph && m.textContent !== glyph) return 'a ' + how + ' mark of state.' + k.name + ' reads ' + JSON.stringify(m.textContent);
+        if (!glyph && !m.querySelector('svg')) return 'a ' + how + ' mark of state.' + k.name + ' has no eye';
+        const r = m.getBoundingClientRect();
+        const x = (r.left + r.right) / 2;
+        if (!want.some((n) => near(x, xOf(n), 45))) return 'a ' + how + ' mark of state.' + k.name + ' sits under no stop of ' + want.join(', ');
+      }
+    }
+    return '';
+  };
+
   const rows = {
     H1: () => {
       const a = $('.lm-head h1 a');
@@ -1628,6 +1758,421 @@ addEventListener('load', () => {
         await home();
       }
     },
+
+    B2: async () => (await chipWalk()) || layerRow('B2'),
+    C1: () => layerRow('C1'),
+    C2: () => layerRow('C2'),
+    C3: () => layerRow('C3'),
+    C4: () => layerRow('C4'),
+    C5: () => layerRow('C5'),
+    S1: () => layerRow('S1'),
+    S2: () => layerRow('S2'),
+    S3: () => layerRow('S3'),
+    S4: () => layerRow('S4'),
+    S5: () => layerRow('S5'),
+    S6: () => layerRow('S6'),
+    S7: () => layerRow('S7'),
+    S8: () => layerRow('S8'),
+    F1: () => layerRow('F1'),
+    F2: () => layerRow('F2'),
+    F3: () => layerRow('F3'),
+    F4: () => layerRow('F4'),
+    F5: () => layerRow('F5'),
+    X1: () => layerRow('X1'),
+    X2: () => layerRow('X2'),
+    X3: () => layerRow('X3'),
+  };
+
+  // chipWalk checks the Show chips (B2).
+  const chipWalk = async () => {
+    await home();
+    const bar = $('#lm-layers');
+    if (!root) return bar ? 'a page with no file draws the Show chips' : '';
+    if (!bar || !$('#lm-bar').contains(bar) || !(bar.compareDocumentPosition($('#lm-strip')) & Node.DOCUMENT_POSITION_FOLLOWING)) return 'the Show chips are not in the bar over the strip';
+    const chips = () => $$('#lm-layers button.chip[data-layer]');
+    const chip = (l) => chips().find((b) => b.dataset.layer === l);
+    const bad =
+      is('the caption', bar.querySelector('.cap')?.textContent, 'Show') ||
+      is('the chips', chips().map((b) => b.textContent).join(', '), 'Conditions, State, Lifetimes, Facts') ||
+      is('their layers', chips().map((b) => b.dataset.layer).join(), allLayers.join()) ||
+      (chips().every((b) => b.getAttribute('aria-pressed') === 'false') ? '' : 'a chip is pressed with no layer on') ||
+      (innerWidth < 900 ? chips().map(big).find(Boolean) || '' : '');
+    if (bad) return bad;
+    try {
+      // Every set of layers, one chip at a time: each layer's marks show
+      // only while it is on, and then when the file gives it something
+      // to draw. A chip keeps the focus.
+      for (let i = 1; i < 16; i++) {
+        const flip = allLayers[Math.log2((i ^ (i >> 1)) ^ ((i - 1) ^ ((i - 1) >> 1)))];
+        chip(flip).focus();
+        chip(flip).click();
+        const ids = allLayers.filter((_, j) => (i ^ (i >> 1)) & (1 << j));
+        const when = 'with ' + (ids.join('+') || 'no layer') + ': ';
+        if (document.activeElement?.dataset?.layer !== flip) return when + 'the focus left the chip ' + flip;
+        const on = chips().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.layer);
+        if (on.join() !== ids.join()) return when + 'the chips pressed are ' + on.join();
+        if ((/[#&]layers=([^&]*)/.exec(location.hash) || [, ''])[1] !== ids.join('+')) return when + 'the address is ' + location.hash;
+        for (const l of allLayers) {
+          const n = inMap(markers[l]).length;
+          if (!ids.includes(l) && n) return when + n + ' marks of ' + l + ' show with it off';
+          if (ids.includes(l) && !n && has[l]()) return when + 'no mark of ' + l + ' shows with it on';
+        }
+      }
+      // With no layer on, a chip keeps the spotlight and its card, on and
+      // off, and pressed takes --accent.
+      for (const l of allLayers) if (chip(l).getAttribute('aria-pressed') === 'true') chip(l).click();
+      const id = order()[1] || order()[0];
+      stopOf(id).click();
+      const kept = (when) => (sel() === id && $$('#lm-page-map .spot').length === 1 ? '' : 'toggling a layer ' + when + ' ends the spotlight: ' + location.hash);
+      chip('cond').click();
+      const on = kept('on') || (location.hash.includes('layers=cond') ? '' : 'Conditions writes ' + location.hash);
+      if (on) return on;
+      if (css(chip('cond'), 'background-color') !== probe('var(--accent)', 'background-color')) return 'a chip pressed is not --accent';
+      chip('cond').click();
+      return kept('off') || (location.hash.includes('layers=') ? 'Conditions pressed again writes ' + location.hash : '');
+    } finally {
+      if (sel()) $('#lm-strip [data-role="clear"]').click();
+      await home();
+    }
+  };
+
+  // The checks of the rows of the layers, which layerRow runs in one pass
+  // with every layer on, since each layer's marks stand on their own:
+  // layerChecks once, then layerSpot with each stop picked in turn, as
+  // each does, so the address is written a few times only.
+  const zoneCaps = (g) => (wide() ? [...inMap('.zc.top'), ...inMap('.zc.bot')].filter((el) => +el.dataset.g === g) : [...inMap('.vzone > p.cap')].filter((el) => +el.parentElement.dataset.g === g));
+  const lifeIs = (which) => {
+    const ls = livesOf();
+    const firstX = Math.min(...steps.map((s) => xOf(s.name)));
+    const lastX = Math.max(...steps.map((s) => xOf(s.name)));
+    for (const [i, l] of ls.entries()) {
+      if (!which(l)) continue;
+      const of = (sel) => inMap(sel).filter((x) => +x.dataset.life === i);
+      const want = l.spots ? l.steps.length : 1;
+      if (wide()) {
+        const name = of('.ll');
+        const bars = of('.lf');
+        if (name.length !== 1 || name[0].textContent !== l.name) return 'the row of ' + l.name + ' is named ' + (name[0] && name[0].textContent);
+        if (bars.length !== want) return l.name + ' has ' + bars.length + ' bars, want ' + want;
+        for (const b of bars) if (!b.getAttribute('style').includes('--c:var(' + l.colour)) return l.name + "'s bar is not in " + l.colour;
+        const r = bars.map((b) => b.getBoundingClientRect());
+        if (l.whole && !(r[0].left < firstX && r[0].right > lastX)) return l.name + "'s bar does not run along the line";
+        if (l.spots) for (const n of l.steps) if (!r.some((q) => q.left < xOf(n) && q.right > xOf(n))) return l.name + ' has no bar under ' + n;
+        if (!l.whole && !l.spots && !(r[0].left < xOf(l.steps[0]) && r[0].right > Math.max(...l.steps.map(xOf)))) return l.name + "'s bar does not run from " + l.steps[0] + ' to its last reader';
+        if (l.text && !(l.whole ? bars[0] : of('.lfn')[0] || bars[0]).textContent.includes(l.text)) return l.name + ' does not say ' + JSON.stringify(l.text);
+      } else if (i < 5) {
+        const rails = of('path.rail');
+        if (rails.length !== want) return l.name + ' has ' + rails.length + ' rails, want ' + want;
+        if (!rails[0].getAttribute('style').includes('var(' + l.colour)) return l.name + "'s rail is not in " + l.colour;
+        const ys = rails.map((p) => p.getBoundingClientRect());
+        for (const n of l.whole ? steps.map((s) => s.name) : l.steps) if (!ys.some((q) => q.top <= yOf(n) + 1 && q.bottom >= yOf(n) - 1)) return l.name + "'s rail does not reach " + n;
+      }
+    }
+    return '';
+  };
+  // lifeLit fails unless, with id picked, the bars and rails of what
+  // which picks and lives at id stay full, and the others dim.
+  const lifeLit = (which) => (id) => {
+    const ls = livesOf();
+    for (const el of inMap('.lf, .ll, .rail')) {
+      const l = ls[+el.dataset.life];
+      if (!which(l)) continue;
+      if ((l.whole || l.steps.includes(id)) !== (op(el) === 1)) return 'a mark of ' + l.name + ' is at ' + op(el);
+    }
+    return '';
+  };
+  const lifeKinds = { F1: (l) => l.colour === '--edge', F2: (l) => l.colour === '--f-agent' && l.whole, F3: (l) => l.spots, F4: (l) => !l.whole && !l.spots && l.colour !== '--f-agent' };
+  const layerChecks = {
+    B2: () => fits('with every layer on'),
+    C1: () => {
+      const got = (wide() ? inMap('rect.zone') : inMap('.vzone')).map((el) => +el.dataset.g);
+      const bad = same('the zones', got, zonesOf().map((z) => z.g));
+      if (bad) return bad;
+      for (const z of zonesOf().filter((x) => !x.fan)) {
+        const caps = zoneCaps(z.g);
+        const w = is('the captions of stage ' + z.g, caps.map((el) => el.textContent).join(' | '), [z.top, z.bottom].filter(Boolean).join(' | '));
+        if (w) return w;
+        if (wide()) {
+          const r = inMap('rect.zone').find((el) => +el.dataset.g === z.g).getBoundingClientRect();
+          for (const n of z.names) if (!inside({ x: xOf(n), y: yOf(n) }, r, 0)) return n + ' sits outside the zone of its stage';
+          for (const c of caps) {
+            const q = c.getBoundingClientRect();
+            if (!inside({ x: (q.left + q.right) / 2, y: q.top + 2 }, r, 1)) return 'a caption of stage ' + z.g + ' sits outside its zone';
+          }
+        } else {
+          const rows = inMap('.vzone').find((el) => +el.dataset.g === z.g).querySelectorAll(':scope > .vw > .st');
+          const b = same('the steps in the zone of stage ' + z.g, [...rows].map((x) => x.dataset.step), z.names);
+          if (b) return b;
+        }
+      }
+      return '';
+    },
+    C2: () => {
+      for (const z of zonesOf().filter((x) => x.fan)) {
+        const w = is('the captions of the fan of ' + z.names[0], zoneCaps(z.g).map((el) => el.textContent).join(' | '), z.top + ' | ' + z.bottom);
+        if (w) return w;
+      }
+      return '';
+    },
+    C3: () => {
+      for (const b of stops()) {
+        const s = byName.get(b.dataset.step);
+        const wn = b.querySelectorAll('.wn');
+        if (!(s && s.when !== undefined && !zoned(s.name))) {
+          if (wn.length) return b.dataset.step + ' shows its when in words, in a zone or with none';
+          continue;
+        }
+        if (wn.length !== 1) return s.name + ' shows ' + wn.length + ' whens in words';
+        const bad = is(s.name + "'s when", wn[0].textContent, 'when ' + whenWords(s.when)) || is('its title', wn[0].getAttribute('title'), 'when = ' + s.when);
+        if (bad) return bad;
+        if (css(wn[0], 'color') !== probe('var(--edge)')) return s.name + "'s when is not --edge";
+      }
+      return '';
+    },
+    C4: () => {
+      const zs = zonesOf().filter((z) => z.skip);
+      const got = inMap('path.e.skip').map((p) => +p.dataset.g);
+      const bad = same('the skip tracks', got, zs.map((z) => z.g)) || once('the skip tracks', got);
+      if (bad) return bad;
+      const words = inMap('text.sk');
+      if (wide() ? words.length !== zs.length || words.some((t) => t.textContent !== 'or skip') : words.length) return 'the skip tracks have ' + words.length + ' labels on the ' + (wide() ? 'wide' : 'narrow') + ' map';
+      for (const z of zs) {
+        const pts = pointsOf(inMap('path.e.skip').find((x) => +x.dataset.g === z.g), 40);
+        const [a, b] = [pts[0], pts[pts.length - 1]];
+        const [fork, join] = z.skip;
+        if (wide() ? !(a.x > xOf(fork) && b.x < xOf(join)) : !(a.y > yOf(fork) && b.y < yOf(join))) return 'the skip track of stage ' + z.g + ' does not run from ' + fork + ' to ' + join;
+        for (const n of z.names) if (pts.some((q) => inside(q, discOf(n), -3))) return 'the skip track of stage ' + z.g + ' runs through ' + n;
+      }
+      return '';
+    },
+    C5: () => {
+      const backs = steps.filter((s) => s.on_fail && byName.has(s.on_fail.step));
+      const loops = (s) => (s.on_fail.max_loops === undefined ? '' : ' · max_loops ' + s.on_fail.max_loops);
+      const labels = inMap(wide() ? '.lpl' : '.lpn');
+      if (labels.length !== backs.length) return labels.length + ' labels of ways back, want ' + backs.length;
+      for (const s of backs) {
+        const el = labels.find((x) => x.dataset.a === s.name && x.dataset.b === s.on_fail.step);
+        if (!el) return s.name + "'s way back has no label";
+        const want = wide() ? 'on_fail' + loops(s) : 'on_fail: ' + (s.on_fail.ahead ? 'on to ' : 'back to ') + s.on_fail.step + loops(s);
+        const bad = is(s.name + "'s label", el.textContent, want) || (css(el, 'color') === probe('var(--fail)') ? '' : s.name + "'s label is not --fail");
+        if (bad) return bad;
+        if (wide()) {
+          const r = el.getBoundingClientRect();
+          if (!pointsOf(inMap('path.e.fail').find((x) => x.dataset.a === s.name), 80).some((q) => inside(q, r, 2))) return s.name + "'s label is not on its arrow";
+        } else if (!stopOf(s.name).contains(el)) return s.name + "'s label is not under its name";
+      }
+      return '';
+    },
+    S1: async () => {
+      const ks = root.state || [];
+      const rows = inMap('button.srow[data-state]');
+      if (!wide()) return rows.length ? 'the narrow map draws a ledger' : '';
+      const bad = is('the rows', rows.map((b) => b.querySelector('.skn').textContent).join(), ks.map((k) => 'state.' + k.name).join());
+      if (bad || !ks.length) return bad;
+      const cap = inMap('.lc')[0];
+      if (!cap || cap.textContent !== 'State · [state.*]') return 'the ledger is headed ' + JSON.stringify(cap && cap.textContent);
+      if (rows.some((b) => b.getAttribute('aria-pressed') !== 'false')) return 'a row is pressed with no key marked';
+      const first = inMap('.rn').find((x) => +x.dataset.g === 1);
+      for (const b of rows) if (first && b.querySelector('.skn').getBoundingClientRect().right > first.getBoundingClientRect().left) return b.dataset.state + "'s name runs into the first stage";
+      if (rows[0].getBoundingClientRect().top < Math.max(...stops().map((b) => b.getBoundingClientRect().bottom))) return 'the ledger is not under the line';
+      // A row marks its key's steps, and pressed again clears them.
+      const k = ks[0];
+      const row = () => inMap('button.srow').find((x) => x.dataset.state === k.name);
+      row().click();
+      const marks = touch() === k.name ? marked(k) : 'a row writes ' + location.hash;
+      if (marks) return marks;
+      if (row().getAttribute('aria-pressed') !== 'true') return 'the row of the key marked is not pressed';
+      row().click();
+      return touch() || map().classList.contains('has-state') ? 'a row pressed again leaves ' + location.hash : '';
+    },
+    S2: () => (wide() && (root.state || []).length ? markIs('set', (k) => k.set_by, '=') : ''),
+    S3: () => (wide() && (root.state || []).length ? markIs('append', (k) => k.appended_by, '+') : ''),
+    S4: () => (wide() && (root.state || []).length ? markIs('read', (k) => k.read_by, '') : ''),
+    S5: () => {
+      if (wide()) {
+        const bad = (root.state || []).length ? markIs('file', (k) => k.file_read_by.filter((n) => !k.read_by.includes(n)), '') : '';
+        if (bad) return bad;
+        for (const m of inMap('.sm.im')) if (css(m, 'border-top-style') !== 'dashed') return 'a whole-state-file mark is not dashed';
+        return '';
+      }
+      for (const s of steps) {
+        const imp = stopOf(s.name).querySelectorAll('.chips span.sc.imp');
+        if (imp.length !== (s.reads_state_file ? 1 : 0)) return s.name + ' has ' + imp.length + ' whole-state-file chips';
+        if (imp.length && imp[0].textContent !== '$LOOPRAIL_STATE') return s.name + "'s whole-state-file chip reads " + imp[0].textContent;
+      }
+      return '';
+    },
+    S6: () => {
+      const os = inMap('.sm.o');
+      if (!wide()) return os.length ? 'the narrow map draws an output mark' : '';
+      const want = (root.state || []).filter((k) => k.outputs.length);
+      if (os.length !== want.length) return os.length + ' output marks, want ' + want.length;
+      for (const k of want) {
+        const m = rowMarks(k).find((x) => x.dataset.how === 'output');
+        if (!m || m.textContent !== '→') return 'state.' + k.name + ' has no → mark';
+        const r = m.getBoundingClientRect();
+        if (!near((r.left + r.right) / 2, xOf('outputs'), 15)) return 'the → of state.' + k.name + ' is not under outputs';
+      }
+      return '';
+    },
+    S7: () => {
+      const ks = root.state || [];
+      if (!wide()) return inMap('.sln, .gd').length ? 'the narrow map draws the ledger lines' : '';
+      if (!ks.length && !livesOf().length) return inMap('.sln, .gd, .rn').length ? 'a ledger with no row draws lines' : '';
+      for (const k of ks) {
+        const ms = rowMarks(k);
+        const line = inMap('path.sln').filter((p) => p.dataset.state === k.name);
+        if (line.length !== (ms.length > 1 ? 1 : 0)) return 'state.' + k.name + ' has ' + line.length + ' lines for ' + ms.length + ' marks';
+        if (line.length) {
+          const xs = ms.map((m) => (m.getBoundingClientRect().left + m.getBoundingClientRect().right) / 2);
+          const r = line[0].getBoundingClientRect();
+          if (!near(r.left, Math.min(...xs), 2) || !near(r.right, Math.max(...xs), 2)) return 'the line of state.' + k.name + ' does not join its marks';
+        }
+      }
+      const withSteps = [...new Set(steps.map((s) => stageOf(s.name)))];
+      const ticks = inMap('.rn');
+      const numbered = withSteps.map((g) => steps.filter((s) => stageOf(s.name) === g).map((s) => s.number).join('·'));
+      return (
+        same('the guides', inMap('path.gd').map((p) => +p.dataset.g), withSteps) ||
+        same('the ticks', ticks.map((p) => +p.dataset.g), withSteps) ||
+        is('the ticks, with Facts on', withSteps.map((g) => ticks.find((t) => +t.dataset.g === g).textContent).join(' '), numbered.join(' '))
+      );
+    },
+    S8: () => {
+      for (const b of stops()) {
+        const s = byName.get(b.dataset.step);
+        const got = [...b.querySelectorAll('.chips .sc[data-state]')].map((c) => (c.querySelector('i') ? c.querySelector('i').textContent : c.querySelector('svg') ? 'eye' : '?') + c.dataset.state);
+        const bad = is(b.dataset.step + "'s chips", got.join(' '), (wide() || !s ? [] : chipsOf(s)).join(' '));
+        if (bad) return bad;
+      }
+      return '';
+    },
+    F1: () => lifeIs(lifeKinds.F1),
+    F2: () => lifeIs(lifeKinds.F2),
+    F3: () => lifeIs(lifeKinds.F3),
+    F4: () => lifeIs(lifeKinds.F4),
+    F5: () => {
+      const ls = livesOf();
+      const key = inMap('.lkey li');
+      const cap = inMap('.rcap');
+      if (wide()) return key.length || cap.length || inMap('.rail').length ? 'the wide map draws rails' : '';
+      if (!ls.length) return key.length || cap.length ? 'a looprail with nothing that lives across stops draws a key to the rails' : '';
+      const bad =
+        is('the rails heading', cap[0] && cap[0].textContent, 'Lives for') ||
+        is('the key', key.map((li) => li.querySelector('b').textContent).join(' | '), ls.map((l) => l.name).join(' | ')) ||
+        is('the rails', new Set(inMap('path.rail').map((p) => p.dataset.life)).size, Math.min(5, ls.length));
+      if (bad) return bad;
+      const r = map().getBoundingClientRect();
+      const left = Math.min(...inMap('path.rail').map((p) => p.getBoundingClientRect().left));
+      for (const p of inMap('path.rail')) if (p.getBoundingClientRect().right > r.right + 3) return 'a rail runs past the map';
+      for (const b of stops()) if (b.querySelector('.vt').getBoundingClientRect().right > left + 1) return b.dataset.step + "'s words run under the rails";
+      return '';
+    },
+    X1: () => {
+      for (const b of stops()) {
+        const s = byName.get(b.dataset.step);
+        const no = b.querySelectorAll('.si > .no');
+        if (!s) {
+          if (no.length) return b.dataset.step + ' has a number badge';
+          continue;
+        }
+        if (no.length !== 1 || no[0].textContent !== String(s.number)) return s.name + "'s badge reads " + (no[0] && no[0].textContent) + ', want ' + s.number;
+        const d = discOf(s.name);
+        const r = no[0].getBoundingClientRect();
+        if (!(r.left < d.left + 6 && r.top < d.top + 6)) return s.name + "'s badge is not at the disc's top left";
+      }
+      return '';
+    },
+    X2: () => {
+      for (const b of stops()) {
+        const tg = b.querySelectorAll('.tg');
+        const bad = is(b.dataset.step + "'s facts", tg.length ? tg[0].textContent : '', factsOf(b.dataset.step).join(' · ')) || (tg.length > 1 ? b.dataset.step + ' has ' + tg.length + ' lines of facts' : '');
+        if (bad) return bad;
+        if (tg.length && css(tg[0], 'color') !== probe('var(--muted)')) return b.dataset.step + "'s facts are not --muted";
+      }
+      return '';
+    },
+    X3: () => {
+      for (const b of stops()) {
+        const vd = b.querySelectorAll('.vd');
+        const bad = is(b.dataset.step + "'s description", vd.length ? vd[0].textContent : '', wide() ? '' : describe(b.dataset.step));
+        if (bad) return bad;
+        if (vd.length && css(vd[0], '-webkit-line-clamp') !== '2') return b.dataset.step + "'s description is not clamped to two lines";
+      }
+      return '';
+    },
+  };
+  // layerSpot are the checks of how each layer's marks follow the
+  // spotlight: those of the picked stop id stay full, the others dim.
+  const layerSpot = {
+    B2: (id) => fits('with every layer on and ' + id + ' picked'),
+    C1: (id) => {
+      const g = stageOf(id);
+      for (const el of inMap(wide() ? 'rect.zone, .zc' : '.vzone > .cap')) {
+        const at = +(el.dataset.g || el.parentElement.dataset.g);
+        if ((at === g) !== (op(el) === 1)) return 'a mark of the zone of stage ' + at + ' is at ' + op(el);
+      }
+      return '';
+    },
+    C5: (id) => {
+      for (const el of inMap('.lpl, .lpn')) if ((el.dataset.a === id || el.dataset.b === id) !== (op(el) === 1)) return 'the label from ' + el.dataset.a + ' is at ' + op(el);
+      return '';
+    },
+    S1: (id) => {
+      const mine = keysOf(id);
+      const b = inMap('button.srow').find((x) => mine.has(x.dataset.state) !== (op(x) === 1));
+      return b ? 'the row of state.' + b.dataset.state + ' is at ' + op(b) : '';
+    },
+    S8: (id) => {
+      const mine = keysOf(id);
+      const c = inMap('.vt .chips .sc[data-state]').find((x) => mine.has(x.dataset.state) !== (op(x) === 1));
+      return c ? 'a chip of state.' + c.dataset.state + ' is at ' + op(c) : '';
+    },
+    F1: lifeLit(lifeKinds.F1),
+    F2: lifeLit(lifeKinds.F2),
+    F3: lifeLit(lifeKinds.F3),
+    F4: lifeLit(lifeKinds.F4),
+    X1: (id) => {
+      const no = stopOf(id).querySelector('.no');
+      return !no || css(no, 'background-color') === probe('var(--accent)', 'background-color') ? '' : "the picked stop's badge is " + css(no, 'background-color');
+    },
+  };
+  let layerFound = null;
+  const layerRow = async (row) => {
+    if (!root) return '';
+    if (!layerFound) {
+      layerFound = {};
+      const note = (r, bad) => {
+        if (bad && !layerFound[r]) layerFound[r] = bad;
+      };
+      await home();
+      location.hash = '#map&layers=' + allLayers.join('+');
+      await tick();
+      try {
+        for (const [r, fn] of Object.entries(layerChecks)) {
+          try {
+            note(r, await fn());
+          } catch (e) {
+            note(r, 'threw ' + e);
+          }
+        }
+        for (const id of order()) {
+          stopOf(id).click();
+          for (const [r, fn] of Object.entries(layerSpot)) {
+            try {
+              const bad = fn(id);
+              if (bad) note(r, 'with ' + id + ' picked, ' + bad);
+            } catch (e) {
+              note(r, 'with ' + id + ' picked, threw ' + e);
+            }
+          }
+          $('#lm-strip [data-role="clear"]').click();
+        }
+      } finally {
+        await home();
+      }
+    }
+    return layerFound[row] || '';
   };
 
   perStop = {

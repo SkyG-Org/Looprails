@@ -21,9 +21,25 @@ namespace looprail.linemap.address {
   // pages are the page names of the menu, in its order.
   export const pages: Record<Page, string> = { map: 'Line map', state: 'State', setup: 'Setup' };
 
-  // layers are the layers of the line, in the order the address writes
-  // them.
-  export const layers = ['cond', 'state', 'life', 'facts'];
+  export interface Layer {
+    // id is how the address names it.
+    id: string;
+    name: string;
+    // says is what it adds to the line, the title of its chip.
+    says: string;
+  }
+
+  // shows are the layers of the line, the one list of them: in the order
+  // the Show chips draw them and the address writes them.
+  export const shows: Layer[] = [
+    { id: 'cond', name: 'Conditions', says: 'when, at once, for each, on_fail' },
+    { id: 'state', name: 'State', says: 'which step sets, appends and reads each state key' },
+    { id: 'life', name: 'Lifetimes', says: 'what lives across which stops' },
+    { id: 'facts', name: 'Facts', says: "the step's number, description and short facts" },
+  ];
+
+  // layers are the ids of the layers, in that order.
+  export const layers = shows.map((l) => l.id);
 
   export interface Place {
     page: Page;

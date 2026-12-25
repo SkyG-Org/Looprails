@@ -1,7 +1,9 @@
 // The line's layout, the same for any looprail: its stages along the line
 // and its lanes across it, the tracks between the stops, where they fork
-// and join, and how many tracks a for_each fans into. Nothing here names a
-// step or a file: it all comes from the definition document.
+// and join, how many tracks a for_each fans into, the stages the
+// Conditions layer draws a zone around and what the Lifetimes layer shows
+// living across stops. Nothing here names a step or a file: it all comes
+// from the definition document.
 //
 // A step's stage is one more than the highest stage among its needs, and a
 // step with none is in stage 1; inputs is stage 0 and outputs the stage
@@ -222,21 +224,134 @@ namespace looprail.linemap.layout {
     return n === null ? 3 : Math.max(2, Math.min(8, n));
   }
 
-  // Life is one output read at two or more later stages: the step that
-  // makes it, and each step that reads it, with the keys it is read in.
+  // Group is a stage that runs two or more steps at once, or one step
+  // that fans out alone in its stage, as the Conditions layer draws its
+  // zone (C1, C2): the captions above it and below it, the full text as
+  // its title, and the skip track when the whole stage shares one when.
+  export interface Group {
+    stage: number;
+    // steps are the steps of the stage, in lane order.
+    steps: string[];
+    // fan is the step that fans out, when the zone is its alone.
+    fan: string | null;
+    top: string;
+    bottom: string;
+    title: string;
+    // skip is the step the stage forks from and the one it joins at, or
+    // null when the way past the stage is not one track.
+    skip: [string, string] | null;
+  }
+
+  const grouped = new WeakMap<FileDef, Group[]>();
+
+  // C1, C2, C4: groups are the stages of f that the Conditions layer
+  // draws a zone around, in line order:
+  //
+  //   - each stage of two or more steps: "one of N" when each step's when
+  //     compares the same reference as every other's with another
+  //     constant, as one_of says; else "when <words> · N at once" when
+  //     they all have the same when, or "N at once". Under it "all N join"
+  //     when one step needs all of them, with " · or all skipped" when
+  //     they share a when;
+  //   - each stage of one step that fans out: "for each item", with "up
+  //     to <limit> at once" when a limit caps it, and "all join" under it.
+  //
+  // A stage that shares one when, forks from one step and joins at one
+  // step of the next stage has a skip track between those two.
+  export function groups(f: FileDef): Group[] {
+    const known = grouped.get(f);
+    if (known) return known;
+    const L = of(f);
+    const stage = stages(f);
+    const step = (name: string): StepDef | undefined => f.steps.find((s) => s.name === name);
+    const out: Group[] = [];
+    L.cols.forEach((col, g) => {
+      const real = col.filter((n) => n.real && step(n.id)).map((n) => step(n.id)!);
+      if (real.length === 1 && fanCount(f, real[0])) {
+        const cap = limit(f, real[0]);
+        const top = 'for each item' + (cap === null ? '' : ' · up to ' + cap + ' at once');
+        out.push({ stage: g, steps: [real[0].name], fan: real[0].name, top, bottom: 'all join', title: top + ' · all join', skip: null });
+        return;
+      }
+      if (real.length < 2) return;
+      const names = real.map((s) => s.name);
+      const n = real.length;
+      const oneOf = real.every((s) => names.every((o) => o === s.name || (s.one_of || []).includes(o)));
+      const when = real[0].when;
+      const same = when !== undefined && real.every((s) => s.when === when);
+      const joiner = f.steps.find((s) => names.every((x) => s.needs.includes(x)));
+      const top = oneOf ? 'one of ' + n : (same ? 'when ' + looprail.linemap.words.whenWords(when!) + ' · ' : '') + n + ' at once';
+      const bottom = !oneOf && joiner ? 'all ' + n + ' join' + (same ? ' · or all skipped' : '') : '';
+      const fork = real[0].needs.length === 1 && real.every((s) => s.needs.length === 1 && s.needs[0] === real[0].needs[0]) ? real[0].needs[0] : null;
+      const skip: [string, string] | null = same && fork && step(fork) && joiner && stage.get(joiner.name) === g + 1 ? [fork, joiner.name] : null;
+      const title = (oneOf ? top + ': ' + real.map((s) => s.name + ' when ' + (s.when || '')).join('; ') : same ? 'when ' + when + ' · ' + n + ' at once' : top) + (bottom ? ' · ' + bottom : '');
+      out.push({ stage: g, steps: names, fan: null, top, bottom, title, skip });
+    });
+    grouped.set(f, out);
+    return out;
+  }
+
+  // Life is one thing that lives across stops of the line, as the
+  // Lifetimes layer draws it (F1-F4) and "Values that travel" lists the
+  // outputs among them (U5): the run's temp folders, the session of a
+  // named agent, or an output read at two or more later stages.
   export interface Life {
+    what: 'tmpdirs' | 'agent' | 'output';
+    // name is what the layer labels it: the temp folders' names, the
+    // agent's, or <step>.<output>.
+    name: string;
+    // colour is the theme variable it is drawn in.
+    colour: string;
+    // source is where the file says it, as written.
+    source: string;
+    text: string;
+    // whole says it lives along the whole line; else it lives at steps.
+    whole: boolean;
+    // spots says it lives at each of steps on its own, a new one each
+    // time, not from the first of them to the last.
+    spots: boolean;
+    steps: string[];
+    // An output's: the step that makes it, the output, the kind of the
+    // step, and each step that reads it with the keys it is read in, in
+    // file order; empty for the others.
     step: string;
     output: string;
     kind: string;
     readers: { step: string; in: string[] }[];
   }
 
-  // lives are the values of f that travel: each output of a step that
-  // steps of two or more later stages read, in file order of the steps
-  // that make them, each with its readers in file order.
+  // sessions are the sentences of an agent's lifetime, one per value of
+  // spec.Lifetimes.
+  const sessions: Record<string, string> = {
+    run: 'one session for the whole run',
+    step: 'a new session for each step that runs it',
+    item: 'a new session for each for_each item',
+  };
+
+  // F1-F4, U5: lives are what lives across stops of f, for a file with
+  // steps: its temp folders, along the whole line; each named agent its steps use,
+  // or the run's operator is, along the whole line with lifetime "run",
+  // else at each step that uses it; then each output of a step that steps
+  // of two or more later stages read, in file order of the steps that
+  // make them, each with its readers in file order.
   export function lives(f: FileDef): Life[] {
     const stage = stages(f);
     const out: Life[] = [];
+    if (!f.steps.length) return out;
+    const none = { step: '', output: '', kind: '', readers: [] };
+    const tmp = f.tmpdirs || [];
+    if (tmp.length) {
+      const text = (tmp.length === 1 ? 'a temp folder' : tmp.length + ' temp folders') + " of the run's own, made before the first step and removed when the run ends";
+      out.push({ what: 'tmpdirs', name: tmp.join(' · '), colour: '--edge', source: '[config.tmpdirs]', text, whole: true, spots: false, steps: [], ...none });
+    }
+    for (const a of f.agents || []) {
+      const users = f.steps.filter((s) => s.agent === a.name).map((s) => s.name);
+      const source = 'lifetime = "' + a.lifetime + '"';
+      const text = sessions[a.lifetime] || 'lifetime ' + a.lifetime;
+      if (a.lifetime === 'run' && (users.length || a.operator))
+        out.push({ what: 'agent', name: a.name, colour: '--f-agent', source, text: text + (a.operator ? "; the run's operator" : ''), whole: true, spots: false, steps: users, ...none });
+      else if (users.length) out.push({ what: 'agent', name: a.name, colour: '--f-agent', source, text, whole: false, spots: a.lifetime !== 'run', steps: users, ...none });
+    }
     for (const s of f.steps) {
       for (const o of s.outputs) {
         const readers = o.read_by.map((name) => {
@@ -245,7 +360,21 @@ namespace looprail.linemap.layout {
           return { step: name, in: [...new Set(keys)] };
         });
         const later = new Set(readers.map((r) => stage.get(r.step)).filter((g) => g !== undefined && g > (stage.get(s.name) || 0)));
-        if (later.size >= 2) out.push({ step: s.name, output: o.name, kind: s.kind, readers });
+        if (later.size < 2) continue;
+        out.push({
+          what: 'output',
+          name: s.name + '.' + o.name,
+          colour: /^[\w-]+$/.test(s.kind) ? '--f-' + s.kind : '--edge',
+          source: 'steps.' + s.name + '.outputs.' + o.name,
+          text: o.description || '',
+          whole: false,
+          spots: false,
+          steps: [s.name, ...readers.map((r) => r.step).filter((n) => stage.has(n))],
+          step: s.name,
+          output: o.name,
+          kind: s.kind,
+          readers,
+        });
       }
     }
     return out;

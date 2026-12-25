@@ -35,14 +35,15 @@ namespace looprail.linemap.map {
   // dived in and hidden at the root, the bar, the map and its key.
   const shell =
     '<div class="lm-mhead" id="lm-mhead" hidden></div>' +
-    '<div class="lm-bar" id="lm-bar"><div class="lm-strip lm-glance" id="lm-strip" aria-live="polite"></div></div>' +
+    '<div class="lm-bar" id="lm-bar"><div class="lm-layers" id="lm-layers" role="group" aria-labelledby="lm-layers-cap"></div><div class="lm-strip lm-glance" id="lm-strip" aria-live="polite"></div></div>' +
     '<div class="lm-mhost" id="lm-mhost"><div class="lm-mscroll"><div class="lm-map"></div></div></div>' +
     '<div class="lm-legend" id="lm-legend"></div>' +
     '<section class="lm-insp" id="lm-insp" hidden></section><div class="lm-scrim" id="lm-scrim" hidden></div>';
 
-  // wideFits says f draws wide in a box of width box.
-  export function wideFits(f: FileDef, box: number): boolean {
-    return box >= fit * looprail.linemap.wide.width(f) || box >= roomy;
+  // wideFits says f draws wide in a box of width box, with the layers
+  // shown.
+  export function wideFits(f: FileDef, box: number, shown: looprail.linemap.marks.Shown): boolean {
+    return box >= fit * looprail.linemap.wide.width(f, shown) || box >= roomy;
   }
 
   // draw draws the Line map page of the looprail shown into host.
@@ -60,10 +61,12 @@ namespace looprail.linemap.map {
     looprail.markup.put(head, looprail.linemap.trail.childHead(looprail.linemap.data.doc(), place.file, place.at));
     const box = host.querySelector<HTMLElement>('#lm-mhost')!;
     const map = box.querySelector<HTMLElement>('.lm-map')!;
+    app().drawLayers(host.querySelector<HTMLElement>('#lm-layers')!);
+    const shown = marks.shownOf(place.layers);
     const avail = box.clientWidth;
-    const W = looprail.linemap.wide.width(f);
-    if (wideFits(f, avail)) looprail.linemap.wide.draw(map, f, place.at, Math.max(fit, Math.min(most, avail / W)), place.sel);
-    else looprail.linemap.narrow.draw(map, f, place.at, place.sel);
+    const W = looprail.linemap.wide.width(f, shown);
+    if (wideFits(f, avail, shown)) looprail.linemap.wide.draw(map, f, place.at, Math.max(fit, Math.min(most, avail / W)), place.sel, shown);
+    else looprail.linemap.narrow.draw(map, f, place.at, place.sel, shown);
     box.dataset.map = map.classList.contains('hmap') ? 'wide' : 'narrow';
     const picked = spotlight.idOf(f, place.at, place.sel);
     spotlight.drawStrip(host.querySelector<HTMLElement>('#lm-strip')!, f, place.at, picked, place.touch);
@@ -140,7 +143,9 @@ namespace looprail.linemap.map {
       if (!t.closest('#lm-page-map')) return;
       const hit = (sel: string): HTMLElement | null => t.closest<HTMLElement>(sel);
       let el: HTMLElement | null;
-      if (hit('[data-clear]')) end();
+      if ((el = hit('#lm-layers button[data-layer]'))) app().setLayer(el.dataset.layer!);
+      else if ((el = hit('.lm-map button.srow[data-state]'))) app().setTouch(app().current().touch === el.dataset.state ? null : el.dataset.state!);
+      else if (hit('[data-clear]')) end();
       else if ((el = hit('#lm-strip [data-role][data-key]'))) app().select(el.dataset.key!);
       else if ((el = hit('.spot [data-card]'))) {
         app().select(el.dataset.card!, { card: true, view: el.dataset.view === 'toml' ? 'toml' : 'card', still: true });
