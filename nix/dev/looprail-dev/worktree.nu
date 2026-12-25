@@ -1,6 +1,6 @@
 # Worktrees for changes, made from an up-to-date origin/main.
 use cli.nu [no-command]
-use shared.nu [git-locked sanitize-branch record-ticket drop-branch-config]
+use shared.nu [git-locked sanitize-branch record-ticket drop-branch-config checkout-top remove-scratch-dirs]
 
 # Commands for the worktrees of changes.
 export def --wrapped "main worktree" [...words: string] { no-command worktree $words }
@@ -108,11 +108,22 @@ export def "main worktree add" [
 # is then deleted only while it is still at that commit, so nothing unmerged is
 # lost, and nothing is forced, and its settings, the recorded ticket with them,
 # go with it. A checkout on a detached HEAD has no branch to check or delete,
-# and is removed. The local main and the main checkout are never read or
-# moved.
+# and is removed. Once the worktree is removed, its scratch folder goes too,
+# from both places `looprail-dev scratch` can put it. The local main and the
+# main checkout are never read or moved.
 export def "main worktree remove" [
   path: string # the worktree's folder
   --into: string = "origin/main" # the remote branch the branch must be merged into
+] {
+  remove-worktree $path --into $into
+}
+
+# `main worktree remove`. --tmp is scratch-dir's, for the tests: the folder
+# whose lrt-<uid> holds the scratch folders.
+export def remove-worktree [
+  path: string
+  --into: string = "origin/main"
+  --tmp: path = "/tmp"
 ] {
   let found = worktrees-at $path
   if ($found | is-empty) {
@@ -126,7 +137,9 @@ export def "main worktree remove" [
   if ($branch | is-not-empty) and (^git merge-base --is-ancestor $head $into | complete).exit_code != 0 {
     error make --unspanned { msg: $"($branch) is not merged into ($into); ($path) is kept." }
   }
+  let top = checkout-top $found.0.path
   git-locked worktree remove $path | ignore
+  remove-scratch-dirs $top --tmp $tmp
   if ($branch | is-not-empty) {
     git-locked update-ref -d $"refs/heads/($branch)" $head | ignore
     drop-branch-config (^git rev-parse --show-toplevel | str trim) $branch

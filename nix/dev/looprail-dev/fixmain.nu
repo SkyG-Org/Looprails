@@ -3,7 +3,7 @@
 # main and the run's report; and the check, before a heavy looprail starts,
 # that the commit it starts on has a green main-checks run.
 use cli.nu [no-command]
-use shared.nu [git-locked commit-message refuse-staged-executables]
+use shared.nu [git-locked commit-message refuse-staged-executables checkout-top remove-scratch-dirs]
 use looprail_state_handlers.nu [lr-get-state lr-set-state]
 use worktree.nu [add-detached-worktree worktrees-at]
 
@@ -276,7 +276,7 @@ def nothing-pushed [note: string] { { pushed: "", note: $note } }
 # that failed in the last round, is not empty, when the fixer changed nothing,
 # or when origin/main moved off COMMIT. The push is never forced, so main moving
 # between the check and the push refuses it. Once pushed, the checkout is
-# removed; otherwise it is kept for a person to read.
+# removed with its scratch folder; otherwise it is kept for a person to read.
 export def push-fix [worktree: string, commit: string, failures: list, message: string] {
   if ($failures | is-not-empty) {
     return (nothing-pushed $"These checks still fail after the last round: ($failures | get name | uniq | str join ', '). Nothing pushed.")
@@ -301,7 +301,9 @@ export def push-fix [worktree: string, commit: string, failures: list, message: 
   if $push.exit_code != 0 {
     return (nothing-pushed $"origin refused the push of ($pushed) to main, so nothing was pushed: ($push.stderr | str trim | lines | str join ' ')")
   }
+  let scratch = checkout-top $worktree
   git-locked worktree remove $worktree | ignore
+  remove-scratch-dirs $scratch
   { pushed: $pushed, note: $"Pushed ($pushed) to main." }
 }
 
