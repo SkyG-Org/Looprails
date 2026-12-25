@@ -1,0 +1,2 @@
+{"v":1,"seq":9,"at":"2026-12-25T20:32:47.720597669Z","session":1,"source":"shell","kind":"call","step":"status","loop":1,"item":null,"block":"9","text":"echo 'passed'","data":{"index":0}}
+{"v":1,"seq":15,"at":"2026-12-25T20:32:47.722456302Z","session":1,"source":"shell","kind":"result","step":"status","loop":1,"item":null,"block":"9","text":"exit 0","data":{"index":0,"exit":0}}

@@ -1,0 +1,17 @@
+{"event":"design","looprail":"caller","description":"Runs the batch when it is approved.","path":"/w/002/caller.toml","steps":[{"step":"batch","kind":"looprail","description":"Runs the approved batch.","runs":{"looprail":"batch","description":"Records its call and reports.","path":"/w/002/batch.toml"}},{"step":"batch/record","kind":"shell","description":"Records the call."},{"step":"status","kind":"shell","description":"Reads the batch's status.","needs":["batch"]},{"step":"show","kind":"shell","description":"Prints the report of a batch that ran.","needs":["batch"],"takes":[{"step":"batch","output":"report"}]}]}
+{"event":"run","state":"starting"}
+{"event":"run","state":"starting","dir":"/w/001/when-skipped-1","logs":"logs","checkpoint":"checkpoint.json"}
+{"event":"run","state":"starting","dir":"/w/001/when-skipped-1","logs":"logs","checkpoint":"checkpoint.json","controls":true}
+{"event":"run","state":"running","dir":"/w/001/when-skipped-1","logs":"logs","checkpoint":"checkpoint.json","inputs":{"":{"approved":false}},"controls":true}
+{"event":"step","step":"batch","status":"skipped","loops":0,"input":"runs batch.toml"}
+{"event":"step","step":"status","status":"pending","loops":0,"input":"Reads the batch's status. [needs batch]"}
+{"event":"step","step":"show","status":"pending","loops":0,"input":"Prints the report of a batch that ran. [needs batch]"}
+{"event":"step","step":"show","status":"skipped","loops":0,"input":"Prints the report of a batch that ran. [needs batch]"}
+{"event":"limits","limits":{"shell":{"in_use":1}}}
+{"event":"step","step":"status","status":"running","loops":1,"started_at":"2026-12-25T20:32:43.248508853Z","input":"Reads the batch's status. [needs batch]","log":"logs/0001/status~1","output_log":"steps/status/1/output.log"}
+{"event":"step","step":"status","status":"running","loops":1,"started_at":"2026-12-25T20:32:43.248508853Z","input":"Reads the batch's status. [needs batch]","files":{"commands":["echo 'skipped'"]},"log":"logs/0001/status~1","output_log":"steps/status/1/output.log"}
+{"event":"step","step":"status","status":"passed","loops":1,"started_at":"2026-12-25T20:32:43.248508853Z","finished_at":"2026-12-25T20:32:43.253105144Z","input":"Reads the batch's status. [needs batch]","files":{"commands":["echo 'skipped'"]},"log":"logs/0001/status~1","output_log":"steps/status/1/output.log"}
+{"event":"run","state":"running","dir":"/w/001/when-skipped-1","logs":"logs","checkpoint":"checkpoint.json","inputs":{"":{"approved":false}}}
+{"event":"limits","limits":{"shell":{"in_use":0}}}
+{"event":"run","state":"done","dir":"/w/001/when-skipped-1","logs":"logs","checkpoint":"checkpoint.json","inputs":{"":{"approved":false}}}
+{"event":"done","exit":0,"end":"passed"}

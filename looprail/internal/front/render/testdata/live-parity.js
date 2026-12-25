@@ -67,6 +67,11 @@ document.addEventListener('DOMContentLoaded', async function () {
    return [...rows.children].flatMap(r => r.classList.contains('rl-r') ? [path + ' ' + text($('.rl-r-name', r)) + ' ' + text($('.rl-stw', r))]
     : r.classList.contains('rl-fold') ? [path + ' folded ' + text($('.rl-fold-n', r))] : []);
   },
+  // children: each step of a looprail step's child runs, as the outline
+  // nests it under its top-level step: that step, its name and the words
+  // of its state, waiting while it has none.
+  children: el => $$('.tree > li[data-path]', el).flatMap(top => $$('li[data-path]', top).map(li => top.dataset.path + ' ' +
+   li.dataset.path.slice(li.dataset.path.lastIndexOf('/') + 1) + ' ' + (text($(':scope > a .st, :scope > details > summary .st', li)) || 'waiting'))),
   // requests: what each open request is about, off its row: a failure or
   // a question and its step, operator, or the kind of request.
   requests: el => $$('.lrq-row', el).map(r => r.dataset.kind === 'failure' || r.dataset.kind === 'question' ? r.dataset.kind + ' ' + text($('.lrq-rowstep', r)) : r.dataset.kind || '?'),
