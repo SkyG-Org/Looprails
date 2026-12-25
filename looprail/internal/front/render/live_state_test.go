@@ -11,18 +11,12 @@ import (
 
 // liveScenarioWith draws the live page of fixture with each of scripts
 // from testdata, as liveFile does, and runs it in headless Chromium at a
-// phone's size and a desktop's, side by side, as liveScenario does with
-// one.
+// phone's size and a desktop's, one after another in one tab, as
+// liveScenario does with one.
 func liveScenarioWith(t *testing.T, fixture string, scripts ...string) {
 	t.Helper()
 	browsertest.Chromium(t)
-	file := liveFile(t, fixture, scripts...)
-	for _, size := range []string{"390,844", "1440,1000"} {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, "file://"+file)
-		})
-	}
+	browseSizes(t, "file://"+liveFile(t, fixture, scripts...), "390,844", "1440,1000")
 }
 
 // The live page holds the run's state views and looprailState answers

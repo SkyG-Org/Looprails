@@ -108,11 +108,15 @@ func pages(t *testing.T) []drawn {
 }
 
 // checked writes page with the script testdata/checks/<check> first in
-// its head, and answers its file: address, with query and hash.
+// its head, and answers its file: address, with query and hash. A check
+// of the form "a.js+b.js" puts each script in the head, in that order.
 func checked(t *testing.T, page []byte, check string, query url.Values, hash string) string {
 	t.Helper()
-	script := read(t, filepath.Join(pkgDir, "testdata", "checks", check))
-	src := strings.Replace(string(page), "<head>\n", "<head>\n<script>"+script+"</script>\n", 1)
+	var scripts strings.Builder
+	for name := range strings.SplitSeq(check, "+") {
+		scripts.WriteString("<script>" + read(t, filepath.Join(pkgDir, "testdata", "checks", name)) + "</script>\n")
+	}
+	src := strings.Replace(string(page), "<head>\n", "<head>\n"+scripts.String(), 1)
 	file := filepath.Join(t.TempDir(), "page.html")
 	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -124,9 +128,12 @@ func checked(t *testing.T, page []byte, check string, query url.Values, hash str
 	return u + hash
 }
 
+// browse loads url in a tab of the test binary's one browser context, as
+// no check of the package writes storage or changes the theme, and a
+// context per page would cost about half a CPU-second each.
 func browse(t *testing.T, size, url string, opts ...browsertest.Option) string {
 	t.Helper()
-	return browsertest.Browse(t, 20*time.Second, size, url, opts...)
+	return browsertest.Shared(t).Browse(t, 20*time.Second, size, url, opts...)
 }
 
 // dataBlock is the definition document's block of a page.
@@ -263,7 +270,9 @@ func TestEachRowIsDrawn(t *testing.T) {
 // at the top; Back and Forward come back. Nothing is fetched or logged as
 // an error, no element of a run's progress is drawn, and on a phone
 // nothing is wider than the window and the menu's controls are 40 px
-// square at least. Under reduced motion nothing animates.
+// square at least. Under reduced motion nothing animates. The page each
+// other address opens, and the address it writes back, are cases of
+// ts/linemap/address.test.js, as they change only what address.ts reads.
 func TestTheShell(t *testing.T) {
 	page := filePage(t, filepath.Join(pkgDir, "testdata", "shape", "a.toml"))
 	if page == nil {
@@ -271,26 +280,9 @@ func TestTheShell(t *testing.T) {
 	}
 	d := pageDocument(t, page)
 	key := d.Files[d.Root].State[0].Name
-	looprail := ""
-	for _, s := range d.Files[d.Root].Steps {
-		if s.Runs != nil {
-			looprail = s.Name
-			break
-		}
-	}
-	if looprail == "" {
-		t.Fatal("the fixture has no looprail step")
-	}
 	cases := []struct{ name, hash, page, back string }{
 		{"none", "", "map", "#map"},
-		{"map", "#map", "map", "#map"},
-		{"state", "#state", "state", "#state"},
-		{"setup", "#setup", "setup", "#setup"},
-		{"state key", "#state=" + key, "state", "#state=" + key},
 		{"unknown parts", "#setup&at=nowhere&layers=facts+none+cond&sel=nowhere/x&touch=" + key + "&card=1&view=toml&block=nowhere&file=x", "setup", "#setup&layers=cond+facts&touch=" + key},
-		{"a pick", "#state&sel=" + looprail + "&card=1", "state", "#state&sel=" + looprail + "&card=1"},
-		{"dived in", "#setup&at=" + looprail, "setup", "#setup&at=" + looprail},
-		{"unknown page", "#nowhere", "map", "#map"},
 	}
 	for _, c := range cases {
 		for _, size := range widths {
