@@ -4,6 +4,7 @@ A looprail step runs another looprail file.
 - **Its steps** show as `<step>/<its step>`, or `<step>[<item>]/<its step>` with `for_each`.
 - **Paths.** `looprail` is relative to the directory looprail was started in, not to the file that names it. The looprail's briefs are relative to the looprail itself.
 - **Failure.** A looprail that fails fails its item.
+- **Condition.** With `when`, the looprail runs only when it holds, as [when](#when) says. A false `when` skips the step, or the item with `for_each`, without starting the looprail. The looprail must load all the same.
 - **Limits.** The step takes no slot of the [limits](#limits). The looprail's steps share this run's slots.
 - **Outputs.** The step declares none. Its outputs are the `[outputs]` of the looprail it runs: see [Looprail outputs](#looprail-outputs).
 - **State.** Its `state_update` puts those outputs into the state of this file, not the looprail's: see [State from outputs](#state-from-outputs).
@@ -35,4 +36,4 @@ An override swaps the agent for some `for_each` items. Write it as `[[step.<name
 
 {% rulesOf "looprail-steps" "overrides" %}
 
-{% lrps 15 %}
+{% lrps 15 52 %}

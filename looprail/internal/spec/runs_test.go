@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -228,5 +229,87 @@ missing = { description = "Has a default.", schema = { type = "string" }, defaul
 	}
 	if got := f.Step("list").PassedInputs(f); got != nil {
 		t.Errorf("a step passes %v, want none", got)
+	}
+}
+
+// callerOf is a caller at spec v whose looprail step w runs child with
+// the step's extra fields, as TOML, or as JSON when json is set.
+func callerOf(v, child, extra string, json bool) (string, string) {
+	if json {
+		return "caller.json", `{"metadata": {"spec_version": "` + v + `", "name": "caller"},
+"inputs": {"static": {"go": {"description": "Whether to run it.", "schema": {"type": "boolean"}}, "who": {"description": "Who.", "schema": {"type": "string"}}}},
+"step": {"w": {"kind": "looprail", "description": "Runs the child.", "looprail": "` + child + `"` + extra + `}}}`
+	}
+	return "caller.toml", "[metadata]\nspec_version = \"" + v + "\"\nname = \"caller\"\n" +
+		"[inputs.static]\ngo = { description = \"Whether to run it.\", schema = { type = \"boolean\" } }\nwho = { description = \"Who.\", schema = { type = \"string\" } }\n" +
+		"[[step.w]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"" + child + "\"\n" + extra
+}
+
+func TestALooprailStepMaySetWhen(t *testing.T) {
+	good := "[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n" + shellStep
+	bad := "[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n[[step.s]]\nkind = \"shell\"\ndescription = \"Runs s.\"\n"
+	for _, c := range []struct {
+		name, v, child, when string
+		// field and msg are the error, or empty for a file that loads.
+		field, msg string
+	}{
+		{"a condition", "1.3.2", "good.toml", "{{ inputs.go }}", "", ""},
+		{"an older spec", "1.3.1", "good.toml", "{{ inputs.go }}", "step.w.when", "`when` on a looprail step needs spec_version 1.3.2; this file declares 1.3.1"},
+		{"no true or false", "1.3.2", "good.toml", "{{ inputs.who }}", "step.w.when", "is not a true or false expression"},
+		{"each without for_each", "1.3.2", "good.toml", "{{ each.go }}", "step.w.when", "each is only valid in a step with for_each"},
+		{"a false condition over a missing child", "1.3.2", "nowhere.toml", "{{ false }}", "step.w.looprail", "nowhere.toml is not valid"},
+		{"a false condition over a broken child", "1.3.2", "bad.toml", "{{ false }}", "step.w.looprail", "bad.toml is not valid"},
+	} {
+		for _, json := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, json %v", c.name, json), func(t *testing.T) {
+				extra := "when = \"" + c.when + "\"\n"
+				if json {
+					extra = `, "when": "` + c.when + `"`
+				}
+				name, text := callerOf(c.v, c.child, extra, json)
+				dir := writeFiles(t, map[string]string{"good.toml": good, "bad.toml": bad, name: text})
+				f, err := Load(filepath.Join(dir, name))
+				if err == nil {
+					err = f.LoadRuns(dir)
+				}
+				if c.field == "" {
+					if err != nil {
+						t.Fatalf("it fails: %v", err)
+					}
+					if f.Steps[0].WhenExpr == nil {
+						t.Error("the step's when was not parsed")
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), c.field+": ") || !strings.Contains(err.Error(), c.msg) {
+					t.Errorf("got %v, want %s: %s", err, c.field, c.msg)
+				}
+			})
+		}
+	}
+}
+
+func TestALooprailStepStillMayNotSetTheOtherCommonFields(t *testing.T) {
+	for _, c := range []struct{ field, toml, json string }{
+		{"cwd", `cwd = "sub"`, `"cwd": "sub"`},
+		{"failover", `failover = "human"`, `"failover": "human"`},
+		{"on_fail", `on_fail = "w"`, `"on_fail": "w"`},
+		{"max_loops", `max_loops = 2`, `"max_loops": 2`},
+		{"max_retries", `max_retries = 2`, `"max_retries": 2`},
+	} {
+		for _, json := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, json %v", c.field, json), func(t *testing.T) {
+				extra := "when = \"{{ inputs.go }}\"\n" + c.toml + "\n"
+				if json {
+					extra = `, "when": "{{ inputs.go }}", ` + c.json
+				}
+				name, text := callerOf("1.3.2", "good.toml", extra, json)
+				dir := writeFiles(t, map[string]string{"good.toml": "[metadata]\nspec_version = \"1.0.0\"\nname = \"child\"\n" + shellStep, name: text})
+				_, err := Load(filepath.Join(dir, name))
+				if want := "step.w." + c.field + ": a looprail step has no " + c.field; err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("got %v, want %q", err, want)
+				}
+			})
+		}
 	}
 }

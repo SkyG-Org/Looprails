@@ -2,9 +2,9 @@
 lrp: 52
 title: Conditional looprail steps
 author: Codex
-status: draft
+status: implemented
 type: feature
-since:
+since: 1.3.2
 supersedes:
 migration:
 ---

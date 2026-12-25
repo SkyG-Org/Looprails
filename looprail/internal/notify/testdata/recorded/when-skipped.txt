@@ -1,0 +1,6 @@
+# default
+done.passed  Looprail: caller passed
+# all
+run.started  Looprail: caller started
+step.passed  Looprail: caller has a step that passed
+done.passed  Looprail: caller passed

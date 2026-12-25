@@ -1,0 +1,229 @@
+{
+  "get_looprail_design": {
+    "event": "design",
+    "looprail": "caller",
+    "description": "Runs the batch when it is approved.",
+    "path": "/w/002/caller.toml",
+    "steps": [
+      {
+        "step": "batch",
+        "kind": "looprail",
+        "description": "Runs the approved batch.",
+        "runs": {
+          "looprail": "batch",
+          "description": "Records its call and reports.",
+          "path": "/w/002/batch.toml"
+        }
+      },
+      {
+        "step": "batch/record",
+        "kind": "shell",
+        "description": "Records the call."
+      },
+      {
+        "step": "status",
+        "kind": "shell",
+        "description": "Reads the batch's status.",
+        "needs": [
+          "batch"
+        ]
+      },
+      {
+        "step": "show",
+        "kind": "shell",
+        "description": "Prints the report of a batch that ran.",
+        "needs": [
+          "batch"
+        ],
+        "takes": [
+          {
+            "step": "batch",
+            "output": "report"
+          }
+        ]
+      }
+    ]
+  },
+  "get_looprail_inputs": {
+    "run_id": "when-passed",
+    "runs": [
+      {
+        "prefix": "",
+        "sizes": {
+          "approved": 4
+        }
+      },
+      {
+        "prefix": "batch/",
+        "sizes": {}
+      }
+    ]
+  },
+  "get_looprail_limits": {
+    "run_id": "when-passed",
+    "limits": {}
+  },
+  "get_looprail_operator": {
+    "error": "run when-passed has no operator"
+  },
+  "get_looprail_requests": {
+    "run_id": "when-passed",
+    "requests": []
+  },
+  "get_looprail_state": {
+    "error": "run when-passed has no [state]"
+  },
+  "get_looprail_status": {
+    "runs": [
+      {
+        "run_id": "when-passed",
+        "looprail": "caller",
+        "state": "passed",
+        "started": "2026-11-24T00:00:00Z",
+        "session": 1,
+        "inputs": {
+          "": {
+            "approved": true
+          }
+        },
+        "input_runs": 1,
+        "end": "passed",
+        "line": "looprail-run: when-passed passed 4/4",
+        "done": 4,
+        "total": 4,
+        "steps": [
+          {
+            "name": "batch",
+            "kind": "looprail",
+            "status": "passed",
+            "started": "2026-12-25T20:32:47.714002713Z",
+            "finished": "2026-12-25T20:32:47.718561484Z",
+            "elapsed": "0s",
+            "input": "runs batch.toml",
+            "output": "report=done",
+            "outputs": {
+              "report": "done"
+            },
+            "loops": 1,
+            "log": "logs/0001/batch~1"
+          },
+          {
+            "name": "status",
+            "kind": "shell",
+            "status": "passed",
+            "started": "2026-12-25T20:32:47.718732695Z",
+            "finished": "2026-12-25T20:32:47.722546831Z",
+            "elapsed": "0s",
+            "input": "Reads the batch's status. [needs batch]",
+            "loops": 1,
+            "log": "logs/0001/status~1",
+            "output_log": "steps/status/1/output.log"
+          },
+          {
+            "name": "show",
+            "kind": "shell",
+            "status": "passed",
+            "started": "2026-12-25T20:32:47.718675718Z",
+            "finished": "2026-12-25T20:32:47.721882196Z",
+            "elapsed": "0s",
+            "input": "Prints the report of a batch that ran. [needs batch]",
+            "loops": 1,
+            "log": "logs/0001/show~1",
+            "output_log": "steps/show/1/output.log"
+          },
+          {
+            "name": "batch/record",
+            "loop_path": "batch@1/record",
+            "kind": "shell",
+            "status": "passed",
+            "started": "2026-12-25T20:32:47.714246419Z",
+            "finished": "2026-12-25T20:32:47.718463981Z",
+            "elapsed": "0s",
+            "input": "Records the call.",
+            "output": "report=done",
+            "outputs": {
+              "report": "done"
+            },
+            "loops": 1,
+            "log": "steps/batch/1/run/logs/0001/record~1",
+            "output_log": "steps/batch/1/run/steps/record/1/output.log"
+          }
+        ],
+        "pending": [],
+        "last_event": "2026-11-24T23:00:00Z",
+        "exit": 0,
+        "follow": {
+          "terminal": "looprail runs status --watch '/p/.looprail/runs/when-passed'",
+          "browser": "looprail runs status --web '/p/.looprail/runs/when-passed'"
+        },
+        "resumable": false,
+        "dir": "/p/.looprail/runs/when-passed",
+        "logs": "logs",
+        "checkpoint": "checkpoint.json"
+      }
+    ],
+    "cursor": 7,
+    "next": "The run passed. Show the user its steps once more, with the tokens spent and the changes. There is nothing more to call."
+  },
+  "get_looprail_steps": {
+    "run_id": "when-passed",
+    "steps": [
+      {
+        "name": "batch",
+        "kind": "looprail",
+        "status": "passed",
+        "started": "2026-12-25T20:32:47.714002713Z",
+        "finished": "2026-12-25T20:32:47.718561484Z",
+        "elapsed": "0s",
+        "input": "runs batch.toml",
+        "output": "report=done",
+        "outputs": {
+          "report": "done"
+        },
+        "loops": 1,
+        "log": "logs/0001/batch~1"
+      },
+      {
+        "name": "status",
+        "kind": "shell",
+        "status": "passed",
+        "started": "2026-12-25T20:32:47.718732695Z",
+        "finished": "2026-12-25T20:32:47.722546831Z",
+        "elapsed": "0s",
+        "input": "Reads the batch's status. [needs batch]",
+        "loops": 1,
+        "log": "logs/0001/status~1",
+        "output_log": "steps/status/1/output.log"
+      },
+      {
+        "name": "show",
+        "kind": "shell",
+        "status": "passed",
+        "started": "2026-12-25T20:32:47.718675718Z",
+        "finished": "2026-12-25T20:32:47.721882196Z",
+        "elapsed": "0s",
+        "input": "Prints the report of a batch that ran. [needs batch]",
+        "loops": 1,
+        "log": "logs/0001/show~1",
+        "output_log": "steps/show/1/output.log"
+      },
+      {
+        "name": "batch/record",
+        "loop_path": "batch@1/record",
+        "kind": "shell",
+        "status": "passed",
+        "started": "2026-12-25T20:32:47.714246419Z",
+        "finished": "2026-12-25T20:32:47.718463981Z",
+        "elapsed": "0s",
+        "input": "Records the call.",
+        "output": "report=done",
+        "outputs": {
+          "report": "done"
+        },
+        "loops": 1,
+        "log": "steps/batch/1/run/logs/0001/record~1",
+        "output_log": "steps/batch/1/run/steps/record/1/output.log"
+      }
+    ]
+  }
+}

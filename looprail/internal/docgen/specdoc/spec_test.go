@@ -567,6 +567,7 @@ func TestSchemaAgreesWithTheLoader(t *testing.T) {
 		wtop  = "[metadata]\nspec_version = \"1.2.2\"\nname = \"x\"\n"
 		wait  = "[[step.w]]\nkind = \"wait\"\ndescription = \"A file.\"\n"
 		ctop  = "[metadata]\nspec_version = \"1.2.3\"\nname = \"x\"\n"
+		ltop  = "[metadata]\nspec_version = \"1.3.2\"\nname = \"x\"\n"
 	)
 	for _, tt := range []struct {
 		name, toml string
@@ -646,7 +647,9 @@ func TestSchemaAgreesWithTheLoader(t *testing.T) {
 		{"looprail with an override", top + run + "[[step.r.override]]\nmatch = { hard = true }\nagent = { name = \"a\" }\n" + defs, true},
 		{"looprail with empty looprail", top + "[[step.r]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\nlooprail = \"\"\n", false},
 		{"looprail with no looprail", top + "[[step.r]]\nkind = \"looprail\"\ndescription = \"Runs c.\"\n", false},
-		{"looprail with when", top + run + "when = \"{{ inputs.x }}\"\n", false},
+		{"looprail with when", ltop + run + "when = \"{{ true }}\"\n", true},
+		{"looprail with cwd", ltop + run + "cwd = \"sub\"\n", false},
+		{"looprail with max_retries", ltop + run + "max_retries = 1\n", false},
 		{"looprail with on_fail", top + run + "on_fail = \"r\"\n", false},
 		{"looprail with failover human", top + run + "failover = \"human\"\n", false},
 		{"looprail with run", top + run + "run = [\"true\"]\n", false},
@@ -758,7 +761,7 @@ func TestFieldTablesMarkADeprecatedField(t *testing.T) {
 	table := spec.DeprecatedTable
 	t.Cleanup(func() { spec.DeprecatedTable = table })
 	spec.DeprecatedTable = map[string]spec.Deprecated{
-		"step.when":    {Version: "0.1.0", LRP: 1, Use: "`needs`"},
+		"step.cwd":     {Version: "0.1.0", LRP: 1, Use: "`needs`"},
 		"step.timeout": {Version: "0.1.0", LRP: 1, Use: "an ACP harness, which takes no endpoint, or a [harnesses.<name>] table"},
 	}
 	m, err := newModel()
@@ -773,7 +776,7 @@ func TestFieldTablesMarkADeprecatedField(t *testing.T) {
 	if i < 0 {
 		t.Fatal("no steps.md page")
 	}
-	want := "| `when` | string |  | [0.1.0](proposals/0019.md) | **Deprecated** since 0.1.0 by [LRP-0001](proposals/0001.md), and removed in the next major. Instead, use `needs`. Not for "
+	want := "| `cwd` | string |  | [0.1.0](proposals/0006.md) | **Deprecated** since 0.1.0 by [LRP-0001](proposals/0001.md), and removed in the next major. Instead, use `needs`. Not for "
 	if !bytes.Contains(pages[i].Text, []byte(want)) {
 		t.Errorf("steps.md has no row %q", want)
 	}
