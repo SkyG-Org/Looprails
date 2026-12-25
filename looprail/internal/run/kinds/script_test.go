@@ -150,7 +150,7 @@ func TestAScriptsRejectedOutputIsInItsLog(t *testing.T) {
 
 // A script on an external runtime hides the values of the variables the
 // MCP servers name, as a shell step does: in output.log, in the task log's
-// records, in its error and in the events.
+// records, in its live lines, in its error and in the events.
 func TestAScriptHidesTheMCPServersSecrets(t *testing.T) {
 	const secret = "s3cret-gh-token"
 	t.Setenv("LOOPRAIL_TEST_GH_TOKEN", secret)
@@ -174,6 +174,12 @@ script = '''
 			}
 			if got := outputLog(t, r.runDir, "s"); strings.Contains(got, secret) || !strings.Contains(got, c.log) {
 				t.Errorf("output.log holds %q, want %q and not the secret", got, c.log)
+			}
+			if strings.Contains(r.output, secret) {
+				t.Errorf("the live output holds the secret: %q", r.output)
+			}
+			if c.name == "stderr" && !strings.Contains(r.output, c.log) {
+				t.Errorf("the live output is %q, want %q", r.output, c.log)
 			}
 			recs := shellRecords(t, r.runDir, "s~1")
 			if len(recs) == 0 {

@@ -312,8 +312,9 @@ func (r *shellRun) command(ctx context.Context, a attempt, i int, line string) r
 		return ran{err: err}
 	}
 	end := &tail{}
-	file := r.secrets.writer(io.MultiWriter(r.log, end))
-	out := io.MultiWriter(file, t.Output)
+	// output.log, the end the error quotes and the live lines all get the
+	// output with the values hidden.
+	out := r.secrets.writer(io.MultiWriter(r.log, end, t.Output))
 	cmd := shellCommand(ctx, line)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = t.Cwd, r.env, out, out
 	group.Join(cmd)
@@ -325,7 +326,7 @@ func (r *shellRun) command(ctx context.Context, a attempt, i int, line string) r
 	err = cmd.Run()
 	stop.ended()
 	group.Release()
-	closeLog(file)
+	closeLog(out)
 	res := ran{}
 	text := "exit 0"
 	var exit *exec.ExitError

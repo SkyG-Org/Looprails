@@ -174,13 +174,13 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 		return engine.Result{Err: err}, false
 	}
 	end := &tail{}
-	// As in a shell step, output.log and the end the error quotes are
-	// hidden, and the terminal gets the command's output as it is.
-	file := r.secrets.writer(io.MultiWriter(r.log, end))
+	// As in a shell step, output.log, the end the error quotes and the
+	// live lines all get stderr with the values hidden.
+	stderr := r.secrets.writer(io.MultiWriter(r.log, end, t.Output))
 	stdout := &capped{max: maxStdout}
 	cmd := exec.CommandContext(ctx, r.argv[0], r.argv[1:]...)
 	cmd.Dir, cmd.Env = t.Cwd, r.env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, io.MultiWriter(file, t.Output)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, stderr
 	group.Join(cmd)
 	var grace time.Duration
 	if a.timeout != "" {
@@ -190,7 +190,7 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	err = cmd.Run()
 	stop.ended()
 	group.Release()
-	closeLog(file)
+	closeLog(stderr)
 	code, failure, text := r.ended(ctx, a, stop, err)
 	var v scriptOutcome
 	if failure == "" {
