@@ -15,6 +15,7 @@ import (
 	runmodel "github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // The sign-in form (LRP-0046) takes the whole screen, as the offer to
@@ -420,7 +421,7 @@ func harnessDetail(a *events.Authorize, right int) []string {
 	if i < 0 {
 		return nil
 	}
-	detail := []string{labelStyle.Render(h.Name) + "  " + faint.Render(lipgloss.NewStyle().MaxWidth(max(right-len(h.Name)-2, 10)).Render(strings.Join(h.Command, " ")))}
+	detail := []string{labelStyle.Render(h.Name) + "  " + faint.Render(lipgloss.NewStyle().MaxWidth(max(right-len(h.Name)-2, 10)).Render(text.Clean(strings.Join(h.Command, " "))))}
 	if len(h.Agents) > 0 {
 		detail = append(detail, faint.Render(wrap("Agents: "+strings.Join(h.Agents, ", "), right)))
 	}

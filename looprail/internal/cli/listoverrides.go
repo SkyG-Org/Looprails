@@ -14,6 +14,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/notify"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/kinds"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // The tabs of the overrides submenu.
@@ -107,7 +108,7 @@ func pinText(model string) string { return "Pin model · " + model }
 // rows are the rows of a tab, headings among them.
 func (o *overrides) rows(f *runForm, tab int) []ovRow {
 	var out []ovRow
-	head := func(text string) { out = append(out, ovRow{kind: ovHead, label: text}) }
+	head := func(label string) { out = append(out, ovRow{kind: ovHead, label: label}) }
 	d := f.draft
 	switch tab {
 	case tabAgents:
@@ -594,7 +595,7 @@ const overridesChrome = 11
 func (o *overrides) view(f *runForm, v listView) string {
 	w := v.screenWidth()
 	var b strings.Builder
-	title := v.out.Bold("Overrides") + v.strong(ui.Active, " · "+f.entry.Name) + v.out.Faint(" · this run only, the file is not touched")
+	title := v.out.Bold("Overrides") + v.strong(ui.Active, " · "+text.Clean(f.entry.Name)) + v.out.Faint(" · this run only, the file is not touched")
 	if n := o.edited(f, -1); n > 0 {
 		title += "  " + v.strong(ui.Attention, fmt.Sprintf("%d changed", n))
 	}
@@ -633,7 +634,7 @@ func (o *overrides) view(f *runForm, v listView) string {
 	if len(flags) == 0 && len(secrets) == 0 {
 		b.WriteString(v.out.Faint("  none: the run starts exactly as the looprail is written") + "\n")
 	} else {
-		for i, l := range wordWrap(argsText(flags, len(secrets) > 0), w-4) {
+		for i, l := range wordWrap(text.Clean(argsText(flags, len(secrets) > 0)), w-4) {
 			lead := "  "
 			if i == 0 {
 				lead = "+ "
@@ -646,13 +647,13 @@ func (o *overrides) view(f *runForm, v listView) string {
 	}
 	switch {
 	case o.err != "":
-		b.WriteString(v.mark(ui.Failure, ui.Fail) + v.strong(ui.Failure, " "+o.err) + "\n")
+		b.WriteString(v.mark(ui.Failure, ui.Fail) + v.strong(ui.Failure, " "+text.Clean(o.err)) + "\n")
 	case o.note != "":
-		b.WriteString(o.note + "\n")
+		b.WriteString(text.Clean(o.note) + "\n")
 	case f.note != "":
-		b.WriteString(v.strong(ui.Failure, f.note) + "\n")
+		b.WriteString(v.strong(ui.Failure, text.Clean(f.note)) + "\n")
 	default:
-		b.WriteString(v.out.Faint(hint) + "\n")
+		b.WriteString(v.out.Faint(text.Clean(hint)) + "\n")
 	}
 	keys := "tab/1-6 category · ↑/↓ row · ←/→ choose · enter edit · d reset · X reset all · ctrl+s start · esc back to the form"
 	if o.editing {
@@ -669,7 +670,7 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 	focus, hint, at := 0, "", 0
 	for _, r := range o.rows(f, o.tab) {
 		if r.kind == ovHead {
-			lines = append(lines, v.strong(ui.Active, "  "+r.label))
+			lines = append(lines, v.strong(ui.Active, "  "+text.Clean(r.label)))
 			continue
 		}
 		on := r.selectable() && at == o.sel
@@ -684,7 +685,7 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 				lead = " > "
 			}
 		}
-		label := padCut(r.label, 28)
+		label := padCut(text.Clean(r.label), 28)
 		switch {
 		case r.edited:
 			label = v.strong(ui.Attention, label)
@@ -692,11 +693,11 @@ func (o *overrides) body(f *runForm, v listView) ([]string, int, string) {
 			label = v.out.Bold(label)
 		}
 		if on && o.editing {
-			lines = append(lines, lead+label+v.out.Faint("[")+v.out.Bold(o.masked(r))+v.out.Faint("█]"))
+			lines = append(lines, lead+label+v.out.Faint("[")+v.out.Bold(text.Clean(o.masked(r)))+v.out.Faint("█]"))
 			continue
 		}
-		value := padCut(r.value, 48)
-		tail := v.out.Faint(r.source)
+		value := padCut(text.Clean(r.value), 48)
+		tail := v.out.Faint(text.Clean(r.source))
 		switch {
 		case r.edited:
 			value, tail = v.strong(ui.Attention, value), v.out.Paint(ui.Attention, "edited")

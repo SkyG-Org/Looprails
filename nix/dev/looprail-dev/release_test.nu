@@ -50,22 +50,20 @@ def "test both version forms are semver with no leading zeros, and dev sorts bel
   assert equal $none.python "2026.1.2.dev0+dirty"
 }
 
-def "test a python release is the next post of the commit day" [] {
+def "test the python version of a release tag is the commit day" [] {
   let top = repo
   with-env { GIT_AUTHOR_DATE: "2026-01-02T03:04:05Z", GIT_COMMITTER_DATE: "2026-01-02T03:04:05Z" } {
     ^git -C $top commit --allow-empty -q -m dated
   }
   let day = commit-date $top HEAD
   assert equal $day "2026.1.2"
-  assert equal (python-release-version "2026.1.2" $day []) "2026.1.2"
-  assert equal (python-release-version "2026.1.2.post1" $day ["python-v2026.1.2"]) "2026.1.2.post1"
-  assert equal (python-release-version "2026.1.2.post2" $day ["2026.1.2" "python-v2026.1.2.post1"]) "2026.1.2.post2"
-  assert equal (python-release-version "2026.1.20" "2026.1.20" ["python-v2026.1.2" "python-v2026.1.2.post1"]) "2026.1.20"
-  assert error { python-release-version "2026.1.2.post5" $day ["2026.1.2"] }
-  assert error { python-release-version "2026.1.3" $day [] }
-  assert error { python-release-version "2026.1.2.post1" $day [] }
-  assert error { python-release-version "2026.1.20" $day [] }
-  assert error { python-release-version "2026.01.02" $day [] }
+  assert equal (python-version-of-tag "looprail-2026.1.2" $day) "2026.1.2"
+  assert error { python-version-of-tag "looprail-2026.1.2" "2026.1.3" }
+  assert error { python-version-of-tag "looprail-2026.1.20" $day }
+  assert error { python-version-of-tag "python-v2026.1.2" $day }
+  assert error { python-version-of-tag "looprail-2026.01.02" $day }
+  assert error { python-version-of-tag "looprail-2026.1.2.post1" $day }
+  assert error { python-version-of-tag "2026.1.2" $day }
   rm --recursive --force $top
 }
 
@@ -112,6 +110,12 @@ def "test check finds the last release, what changed since it, and stops on a re
   assert equal (release-of $top "" "").previous none
   assert equal (release-of $top HEAD looprail-1).changed false
   assert error { release-of $top nope "" }
+  ^git -C $top tag looprail-2
+  mkdir ($top | path join python)
+  "package\n" | save ($top | path join python README.md)
+  ^git -C $top add python
+  ^git -C $top commit -q -m python
+  assert equal (release-of $top "" looprail-2).changed true "a change only under python/ is released"
   "dirty\n" | save --force ($top | path join file.txt)
   assert error { release-ready $top }
   ^git -C $top checkout -q -- file.txt
@@ -167,7 +171,7 @@ def "test publishing needs every binary and SHA256SUMS, and the body opens with 
 def main [] {
   let tests = [
     { name: "both version forms are semver with no leading zeros, and dev sorts below stable", run: { test both version forms are semver with no leading zeros, and dev sorts below stable } }
-    { name: "a python release is the next post of the commit day", run: { test a python release is the next post of the commit day } }
+    { name: "the python version of a release tag is the commit day", run: { test the python version of a release tag is the commit day } }
     { name: "only a stable version of HEAD is a release version", run: { test only a stable version of HEAD is a release version } }
     { name: "check finds the last release, what changed since it, and stops on a released date or red checks", run: { test check finds the last release, what changed since it, and stops on a released date or red checks } }
     { name: "release docs commits and pushes main only when the docs changed", run: { test release docs commits and pushes main only when the docs changed } }

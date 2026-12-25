@@ -186,7 +186,7 @@ func pickQuestionOn(dir string, a *answerRequest, errs *ui.Out) (rundir.Question
 		return refuse("%s is step %s waiting for: %s; a wait takes no answer, and ends once its condition holds", a.ID, open[i].Step, open[i].Description)
 	}
 	open = slices.DeleteFunc(open, rundir.Question.Waits)
-	if _, err := rundir.Owner(dir); err != nil || st.Exit != nil && len(open) == 0 {
+	if !rundir.Running(dir) || st.Exit != nil && len(open) == 0 {
 		return refuse("the run in %s is not running: no looprail process holds it, so nothing can take an answer", dir)
 	}
 	if !rundir.RunnerRuns(dir) {
@@ -340,7 +340,7 @@ func sendAnswer(ctx context.Context, dir string, q rundir.Question, a answerRequ
 	case errors.Is(err, attach.ErrGone):
 	case err != nil:
 		removeAll(files)
-		if _, gone := rundir.Owner(dir); gone != nil {
+		if !rundir.Running(dir) {
 			return fmt.Errorf("the run in %s ended before it recorded the answer", dir)
 		}
 		return err

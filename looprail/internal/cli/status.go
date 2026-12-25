@@ -144,7 +144,7 @@ func statusRun(c *call, h webHooks) int {
 // once nothing can take an answer. A run whose exit code is recorded asks
 // only its operator's question, about no step, until its runner exits.
 func waitingOn(dir string, st rundir.State) ([]rundir.Question, error) {
-	if _, err := rundir.Owner(dir); err != nil {
+	if !rundir.Running(dir) {
 		return nil, nil
 	}
 	act, err := rundir.ReadNestedActivity(dir)

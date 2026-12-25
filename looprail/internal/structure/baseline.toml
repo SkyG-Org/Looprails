@@ -36,13 +36,6 @@ debt = "#1561"
 
 [[function]]
 places = [
-  "internal/cli/listview.go listErrorLines",
-  "internal/spec/catalog/catalog.go errorLines",
-]
-debt = "#1561"
-
-[[function]]
-places = [
   "internal/cli/runstd.go errorText",
   "internal/front/tui/end.go runError",
 ]
