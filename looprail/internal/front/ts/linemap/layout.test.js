@@ -90,3 +90,15 @@ test('the glance leaves out what is zero, and states no number the file does not
   assert.deepEqual(words.glance(file([step('one', { for_each: { text: '', max_items: 5 } })])), ['1 step in 1 stage', 'up to 5 at once']);
   assert.deepEqual(words.glance(file([])), ['no steps']);
 });
+
+test('an output travels when steps of two or more later stages read it', () => {
+  const reads = (from, name, key) => [{ scope: 'steps', step: from, field: 'outputs', name, in: [key] }];
+  const out = (name, read_by) => ({ name, own: true, read_by });
+  const f = file([
+    step('make', { outputs: [out('plan', ['near', 'far']), out('note', ['near', 'twin'])] }),
+    step('near', { needs: ['make'], reads: [...reads('make', 'plan', 'brief'), ...reads('make', 'note', 'ask')] }),
+    step('twin', { needs: ['make'], reads: reads('make', 'note', 'run') }),
+    step('far', { needs: ['near'], reads: [{ scope: 'steps', step: 'make', field: 'outputs', name: '', in: ['url'] }] }),
+  ]);
+  assert.deepEqual(layout.lives(f), [{ step: 'make', output: 'plan', kind: 'shell', readers: [{ step: 'near', in: ['brief'] }, { step: 'far', in: ['url'] }] }]);
+});

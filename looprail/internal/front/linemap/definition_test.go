@@ -57,7 +57,7 @@ func TestDefinitionShape(t *testing.T) {
 	})
 	coder := AgentDef{Name: "coder", Lifetime: "step", LLM: []LLMDef{{Provider: "claude", Model: "opus"}}, Steps: []string{"code"}, Operator: true}
 	check("agents", a.Agents, []AgentDef{coder})
-	check("operator", a.Operator, &OperatorDef{Agent: "coder"})
+	check("operator", a.Operator, &OperatorDef{Agent: "coder", SourceSpan: &Span{119, 120}})
 	check("env_below", a.EnvBelow, []EnvBelow{{Step: "each", File: "b.toml", Names: 1}})
 	bf := d.Files["b.toml"]
 	coder.Steps, coder.Operator, coder.DefinedIn = []string{"review"}, false, "a.toml"

@@ -34,7 +34,7 @@ The Line view shows how the steps run. The Setup view shows their configuration.
 The feature flag [`features.enable_new_render`](configuration.md#feature-flags), off by default, switches the page `looprail render` writes, for a file and for a folder. On, it writes the new page, the looprail's definition as a line map, with the looprails it runs to dive into. Off, it writes the page this guide describes.
 
 - Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
-- The new page is still being built. It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, the bar of a dive, below, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
+- It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, the bar of a dive, below, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
 - The Line map draws the line from `inputs` to `outputs`, one stop per step, under a bar that sums it up, as "8 steps in 6 stages · up to 4 at once · 2 gates". A folded Key to the map under it names each shape and mark.
   - It runs left to right when it fits its box, and top to bottom when it does not, such as on a phone. The page itself never scrolls sideways.
   - Steps that run at once sit side by side, a [gate](glossary.md#gate) has a bar across the line, and a step with a [`when`](glossary.md#when) a dashed ring. A dashed arrow goes back to the step its [`on_fail`](glossary.md#on_fail) names.
@@ -45,6 +45,13 @@ The feature flag [`features.enable_new_render`](configuration.md#feature-flags),
   - A `looprail` step shows a dashed chip under its stop, with the file it runs, its step count and Dive in.
   - Diving in shows the looprail it runs on the Line map, State and Setup, under a bar with Back and a trail of the looprails dived through. Each crumb in the trail is a link to its level.
   - The address keeps the dive, as `at`, so Back, Forward and a reload come back to it.
+- The State page has one card per [run state](glossary.md#run-state) key: its schema in words, its description, the steps that write and read it, the outputs taken from it and its lines of the file, folded. `#state=<key>` opens the page at a key.
+  - Its Steps on the map marks the steps that touch the key on the Line map and dims the rest. Escape or the bar's ✕ clears the marks.
+- The Setup page has one block per table around the steps: temp folders, config, inputs, the outputs that steps of two or more later stages read, limits, named agents, the operator and outputs. Every other table, such as `[mcp-servers.*]`, is a block of its own lines of the file.
+  - Its block Environment and secrets lists each variable and request header the looprail sets, sends or reads, and where. It writes no value of one: a value shows as `‹hidden›`, unless it is only `{{ … }}` placeholders.
+  - A variable that a command's text reads is marked as found in the text, since the file declares none of them.
+  - A step on either page is a link to the Line map with that step in the spotlight. A table is a link to its block, which the address keeps as `block`.
+  - On a folder's page, Setup starts with a list of the folder's looprails, each a link to its own Setup page.
 - It changes nothing on the live pages of `run --web` and `runs status --web`.
 
 ## The live pages

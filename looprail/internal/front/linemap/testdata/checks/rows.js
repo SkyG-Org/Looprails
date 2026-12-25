@@ -245,6 +245,7 @@ addEventListener('load', () => {
   const lineOf = (f) => same('the stops', order(), ['inputs', ...f.steps.map((s) => s.name), 'outputs']);
   const fits = (when) => (document.documentElement.scrollWidth > innerWidth ? when + ', the page is ' + document.documentElement.scrollWidth + ' px wide' : '');
   const home = async () => {
+    if (location.hash === '#map') return;
     location.hash = '#map';
     await tick();
   };
@@ -378,6 +379,121 @@ addEventListener('load', () => {
       }
     }
     return cardFound[row] || '';
+  };
+
+  // The State and Setup pages, from the document.
+  const touch = () => {
+    const m = /[#&]touch=([^&]*)/.exec(location.hash);
+    return m ? decodeURIComponent(m[1]) : null;
+  };
+  const block = () => {
+    const m = /[#&]block=([^&]*)/.exec(location.hash);
+    return m ? decodeURIComponent(m[1]) : null;
+  };
+  // onPage runs fn on page, which it shows unless it shows already.
+  const onPage = async (page, fn) => {
+    if (location.hash !== '#' + page) {
+      location.hash = '#' + page;
+      await tick();
+    }
+    return fn();
+  };
+  // follows shows the page of hash, clicks the step link pick() finds
+  // there, and fails unless it opens the Line map with that step in the
+  // spotlight.
+  const follows = async (hash, pick) => {
+    if (location.hash !== hash) {
+      location.hash = hash;
+      await tick();
+    }
+    try {
+      const a = pick();
+      if (!a) return 'no step link to follow';
+      const key = a.dataset.key;
+      a.click();
+      await tick();
+      if (!location.hash.startsWith('#map') || sel() !== key) return 'a step link writes ' + location.hash + ', want the Line map with ' + key + ' picked';
+      return shown($('#lm-page-map')) && $$('#lm-page-map .spot').length === 1 ? '' : 'a step link shows no spotlight card';
+    } finally {
+      if (sel()) $('#lm-strip [data-role="clear"]').click();
+      await home();
+    }
+  };
+  const skeys = () => $$('#lm-page-state li.skey');
+  const groups = () => $$('#lm-page-setup .groups > .group');
+  const group = (name) => groups().find((g) => g.dataset.block === name);
+  const groupTitles = () => groups().map((g) => g.querySelector('h3').textContent);
+  const otherTables = (f) => (f.tables || []).filter((t) => t.name !== 'metadata' && t.name !== 'config');
+  // lives are the outputs of the root that steps of two or more later
+  // stages read.
+  const lives = (f) => {
+    const out = [];
+    for (const s of f.steps) {
+      for (const o of s.outputs) {
+        const later = new Set(o.read_by.filter((n) => byName.has(n)).map((n) => stageOf(n)).filter((g) => g > stageOf(s.name)));
+        if (later.size >= 2) out.push({ step: s.name, output: o.name, readers: o.read_by });
+      }
+    }
+    return out;
+  };
+  const setupTitles = (f) => {
+    const t = [];
+    if (f.tmpdirs && f.tmpdirs.length) t.push('Temp folders · [config.tmpdirs]');
+    if (f.config && f.config.length) t.push('Config · [config]');
+    t.push('Environment and secrets');
+    if (f.inputs && f.inputs.length) t.push('Inputs · [inputs.*]');
+    if (lives(f).length) t.push('Values that travel');
+    if (f.limits && f.limits.length) t.push('Limits · [limits.*]');
+    if (f.agents && f.agents.length) t.push('Named agents · [agents.*]');
+    if (f.operator) t.push('Operator · [operator]');
+    if (f.outputs && f.outputs.length) t.push('Outputs · [outputs.*]');
+    for (const x of otherTables(f)) t.push('[' + x.name + ']');
+    return t;
+  };
+  // filledOf is how many slots of the limit l the root's steps can take
+  // at once.
+  const filledOf = (l) => {
+    const most = Math.max(0, ...l.steps.map((n) => {
+      const s = byName.get(n);
+      if (!s) return 0;
+      if (!s.for_each || s.runs || s.kind === 'looprail') return 1;
+      const f = fileFan(s);
+      return f === null ? l.max_parallel : f;
+    }));
+    return Math.min(l.max_parallel, most);
+  };
+  const envOrder = [
+    ['set', 'Set for a step'],
+    ['request', 'Sent with a request'],
+    ['environment', "Taken from looprail's environment"],
+    ['provided', 'Provided by looprail'],
+    ['command', 'Read in a command (a reading of the text, not a declaration)'],
+  ];
+  // envGroup fails unless the rows of group g on the Setup page are the
+  // root's env rows of g, in order, each with its name, and fn finds each
+  // right.
+  const envGroup = (g, fn) => {
+    const want = root ? (root.env || []).filter((e) => e.group === g) : [];
+    const lis = $$('#lm-page-setup .eg[data-group="' + g + '"] li.env');
+    const bad = is('the rows of ' + g, lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((e) => e.name).join());
+    if (bad) return bad;
+    for (const [i, e] of want.entries()) {
+      const b = fn(lis[i], e);
+      if (b) return b;
+    }
+    return '';
+  };
+  // marked fails unless the Line map marks the steps that touch the state
+  // key k and dims the rest.
+  const marked = (k) => {
+    const touched = new Set([...k.set_by, ...k.appended_by, ...k.read_by, ...k.file_read_by]);
+    if (!map().classList.contains('has-state')) return 'the map is not marked for state.' + k.name;
+    for (const b of stops()) {
+      const on = touched.has(b.dataset.step);
+      if (b.classList.contains('hl') !== on || b.classList.contains('dim') === on) return b.dataset.step + (on ? ' is not marked' : ' is not dimmed');
+      if (!on && b !== document.activeElement && !(parseFloat(css(b, 'opacity')) < 1)) return b.dataset.step + ' is marked dimmed, but full';
+    }
+    return '';
   };
 
   const rows = {
@@ -996,6 +1112,502 @@ addEventListener('load', () => {
         if (!head.querySelector('.lm-child-t > svg')) return 'the head has no looprail shape';
         if (!head.querySelector('.lm-child-p code .hl')) return "the head's path does not go through syntax.ts";
         return fits('with the head of a child');
+      } finally {
+        await home();
+      }
+    },
+
+    // B5, SP1-SP9 and U1-U17 run after T3. The checks that only read a
+    // page run one after another on it, and those that click come after
+    // them, each back to the root's Line map: the browser stops writing
+    // the address after a few hundred writes in a short time.
+    B5: async () => {
+      await home();
+      const k = root && (root.state || [])[0];
+      if (!k) return '';
+      try {
+        location.hash = '#map&touch=' + encodeURIComponent(k.name);
+        await tick();
+        const strip = $('#lm-strip');
+        const t = strip.textContent.replace(/\s+/g, ' ');
+        if (!strip.classList.contains('lm-marked') || !t.includes('Marked') || !t.includes('the steps that set, append or read state.' + k.name)) return 'the strip reads ' + JSON.stringify(t);
+        if (strip.getAttribute('aria-live') !== 'polite') return 'the strip is not aria-live';
+        const x = strip.querySelector('[data-role="clear"]');
+        const bad = is('the strip\'s ✕', x && x.getAttribute('aria-label'), 'Clear the marks') || big(x) || marked(k);
+        if (bad) return bad;
+        if (css(strip, 'border-top-color') !== accent()) return 'the strip is not ringed in --accent';
+        stops()[0].focus();
+        stops()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await tick();
+        if (touch() || map().classList.contains('has-state')) return 'Escape leaves the marks: ' + location.hash;
+        location.hash = '#map&touch=' + encodeURIComponent(k.name);
+        await tick();
+        $('#lm-strip [data-role="clear"]').click();
+        await tick();
+        if (touch() || $$('#lm-page-map .st.stop.dim').length) return '✕ leaves the marks: ' + location.hash;
+        location.hash = '#map&touch=' + encodeURIComponent(k.name);
+        await tick();
+        stopOf('inputs').click();
+        await tick();
+        if (touch() || sel() !== 'inputs') return 'a pick leaves the marks: ' + location.hash;
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    SP1: () =>
+      onPage('state', () => {
+        const head = $('#lm-page-state .lm-phead');
+        if (!root) return head ? 'a folder with no looprail has a State head' : '';
+        const want = (root.state || []).length ? 'The [state.*] keys ' + root.name + ' keeps across its steps, and the steps that touch each.' : root.name + ' keeps no state.';
+        return (
+          is('the heading', head && head.querySelector('h2').textContent, 'State') ||
+          is('the sentence', head.querySelector('p').textContent, want) ||
+          is('the keys', skeys().map((li) => li.dataset.state).join(), (root.state || []).map((k) => k.name).join()) ||
+          is('the title', document.title, root.name + ': State - looprail') ||
+          fits('on State')
+        );
+      }),
+    SP2: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const li = skeys()[i];
+          const bad = is('the name', li.querySelector('.inhead .inname').textContent, 'state.' + k.name);
+          if (bad) return bad;
+          if (k.schema && typeof k.schema === 'object' && k.schema.type) {
+            const w = li.querySelector('.inhead .type .hl .t-type');
+            if (!w) return k.name + ' shows no type word';
+            if (css(w, 'color') !== probe('var(--syn-type)')) return 'the type word of ' + k.name + ' is ' + css(w, 'color');
+          }
+          const tok = tokensRight(li.querySelector('.inhead'));
+          if (tok) return tok;
+        }
+        return '';
+      }),
+    SP4: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const p = skeys()[i].querySelector(':scope > .idesc');
+          const bad = k.description ? is('the description of ' + k.name, p && p.textContent, k.description) : p ? k.name + ' shows a description' : '';
+          if (bad) return bad;
+        }
+        return '';
+      }),
+    SP6: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const dd = skeys()[i].querySelector('[data-row="read"] dd');
+          const want = [...k.read_by, ...k.file_read_by];
+          if (!want.length) {
+            if (dd.textContent.trim() !== 'no step') return k.name + ' read by ' + dd.textContent;
+            continue;
+          }
+          const bad = is('the readers of ' + k.name, [...dd.querySelectorAll('a.sl')].map((a) => a.dataset.key).join(), want.join());
+          if (bad) return bad;
+          if (k.read_by.length && !dd.textContent.includes('in a template')) return k.name + ' does not say "in a template"';
+          if (k.file_read_by.length && !dd.textContent.includes('read the whole state file')) return k.name + ' does not say "read the whole state file"';
+        }
+        return '';
+      }),
+    SP8: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const det = skeys()[i].querySelector(':scope > details.sch');
+          if (!det || det.open) return k.name + ' has no folded ' + label();
+          const bad = is('the fold', det.querySelector('summary').textContent, label()) || big(det.querySelector('summary'));
+          if (bad) return bad;
+          det.open = true;
+          try {
+            const figs = [...det.querySelectorAll('figure.srcf')];
+            if (!k.source_span) {
+              if (figs.length) return k.name + ' with no lines shows lines';
+              continue;
+            }
+            const code = figs[0] && figs[0].querySelector('pre.code');
+            const b = is('the lines of ' + k.name, code && code.textContent, sourceLines(k.source_span).join('\n')) || tokensRight(det) || fits('with ' + k.name + "'s lines open");
+            if (b) return b;
+          } finally {
+            det.open = false;
+          }
+        }
+        return '';
+      }),
+    SP7: async () => {
+      const ks = root ? root.state || [] : [];
+      const bad = await onPage('state', () => {
+        for (const [i, k] of ks.entries()) {
+          const dd = skeys()[i].querySelector('[data-row="output"] dd');
+          if (!k.outputs.length) {
+            if (dd) return k.name + ' shows an output';
+            continue;
+          }
+          const links = [...dd.querySelectorAll('a.sl')];
+          const b = is('the outputs of ' + k.name, links.map((a) => a.textContent).join(), k.outputs.map((o) => 'outputs.' + o).join());
+          if (b) return b;
+          if (links.some((a) => a.dataset.key !== 'outputs')) return 'an output of ' + k.name + ' does not go to the outputs terminus';
+        }
+        return '';
+      });
+      return bad;
+    },
+    SP5: async () => {
+      const ks = root ? root.state || [] : [];
+      const bad = await onPage('state', () => {
+        for (const [i, k] of ks.entries()) {
+          const dd = skeys()[i].querySelector('[data-row="written"] dd');
+          const want = [...k.set_by, ...k.appended_by];
+          if (!want.length) {
+            if (dd.textContent.trim() !== 'no step') return k.name + ' written by ' + dd.textContent;
+            continue;
+          }
+          const got = [...dd.querySelectorAll('a.sl')].map((a) => a.dataset.key);
+          const b = is('the writers of ' + k.name, got.join(), want.join()) || is('how they write', [...dd.querySelectorAll('.note')].map((n) => n.textContent).join(), [...k.set_by.map(() => 'set'), ...k.appended_by.map(() => 'append')].join());
+          if (b) return b;
+        }
+        return '';
+      });
+      if (bad) return bad;
+      const k = ks.find((x) => x.set_by.length || x.appended_by.length);
+      return k ? follows('#state', () => skeys().find((li) => li.dataset.state === k.name).querySelector('[data-row="written"] a.sl')) : '';
+    },
+    SP3: async () => {
+      const ks = root ? root.state || [] : [];
+      if (!ks.length) return '';
+      const k = ks[ks.length - 1];
+      try {
+        location.hash = '#state';
+        await tick();
+        for (const li of skeys()) {
+          const b = li.querySelector('button[data-touch]');
+          const bad = !b ? li.dataset.state + ' has no "Steps on the map"' : is('the chip', b.textContent, 'Steps on the map') || big(b);
+          if (bad) return bad;
+        }
+        scrollTo(0, 0);
+        skeys().find((li) => li.dataset.state === k.name).querySelector('button[data-touch]').click();
+        await tick();
+        if (!location.hash.startsWith('#map') || touch() !== k.name) return '"Steps on the map" writes ' + location.hash;
+        if (!shown($('#lm-page-map')) || shown($('#lm-page-state'))) return '"Steps on the map" does not show the Line map';
+        return marked(k);
+      } finally {
+        await home();
+      }
+    },
+    SP9: async () => {
+      const ks = root ? root.state || [] : [];
+      if (!ks.length) return '';
+      const k = ks[ks.length - 1];
+      try {
+        location.hash = '#state=' + encodeURIComponent(k.name);
+        await tick();
+        const on = $$('#lm-page-state li.skey.on');
+        if (on.length !== 1 || on[0].dataset.state !== k.name) return 'the key ringed is ' + on.map((li) => li.dataset.state).join();
+        if (css(on[0], 'border-top-color') !== accent()) return 'the key is not ringed in --accent';
+        const r = on[0].getBoundingClientRect();
+        if (r.bottom < 0 || r.top > innerHeight) return 'the key is out of view, at ' + Math.round(r.top);
+        if (css(document.documentElement, 'scroll-behavior') === 'smooth') return 'the page scrolls smoothly';
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    U1: () =>
+      onPage('setup', () => {
+        const pg = $('#lm-page-setup .lm-pg');
+        const choose = $$('#lm-page-setup .chooser a.fl');
+        if (d.folder) {
+          const keys = d.folder.entries.filter((e) => e.key && d.files[e.key]).map((e) => e.key);
+          const bad = is('the chooser', choose.map((a) => a.dataset.file).join(), keys.join());
+          if (bad) return bad;
+          for (const a of choose) if (a.getBoundingClientRect().height < 40) return 'a chooser link is ' + Math.round(a.getBoundingClientRect().height) + ' px high';
+          if (choose.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.dataset.file).join() !== firstKey) return 'the chooser does not mark the looprail shown';
+        } else if (choose.length) return 'a page of one file has a chooser';
+        if (!root) return '';
+        const head = pg.querySelector('.lm-phead');
+        return (
+          is('the heading', head.querySelector('h2').textContent, 'Setup') ||
+          is('the sentence', head.querySelector('p').textContent, 'What ' + root.name + ', ' + base(root.path) + ', sets up around its steps.') ||
+          is('the blocks', groupTitles().join(' | '), setupTitles(root).join(' | ')) ||
+          fits('on Setup')
+        );
+      }),
+    U2: () =>
+      onPage('setup', () => {
+        const g = group('config.tmpdirs');
+        const want = root ? root.tmpdirs || [] : [];
+        if (!want.length) return g ? 'a Temp folders block shows' : '';
+        const lis = [...g.querySelectorAll('.list > li')];
+        return is('the temp folders', lis.map((li) => li.querySelector('.inname').textContent).join(), want.join()) || (lis.every((li) => li.querySelector('.type').textContent === 'environment variable of every step') ? '' : 'a temp folder does not say it is a variable of every step');
+      }),
+    U3: () =>
+      onPage('setup', () => {
+        const g = group('config');
+        const want = root ? root.config || [] : [];
+        if (!want.length) return g ? 'a Config block shows' : '';
+        const bad = is('the config keys', [...g.querySelectorAll('dl > div > dt')].map((x) => x.textContent).join(), want.map((c) => c.key).join());
+        if (bad) return bad;
+        return [...g.querySelectorAll('dl > div > dd')].every((x) => x.querySelector('.hl')) ? tokensRight(g) : 'a config value is not coloured';
+      }),
+    U4: () =>
+      onPage('setup', () => {
+        const g = group('inputs');
+        const want = root ? root.inputs || [] : [];
+        if (!want.length) return g ? 'an Inputs block shows' : '';
+        const lis = [...g.querySelectorAll('.list > li')];
+        const bad = is('the inputs', lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((i) => i.name).join());
+        if (bad) return bad;
+        for (const [i, x] of want.entries()) {
+          const li = lis[i];
+          if (x.group === 'derived' && x.value !== undefined && !li.querySelector('.inhead').textContent.includes('derived from ' + x.value)) return x.name + ' does not say what it is derived from';
+          if (x.group !== 'derived' && x.schema && x.schema.type && !li.querySelector('.inhead .type .hl .t-type')) return x.name + ' shows no type word';
+          const used = li.querySelector('.used');
+          const b = x.read_by.length ? is('the readers of ' + x.name, [...used.querySelectorAll('a.sl')].map((a) => a.dataset.key).join(), x.read_by.join()) : is('the readers of ' + x.name, used.textContent, "Read by no step's template.");
+          if (b) return b;
+        }
+        return tokensRight(g);
+      }),
+    U6: () =>
+      onPage('setup', () => {
+        const g = group('limits');
+        const want = root ? root.limits || [] : [];
+        if (!want.length) return g ? 'a Limits block shows' : '';
+        const rows = [...g.querySelectorAll('tbody tr')];
+        const bad = is('the limits', rows.map((tr) => tr.querySelector('td code').textContent).join(), want.map((l) => l.key).join());
+        if (bad) return bad;
+        for (const [i, l] of want.entries()) {
+          const tr = rows[i];
+          const slots = [...tr.querySelectorAll('.slots i')];
+          if (l.max_parallel > 0) {
+            const b = is('the slots of ' + l.key, slots.length, Math.min(16, l.max_parallel)) || is('the number of ' + l.key, tr.querySelector('.lnum') && tr.querySelector('.lnum').textContent, String(l.max_parallel));
+            if (b) return b;
+            const on = slots.filter((s) => s.classList.contains('on'));
+            const c = is('the filled slots of ' + l.key, on.length, filledOf(l));
+            if (c) return c;
+            const kind = (byName.get(l.steps[0]) || {}).kind;
+            const paint = kind ? probe('var(--f-' + kind + ', var(--edge))', 'background-color') : probe('var(--edge)', 'background-color');
+            if (on.length && css(on[0], 'background-color') !== paint) return 'a slot of ' + l.key + ' is ' + css(on[0], 'background-color') + ', not the fill of ' + (kind || '--edge');
+          } else if (slots.length) return l.key + ', which nothing caps, draws slots';
+          const d3 = is('the steps of ' + l.key, [...tr.querySelectorAll('td:last-child a.sl')].map((a) => a.dataset.key).join(), l.steps.join());
+          if (d3) return d3;
+        }
+        return css(g, 'grid-column-end') === '-1' ? fits('on Setup') : 'the Limits block is not wide';
+      }),
+    U7: () =>
+      onPage('setup', () => {
+        const g = group('agents');
+        const want = root ? root.agents || [] : [];
+        if (!want.length) return g ? 'a Named agents block shows' : '';
+        const lis = [...g.querySelectorAll(':scope > .list > li')];
+        const bad = is('the agents', lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((a) => a.name).join());
+        if (bad) return bad;
+        for (const [i, a] of want.entries()) {
+          const li = lis[i];
+          if (!li.querySelector('.inhead').textContent.includes('lifetime ' + a.lifetime)) return a.name + ' does not say its lifetime';
+          const llm = [...li.querySelectorAll('ol.llm > li')];
+          if (llm.length !== a.llm.length) return a.name + ' shows ' + llm.length + ' llm rows, want ' + a.llm.length;
+          for (const [j, l] of a.llm.entries()) {
+            const b = is('the keys of llm ' + j + ' of ' + a.name, [...llm[j].querySelectorAll('dt')].map((x) => x.textContent).join(), Object.keys(l).join());
+            if (b) return b;
+          }
+          const used = li.querySelector('.used');
+          if (a.operator !== used.textContent.includes("The run's operator")) return a.name + (a.operator ? ' is not marked as the operator' : ' is marked as the operator');
+          const c = a.steps.length ? is('the users of ' + a.name, [...used.querySelectorAll('a.sl')].map((x) => x.dataset.key).join(), a.steps.join()) : used.textContent.includes('Used by no step.') ? '' : a.name + ': ' + used.textContent;
+          if (c) return c;
+        }
+        return tokensRight(g);
+      }),
+    U8: () =>
+      onPage('setup', () => {
+        const g = group('operator');
+        const op = root && root.operator;
+        if (!op) return g ? 'an Operator block shows' : '';
+        if (!g) return 'no Operator block';
+        if (op.agent && g.querySelector('.inhead .inname').textContent !== 'agent = ' + JSON.stringify(op.agent)) return 'the operator reads ' + g.querySelector('.inhead').textContent;
+        if (op.source_span) {
+          const code = g.querySelector('figure.srcf pre.code');
+          const bad = is("the operator's lines", code && code.textContent, sourceLines(op.source_span).join('\n'));
+          if (bad) return bad;
+        }
+        if (op.brief && op.brief.text && g.querySelector('pre.brieftext').textContent !== op.brief.text) return "the operator's brief is not as written";
+        return tokensRight(g);
+      }),
+    U9: () =>
+      onPage('setup', () => {
+        const g = group('outputs');
+        const want = root ? root.outputs || [] : [];
+        if (!want.length) return g ? 'an Outputs block shows' : '';
+        const lis = [...g.querySelectorAll('.list > li')];
+        const bad = is('the outputs', lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((o) => o.name).join());
+        if (bad) return bad;
+        for (const [i, o] of want.entries()) if (lis[i].querySelector('.type code.hl').textContent !== o.from) return o.name + ' is not from ' + o.from;
+        return tokensRight(g);
+      }),
+    U10: () =>
+      onPage('setup', () => {
+        for (const t of root ? otherTables(root) : []) {
+          const g = group(t.name);
+          if (!g) return 'no block for [' + t.name + ']';
+          const code = g.querySelector('figure.srcf pre.code');
+          const lines = sourceLines(t.source_span).join('\n');
+          const bad = is('the title of [' + t.name + ']', g.querySelector('h3').textContent, '[' + t.name + ']') || is('the lines of [' + t.name + ']', code && code.textContent, lines);
+          if (bad) return bad;
+          const hid = [...code.querySelectorAll('.t-hid')];
+          if (hid.length !== lines.split(d.hidden).length - 1 || !hid.every(hidSpan)) return '[' + t.name + '] has ' + hid.length + ' masked values';
+          const tok = tokensRight(g);
+          if (tok) return tok;
+        }
+        return '';
+      }),
+    U13: () =>
+      onPage('setup', () =>
+        envGroup('request', (li, e) => {
+          const v = li.querySelector('[data-row="value"] dd');
+          if (!v) return e.name + ' shows no value';
+          if (e.value.includes(d.hidden)) {
+            const want = d.hidden + (e.takes && e.takes.length ? ' · takes ' + e.takes.join(', ') : '');
+            if (!hidSpan(v.firstElementChild)) return e.name + "'s value is no placeholder";
+            return is(e.name + "'s value", v.textContent, want);
+          }
+          if (!v.querySelector('code .hl')) return e.name + "'s template is not coloured";
+          return is(e.name + "'s value", v.textContent, e.value) || tokensRight(v);
+        }),
+      ),
+    U14: () => onPage('setup', () => envGroup('environment', (li, e) => (li.querySelector('[data-row="value"]') ? e.name + ' shows a value' : is(e.name + "'s note", li.querySelector('.inhead .type').textContent, 'set outside the file')))),
+    U15: () =>
+      onPage('setup', () =>
+        envGroup('provided', (li, e) => {
+          if (li.querySelector('[data-row="value"]')) return e.name + ' shows a value';
+          const scanned = e.at.some((a) => a.step);
+          const t = li.querySelector('.inhead .type').textContent;
+          if (!t.startsWith('looprail sets it when the run starts')) return e.name + "'s note reads " + t;
+          if (scanned !== li.classList.contains('found') || scanned !== t.includes("found in the command's text")) return e.name + (scanned ? ' is not marked as found in a command' : ' is marked as found in a command');
+          if (e.at.some((a) => a.table === 'config.tmpdirs') && !li.querySelector('a.bl[data-block="config.tmpdirs"]')) return e.name + ' does not link to the Temp folders';
+          return '';
+        }),
+      ),
+    U16: () =>
+      onPage('setup', () => {
+        const g = $('#lm-page-setup .eg[data-group="command"]');
+        if (g && g.querySelector('h4').textContent !== 'Read in a command (a reading of the text, not a declaration)') return 'the heading reads ' + g.querySelector('h4').textContent;
+        return envGroup('command', (li, e) => {
+          if (li.querySelector('[data-row="value"]')) return e.name + ' shows a value';
+          if (!li.classList.contains('found') || css(li, 'border-top-style') !== 'dashed') return e.name + ' has no dashed outline';
+          return is(e.name + "'s note", li.querySelector('.inhead .type').textContent, "found in the command's text");
+        });
+      }),
+    U5: async () => {
+      const want = root ? lives(root) : [];
+      const bad = await onPage('setup', () => {
+        const g = groups().find((x) => x.querySelector('h3').textContent === 'Values that travel');
+        if (!want.length) return g ? 'a "Values that travel" block shows' : '';
+        if (!g) return 'no "Values that travel" block';
+        const lis = [...g.querySelectorAll('ol.life > li')];
+        const b = is('the values that travel', lis.map((li) => li.querySelector('b code').textContent).join(), want.map((l) => 'steps.' + l.step + '.outputs.' + l.output).join());
+        if (b) return b;
+        for (const [i, l] of want.entries()) {
+          const got = [...lis[i].querySelectorAll('a.sl')].map((a) => a.dataset.key);
+          const c = is('the steps of ' + l.output, got.join(), [l.step, ...l.readers].join());
+          if (c) return c;
+          if (!lis[i].textContent.includes(l.step + ' makes it')) return l.output + ' does not say who makes it';
+        }
+        return '';
+      });
+      return bad;
+    },
+    U12: async () => {
+      const bad = await onPage('setup', () =>
+        envGroup('set', (li, e) => {
+          const v = li.querySelector('[data-row="value"] dd');
+          return v && v.children.length === 1 && hidSpan(v.firstElementChild) && v.textContent === d.hidden ? '' : e.name + "'s value reads " + (v && v.textContent);
+        }),
+      );
+      if (bad) return bad;
+      const e = root && (root.env || []).find((x) => x.at.some((a) => a.step && byName.has(a.step)));
+      return e ? follows('#setup', () => $$('#lm-page-setup li.env').find((li) => li.dataset.name === e.name && li.dataset.group === e.group).querySelector('[data-row="where"] a.sl')) : '';
+    },
+    U11: async () => {
+      if (!root) return '';
+      const bad = await onPage('setup', () => {
+        const g = group('env');
+        if (!g) return 'no "Environment and secrets" block';
+        const rows = root.env || [];
+        const want = rows.length
+          ? 'The variables and request secrets ' + base(root.path) + ' sets, sends and reads. Values are hidden; a value that is only {{ … }} is shown, because it names where the value comes from. Anything written elsewhere in the file is shown as written.'
+          : root.name + ' sets no environment variable, sends no request header and reads none from the environment.';
+        const b =
+          is('the heading', g.querySelector('h3').textContent, 'Environment and secrets') ||
+          is('the sentence', g.querySelector(':scope > p.from').textContent, want) ||
+          is('the groups', [...g.querySelectorAll('.eg')].map((x) => x.dataset.group + ':' + x.querySelector('h4').textContent).join(), envOrder.filter(([k]) => rows.some((e) => e.group === k)).map(([k, h]) => k + ':' + h).join()) ||
+          (rows.length || !('env' in root) ? '' : 'env is in the document with no row') ||
+          (css(g, 'grid-column-end') === '-1' ? '' : 'the block is not wide') ||
+          fits('on Setup');
+        if (b) return b;
+        const titles = groupTitles();
+        const at = titles.indexOf('Environment and secrets');
+        if (titles.slice(0, at).some((x) => !x.startsWith('Temp folders') && !x.startsWith('Config'))) return 'the block comes after ' + titles.slice(0, at).join(', ');
+        for (const li of g.querySelectorAll('li.env')) {
+          const e = rows.filter((x) => x.group === li.dataset.group)[[...g.querySelectorAll('li.env[data-group="' + li.dataset.group + '"]')].indexOf(li)];
+          if (!e || e.name !== li.dataset.name) return 'the row ' + li.dataset.name + ' is not in env';
+          const where = li.querySelector('[data-row="where"] dd');
+          if (where.querySelectorAll('a, code').length < e.at.length) return li.dataset.name + ' names ' + where.textContent + ' for ' + e.at.length + ' places';
+          const used = li.querySelector('[data-row="used by"] dd');
+          const c = is('the users of ' + e.name, used ? [...used.querySelectorAll('a.sl')].map((a) => a.dataset.key).join() : '', e.used_by.filter((n) => byName.has(n)).join());
+          if (c) return c;
+        }
+        return '';
+      });
+      if (bad) return bad;
+      // A table link stays on Setup, at its block, with the focus on the
+      // block's heading, and the address keeps it.
+      const tlink = await onPage('setup', () => {
+        const a = $('#lm-page-setup .env a.bl[data-block]');
+        return a ? a.dataset.block + '|' + (a.dataset.to || '') : '';
+      });
+      if (!tlink) return '';
+      const [name, to] = tlink.split('|');
+      try {
+        $$('#lm-page-setup .env a.bl[data-block]').find((a) => a.dataset.block === name).click();
+        await tick();
+        if (!location.hash.startsWith('#setup') || block() !== name) return 'a table link writes ' + location.hash;
+        if (to && at() !== to) return 'a table link of another looprail writes ' + location.hash;
+        const g = group(name);
+        if (!g || document.activeElement !== g.querySelector('h3')) return 'a table link leaves the focus on ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 60));
+        const r = g.getBoundingClientRect();
+        if (r.top < -1 || r.top > innerHeight) return 'a table link leaves its block at ' + Math.round(r.top);
+        const there = location.hash;
+        location.hash = '#map';
+        await tick();
+        location.hash = there;
+        await tick();
+        const g2 = group(name);
+        if (!g2 || block() !== name || g2.getBoundingClientRect().top > innerHeight) return 'the address ' + there + ' does not come back to its block';
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    U17: async () => {
+      if (!root) return '';
+      const want = (root.env_below || []).filter((b) => b.names > 0 && byName.has(b.step) && byName.get(b.step).runs);
+      const bad = await onPage('setup', () => {
+        const got = $$('#lm-page-setup [data-block="env"] a.dive[data-below]');
+        const b = is('the nested lines', got.map((a) => a.textContent).join(' | '), want.map((b) => b.step + ' runs ' + base(byName.get(b.step).runs.path) + ': ' + many(b.names, 'name', 'names')).join(' | '));
+        if (b) return b;
+        for (const a of got) if (a.getBoundingClientRect().height < 40) return 'a nested line is ' + Math.round(a.getBoundingClientRect().height) + ' px high';
+        return '';
+      });
+      if (bad || !want.length) return bad;
+      const b = want[0];
+      const child = d.files[byName.get(b.step).runs.file];
+      try {
+        await onPage('setup', () => '');
+        $$('#lm-page-setup [data-block="env"] a.dive[data-below]').find((a) => a.dataset.below === b.step).click();
+        await tick();
+        if (!location.hash.startsWith('#setup') || at() !== b.step || block() !== 'env') return 'a nested line writes ' + location.hash;
+        const rows = $$('#lm-page-setup [data-block="env"] li.env').map((li) => li.dataset.group + ':' + li.dataset.name);
+        const c = is("the child's rows", rows.join(), envOrder.flatMap(([k]) => (child.env || []).filter((e) => e.group === k).map((e) => k + ':' + e.name)).join()) || is('the rows the line counts', rows.length, b.names);
+        if (c) return c;
+        if (!$('#lm-page-setup .lm-phead').textContent.includes(child.name)) return "dived in, Setup does not show the child's";
+        return fits('on Setup dived in');
       } finally {
         await home();
       }

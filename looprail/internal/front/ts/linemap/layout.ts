@@ -221,4 +221,33 @@ namespace looprail.linemap.layout {
     const n = eachAtOnce(f, s);
     return n === null ? 3 : Math.max(2, Math.min(8, n));
   }
+
+  // Life is one output read at two or more later stages: the step that
+  // makes it, and each step that reads it, with the keys it is read in.
+  export interface Life {
+    step: string;
+    output: string;
+    kind: string;
+    readers: { step: string; in: string[] }[];
+  }
+
+  // lives are the values of f that travel: each output of a step that
+  // steps of two or more later stages read, in file order of the steps
+  // that make them, each with its readers in file order.
+  export function lives(f: FileDef): Life[] {
+    const stage = stages(f);
+    const out: Life[] = [];
+    for (const s of f.steps) {
+      for (const o of s.outputs) {
+        const readers = o.read_by.map((name) => {
+          const r = f.steps.find((x) => x.name === name);
+          const keys = (r?.reads || []).filter((x) => x.scope === 'steps' && x.step === s.name && x.field === 'outputs' && (!x.name || x.name === o.name)).flatMap((x) => x.in);
+          return { step: name, in: [...new Set(keys)] };
+        });
+        const later = new Set(readers.map((r) => stage.get(r.step)).filter((g) => g !== undefined && g > (stage.get(s.name) || 0)));
+        if (later.size >= 2) out.push({ step: s.name, output: o.name, kind: s.kind, readers });
+      }
+    }
+    return out;
+  }
 }

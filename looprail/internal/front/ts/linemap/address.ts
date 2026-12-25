@@ -122,7 +122,7 @@ namespace looprail.linemap.address {
     p.card = !!p.sel && q.get('card') === '1';
     p.view = viewed(p) && q.get('view') === 'toml' ? 'toml' : 'card';
     const block = q.has('block') ? decode(q.get('block')!) : null;
-    if (p.page === 'setup' && block && shown.tables?.some((t) => t.name === block)) p.block = block;
+    if (p.page === 'setup' && block && data.blocks(shown).includes(block)) p.block = block;
     return p;
   }
 

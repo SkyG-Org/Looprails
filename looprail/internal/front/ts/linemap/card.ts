@@ -87,7 +87,7 @@ namespace looprail.linemap.card {
 
   // valueOf is a value of the document, coloured as the file's format
   // writes it.
-  const valueOf = (f: FileDef, v: unknown): string => code(f.format === 'json' ? syntax.json(JSON.stringify(v)) : syntax.toml(tomlOf(v)));
+  export const valueOf = (f: FileDef, v: unknown): string => code(f.format === 'json' ? syntax.json(JSON.stringify(v)) : syntax.toml(tomlOf(v)));
 
   const note = (html: string): string => ' <span class="note">' + html + '</span>';
 
@@ -102,7 +102,7 @@ namespace looprail.linemap.card {
   }
 
   // typeOf is a schema in words, coloured, or nothing.
-  function typeOf(schema: unknown): string {
+  export function typeOf(schema: unknown): string {
     const w = schema === undefined ? '' : words.schemaWords(schema);
     return w ? ' <span class="type">' + syntax.words(w) + '</span>' : '';
   }
