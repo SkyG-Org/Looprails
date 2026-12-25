@@ -595,6 +595,20 @@ def "test python checks fail on a seeded violation of their own rule" [] {
   rm --recursive --force $top
 }
 
+def "test with-python-work removes its folder when the body passes and when it fails" [] {
+  let top = repo
+  let seen = $top | path join seen
+  assert equal (with-python-work test {|work| $work | save --force $seen; ($work | path join pycache) | path exists }) true
+  let passed = open --raw $seen
+  assert not ($passed | path exists) $"($passed) is left after a passing body"
+  let msg = error-of { with-python-work test {|work| $work | save --force $seen; error make --unspanned { msg: "seeded" } } }
+  assert equal $msg seeded
+  let failed = open --raw $seen
+  assert ($failed | str contains looprail-python-test.)
+  assert not ($failed | path exists) $"($failed) is left after a failing body"
+  rm --recursive --force $top
+}
+
 # The package's src = ["src"] makes looprail first-party, so it sorts in its
 # own block after a third-party import, in the check and in the fixer alike.
 def "test python-lint and its fixer sort looprail as first-party" [] {
@@ -1889,6 +1903,7 @@ def main [] {
     { name: "nix-build builds the release and the site, from every file they read", run: { test nix-build builds the release and the site, from every file they read } }
     { name: "python fixers are in the go group before generated", run: { test python fixers are in the go group before generated } }
     { name: "python checks fail on a seeded violation of their own rule", run: { test python checks fail on a seeded violation of their own rule } }
+    { name: "with-python-work removes its folder when the body passes and when it fails", run: { test with-python-work removes its folder when the body passes and when it fails } }
     { name: "python-lint and its fixer sort looprail as first-party", run: { test python-lint and its fixer sort looprail as first-party } }
     { name: "a staged python check ignores an unstaged edit", run: { test a staged python check ignores an unstaged edit } }
     { name: "auto-fix rewrites handwritten python once and leaves the generated modules", run: { test auto-fix rewrites handwritten python once and leaves the generated modules } }
