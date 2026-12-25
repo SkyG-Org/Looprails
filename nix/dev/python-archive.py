@@ -53,6 +53,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -518,6 +519,19 @@ def install_and_import(wheel: Path, version: str, cli_version: str = "") -> None
             run("-P", "-c", SMOKE_CLI, str(site), cli_version, str(fixture), cwd=away, env=env)
 
 
+def read_cli(folder: Path, target: str) -> tuple[bytes, str]:
+    """The CLI of TARGET, decompressed from looprail-OS-ARCH.gz in FOLDER,
+    or the problem that stops it."""
+    os_name, arch = target.split("/")
+    asset = folder / f"looprail-{os_name}-{arch}.gz"
+    if not asset.is_file():
+        return b"", f"{asset} is missing: --cli holds no CLI for {target}"
+    try:
+        return gzip.decompress(asset.read_bytes()), ""
+    except (OSError, EOFError, zlib.error) as e:
+        return b"", f"{asset} does not decompress: {e}"
+
+
 def build(
     src: str,
     version: str,
@@ -554,14 +568,9 @@ def build(
     run("-m", "build", "--no-isolation", "--wheel", "--outdir", str(dist), str(sdists[0]))
     pure = next(dist.glob("*-py3-none-any.whl"))
     for target in targets:
-        os_name, arch = target.split("/")
-        asset = Path(cli or "") / f"looprail-{os_name}-{arch}.gz"
-        if not asset.is_file():
-            return [f"{asset} is missing: --cli holds no CLI for {target}"]
-        try:
-            binary = gzip.decompress(asset.read_bytes())
-        except (OSError, EOFError) as e:
-            return [f"{asset} does not decompress: {e}"]
+        binary, problem = read_cli(Path(cli or ""), target)
+        if problem:
+            return [problem]
         data = platform_wheel(pure, binary, target)
         if platform_wheel(pure, binary, target) != data:
             return [f"the {target} wheel is not reproducible"]

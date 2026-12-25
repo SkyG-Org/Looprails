@@ -2,10 +2,12 @@
 module no rule names, and fails on a forbidden kind of file. A platform wheel
 fails on a RECORD that omits the CLI, a CLI that is missing, not executable,
 of another target or of another version, and a CLI that says another version
-when it runs. check_test.nu runs it: python3 -P
+when it runs. A compressed CLI that is missing, truncated or corrupt is a
+problem, not a traceback. check_test.nu runs it: python3 -P
 python_archive_test.py.
 """
 
+import gzip
 import importlib.util
 import shutil
 import struct
@@ -202,6 +204,27 @@ class PlatformWheel(unittest.TestCase):
     def test_a_cli_of_another_host_is_not_run(self) -> None:
         said = self.said(script(CLI), host="darwin/arm64")
         self.assertIn(f"the host is darwin/arm64, so it cannot run the CLI of {TARGET}", said)
+
+
+class CompressedCli(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.asset = self.dir / "looprail-linux-amd64.gz"
+
+    def test_a_good_asset_decompresses(self) -> None:
+        self.asset.write_bytes(gzip.compress(b"cli", mtime=0))
+        self.assertEqual(archive.read_cli(self.dir, TARGET), (b"cli", ""))
+
+    def test_a_missing_asset_is_a_problem(self) -> None:
+        self.assertIn("is missing: --cli holds no CLI for", archive.read_cli(self.dir, TARGET)[1])
+
+    def test_a_truncated_or_corrupt_asset_is_a_problem(self) -> None:
+        good = gzip.compress(b"cli" * 100, mtime=0)
+        corrupt = good[:10] + bytes(b ^ 0xFF for b in good[10:-8]) + good[-8:]
+        for data in (good[:-4], corrupt, b"not gzip"):
+            self.asset.write_bytes(data)
+            self.assertIn("does not decompress", archive.read_cli(self.dir, TARGET)[1], data)
 
 
 if __name__ == "__main__":
