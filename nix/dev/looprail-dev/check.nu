@@ -585,11 +585,17 @@ def python-files [root: path] {
   | sort
 }
 
-# A temp directory whose caches stay out of the checkout. Checks only read it.
-def python-work [name: string] {
+# Runs BODY with a temp directory whose caches stay out of the checkout, and
+# removes the directory after, whether BODY fails or not. A failure of BODY is
+# raised again.
+export def with-python-work [name: string, body: closure] {
   let work = ^mktemp -d -t $"looprail-python-($name).XXXXXX" | str trim
-  mkdir ($work | path join pycache) ($work | path join ruff) ($work | path join ty) ($work | path join xdg)
-  $work
+  try {
+    mkdir ($work | path join pycache) ($work | path join ruff) ($work | path join ty) ($work | path join xdg)
+    do $body $work
+  } finally {
+    rm --recursive --force $work
+  }
 }
 
 def python-env [work: path] {
@@ -627,38 +633,41 @@ export def python-archive-problems [kind: string, root: path, version: string] {
 def python-lint [c: record] {
   cd ($c.root | path join python)
   let files = python-files $c.root
-  let work = python-work lint
   let bin = python-tool ruff
-  with-env (python-env $work) {
-    logged $c $bin check --no-cache --config pyproject.toml ...$files | ignore
+  with-python-work lint {|work|
+    with-env (python-env $work) {
+      logged $c $bin check --no-cache --config pyproject.toml ...$files | ignore
+    }
   }
 }
 
 def python-format [c: record] {
   cd ($c.root | path join python)
   let files = python-files $c.root
-  let work = python-work format
   let bin = python-tool ruff
-  with-env (python-env $work) {
-    logged $c $bin format --check --no-cache --config pyproject.toml ...$files | ignore
+  with-python-work format {|work|
+    with-env (python-env $work) {
+      logged $c $bin format --check --no-cache --config pyproject.toml ...$files | ignore
+    }
   }
 }
 
 # ty checks the package with its own settings inside python/, and the files
 # outside it with the same Python version and warnings as errors.
 def python-types [c: record] {
-  let work = python-work types
   let bin = python-tool ty
   let package = $c.root | path join python | path expand
   let others = python-files $c.root | where {|p| not ($p | path expand | str starts-with $"($package)/") }
-  cd $package
-  with-env (python-env $work) {
-    logged $c $bin check | ignore
-  }
-  if ($others | is-not-empty) {
-    cd $c.root
+  with-python-work types {|work|
+    cd $package
     with-env (python-env $work) {
-      logged $c $bin check --python-version 3.11 --error-on-warning ...$others | ignore
+      logged $c $bin check | ignore
+    }
+    if ($others | is-not-empty) {
+      cd $c.root
+      with-env (python-env $work) {
+        logged $c $bin check --python-version 3.11 --error-on-warning ...$others | ignore
+      }
     }
   }
 }
@@ -666,22 +675,16 @@ def python-types [c: record] {
 def python-unit [c: record] {
   let py311 = python-tool python3.11
   let py = python-tool python3
-  let work = python-work unit
   let src = $c.root | path join python src | path expand
   let tests = $c.root | path join python tests | path expand
-  let back = $env.PWD
-  cd $work
-  try {
+  with-python-work unit {|work|
+    cd $work
     with-env (python-env $work | merge { PYTHONPATH: $src }) {
       for bin in [$py311 $py] {
         logged $c $bin -P -m unittest discover -s $tests -t $tests | ignore
       }
     }
-  } catch {|e|
-    cd $back
-    error make --unspanned { msg: $e.msg }
   }
-  cd $back
 }
 
 # Builds the wheels and sdist from a stamped copy, then checks them, with the
@@ -695,25 +698,26 @@ def python-dist [c: record] {
   let py = python-tool python3
   let version = "2026.12.17"
   let cli_version = $"($version)+c0ffee0"
-  let work = python-work dist
-  let src = $work | path join src
-  let cli = $work | path join cli
-  mkdir $src $cli
-  ^cp -a $"($c.root | path join python)/." $src
-  ^cp -a ($c.root | path join LICENSE) ($src | path join LICENSE)
   let targets = open ($c.root | path join nix/packages/release-targets.json)
-  go-generate-in $c
-  cd ($c.root | path join looprail)
-  for t in $targets {
-    let out = $cli | path join $"looprail-($t.os)-($t.arch)"
-    with-env { GOOS: $t.os, GOARCH: $t.arch, CGO_ENABLED: "0" } {
-      logged $c go build -trimpath $"-ldflags=-s -w -X main.version=($cli_version)" -o $out ./cmd/looprail | ignore
+  with-python-work dist {|work|
+    let src = $work | path join src
+    let cli = $work | path join cli
+    mkdir $src $cli
+    ^cp -a $"($c.root | path join python)/." $src
+    ^cp -a ($c.root | path join LICENSE) ($src | path join LICENSE)
+    go-generate-in $c
+    cd ($c.root | path join looprail)
+    for t in $targets {
+      let out = $cli | path join $"looprail-($t.os)-($t.arch)"
+      with-env { GOOS: $t.os, GOARCH: $t.arch, CGO_ENABLED: "0" } {
+        logged $c go build -trimpath $"-ldflags=-s -w -X main.version=($cli_version)" -o $out ./cmd/looprail | ignore
+      }
+      logged $c gzip -9 -n $out | ignore
     }
-    logged $c gzip -9 -n $out | ignore
-  }
-  let flags = $targets | each {|t| [--target $"($t.os)/($t.arch)"] } | flatten
-  with-env (python-env $work | merge { HOME: $work }) {
-    logged $c $py -P $python_archive_script build $src $version $version --cli $cli --cli-version $cli_version ...$flags | ignore
+    let flags = $targets | each {|t| [--target $"($t.os)/($t.arch)"] } | flatten
+    with-env (python-env $work | merge { HOME: $work }) {
+      logged $c $py -P $python_archive_script build $src $version $version --cli $cli --cli-version $cli_version ...$flags | ignore
+    }
   }
 }
 
