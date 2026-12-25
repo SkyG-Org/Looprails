@@ -50,15 +50,19 @@ test('every part reads back as it was written', () => {
   }
 });
 
-test('a view comes only with an open full card', () => {
-  for (const hash of ['#map&view=toml', '#map&sel=list&view=toml']) {
+test('a view comes only with an open full card or the overview', () => {
+  for (const hash of ['#map&sel=list&view=toml', '#state&view=toml', '#setup&view=toml']) {
     const p = address.read(hash, doc);
     assert.equal(p.view, 'card', hash);
     assert.equal(address.write(p, doc), hash.replace('&view=toml', ''));
   }
+  const o = address.read('#map&view=toml', doc);
+  assert.equal(o.view, 'toml', "the overview's view");
+  assert.equal(address.write(o, doc), '#map&view=toml');
+  assert.equal(address.write({ ...o, page: 'state' }, doc), '#state');
   const p = address.read('#map&sel=list&card=1&view=toml', doc);
   assert.equal(address.write({ ...p, card: false }, doc), '#map&sel=list');
-  assert.equal(address.write({ ...p, sel: null, card: false }, doc), '#map');
+  assert.equal(address.write({ ...p, sel: null, card: false }, doc), '#map&view=toml');
 });
 
 test('the spotlight and the marks of a state key exclude each other', () => {

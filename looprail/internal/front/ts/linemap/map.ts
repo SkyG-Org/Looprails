@@ -1,5 +1,6 @@
 // The Line map page: the sticky bar over the map with the glance strip, the
-// map, wide or narrow, and the key to it folded under it. Which map draws is
+// map, wide or narrow, the key to it folded under it, and the full card
+// (card.ts) under that, or as a sheet over the page. Which map draws is
 // a fit test, not a breakpoint: wide when its box is at least 0.85 of the
 // wide map's natural width, or 1000 px or wider, where a long line scrolls
 // inside its own box; narrow otherwise. The page decides again when the
@@ -32,7 +33,8 @@ namespace looprail.linemap.map {
   const shell =
     '<div class="lm-bar" id="lm-bar"><div class="lm-strip lm-glance" id="lm-strip" aria-live="polite"></div></div>' +
     '<div class="lm-mhost" id="lm-mhost"><div class="lm-mscroll"><div class="lm-map"></div></div></div>' +
-    '<div class="lm-legend" id="lm-legend"></div>';
+    '<div class="lm-legend" id="lm-legend"></div>' +
+    '<section class="lm-insp" id="lm-insp" hidden></section><div class="lm-scrim" id="lm-scrim" hidden></div>';
 
   // wideFits says f draws wide in a box of width box.
   export function wideFits(f: FileDef, box: number): boolean {
@@ -60,6 +62,17 @@ namespace looprail.linemap.map {
     spotlight.drawStrip(host.querySelector<HTMLElement>('#lm-strip')!, f, place.at, picked);
     spotlight.mark(map, f, picked);
     looprail.linemap.legend.draw(host.querySelector<HTMLElement>('#lm-legend')!, f);
+    looprail.linemap.card.draw(host.querySelector<HTMLElement>('#lm-insp')!, host.querySelector<HTMLElement>('#lm-scrim')!);
+  }
+
+  // opened brings the full card the spotlight card just opened to the
+  // reader: the focus on the sheet's Close under the breakpoint, else the
+  // panel scrolled to its top.
+  function opened(): void {
+    const insp = document.getElementById('lm-insp');
+    if (!insp || insp.hidden) return;
+    if (matchMedia(app().narrow).matches) insp.querySelector<HTMLElement>('[data-close]')?.focus({ preventScroll: true });
+    else insp.scrollIntoView({ block: 'start' });
   }
 
   // stopOf is the stop of the map that holds t.
@@ -117,7 +130,10 @@ namespace looprail.linemap.map {
       let el: HTMLElement | null;
       if (hit('[data-clear]')) end();
       else if ((el = hit('#lm-strip [data-role][data-key]'))) app().select(el.dataset.key!);
-      else if ((el = hit('.spot [data-card]'))) app().select(el.dataset.card!, { card: true, view: el.dataset.view === 'toml' ? 'toml' : 'card' });
+      else if ((el = hit('.spot [data-card]'))) {
+        app().select(el.dataset.card!, { card: true, view: el.dataset.view === 'toml' ? 'toml' : 'card', still: true });
+        opened();
+      }
       else if ((el = hit('.spot button.sc[data-state]'))) app().setState(el.dataset.state!);
       else if ((el = hit('.spot a.sl[data-key]'))) {
         e.preventDefault();
