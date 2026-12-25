@@ -15,6 +15,11 @@ TMPDIR = {}
 GOTMPDIR = {}
 
 [inputs.static]
+checkpoint = {
+  description = "Commit and push coder rounds before checks and publish completed merges.",
+  schema = { type = "boolean" },
+  default = false
+}
 task = {
   description = "What to build or fix.",
   schema = { type = "string", minLength = 1 }
@@ -200,10 +205,12 @@ looprail = ".agents/looprails/auto-fix.toml"
 
 [[step.stage]]
 kind = "shell"
-description = "Stages every change, new files included, so the Nix flake build in the checks sees them. It commits nothing: the code loop commits after implement."
+description = "Stages every change, new files included, so the Nix flake build in the checks sees them. With checkpoint, commits and pushes unless a merge is open."
 needs = ["auto-fixes"]
 cwd = "{{ inputs.worktree }}"
-run = ["git add -A"]
+run = [
+  "if {{ inputs.checkpoint }}; then looprail-dev branch checkpoint true; else git add -A; fi"
+]
 
 [[step.checks]]
 kind = "looprail"

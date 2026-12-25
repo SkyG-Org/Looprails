@@ -247,6 +247,7 @@ outputs = {
         type = "object",
         required = ["task", "worktree", "merge_main", "remote", "resolve"],
         properties = {
+          checkpoint = { type = "boolean" },
           task = { type = "string" },
           worktree = { type = "string" },
           merge_main = { type = "string" },
@@ -264,6 +265,7 @@ outputs = {
         type = "object",
         required = ["task", "worktree", "merge_main", "base", "remote"],
         properties = {
+          checkpoint = { type = "boolean" },
           task = { type = "string" },
           worktree = { type = "string" },
           merge_main = { type = "string" },
@@ -289,7 +291,7 @@ description = "Pushes the branch, with an empty commit when it has none yet, and
 needs = ["setup"]
 cwd = "{{ steps.ticket.outputs.worktree }}"
 run = [
-  "looprail-dev pr open {{ inputs.issue }} {{ steps.ticket.outputs.title }} --base {{ inputs.base }} --empty > $LOOPRAIL_OUTPUTS"
+  "looprail-dev pr open {{ steps.ticket.outputs.title }} --issue {{ inputs.issue }} --base {{ inputs.base }} --empty > $LOOPRAIL_OUTPUTS"
 ]
 outputs = {
   url = {
@@ -377,6 +379,7 @@ outputs = {
         type = "object",
         required = ["task", "worktree", "feedback"],
         properties = {
+          checkpoint = { type = "boolean" },
           task = { type = "string" },
           worktree = { type = "string" },
           feedback = {

@@ -15,6 +15,11 @@ TMPDIR = {}
 GOTMPDIR = {}
 
 [inputs.static]
+checkpoint = {
+  description = "Commit and push coder rounds before checks and publish completed merges.",
+  schema = { type = "boolean" },
+  default = false
+}
 worktree = {
   description = "The checkout whose branch origin/main is merged into, relative to the directory looprail runs in.",
   schema = { type = "string", minLength = 1 },
@@ -94,7 +99,7 @@ kind = "shell"
 description = "With merge_main, commits a merge the coder finished, or commits the work and merges origin/main in without committing when main moved."
 cwd = "{{ inputs.worktree }}"
 run = [
-  "looprail-dev merge start {{ inputs.merge_main }} --remote {{ inputs.remote }} > $LOOPRAIL_OUTPUTS"
+  "looprail-dev merge start {{ inputs.merge_main }} --remote {{ inputs.remote }} > $LOOPRAIL_OUTPUTS && looprail-dev branch publish {{ inputs.checkpoint }}"
 ]
 outputs = {
   conflicted = {
@@ -135,7 +140,7 @@ description = "Commits a clean merge every check passed on, or hands back what t
 needs = ["checks"]
 cwd = "{{ inputs.worktree }}"
 run = [
-  "looprail-dev merge settle {{ inputs.merge_main }} {{ steps.merge.outputs.conflicted }} --remote {{ inputs.remote }} > $LOOPRAIL_OUTPUTS"
+  "looprail-dev merge settle {{ inputs.merge_main }} {{ steps.merge.outputs.conflicted }} --remote {{ inputs.remote }} > $LOOPRAIL_OUTPUTS && looprail-dev branch publish {{ inputs.checkpoint }}"
 ]
 # code-loop.toml appends this feedback to its state's feedback, whose items
 # also hold a review finding's files and evidence, and a looprail loads only
@@ -177,7 +182,7 @@ kind = "shell"
 description = "With resolve, hands the coder the task, the checkout and what settle left; otherwise, or when settle left nothing, hands it nothing."
 needs = ["settle"]
 run = [
-  '''jq --argjson resolve {{ inputs.resolve }} --arg task {{ inputs.task }} --arg worktree {{ inputs.worktree }} '{items: (if ($resolve | not) or (.feedback | length) == 0 then [] elif $task == "" then error("resolve needs the task.") else [{task: $task, worktree: $worktree, feedback: .feedback}] end)}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
+  '''jq --argjson resolve {{ inputs.resolve }} --arg task {{ inputs.task }} --argjson checkpoint {{ inputs.checkpoint }} --arg worktree {{ inputs.worktree }} '{items: (if ($resolve | not) or (.feedback | length) == 0 then [] elif $task == "" then error("resolve needs the task.") else [{task: $task, worktree: $worktree, checkpoint: $checkpoint, feedback: .feedback}] end)}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
 ]
 outputs = {
   items = {
@@ -188,6 +193,7 @@ outputs = {
         type = "object",
         required = ["task", "worktree", "feedback"],
         properties = {
+          checkpoint = { type = "boolean" },
           task = { type = "string" },
           worktree = { type = "string" },
           feedback = {

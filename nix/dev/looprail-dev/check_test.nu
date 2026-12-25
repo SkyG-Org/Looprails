@@ -11,6 +11,7 @@ use branch.nu *
 use diff.nu *
 use autofix.nu *
 use merge.nu *
+use task.nu *
 use ticket.nu [ticket-of prs-for]
 use pr.nu [body-for-base issue-to-close]
 use worktree.nu *
@@ -1351,6 +1352,12 @@ def "test diff --base shows what changed after base and leaves out what a merge 
   rm --recursive --force $top $origin $other
 }
 
+  let task = main task read abc | from json
+  assert equal $task.branch "task/ba7816bf8f01"
+  assert equal $task.items.0.checkpoint true
+  let resumed = main task read abc --reuse $task.branch | from json
+  assert equal $resumed.start "origin/task/ba7816bf8f01"
+  assert equal $resumed.catch_up.0.resolve true
 def "test ticket read hands the code loop origin/main as its base" [] {
   let found = ticket-of { number: 7, title: "Fix it", body: "", comments: [], issueType: null } ".worktrees"
   assert equal $found.items.0.base "origin/main"
@@ -1388,7 +1395,7 @@ def "test ticket read --reuse starts from the earlier branch and catches it up w
   assert equal $reused.worktree ".worktrees/bug-7-old"
   assert equal $reused.start "origin/bug/7/old"
   assert equal ($reused.catch_up | length) 1
-  assert equal ($reused.catch_up.0 | reject task) { worktree: ".worktrees/bug-7-old", merge_main: "Fix it", remote: "origin/ticket/3/x", resolve: true }
+  assert equal ($reused.catch_up.0 | reject task) { worktree: ".worktrees/bug-7-old", merge_main: "Fix it", remote: "origin/ticket/3/x", checkpoint: true, resolve: true }
   assert str contains $reused.task "bug/7/old already holds work"
 }
 
@@ -1616,12 +1623,15 @@ def "test worktree add records the ticket, its commits carry it once, and worktr
   let path = do $add
   assert equal (do $add) $path "a resumed run keeps the worktree"
   "work\n" | save ($path | path join work.txt)
-  do { cd $path; main branch commit "Fix it" } | ignore
+  do { cd $path; main branch checkpoint false }
+  assert equal (^git -C $path rev-parse HEAD) (^git -C $top rev-parse HEAD)
+  do { cd $path; main branch checkpoint true } | ignore
+  assert equal (^git -C $origin rev-parse $branch) (^git -C $path rev-parse HEAD)
   "docs\n" | save ($path | path join docs.txt)
   do { cd $path; main branch commit "(issue-5): Fix it - Sync the docs (#5)" } | ignore
   assert equal (^git -C $path log --format=%s origin/main..HEAD | lines) [
     "(issue-5): Fix it - Sync the docs (#5)"
-    "(issue-5): Fix it (#5)"
+    "(issue-5): Checkpoint coder changes (#5)"
   ]
   ^git -C $path push -q origin $"($branch):main"
   do { cd $top; main worktree remove $path }
@@ -1807,8 +1817,8 @@ def main [] {}
 # Every command main.nu defines, as it is typed after `looprail-dev`.
 const nested_commands = [
   "check" "check list" "hook" "hook pre-commit" "hook pre-push" "auto-fix" "lint" "test" "gen" "gen site" "run" "demo"
-  "diff" "branch" "branch update-main" "branch start" "branch commit" "merge" "merge start" "merge settle"
-  "worktree" "worktree add" "worktree remove" "ticket" "ticket read" "ticket pr" "pr" "pr open" "pr merge" "pr scrap"
+  "diff" "branch" "branch update-main" "branch start" "branch commit" "branch checkpoint" "branch publish" "merge" "merge start" "merge settle"
+  "worktree" "worktree add" "worktree remove" "task" "task read" "task pr" "ticket" "ticket read" "ticket pr" "pr" "pr open" "pr merge" "pr scrap"
   "scope" "scope read" "scope print" "scope issues" "scope link" "wave" "wave open" "wave report" "wave close"
   "followup" "followup list" "followup check" "followup items" "followup close" "followup report"
   "planned" "planned list" "planned checklist" "planned check-review" "planned triage" "planned check" "planned done"

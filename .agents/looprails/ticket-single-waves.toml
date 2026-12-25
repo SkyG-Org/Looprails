@@ -230,7 +230,7 @@ description = "Pushes the ticket branch, with an empty commit when it has none y
 needs = ["setup"]
 cwd = "{{ steps.ticket.outputs.worktree }}"
 run = [
-  "looprail-dev pr open {{ inputs.issue }} {{ steps.ticket.outputs.title }} --empty > $LOOPRAIL_OUTPUTS"
+  "looprail-dev pr open {{ steps.ticket.outputs.title }} --issue {{ inputs.issue }} --empty > $LOOPRAIL_OUTPUTS"
 ]
 outputs = {
   url = {

@@ -14,7 +14,7 @@ This page covers working on this repo's code: the environment, where code goes, 
 `looprail-dev` has two kinds of commands:
 
 - The day-to-day commands for working on the code: `check`, `hook`, `auto-fix`, `lint`, `test`, `gen`, `diff`, `scratch`, `run` and `demo`.
-- The workflow helpers, the shell steps of the looprails in `.agents/looprails/`: `merge`, `branch`, `worktree`, `ticket`, `pr`, `scope`, `wave`, `followup`, `planned`, `release`, `fix-main` and `decide`.
+- The workflow helpers, the shell steps of the looprails in `.agents/looprails/`: `merge`, `branch`, `worktree`, `ticket`, `task`, `pr`, `scope`, `wave`, `followup`, `planned`, `release`, `fix-main` and `decide`.
 
 Each use is one nushell module in `nix/dev/looprail-dev/`, and the helpers several uses share are in `shared.nu`. A use with one action of its own is a top-level command, such as `looprail-dev diff`. A use with several nests them as `looprail-dev <group> <action>`, such as `looprail-dev merge start`.
 
@@ -132,6 +132,10 @@ GitHub Releases is the only channel until PyPI publishing returns, on the Nix ru
 The release does not sync the docs. `looprail-dev release docs` commits and pushes what a docs-sync run left changed on main, when you run one by hand.
 
 The run hands back the release's link and its tag. `publish` creates the release with your `gh`, so it starts `.github/workflows/pages.yml`, which deploys the site from that tag to GitHub Pages, as [The website](site.md#deploying-it) says. It also starts `.github/workflows/python-release.yml`, which attaches the Python package to that release, as [The Python package](#the-python-package) says.
+
+### Single tasks and tickets
+
+Use `task-single.toml` with a text `task` or `ticket-single.toml` with an issue number. The task branch is `task/<hash>`, where the hash is the first 12 hex digits of SHA-256 over the exact task text. Repeating the task offers to reuse its open pull request or start over. Both workflows push coder changes before checks, leave open merges for the merge step to commit and push, and file remaining must-fix findings in one follow-up issue after landing.
 
 ### The start check of the heavy looprails
 

@@ -32,7 +32,7 @@ export def ticket-of [issue: record, root: string, base: string = "main", prefix
   } else { issue-text $issue }
   let merge_main = $issue.title
   let remote = $"origin/($base)"
-  let item = { task: $task, worktree: $worktree, merge_main: $merge_main, base: $remote, remote: $remote }
+  let item = { task: $task, worktree: $worktree, merge_main: $merge_main, base: $remote, remote: $remote, checkpoint: true }
   {
     issue: $issue.number, title: $issue.title, branch: $branch, worktree: $worktree, task: $task
     start: (if $reusing { $"origin/($branch)" } else { $remote })

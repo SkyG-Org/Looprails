@@ -15,6 +15,11 @@ TMPDIR = {}
 GOTMPDIR = {}
 
 [inputs.static]
+checkpoint = {
+  description = "Commit and push coder rounds before checks and publish completed merges.",
+  schema = { type = "boolean" },
+  default = false
+}
 task = {
   description = "What to build or fix.",
   schema = { type = "string", minLength = 1 }
@@ -149,7 +154,7 @@ kind = "shell"
 description = "Hands implement the task and the checkout, with the state's feedback and decisions, then empties the state's feedback."
 needs = ["start"]
 run = [
-  '''jq --arg task {{ inputs.task }} --arg worktree {{ inputs.worktree }} '{items: [{task: $task, worktree: $worktree, feedback: .feedback, decisions: .decisions}]}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
+  '''jq --arg task {{ inputs.task }} --argjson checkpoint {{ inputs.checkpoint }} --arg worktree {{ inputs.worktree }} '{items: [{task: $task, worktree: $worktree, checkpoint: $checkpoint, feedback: .feedback, decisions: .decisions}]}' "$LOOPRAIL_STATE" > "$LOOPRAIL_OUTPUTS"''',
   '''echo 'feedback=[]' >> "$LOOPRAIL_STATE_UPDATES"''',
 ]
 outputs = {
@@ -161,6 +166,7 @@ outputs = {
         type = "object",
         required = ["task", "worktree", "feedback", "decisions"],
         properties = {
+          checkpoint = { type = "boolean" },
           task = { type = "string" },
           worktree = { type = "string" },
           feedback = {

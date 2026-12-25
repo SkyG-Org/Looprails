@@ -10,6 +10,7 @@ use branch.nu *
 use diff.nu *
 use merge.nu *
 use worktree.nu *
+use task.nu *
 use ticket.nu *
 use pr.nu *
 use scope.nu *
