@@ -183,3 +183,72 @@ func TestMCPPasteSignsIn(t *testing.T) {
 		t.Errorf("calls %d", srv.Calls.Load())
 	}
 }
+
+// A registration answer the go-sdk cannot read, which holds the client's
+// secret, shows on the form of run --std as its failure, and no byte of it
+// reaches the events or any file of the run: its folder, or the runs
+// folder, where the events of a run at its sign-in are kept until it
+// starts.
+func TestStdHidesAnUnreadableRegistration(t *testing.T) {
+	const secret = "Zx9q7Lm"
+	srv := mcpauthtest.Start(t, mcpauthtest.Options{RegisterStatus: http.StatusCreated, RegisterBody: `{"client_id":"c-Wq3","client_secret":"` + secret + `","redirect_uris":"x"}`})
+	dir, runs := filepath.Join(t.TempDir(), "run"), filepath.Join(t.TempDir(), "runs")
+	cmd := exec.Command(os.Args[0], "run", "--std", "--dir", dir, writeLooprail(t, signInLooprail(srv.URL)))
+	cmd.Env = append(os.Environ(), asCLIEnv+"=1", rundir.RunDirEnv+"="+runs)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, wait := startAnotherWith(t, cmd, stdin)
+	var form stdLine
+	waitfor.WaitFor(t, "the failed sign-in form", func() bool {
+		for _, l := range stdLines(stdout) {
+			if l.Event == "authorize" && len(l.Servers) == 1 && l.Servers[0].State == events.AuthorizeFailed {
+				form = l
+				return true
+			}
+		}
+		return false
+	})
+	const want = "failed to decode successful registration response: the registration endpoint's answer could not be read"
+	if !strings.HasSuffix(form.Servers[0].Error, want) {
+		t.Errorf("the failure %q", form.Servers[0].Error)
+	}
+	parts := []string{secret, "c-Wq3", "redirect_uris"}
+	// leaks reports each file of the run that holds a byte of the answer,
+	// and returns those that hold the failure.
+	leaks := func(when string) (holding []string) {
+		for _, root := range []string{dir, runs} {
+			filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+				if err != nil || info.IsDir() {
+					return nil
+				}
+				b, _ := os.ReadFile(p)
+				if strings.Contains(string(b), want) {
+					holding = append(holding, p)
+				}
+				for _, part := range parts {
+					if strings.Contains(string(b), part) {
+						t.Errorf("%s, %s holds %q", when, p, part)
+					}
+				}
+				return nil
+			})
+		}
+		return holding
+	}
+	if holding := leaks("on the form"); len(holding) == 0 {
+		t.Error("no file of the run holds the failure the form shows, so none of its events was read")
+	}
+	b, _ := json.Marshal(map[string]any{"id": "cancel", "authorize": events.AuthorizeChoice{Form: form.ID, Action: events.AuthorizeCancel}})
+	if _, err := stdin.Write(append(b, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	for _, part := range parts {
+		if strings.Contains(stdout.String(), part) {
+			t.Errorf("the events hold %q", part)
+		}
+	}
+	leaks("once the run ended")
+}

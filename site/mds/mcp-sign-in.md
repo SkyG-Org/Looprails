@@ -18,7 +18,7 @@ The form lists each server with its address, its authorization server and its sc
 2. **Come back.** When the browser is on this machine, looprail takes the sign-in at its redirect address, `http://127.0.0.1:33418/callback`, by itself. Elsewhere, the browser fails to load that address: copy the address it ended on, and paste it into the form.
 
 - Whichever comes first ends that server's sign-in. A pasted address goes straight to the redirect address and is never kept in the run folder.
-- A failed sign-in says why in the server's place: what an authorization server answered shows as its status and error code only, and secrets and the values of `env` variables are hidden. Try again makes a new link.
+- A failed sign-in says why in the server's place: what an authorization server answered, at its token or registration endpoint, shows as its status and error code only, and secrets and the values of `env` variables are hidden. Try again makes a new link.
 - Cancel ends the run before any step, or fails the step that asked.
 - The terminal UI shows the form on the whole screen, its title saying how many servers are done: the servers on the left, and on the right the two numbered steps over the numbered choices. Its paste field says what the address starts with. The page shows one server at a time, in three steps, under `Server 1 of 2`.
 - Over `--std` the form is the `authorize` event, answered by the `authorize` reply. A paste with no address is refused there, on the page and over MCP, and one that reaches the sign-in needs no other answer. Over MCP it is the pending request `authorize`, answered by `provide_looprail_input` with `authorize`. The [protocol](https://looprails.io/guide/#stdio) and the [MCP tools](https://looprails.io/guide/#mcp) say more.
