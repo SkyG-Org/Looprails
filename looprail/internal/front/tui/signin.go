@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -13,6 +14,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/harnessauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/mcpauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // SignIn shows a sign-in that no run holds, as looprail list starts one
@@ -100,6 +102,49 @@ type signInForm struct {
 	answers chan events.AuthorizeChoice
 }
 
+// cleanAuthorize is form with no control character in any of its texts,
+// as text.Clean cleans them, so a server or harness a looprail file names
+// cannot repaint the terminal of the sign-in screen that looprail list
+// opens. The ids, states and addresses the screen hands back stay as they
+// are, and so does each harness's command, which the screen runs and draws
+// cleaned; the links lose nothing, as a valid one holds no control
+// character.
+func cleanAuthorize(form events.Authorize) events.Authorize {
+	form.File, form.Step = text.Clean(form.File), text.Clean(form.Step)
+	form.Servers = slices.Clone(form.Servers)
+	for i, s := range form.Servers {
+		s.Name, s.URL, s.Issuer = text.Clean(s.Name), text.Clean(s.URL), text.Clean(s.Issuer)
+		s.Link, s.Error = text.Clean(s.Link), text.CleanLines(s.Error)
+		s.Scopes = cleanAll(s.Scopes)
+		form.Servers[i] = s
+	}
+	form.Harnesses = slices.Clone(form.Harnesses)
+	for i, h := range form.Harnesses {
+		h.Name, h.Link, h.Hint = text.Clean(h.Name), text.Clean(h.Link), text.CleanLines(h.Hint)
+		h.Error = text.CleanLines(h.Error)
+		h.Agents, h.Terminal = cleanAll(h.Agents), cleanAll(h.Terminal)
+		h.Methods = slices.Clone(h.Methods)
+		for j, m := range h.Methods {
+			m.Name, m.Description = text.Clean(m.Name), text.Clean(m.Description)
+			h.Methods[j] = m
+		}
+		form.Harnesses[i] = h
+	}
+	return form
+}
+
+// cleanAll is each of ss cleaned as text.Clean cleans it.
+func cleanAll(ss []string) []string {
+	if ss == nil {
+		return nil
+	}
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = text.Clean(s)
+	}
+	return out
+}
+
 // signInEnded is the sign-in ended.
 type signInEnded struct{}
 
@@ -119,7 +164,7 @@ func (m *signIn) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case signInForm:
-		form := msg.form
+		form := cleanAuthorize(msg.form)
 		m.req = &runmodel.Request{ID: form.ID, Kind: runmodel.KindAuthorize, Step: form.Step, Authorize: &form}
 		m.answers = msg.answers
 	case signInEnded:

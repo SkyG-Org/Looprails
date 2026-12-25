@@ -20,7 +20,8 @@ check both run this file, so the rules live in one place.
         offline into a temporary target and imports it outside SRC, then, when
         a target is the host's, installs its wheel the same way and runs a
         looprail through cli_path() with no looprail on PATH. With DAY, a
-        release, VERSION must be DAY or DAY.postN.
+        release, VERSION must be DAY: one looprail release a day, and its
+        Python package has the release's date for its version.
 
     python-archive.py said DIST --target OS/ARCH --cli-version V
         OS/ARCH is the host's. Runs `looprail version` of the CLI unpacked
@@ -30,7 +31,7 @@ check both run this file, so the rules live in one place.
 
 A platform wheel's version is the CLI's for the same commit, without the
 CLI's local +REV part, which PyPI refuses: the CLI says YYYY.M.D+REV for the
-release VERSION YYYY.M.D or YYYY.M.D.postN, and YYYY.M.D-dev+REV for the
+release VERSION YYYY.M.D, and YYYY.M.D-dev+REV for the
 local build YYYY.M.D.dev0+gREV, as nix/packages/version.nix makes them. The
 CLI has no --version flag; `looprail version` prints it. dist and build can
 run only the host's CLI, so they check the CLI of another target only to
@@ -304,8 +305,8 @@ def binary_format(data: bytes) -> str:
 
 def cli_version_problem(cli_version: str, version: str) -> str | None:
     """Whether the CLI version is the one built from the commit of VERSION."""
-    release = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(\.post[1-9][0-9]*)?", version)
-    if release and re.fullmatch(re.escape(release[1]) + r"\+[0-9a-f]+", cli_version):
+    release = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+    if release and re.fullmatch(re.escape(version) + r"\+[0-9a-f]+", cli_version):
         return None
     local = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)\.dev0\+(.+)", version)
     if local and cli_version.startswith(local[1] + "-dev+"):
@@ -483,9 +484,9 @@ def host_target() -> str | None:
 
 
 def release_problem(version: str, day: str) -> str | None:
-    if re.fullmatch(re.escape(day) + r"(\.post[1-9][0-9]*)?", version):
+    if version == day:
         return None
-    return f"{version} is not {day} or {day}.postN"
+    return f"{version} is not the release version {day}"
 
 
 def run(*args: str, cwd: str | None = None, env: dict[str, str] | None = None) -> None:

@@ -682,6 +682,9 @@ run = ["echo first; while [ ! -f `+gate+` ]; do sleep 0.02; done; echo last"]
 	}
 }
 
+// A shell step hides the values of the variables the MCP servers name in
+// output.log, in the task log's records, in its live lines, in its error
+// and in the events.
 func TestShellOutputLogHidesSecrets(t *testing.T) {
 	const secret = "s3cr3t-token-value"
 	t.Setenv("LOOPRAIL_TEST_TOKEN", secret)
@@ -700,6 +703,15 @@ run = ["printf 'token %s, ' \"$LOOPRAIL_TEST_TOKEN\"; sleep 0.1; echo \"again $L
 		if strings.Contains(rec.Text, secret) || strings.Contains(string(rec.Data), secret) {
 			t.Errorf("record %+v holds the secret", rec)
 		}
+	}
+	if strings.Contains(r.output, secret) || !strings.Contains(r.output, "token [env.LOOPRAIL_TEST_TOKEN], again [env.LOOPRAIL_TEST_TOKEN]\n") {
+		t.Errorf("the live output is %q", r.output)
+	}
+	if got := r.st.get("a").Error; strings.Contains(got, secret) || !strings.Contains(got, "token [env.LOOPRAIL_TEST_TOKEN], again [env.LOOPRAIL_TEST_TOKEN]") {
+		t.Errorf("the step's error is %q", got)
+	}
+	if b, err := json.Marshal(r.st.events); err != nil || strings.Contains(string(b), secret) {
+		t.Errorf("the events hold the secret: %v", err)
 	}
 }
 

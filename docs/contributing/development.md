@@ -103,19 +103,21 @@ A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `20
 
 `nix/packages/version.nix` adds `python` beside the CLI versions, which stay as they are. A local build is `YYYY.M.D.dev0+g<shortrev>`. A dirty rev replaces `-` with `.`, so the label stays a PEP 440 local version. With no rev it is `YYYY.M.D.dev0+dirty`.
 
-A release is the commit's UTC date, `day`, as `YYYY.M.D`, then `.post1` and so on for another release that day. `nix/packages/looprail-python-dist.nix` takes that public version and `day` when `release` is true, and refuses a development stamp or a date that is not `day`. `nix/dev/python-archive.py build` stamps, builds, checks and imports the archives, and the `python-dist` check runs the same command, so the two cannot drift.
+A release's version is the commit's UTC date, `day`, as `YYYY.M.D`, the date of the looprail release `looprail-YYYY.M.D` it is attached to. There is one looprail release a day, so the date alone is a unique version, and a broken wheel is fixed by the next day's release. `nix/packages/looprail-python-dist.nix` takes that public version and `day` when `release` is true, and refuses a development stamp or a date that is not `day`. `nix/dev/python-archive.py build` stamps, builds, checks and imports the archives, and the `python-dist` check runs the same command, so the two cannot drift.
 
 The archive rules name no module of the package, so adding one needs no change to them. They require `protocol.py`, `py.typed`, `_version.py` and the license, and in the sdist `pyproject.toml`, `README.md`, `looprail_model.py` and the tests too. They reject by kind what must never ship: Go files, schema JSON, `looprail-gen`, site, docs and docgen files. They also check the version stamp and metadata, `RECORD`, the wheel tags and the bundled CLI.
 
-The release workflow allows only the next version of that commit's day, the bare day or `.postN` one higher than any Python release already published that day. The git copy of `_version.py` stays `0.dev0`. The stamp is written only in the temporary copy the archives are built from. The CLI's `+rev` is a local version a public upload rejects, so the Python release version omits it and the release keeps the commit.
+The release workflow takes the version from the release's tag, and `python-version-of-tag` in `release.nu` fails unless it is the tag's commit's day. The git copy of `_version.py` stays `0.dev0`. The stamp is written only in the temporary copy the archives are built from. The CLI's `+rev` is a local version a public upload rejects, so the Python release version omits it and the release keeps the commit.
 
-So a platform wheel's version is its CLI's without the `+rev`: `looprail version` of the bundled CLI says `YYYY.M.D+rev` in the wheel `YYYY.M.D` or `YYYY.M.D.postN`, and `YYYY.M.D-dev+rev` in the local build `YYYY.M.D.dev0+g<rev>`. `cli_version_problem` in `nix/dev/python-archive.py` is that rule. The CLI has no `--version` flag. `nix/dev/python_archive_test.py` feeds the archive rules a pure wheel with a new module or a forbidden file, and bad platform wheels, and the `tooling` check runs it.
+So a platform wheel's version is its CLI's without the `+rev`: `looprail version` of the bundled CLI says `YYYY.M.D+rev` in the wheel `YYYY.M.D`, and `YYYY.M.D-dev+rev` in the local build `YYYY.M.D.dev0+g<rev>`. `cli_version_problem` in `nix/dev/python-archive.py` is that rule. The CLI has no `--version` flag. `nix/dev/python_archive_test.py` feeds the archive rules a pure wheel with a new module or a forbidden file, and bad platform wheels, and the `tooling` check runs it.
 
-GitHub Releases is the channel. `.github/workflows/python-release.yml` runs on a protected `python-vYYYY.M.D` tag, and on a manual rehearsal. Either way the commit must be on main. It builds one platform wheel for each target of `nix/packages/release-targets.json`, carrying the CLI of the same commit, the pure `py3-none-any` wheel and the sdist.
+`.github/workflows/python-release.yml` runs when a release tagged `looprail-YYYY.M.D` is published, and by hand with such a tag, to rerun the Python release of an existing looprail release. The tag's commit must be on main. Its jobs but `run-cli` run on the Nix runners, through `nix develop`. It builds one platform wheel for each target of `nix/packages/release-targets.json`, carrying the CLI of the same commit, the pure `py3-none-any` wheel and the sdist.
 
-The release checks every archive's rules. Its `run-cli` job then runs, for each target, on a GitHub runner of that target: it runs `looprail version` of the CLI unpacked from the uploaded wheel and fails unless it says the commit's stable CLI version, which must be that wheel's version (`python-archive.py said`). The release publishes only when every target passes. It checks `SHA256SUMS` and publishes a release titled `looprail Python <version>` that is not marked latest, so the latest release stays the CLI. Install from the asset URL, as [the package page](../../python/README.md) says.
+The release checks every archive's rules. Its `run-cli` job then runs, for each target, on a GitHub runner of that target: the Nix runners cannot run the CLI of every target, so it is the one job off them. It runs `looprail version` of the CLI unpacked from the uploaded wheel and fails unless it says the commit's stable CLI version, which must be that wheel's version (`python-archive.py said`).
 
-The PyPI job in that workflow is disabled until the organization's account is unlocked. It uses Trusted Publishing and attestations in the protected `pypi` environment, and it stores no token. A publisher has to be pending for this repository, the workflow file and that environment.
+Once every target passes, `publish` checks `SHA256SUMS-python` and uploads the wheels, the sdist and `SHA256SUMS-python` to the looprail release. It fails, uploading nothing, when the release holds one of them already. It creates no release, and leaves the release's `SHA256SUMS`, title, notes and latest mark as they are. Install from the asset URL, as [the package page](../../python/README.md) says.
+
+GitHub Releases is the only channel until PyPI publishing returns, on the Nix runners, in its own issue.
 
 ### Releasing
 
@@ -129,7 +131,7 @@ The PyPI job in that workflow is disabled until the organization's account is un
 
 The release does not sync the docs. `looprail-dev release docs` commits and pushes what a docs-sync run left changed on main, when you run one by hand.
 
-The run hands back the release's link and its tag. `publish` creates the release with your `gh`, so it starts `.github/workflows/pages.yml`, which deploys the site from that tag to GitHub Pages, as [The website](site.md#deploying-it) says.
+The run hands back the release's link and its tag. `publish` creates the release with your `gh`, so it starts `.github/workflows/pages.yml`, which deploys the site from that tag to GitHub Pages, as [The website](site.md#deploying-it) says. It also starts `.github/workflows/python-release.yml`, which attaches the Python package to that release, as [The Python package](#the-python-package) says.
 
 ### The start check of the heavy looprails
 
