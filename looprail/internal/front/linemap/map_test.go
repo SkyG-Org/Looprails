@@ -138,11 +138,24 @@ func TestALooprailWithNoStepDraws(t *testing.T) {
 }
 
 // The keyboard walks the line of every looprail of looprails at both
-// widths, as section 8 of the design says, and under reduced motion
-// nothing on the page moves, the way back's drift included wherever the
-// file has an on_fail. At least one of them has one, so the drift is held
-// still somewhere.
+// widths, as section 8 of the design says.
 func TestTheKeyboardWalksTheLine(t *testing.T) {
+	for _, p := range looprails(t) {
+		for _, size := range widths {
+			t.Run(p.name+"@"+size, func(t *testing.T) {
+				t.Parallel()
+				browse(t, size, checked(t, p.page, "keys.js", nil, ""))
+			})
+		}
+	}
+}
+
+// The walk of TestTheKeyboardWalksTheLine under reduced motion moves
+// nothing on the page, the way back's drift included wherever the file has
+// an on_fail. At least one of them has one, so the drift is held still
+// somewhere. It is a test of its own so that each of the two runs within
+// the web check's timeout.
+func TestTheWalkHoldsStillUnderReducedMotion(t *testing.T) {
 	all := looprails(t)
 	if !slices.ContainsFunc(all, func(p drawn) bool {
 		d := pageDocument(t, p.page)
@@ -153,10 +166,6 @@ func TestTheKeyboardWalksTheLine(t *testing.T) {
 	for _, p := range all {
 		for _, size := range widths {
 			t.Run(p.name+"@"+size, func(t *testing.T) {
-				t.Parallel()
-				browse(t, size, checked(t, p.page, "keys.js", nil, ""))
-			})
-			t.Run(p.name+"@"+size+" still", func(t *testing.T) {
 				t.Parallel()
 				browse(t, size, checked(t, p.page, "keys.js", nil, ""), browsertest.ReducedMotion)
 			})

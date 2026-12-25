@@ -5,6 +5,8 @@ package notify
 import (
 	"bufio"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,12 +22,14 @@ import (
 )
 
 // busConfig is a private session bus with no service folders, so nothing
-// on the machine is ever started on it: no test reaches a real desktop.
+// on the machine is ever started on it: no test reaches a real desktop. It
+// listens on an abstract socket: a path in the test's temp folder can pass the
+// length a unix socket's name may have, and dbus-daemon then fails to start.
 const busConfig = `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
   <type>session</type>
-  <listen>unix:path=%s</listen>
+  <listen>unix:abstract=%s</listen>
   <auth>EXTERNAL</auth>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
@@ -45,7 +49,8 @@ func privateBus(t *testing.T) string {
 	}
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "bus.conf")
-	if err := os.WriteFile(cfg, []byte(strings.Replace(busConfig, "%s", filepath.Join(dir, "bus"), 1)), 0o600); err != nil {
+	name := fmt.Sprintf("looprail-notify-test-%d-%x", os.Getpid(), rand.Uint64())
+	if err := os.WriteFile(cfg, []byte(strings.Replace(busConfig, "%s", name, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(daemon, "--config-file="+cfg, "--nofork", "--nopidfile", "--print-address=1")

@@ -4,10 +4,11 @@ Each row is one element the page draws: what it shows, where the looprail file s
 
 `TestEachRowIsDrawn` in `page_test.go` has a sub-test per row id, run at 390 px and at 1440 px on the pages of every fixture of `testdata/`; the checks are in `testdata/checks/rows.js`, and each takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
-Beside the rows, `map_test.go` holds three things.
+Beside the rows, `map_test.go` holds four things.
 
 - `TestEveryLooprailFileDraws` draws every looprail file of `.agents/looprails/` and `docs/examples/` and every fixture at both widths (`testdata/checks/any.js`).
-- `TestTheKeyboardWalksTheLine` walks the line of each of them with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends, and holds the page still under reduced motion, with a stop picked too.
+- `TestTheKeyboardWalksTheLine` walks the line of each of them with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends.
+- `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked too. The web check runs each of the two walks on its own, so that each stays within its timeout.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.
 
 `TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.js`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `theme.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.

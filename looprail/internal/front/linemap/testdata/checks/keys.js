@@ -1,4 +1,5 @@
-// The checks TestTheKeyboardWalksTheLine runs on the page of any looprail
+// The checks TestTheKeyboardWalksTheLine and
+// TestTheWalkHoldsStillUnderReducedMotion run on the page of any looprail
 // file: the stops are in
 // reading order, so Tab reaches them so; the arrow keys walk the line, Home
 // and End go to the termini; pressing a stop picks it and pressing it again
