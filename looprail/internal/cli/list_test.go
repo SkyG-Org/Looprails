@@ -237,3 +237,90 @@ func TestListTakesNoArguments(t *testing.T) {
 		t.Errorf("exit %d: %q", code, errOut)
 	}
 }
+
+// escLooprail carries control characters, through TOML's escapes, in the
+// texts list shows.
+const escLooprail = `
+[metadata]
+spec_version = "1.2.8"
+name = "esc\u001b[1m"
+description = "plain \u001b]0;PWNED\u0007 then \u001b[2J\u001b[31mred"
+
+[inputs.static]
+who = { description = "who \u001b[42mgreen", schema = { type = "string" }, default = "x\u001b[7m" }
+
+[[step.a]]
+kind = "shell"
+description = "step \u001b[41mbg"
+run = ["true"]
+`
+
+// TestListDropsTheControlCharactersAFileGives checks that list's text, its
+// browse view and the catalog's text hold no control character a file gives,
+// in a name, a description, an input, a step or an error, and that --json
+// keeps them as the file has them.
+func TestListDropsTheControlCharactersAFileGives(t *testing.T) {
+	f := newListFixture(t)
+	f.add(t, f.project, "esc.toml", escLooprail)
+	f.add(t, f.project, "bad.toml", "[metadata]\nspec_version = \"1.2.8\"\nname = \"bad\"\n\n[[step.\"bad\\u001b[31mstep\"]]\nkind = \"shell\"\nrun = [\"true\"]\n")
+	t.Chdir(f.project)
+	t.Setenv("COLUMNS", "300")
+	clean := func(what, out string) {
+		t.Helper()
+		for _, b := range []byte(out) {
+			if b < 0x20 && b != '\n' || b == 0x7f {
+				t.Errorf("%s holds the byte %#x:\n%q", what, b, out)
+				return
+			}
+		}
+	}
+
+	if res := f.listJSON(t); len(res.Looprails) != 2 || res.Looprails[1].Description != "plain \x1b]0;PWNED\x07 then \x1b[2J\x1b[31mred" {
+		t.Errorf("--json does not keep the description as the file has it: %+v", res.Looprails)
+	}
+
+	code, out, errOut := runCLI(t, "list", "--project", f.project)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	clean("list", out)
+	for _, want := range []string{"esc[1m", "plain ]0;PWNED then [2J[31mred", "description: is required"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list has no %q:\n%s", want, out)
+		}
+	}
+
+	res, err := catalog.List(f.project, f.home, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	res.WriteText(&b)
+	clean("the catalog's text", b.String())
+	for _, want := range []string{"plain ]0;PWNED then [2J[31mred", "who [42mgreen", "step [41mbg"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the catalog's text has no %q:\n%s", want, b.String())
+		}
+	}
+
+	v := newTestListView(t, f)
+	for _, e := range v.all {
+		v.open[e.File] = true
+	}
+	view := v.View()
+	clean("the browse view", view)
+	for _, want := range []string{"esc[1m", "plain ]0;PWNED then [2J[31mred", "who [42mgreen", "step [41mbg", "description: is required"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the browse view has no %q:\n%s", want, view)
+		}
+	}
+	v = selectRow(t, v, "esc.toml")
+	v.openForm()
+	form := v.View()
+	clean("the run form", form)
+	for _, want := range []string{"[x[7m", "who [42mgreen"} {
+		if !strings.Contains(form, want) {
+			t.Errorf("the run form has no %q:\n%s", want, form)
+		}
+	}
+}

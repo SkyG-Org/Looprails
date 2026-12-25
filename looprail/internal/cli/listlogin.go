@@ -15,6 +15,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/tmpl"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // The sign-in of looprail list (LRP-0046): l on a row whose looprail names
@@ -72,7 +73,7 @@ func (v listView) loginLines(e listEntry, width int) []string {
 		lead = v.mark(ui.Success, ui.Pass) + v.strong(ui.Success, " login ")
 	}
 	var out []string
-	for i, l := range wordWrap(strings.Join(parts, " · "), width-8) {
+	for i, l := range wordWrap(text.Clean(strings.Join(parts, " · ")), width-8) {
 		if i == 0 {
 			out = append(out, lead+l)
 			continue
