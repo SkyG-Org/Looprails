@@ -241,6 +241,126 @@ addEventListener('load', () => {
     }
   };
 
+  // What the full card should show, from the document. probe is the
+  // colour a CSS colour resolves to on the page.
+  const probe = (value, prop = 'color') => {
+    const el = document.createElement('span');
+    el.style.setProperty(prop, value);
+    document.body.append(el);
+    const c = getComputedStyle(el).getPropertyValue(prop);
+    el.remove();
+    return c;
+  };
+  // tokenVar is the variable each token class of syntax.ts is coloured by.
+  const tokenVar = {
+    key: '--syn-key', tbl: '--syn-key', str: '--syn-string', num: '--syn-number', lit: '--syn-number', type: '--syn-type', com: '--syn-comment',
+    cmd: '--syn-command', flag: '--syn-flag', var: '--syn-variable', brace: '--syn-placeholder', scope: '--syn-ref', ref: '--syn-ref', prop: '--syn-ref',
+    pun: '--syn-punct', op: '--syn-punct', dir: '--muted', file: '--fg', mdh: '--fg', mdb: '--fg', mdc: '--fg', hid: '--muted',
+  };
+  // tokenLook is the weight or style a token class has besides its colour.
+  const tokenLook = { tbl: ['font-weight', '600'], cmd: ['font-weight', '600'], brace: ['font-weight', '700'], mdh: ['font-weight', '700'], scope: ['font-weight', '600'], com: ['font-style', 'italic'] };
+  // tokensRight fails unless every token inside an element of class hl
+  // under el has the colour of its own variable, and its weight or style.
+  const tokensRight = (el) => {
+    for (const hl of el.querySelectorAll('.hl')) {
+      if (css(hl, 'color') !== probe('var(--fg)')) return 'the plain text of a coloured value is ' + css(hl, 'color');
+      for (const t of hl.querySelectorAll('[class^="t-"]')) {
+        const cls = t.className.slice(2);
+        if (cls === 'ph') {
+          if (!css(t, 'box-shadow').includes(probe('color-mix(in srgb, var(--syn-placeholder) 22%, transparent)'))) return 'a placeholder has no ring of --syn-placeholder: ' + css(t, 'box-shadow');
+          continue;
+        }
+        if (cls === 'path') continue;
+        const v = tokenVar[cls];
+        if (!v) return 'syntax.ts writes the class t-' + cls + ', which no variable colours';
+        if (css(t, 'color') !== probe('var(' + v + ')')) return 't-' + cls + ' ' + JSON.stringify(t.textContent) + ' is ' + css(t, 'color') + ', not ' + v;
+        const look = tokenLook[cls];
+        if (look && css(t, look[0]) !== look[1]) return 't-' + cls + ' has ' + look[0] + ' ' + css(t, look[0]);
+        if (!look && css(t, 'font-style') === 'italic') return 't-' + cls + ' is italic, which only a comment is';
+      }
+    }
+    return '';
+  };
+  const hidSpan = (el) => el.matches('span.t-hid') && el.textContent === d.hidden && el.getAttribute('title') === 'looprail render does not write this value into the page';
+  const insp = () => $('#lm-insp');
+  const secOf = (title) => [...insp().querySelectorAll('.sec')].find((x) => x.querySelector('h3').textContent === title);
+  const dts = (el) => (el ? [...el.querySelectorAll(':scope > dl > div > dt')].map((x) => x.textContent) : []);
+  const ddOf = (el, name) => [...el.querySelectorAll(':scope > dl > div')].find((x) => x.querySelector('dt').textContent === name)?.querySelector('dd');
+  const stages = () => Math.max(0, ...steps.map((s) => stageOf(s.name)));
+  const limitKeys = (s) => (root.limits || []).filter((l) => s.limit_keys.includes(l.key) && l.max_parallel > 0);
+  const refName = (r) => (r.scope === 'steps' ? ['steps', r.step, r.field || 'outputs', r.name].filter(Boolean).join('.') : r.name ? r.scope + '.' + r.name : r.scope);
+  const confKeys = (s) => {
+    const out = [];
+    for (const k of remarkKeys(s)) {
+      out.push(k);
+      const a = k === 'agent' && (root.agents || []).find((x) => x.name === s.agent);
+      if (a) out.push('lifetime', ...(a.llm.length ? ['llm'] : []));
+    }
+    const first = ['method', 'url', 'run', 'input', 'ask'];
+    const rest = [];
+    for (const k of s.keys) if (!rest.includes(k.key) && k.key !== 'accept_exit' && k.key !== 'cwd') rest.push(k.key);
+    const at = (k) => (first.includes(k) ? first.indexOf(k) : first.length);
+    return out.concat(rest.sort((a, b) => at(a) - at(b)));
+  };
+  const envRows = (s, key) => (root.env || []).filter((e) => (e.group === 'set' || e.group === 'request') && e.at.some((a) => a.step === s.name && a.key === key && !a.file));
+  const sourceLines = (span) => root.source.split('\n').slice(span.start - 1, span.end);
+  const label = () => (root.format === 'json' ? 'JSON' : 'TOML');
+  // figures checks the figures of the TOML view against spans, in file
+  // order: the caption, the gutter, and the lines as the masked source
+  // has them.
+  const figures = (spans, what) => {
+    const want = spans.filter(Boolean).sort((a, b) => a.start - b.start);
+    const got = [...insp().querySelectorAll('figure.srcf')];
+    if (!want.length) return got.length ? 'a stop with no lines shows ' + got.length + ' figures' : is('the empty view', insp().querySelector('.card > .empty')?.textContent, what + ' has no table of its own in the file.');
+    if (got.length !== want.length) return got.length + ' figures, want ' + want.length;
+    for (const [i, sp] of want.entries()) {
+      const fig = got[i];
+      const cap = is('the caption', fig.querySelector('figcaption').textContent, root.path + ' · lines ' + sp.start + ' to ' + sp.end);
+      if (cap) return cap;
+      const lines = sourceLines(sp);
+      const gut = fig.querySelector('pre.gut');
+      if (gut.textContent !== lines.map((_, j) => sp.start + j).join('\n')) return 'the gutter reads ' + JSON.stringify(gut.textContent);
+      const code = fig.querySelector('pre.code');
+      if (code.textContent !== lines.join('\n')) return 'the lines read ' + JSON.stringify(code.textContent) + ', want ' + JSON.stringify(lines.join('\n'));
+      if (code.textContent.split('\n').length !== sp.end - sp.start + 1) return 'the view has ' + code.textContent.split('\n').length + ' lines';
+      const masks = lines.join('\n').split(d.hidden).length - 1;
+      const hid = [...code.querySelectorAll('.t-hid')];
+      if (hid.length !== masks || !hid.every(hidSpan)) return hid.length + ' masked values, want ' + masks;
+      if (hid.some((h) => !h.closest('.t-str'))) return 'a masked value in the lines is not in a string';
+    }
+    return '';
+  };
+  // eachCard opens the full card of every stop in both views, runs the
+  // checks of cardChecks on it, and closes it with Escape, in one pass, as
+  // each does for the spotlight card; it answers the first complaint of
+  // row.
+  let cardChecks = {};
+  let cardFound = null;
+  const eachCard = (row) => {
+    if (!cardFound) {
+      cardFound = {};
+      for (const id of order()) {
+        stopOf(id).click();
+        for (const view of ['card', 'toml']) {
+          $('#lm-page-map .spot ' + (view === 'toml' ? '[data-card][data-view="toml"]' : '[data-card]:not([data-view])')).click();
+          for (const [r, fn] of Object.entries(cardChecks)) {
+            if (cardFound[r]) continue;
+            let bad;
+            try {
+              bad = fn(id, view, byName.get(id));
+            } catch (e) {
+              bad = 'threw ' + e;
+            }
+            if (bad) cardFound[r] = id + ' in the ' + view + ' view: ' + bad;
+          }
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        }
+        $('#lm-strip [data-role="clear"]')?.click();
+      }
+    }
+    return cardFound[row] || '';
+  };
+
   const rows = {
     H1: () => {
       const a = $('.lm-head h1 a');
@@ -563,6 +683,103 @@ addEventListener('load', () => {
       if (/view=toml/.test(again)) return 'Full card after TOML and ✕ writes ' + again;
       return focus && focus.matches('.spot [data-card]:not([data-view])') ? '' : 'Escape on the full card leaves the focus on ' + (focus && focus.outerHTML.slice(0, 60));
     },
+    K1: () => {
+      if (!root) return insp() && !insp().hidden ? 'a page with no file shows a card' : '';
+      const bad = eachCard('K1');
+      if (bad) return bad;
+      // Close and the scrim close the sheet and leave the spotlight on.
+      if (!wide()) {
+        const id = order()[0];
+        const out = [];
+        for (const how of ['close', 'scrim']) {
+          stopOf(id).click();
+          $('#lm-page-map .spot [data-card]:not([data-view])').click();
+          if (document.activeElement !== insp().querySelector('[data-close]')) out.push('opening the sheet leaves the focus on ' + document.activeElement?.outerHTML.slice(0, 60));
+          (how === 'close' ? insp().querySelector('[data-close]') : $('#lm-scrim')).click();
+          if (!insp().hidden || /card=1/.test(location.hash) || sel() !== id) out.push(how + ' leaves ' + location.hash + (insp().hidden ? '' : ' with the sheet open'));
+          if (!document.activeElement?.matches('.spot [data-card]:not([data-view])')) out.push(how + ' leaves the focus on ' + document.activeElement?.outerHTML.slice(0, 60));
+          $('#lm-strip [data-role="clear"]').click();
+        }
+        if (out.length) return out[0];
+      }
+      return '';
+    },
+    K2: () => (root ? eachCard('K2') : ''),
+    K3: () => {
+      if (!root) return '';
+      const bad = eachCard('K3');
+      if (bad) return bad;
+      // The switch changes the view and the address keeps it.
+      const id = order()[0];
+      stopOf(id).click();
+      $('#lm-page-map .spot [data-card]:not([data-view])').click();
+      insp().querySelector('[data-role="view"][data-view="toml"]').click();
+      const toml = location.hash;
+      const figs = insp().querySelectorAll('figure.srcf, .card > .empty').length;
+      const pressed = insp().querySelector('[data-role="view"][data-view="toml"]').getAttribute('aria-pressed');
+      insp().querySelector('[data-role="view"][data-view="card"]').click();
+      const back = location.hash;
+      $('#lm-strip [data-role="clear"]').click();
+      if (!/&card=1&view=toml$/.test(toml)) return 'the switch to ' + label() + ' writes ' + toml;
+      if (/view=/.test(back) || !/card=1/.test(back)) return 'the switch back to Card writes ' + back;
+      return figs && pressed === 'true' ? '' : 'the switch to ' + label() + ' shows no lines, or is not pressed';
+    },
+    K4: () => (root ? eachCard('K4') : ''),
+    K5: () => (root ? eachCard('K5') : ''),
+    K6: () => (root ? eachCard('K6') : ''),
+    K7: () => (root ? eachCard('K7') : ''),
+    K8: () => {
+      if (!root) return '';
+      const bad = eachCard('K8');
+      const keyed = steps.find((s) => s.state_update.length || s.reads.some((r) => r.scope === 'state'));
+      if (bad || !keyed) return bad;
+      stopOf(keyed.name).click();
+      $('#lm-page-map .spot [data-card]:not([data-view])').click();
+      const b = insp().querySelector('button.sk[data-state]');
+      const key = b.dataset.state;
+      b.click();
+      const on = ($$('[data-page-of]').find((el) => !el.hidden) || {}).dataset?.pageOf;
+      const hash = location.hash;
+      $('nav.lm-menu a[data-page="map"]').click();
+      $('#lm-strip [data-role="clear"]')?.click();
+      return is('the page a state key opens', on, 'state') || (hash.startsWith('#state=' + encodeURIComponent(key)) ? '' : 'a state key goes to ' + hash);
+    },
+    K9: () => (root ? eachCard('K9') : ''),
+    K10: () => (root ? eachCard('K10') : ''),
+    K11: () => (root ? eachCard('K11') : ''),
+    K12: () => {
+      if (!root) return '';
+      const el = insp();
+      if (matchMedia('(max-width: 899px)').matches) return el.hidden ? '' : 'the overview shows under 900 px';
+      const card = el.querySelector('article.card.k-overview');
+      if (el.hidden || !card) return 'no overview shows with nothing picked';
+      if (el.getBoundingClientRect().top < $('#lm-mhost').getBoundingClientRect().bottom) return 'the overview is not under the map';
+      const kinds = new Map();
+      for (const s of steps) kinds.set(s.kind, (kinds.get(s.kind) || 0) + 1);
+      const pills = [...card.querySelectorAll('.counts .pill')].map((p) => p.textContent.replace(/\s+/g, ' ').trim());
+      return (
+        is('the name', card.querySelector('h2.name').textContent, root.name) ||
+        is('the description', card.querySelector('.desc')?.textContent, root.description) ||
+        is('the path', card.querySelector('p.path').textContent, root.path + ' · spec_version ' + root.spec_version) ||
+        is('the counts', card.querySelector('.counts .total').textContent + ' | ' + pills.join(' | '), steps.length + (steps.length === 1 ? ' step' : ' steps') + ' | ' + [...kinds].map(([k, n]) => k + ' ' + n).join(' | ')) ||
+        is('In order', [...card.querySelectorAll('.substeps li')].map((li) => li.querySelector('a.sl').dataset.key + ' ' + li.querySelector('.note').textContent).join(), steps.map((s) => s.name + ' stage ' + stageOf(s.name)).join()) ||
+        (secOf('Reading this page') ? '' : 'the overview has no "Reading this page"')
+      );
+    },
+    V1: () => (root ? eachCard('V1') : ''),
+    V2: () => (root ? eachCard('V2') : ''),
+    V3: () => (root ? eachCard('V3') : ''),
+    V4: () => (root ? eachCard('V4') : ''),
+    V5: () => {
+      if (!root) return '';
+      const bad = eachCard('V5');
+      if (bad || matchMedia('(max-width: 899px)').matches) return bad;
+      // The overview's TOML view is [metadata] and [config].
+      insp().querySelector('[data-role="view"][data-view="toml"]').click();
+      const got = figures((root.tables || []).filter((t) => t.name === 'metadata' || t.name === 'config').map((t) => t.source_span), 'The looprail');
+      insp().querySelector('[data-role="view"][data-view="card"]').click();
+      return got ? 'the overview: ' + got : '';
+    },
     // Z1 runs before H5, which dives.
     Z1: () => foot(root ? root.path : none) || is('the title', document.title, (root ? root.name : none) + ': Line map - looprail'),
     H5: async () => {
@@ -674,6 +891,216 @@ addEventListener('load', () => {
         if (btns.some((x) => x.dataset.card !== id) || btns[0].dataset.view !== undefined || btns[1].dataset.view !== 'toml') return 'the card buttons open ' + btns.map((x) => x.dataset.card + ' ' + x.dataset.view).join();
         return btns.map(big).find(Boolean) || '';
       },
+  };
+
+  cardChecks = {
+    K1: () => {
+      const el = insp();
+      if (!el || el.hidden) return 'the full card does not show';
+      if (el.querySelectorAll('article.card').length !== 1) return 'the full card holds ' + el.querySelectorAll('article.card').length + ' cards';
+      if (document.documentElement.scrollWidth > innerWidth) return 'the page is ' + document.documentElement.scrollWidth + ' px wide';
+      const close = el.querySelector('button.sheet-x[data-close]');
+      if (!close || close.getAttribute('aria-label') !== 'Close') return 'the card has no Close named Close';
+      const scrim = $('#lm-scrim');
+      if (matchMedia('(max-width: 899px)').matches) {
+        if (css(el, 'position') !== 'fixed' || !el.classList.contains('sheet')) return 'under 900 px the card is no sheet';
+        if (el.getBoundingClientRect().height > innerHeight * 0.78 + 1) return 'the sheet is ' + Math.round(el.getBoundingClientRect().height) + ' px high';
+        if (scrim.hidden || !shown(scrim) || css(scrim, 'position') !== 'fixed') return 'the sheet has no scrim';
+        if (!shown(close) || css(close, 'position') !== 'sticky' || !close.textContent.includes('Close')) return 'the sheet has no sticky Close';
+        if (css(el, 'transition-duration').split(',').some((t) => parseFloat(t) > 0)) return 'the sheet has a transition';
+        return big(close);
+      }
+      if (css(el, 'position') === 'fixed' || !scrim.hidden || shown(close)) return 'at 900 px and wider the card is no panel';
+      return el.getBoundingClientRect().top >= $('#lm-mhost').getBoundingClientRect().bottom ? '' : 'the panel is not under the map';
+    },
+    K2: (id) => {
+      const cr = [...insp().querySelectorAll('nav.crumbs .cr')];
+      const want = [root.name, id];
+      if (cr.map((c) => c.textContent).join(' › ') !== want.join(' › ')) return 'the crumbs read ' + cr.map((c) => c.textContent).join(' › ');
+      return cr[cr.length - 1].querySelector('[aria-current="location"]') ? '' : 'the last crumb is not the current place';
+    },
+    K3: (id, view, s) => {
+      const head = insp().querySelector('.chead');
+      if (!head) return 'the card has no head';
+      const kind = s ? s.kind : id;
+      if (head.querySelector('h2.name')?.textContent !== id) return 'the name reads ' + head.querySelector('h2.name')?.textContent;
+      if (!head.querySelector('.pill.k-' + CSS.escape(kind))) return 'no ' + kind + ' pill';
+      const fe = head.querySelector('.pill.foreach');
+      if (!!fe !== !!(s && s.for_each)) return 'the for_each pill is ' + (fe ? '' : 'not ') + 'there';
+      if (fe && !fe.querySelector('use[href="#icon-foreach"]')) return 'the for_each pill has no #icon-foreach';
+      const btns = [...head.querySelectorAll('.vseg button[data-view]')];
+      if (btns.map((b) => b.textContent).join() !== 'Card,' + label()) return 'the switch reads ' + btns.map((b) => b.textContent).join();
+      if (btns.map((b) => b.getAttribute('aria-pressed')).join() !== (view === 'card' ? 'true,false' : 'false,true')) return 'the switch is pressed ' + btns.map((b) => b.getAttribute('aria-pressed')).join();
+      return btns.map(big).find(Boolean) || '';
+    },
+    K4: (id, view, s) => {
+      const sec = secOf('Order');
+      if (view === 'toml' || !s) return sec ? 'the Order section shows here' : '';
+      if (!sec) return 'no Order section';
+      const want = ['step', 'needs', 'unlocks', ...(peers(id).length ? ['at once with'] : []), ...(s.for_each ? ['fan-out'] : []), 'limit'];
+      const bad = is('the rows', dts(sec).join(), want.join());
+      if (bad) return bad;
+      const step = is('the step row', ddOf(sec, 'step').textContent, s.number + ' of ' + steps.length + ', stage ' + stageOf(id) + ' of ' + stages());
+      if (step) return step;
+      const needs = [...ddOf(sec, 'needs').querySelectorAll('a.sl')].map((a) => a.dataset.key).join();
+      if (needs !== s.needs.filter((n) => byName.has(n)).join()) return 'needs links ' + needs;
+      if (s.for_each && !s.runs && s.kind !== 'looprail') {
+        const lim = limitOf(s);
+        const fan = ddOf(sec, 'fan-out').textContent;
+        if (!fan.includes(' for each item') || (lim !== null && !fan.includes('up to ' + lim + ' at once'))) return 'the fan-out reads ' + fan;
+      }
+      const lim = ddOf(sec, 'limit').textContent;
+      return limitKeys(s).every((l) => lim.includes('limits.' + l.key)) && (limitKeys(s).length || lim.includes('takes no limit slot')) ? '' : 'the limit reads ' + lim;
+    },
+    K5: (id, view, s) => {
+      const sec = secOf('Configuration');
+      if (view === 'toml' || !s) return sec ? 'the Configuration section shows here' : '';
+      const want = confKeys(s);
+      const bad = is('the configuration', dts(sec).join(), want.join());
+      if (bad || !sec) return bad;
+      for (const key of ['env', 'headers']) {
+        const rows = envRows(s, key);
+        if (!rows.length || !want.includes(key)) continue;
+        const pairs = [...ddOf(sec, key).querySelectorAll('dl.pairs > div')];
+        if (pairs.map((p) => p.querySelector('dt').textContent).join() !== rows.map((e) => e.name).join()) return key + ' names ' + pairs.map((p) => p.querySelector('dt').textContent).join();
+        for (const [i, e] of rows.entries()) {
+          const dd = pairs[i].querySelector('dd');
+          const hid = dd.querySelector('.t-hid');
+          if (e.value === d.hidden) {
+            if (!hid || !hidSpan(hid)) return key + ' ' + e.name + ' shows no ‹hidden› span';
+            if (e.takes && e.takes.length && !dd.textContent.includes('takes ' + e.takes.join(', '))) return key + ' ' + e.name + ' reads ' + dd.textContent;
+          } else if (hid || dd.textContent !== (e.value || '')) return key + ' ' + e.name + ' reads ' + dd.textContent + ', want ' + e.value;
+        }
+      }
+      for (const k of s.keys.filter((x) => x.role === 'shell' && !x.text.includes(d.hidden))) {
+        if (![...ddOf(sec, k.key).querySelectorAll('pre')].some((p) => p.textContent === k.text)) return k.key + ' does not read ' + JSON.stringify(k.text);
+      }
+      for (const pre of ddOf(sec, 'run')?.querySelectorAll('pre') || []) {
+        const cols = ['cmd', 'flag', 'var', 'str', 'num'].map((c) => pre.querySelector('.t-' + c)).filter(Boolean).map((t) => css(t, 'color'));
+        const ph = pre.querySelector('.t-brace');
+        if (ph) cols.push(css(ph, 'color'));
+        if (cols.length === 6 && new Set([...cols, probe('var(--fg)')]).size !== 7) return 'the tokens of a command share colours: ' + cols.join(' ');
+      }
+      return tokensRight(sec);
+    },
+    K6: (id, view, s) => {
+      const sec = secOf('Reads');
+      if (view === 'toml' || !s) return sec ? 'the Reads section shows here' : '';
+      if (!sec) return 'no Reads section';
+      const lis = [...sec.querySelectorAll('ul.refs > li')];
+      const want = s.reads.map(refName).concat(s.reads_state_file ? ['$LOOPRAIL_STATE'] : []);
+      if (!want.length) return is('no reads', sec.querySelector('.empty')?.textContent, "Reads no input and no other step's output.");
+      const bad = is('the reads', lis.map((li) => li.querySelector('code').textContent).join(), want.join());
+      if (bad) return bad;
+      for (const [i, r] of s.reads.entries()) {
+        if (r.in.length && !lis[i].textContent.includes('in ' + r.in.join(', '))) return refName(r) + ' does not say where it is read';
+        const schema = r.scope === 'inputs' ? (root.inputs || []).find((x) => x.name === r.name)?.schema : r.scope === 'state' ? (root.state || []).find((x) => x.name === r.name)?.schema : undefined;
+        if (schema && typeof schema === 'object' && schema.type && !lis[i].querySelector('.type .hl .t-type')) return refName(r) + ' shows no schema type word';
+        if (r.scope === 'state' && !lis[i].querySelector('button.sk[data-state="' + CSS.escape(r.name) + '"]')) return refName(r) + ' is no button to the State page';
+      }
+      return tokensRight(sec);
+    },
+    K7: (id, view, s) => {
+      const sec = secOf('Writes');
+      if (view === 'toml' || !s) return sec ? 'the Writes section shows here' : '';
+      if (!s.outputs.length) return is('no writes', sec?.querySelector('.empty')?.textContent, 'Has no outputs.');
+      const lis = [...sec.querySelectorAll('ul.refs > li')];
+      const bad = is('the writes', lis.map((li) => li.querySelector('code.ref').textContent).join(), s.outputs.map((o) => o.name).join());
+      if (bad) return bad;
+      for (const [i, o] of s.outputs.entries()) {
+        if (!!lis[i].querySelector('.type.own') === o.own) return o.name + (o.own ? ' is marked as given' : ' is not marked as given by its kind');
+        const used = lis[i].querySelector('.used').textContent;
+        if (!used.startsWith(o.read_by.length ? 'Used by ' + o.read_by[0] : 'Used by')) return o.name + ': ' + used;
+      }
+      return tokensRight(sec);
+    },
+    K8: (id, view, s) => {
+      const sec = secOf('State');
+      const read = s ? [...new Set(s.reads.filter((r) => r.scope === 'state').map((r) => r.name))] : [];
+      const want = s ? [...s.state_update.map((u) => (u.how === 'set' ? 'set' : 'append')), ...read.map(() => 'reads'), ...(s.reads_state_file ? ['reads'] : [])] : [];
+      if (view === 'toml' || !want.length) return sec ? 'a State section shows here' : '';
+      const bad = is('the state rows', dts(sec).join(), want.join());
+      if (bad) return bad;
+      return is('the state keys', [...sec.querySelectorAll('button.sk')].map((b) => b.dataset.state).join(), [...s.state_update.map((u) => u.name), ...read].join());
+    },
+    K9: (id, view, s) => {
+      const sec = secOf('Runs a looprail');
+      if (view === 'toml' || !s || !s.runs) return sec ? 'a "Runs a looprail" section shows here' : '';
+      if (!sec) return 'no "Runs a looprail" section';
+      const c = d.files[s.runs.file];
+      if (!c) return sec.querySelector('.empty') ? '' : 'a looprail not drawn here says nothing of it';
+      const head = sec.querySelector('.runhead');
+      if (head.querySelector('.inname').textContent !== c.name || head.querySelector('.path').textContent !== c.path || !head.textContent.includes(c.steps.length + (c.steps.length === 1 ? ' step' : ' steps'))) return 'the head reads ' + head.textContent;
+      const links = [...sec.querySelectorAll('.substeps a.sl')];
+      if (links.map((a) => a.textContent).join() !== c.steps.map((x) => x.name).join()) return 'its steps are ' + links.map((a) => a.textContent).join();
+      const at = encodeURIComponent(s.name);
+      return links.every((a, i) => a.getAttribute('href').includes('at=' + at) && a.getAttribute('href').includes('sel=' + at + '/' + encodeURIComponent(c.steps[i].name))) ? '' : 'a step link does not dive: ' + links[0]?.getAttribute('href');
+    },
+    K10: (id, view, s) => {
+      const sec = secOf('Brief');
+      if (!s || !s.brief) return sec ? 'a Brief section shows here' : '';
+      if (!sec) return 'no Brief section';
+      if (s.brief.path && sec.querySelector('p.path')?.textContent !== s.brief.path) return 'the brief path reads ' + sec.querySelector('p.path')?.textContent;
+      if (s.brief.text && sec.querySelector('pre.brieftext')?.textContent !== s.brief.text) return 'the brief text is not as written';
+      return tokensRight(sec);
+    },
+    K11: (id, view, s) => {
+      const which = id === 'inputs' ? 'Inputs' : 'Outputs';
+      const sec = secOf(which);
+      if (view === 'toml' || s) return sec ? 'an ' + which + ' section shows here' : '';
+      if (!sec) return 'no ' + which + ' section';
+      const list = (id === 'inputs' ? root.inputs : root.outputs) || [];
+      const lis = [...sec.querySelectorAll('ul.refs > li')];
+      if (!list.length) return sec.querySelector('.empty') ? '' : 'an empty ' + which + ' says nothing';
+      const bad = is('the ' + which, lis.map((li) => li.querySelector('code.ref').textContent).join(), list.map((x) => id + '.' + x.name).join());
+      if (bad) return bad;
+      for (const [i, x] of list.entries()) {
+        if (id === 'outputs') {
+          if (!lis[i].querySelector('.type code .hl') || lis[i].querySelector('.type code').textContent !== x.from) return x.name + ' is not from ' + x.from;
+        } else if (!lis[i].querySelector('.used').textContent.startsWith(x.read_by.length ? 'Read by ' + x.read_by[0] : "Read by no step's template.")) return x.name + ': ' + lis[i].querySelector('.used').textContent;
+      }
+      if (id === 'inputs') {
+        const conf = secOf('[config]');
+        const n = (root.config || []).length + (root.tmpdirs && root.tmpdirs.length ? 1 : 0);
+        if ((conf ? dts(conf).length : 0) !== n) return '[config] has ' + (conf ? dts(conf).length : 0) + ' rows, want ' + n;
+      }
+      return tokensRight(sec);
+    },
+    V1: (id, view, s) => {
+      if (view !== 'toml') return insp().querySelector('figure.srcf') ? 'the Card view shows lines of the file' : '';
+      if (!s) return '';
+      return figures([s.source_span], 'The step');
+    },
+    V2: (id, view) => {
+      if (view !== 'toml') return '';
+      for (const g of insp().querySelectorAll('pre.gut')) {
+        if (css(g, 'position') !== 'sticky' || g.getAttribute('aria-hidden') !== 'true') return 'the gutter does not stay in place';
+        const box = g.closest('.src');
+        if (box.scrollWidth > box.clientWidth) {
+          const x = g.getBoundingClientRect().left;
+          box.scrollLeft = 40;
+          const moved = g.getBoundingClientRect().left !== x;
+          box.scrollLeft = 0;
+          if (moved) return 'the gutter scrolls with a long line';
+        }
+      }
+      return '';
+    },
+    V3: (id, view) => {
+      if (view !== 'toml') return '';
+      for (const code of insp().querySelectorAll('pre.code')) {
+        if (code.getAttribute('tabindex') !== '0') return 'the lines take no focus';
+        if (!code.querySelector('.hl')) return 'the lines are not coloured';
+        for (const t of code.querySelectorAll('.t-tbl')) if (!/^\[/.test(t.textContent)) return 'a table header reads ' + t.textContent;
+      }
+      return tokensRight(insp());
+    },
+    V4: (id, view, s) => (view === 'toml' && s && s.brief && !secOf('Brief') ? 'the ' + label() + ' view has no brief' : ''),
+    V5: (id, view, s) => {
+      if (view !== 'toml' || s) return '';
+      const list = (id === 'inputs' ? root.inputs : root.outputs) || [];
+      return figures(list.map((x) => x.source_span), id === 'inputs' ? 'The inputs' : 'The outputs');
+    },
   };
 
   setTimeout(async () => {

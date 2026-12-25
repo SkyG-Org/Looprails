@@ -77,3 +77,23 @@ func TestTheColoursAreThemeVariables(t *testing.T) {
 		}
 	}
 }
+
+var (
+	cssRuleBody = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+	kindColour  = regexp.MustCompile(`--[kf]-`)
+)
+
+// No rule of the page's sheets colours a token inside .hl with a kind's
+// colour, --k-* or --f-*: each token has a --syn-* variable of its own.
+func TestNoTokenTakesAKindsColour(t *testing.T) {
+	for _, path := range sources(t) {
+		if !strings.HasSuffix(path, ".css") {
+			continue
+		}
+		for _, m := range cssRuleBody.FindAllStringSubmatch(cssComment.ReplaceAllString(read(t, path), ""), -1) {
+			if strings.Contains(m[1], ".hl") && kindColour.MatchString(m[2]) {
+				t.Errorf("%s: %s colours a token with a kind's colour: %s", path, strings.TrimSpace(m[1]), strings.TrimSpace(m[2]))
+			}
+		}
+	}
+}

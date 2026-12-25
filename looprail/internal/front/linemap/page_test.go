@@ -307,3 +307,20 @@ func TestTheShell(t *testing.T) {
 		})
 	}
 }
+
+// The page's colours follow the theme: in every style, light and dark,
+// and every colour-vision correction, its background, a track and a
+// string token of the TOML view take their variables' colours, which
+// change with the style and the mode (testdata/checks/theme.js).
+func TestTheColoursFollowTheTheme(t *testing.T) {
+	page := filePage(t, filepath.Join(pkgDir, "testdata", "card", "card.toml"))
+	if page == nil {
+		t.Fatal("the fixture does not load")
+	}
+	for _, size := range widths {
+		t.Run(size, func(t *testing.T) {
+			t.Parallel()
+			browse(t, size, checked(t, page, "theme.js", nil, ""), browsertest.ReducedMotion)
+		})
+	}
+}

@@ -82,8 +82,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map .end circle { fill: var(--card); stroke: var(--edge); stroke-width: 3 }
 .lm-map .end circle + circle { fill: var(--edge); stroke: none }
 .k-outputs { --k: var(--edge) }
-.lm-map .pill { display: inline-flex; align-items: center; gap: .25rem; padding: 0 .45rem; border: 1px solid color-mix(in srgb, var(--k, var(--edge)) 45%, transparent); border-radius: 10px; color: var(--k, var(--edge)); background: color-mix(in srgb, var(--k, var(--edge)) 8%, var(--card)); font: 650 11px/1.6 var(--sans) }
-.lm-map .pill .ic { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+:is(.lm-map, .lm-insp) .pill { display: inline-flex; align-items: center; gap: .25rem; padding: 0 .45rem; border: 1px solid color-mix(in srgb, var(--k, var(--edge)) 45%, transparent); border-radius: 10px; color: var(--k, var(--edge)); background: color-mix(in srgb, var(--k, var(--edge)) 8%, var(--card)); font: 650 11px/1.6 var(--sans) }
+:is(.lm-map, .lm-insp) .pill .ic { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
 
 /* L14: the spotlight. The picked stop and the tracks into and out of it
    stay full; its neighbours dim to 80 %, the other stops to 40 %, the
@@ -114,7 +114,6 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map .spot .sp-f dt { font: .72rem var(--mono); color: var(--muted) }
 .lm-map .spot .sp-f dd { margin: 0; min-width: 0 }
 .lm-map .spot code { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; white-space: pre-wrap }
-.lm-map .spot .t-hid { color: var(--muted); font-style: italic }
 .lm-map .spot a.sl { color: var(--accent); text-decoration: none }
 .lm-map .spot a.sl:hover { text-decoration: underline }
 .lm-map .spot a.sl code { font-weight: 600 }
@@ -131,6 +130,100 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map.hmap .spot::before { content: ""; position: absolute; top: -7px; left: calc(var(--tab) - 7px); width: 12px; height: 12px; transform: rotate(45deg); background: var(--card); border: 1px solid var(--accent); border-right: 0; border-bottom: 0 }
 .lm-map .spl { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 2 3 }
 .lm-map.vmap .spot { z-index: 2; margin: 0 0 .6rem 14px }
+
+/* 7.11: the syntax colours, inside an element of class hl. Each kind of
+   token has a variable of its own, --syn-*; text of no kind stays the
+   default ink. Only a placeholder and a masked value have a ground. A
+   table header and a command word weigh 600, a placeholder's braces and
+   a Markdown heading 700, and a comment is the one italic. */
+.hl { color: var(--fg) }
+.hl :is(.t-key, .t-tbl) { color: var(--syn-key) }
+.hl .t-tbl { font-weight: 600 }
+.hl .t-str { color: var(--syn-string) }
+.hl :is(.t-num, .t-lit) { color: var(--syn-number) }
+.hl .t-type { color: var(--syn-type) }
+.hl .t-com { color: var(--syn-comment); font-style: italic }
+.hl .t-cmd { color: var(--syn-command); font-weight: 600 }
+.hl .t-flag { color: var(--syn-flag) }
+.hl .t-var { color: var(--syn-variable) }
+.hl .t-ph { border-radius: 3px; background: color-mix(in srgb, var(--syn-placeholder) 11%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--syn-placeholder) 22%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.hl .t-brace { color: var(--syn-placeholder); font-weight: 700 }
+.hl :is(.t-scope, .t-ref, .t-prop) { color: var(--syn-ref) }
+.hl .t-scope { font-weight: 600 }
+.hl :is(.t-pun, .t-op) { color: var(--syn-punct) }
+.hl .t-dir { color: var(--muted) }
+.hl :is(.t-file, .t-mdc) { color: var(--fg) }
+.hl :is(.t-mdh, .t-mdb) { color: var(--fg); font-weight: 700 }
+.t-hid { color: var(--muted); border-radius: 3px; outline: 1px dashed var(--line); outline-offset: 0; padding: 0 .2em; font-style: normal; font-weight: normal }
+
+/* K1-K12: the full card. A panel under the map at 900 px and wider; a
+   bottom sheet over a scrim below, at most 78 % of the window high, with
+   a sticky Close bar. Long lines scroll inside their own block. */
+.lm-insp { min-width: 0; margin-top: 1rem; scroll-margin-top: calc(var(--stick, 0px) + 5rem) }
+.lm-insp .card { position: relative; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .9rem 1rem 1rem; font-size: .88rem; overflow-wrap: anywhere }
+.lm-insp .sheet-x { display: none }
+.lm-insp .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .35rem; margin-bottom: .3rem; font-size: .78rem; color: var(--muted) }
+.lm-insp .crumbs .cr { display: inline-flex; align-items: center; min-height: 1.6rem }
+.lm-insp .crumbs [aria-current] { color: var(--fg); font-weight: 600 }
+.lm-insp .chead { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem }
+.lm-insp .chead .name { margin: 0; font: 650 1.15rem/1.3 var(--mono); letter-spacing: -.02em; color: var(--fg); min-width: 0 }
+.lm-insp .pill.foreach { --k: var(--accent) }
+.lm-insp .seg { display: inline-flex; margin-left: auto; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--card) }
+.lm-insp .seg > button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-width: 52px; min-height: 40px; padding: 0 .75rem; font: 600 .82rem var(--sans); color: var(--muted); cursor: pointer; white-space: nowrap; border-left: 1px solid var(--line) }
+.lm-insp .seg > button:first-child { border-left: 0 }
+.lm-insp .seg > button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent) }
+.lm-insp .seg > button:hover:not([aria-pressed="true"]) { background: var(--hover); color: var(--fg) }
+.lm-insp .seg > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px }
+.lm-insp p { margin: 0 }
+.lm-insp .desc { margin-top: .4rem; color: var(--fg) }
+.lm-insp .path { margin-top: .4rem; font: .8rem var(--mono); color: var(--muted) }
+.lm-insp .counts { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .5rem }
+.lm-insp .counts .total { font-weight: 650; margin-right: .2rem }
+.lm-insp .counts .pill b { font-weight: 750 }
+.lm-insp .secs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: .9rem 1.4rem; margin-top: .8rem }
+.lm-insp .sec { min-width: 0 }
+.lm-insp .sec h3 { margin: 0 0 .35rem; font: 700 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-insp .sec h4 { margin: .6rem 0 .25rem; font: 650 .76rem var(--sans); color: var(--muted) }
+.lm-insp .sec.brief { margin-top: .9rem }
+.lm-insp dl { margin: 0; display: grid; gap: .3rem }
+.lm-insp dl > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
+.lm-insp dt { font: .74rem var(--mono); color: var(--muted); overflow-wrap: anywhere }
+.lm-insp dd { margin: 0; min-width: 0 }
+.lm-insp dl.pairs > div { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) }
+.lm-insp dl.pairs dt { color: var(--fg) }
+.lm-insp code { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; white-space: pre-wrap }
+.lm-insp .note { color: var(--muted); font-size: .8rem }
+.lm-insp p.note { margin-top: .15rem }
+.lm-insp .type { font-size: .8rem; color: var(--muted) }
+.lm-insp .type .hl { font-family: var(--mono) }
+.lm-insp .empty { color: var(--muted); font-style: normal }
+.lm-insp .refs, .lm-insp .list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem }
+.lm-insp .refs > li, .lm-insp .list > li { min-width: 0; padding: .35rem .55rem; border-radius: 4px; background: var(--code) }
+.lm-insp .refs .ref, .lm-insp .inname { font-weight: 600 }
+.lm-insp .idesc { margin-top: .15rem; color: var(--fg) }
+.lm-insp .used { margin-top: .15rem; font-size: .8rem; color: var(--muted) }
+.lm-insp a.sl { color: var(--accent); text-decoration: none }
+.lm-insp a.sl:hover { text-decoration: underline }
+.lm-insp button.sk { all: unset; display: inline-flex; align-items: center; min-height: 32px; color: var(--accent); cursor: pointer }
+.lm-insp button.sk:hover { text-decoration: underline }
+.lm-insp button.sk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lm-insp button.sk code { font-weight: 600 }
+.lm-insp .substeps { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)) }
+.lm-insp .substeps li { display: flex; align-items: center; gap: .45rem; min-width: 0; padding: .25rem .5rem; background: var(--code); border-radius: 3px; font: 600 .8rem var(--mono) }
+.lm-insp .substeps .note { font: .72rem var(--sans); margin-left: auto; text-align: right }
+.lm-insp pre { margin: .2rem 0 0; padding: .45rem .6rem; background: var(--code); border-radius: 4px; font: .8rem/1.55 var(--mono); white-space: pre; overflow: auto; max-height: 22rem; overflow-wrap: normal }
+.lm-insp pre.prose, .lm-insp pre.brieftext { white-space: pre-wrap; overflow-wrap: anywhere }
+.lm-insp pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.lm-insp .runhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem }
+
+/* V1-V5: the lines of the file, with their numbers in a gutter that stays
+   in place while a long line scrolls */
+.lm-insp .srcf { margin: .8rem 0 0; min-width: 0 }
+.lm-insp .srcf figcaption { margin-bottom: .25rem; font: .74rem var(--mono); color: var(--muted) }
+.lm-insp .src { display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code); border-radius: 4px; max-height: 30rem; overflow: auto }
+.lm-insp .src pre { margin: 0; padding: .55rem .6rem; background: none; border-radius: 0; max-height: none; overflow: visible; font-size: .78rem; line-height: 1.55 }
+.lm-insp .src .gut { position: sticky; left: 0; z-index: 1; text-align: right; color: color-mix(in srgb, var(--muted) 70%, transparent); background: var(--code); border-right: 1px solid var(--line); user-select: none }
+.lm-scrim { display: none }
 
 /* The wide map: stops at their places along the line, over the tracks */
 .lm-map.hmap { margin: 0 auto }
@@ -199,6 +292,12 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   .lm-main, .lm-trail, .lm-foot { padding-left: .9rem; padding-right: .9rem }
   .lm-bar { margin: 0 -.9rem .7rem; padding: .4rem .9rem }
   .lm-legend .lg > .cap { width: 100% }
+  .lm-insp.sheet { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; max-height: 78dvh; margin: 0; overflow: auto; overscroll-behavior: contain; background: var(--bg); border-top: 1px solid var(--line); border-radius: 10px 10px 0 0; box-shadow: 0 -8px 24px color-mix(in srgb, var(--ink) 18%, transparent) }
+  .lm-insp.sheet .card { border: 0; border-radius: 0; background: var(--bg); padding: 0 .9rem 1.2rem }
+  .lm-insp.sheet .sheet-x { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: .5rem; width: calc(100% + 1.8rem); min-height: 44px; margin: 0 -.9rem .5rem; padding: 0 1rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; background: var(--bg); font-weight: 600 }
+  .lm-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 29; background: color-mix(in srgb, var(--ink) 35%, transparent) }
+  .lm-insp .seg { margin-left: 0 }
+  .lm-insp dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
 }
 
 @media (prefers-reduced-motion: reduce) {
