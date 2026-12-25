@@ -1628,7 +1628,7 @@ looprail = "looprail.toml"
 	},
 	{
 		Name: "looprail-has-no", Section: "looprail", Rule: "kind-has-no",
-		Title: "A looprail step has none of the fields of the other kinds, and no `when`, `cwd`, `failover`, `on_fail` or `max_loops`.",
+		Title: "A looprail step has none of the fields of the other kinds, and no `cwd`, `failover`, `on_fail`, `max_loops` or `max_retries`.",
 		TOML: `
 [metadata]
 spec_version = "1.0.0"
@@ -1638,17 +1638,142 @@ name = "batch"
 kind = "looprail"
 description = "Runs the change looprail."
 looprail = "change.toml"
-when = "{{ inputs.go }}"
+cwd = "sub"
+`,
+		Files:         map[string]string{"change.toml": exChange},
+		Err:           "step.change.cwd: a looprail step has no cwd",
+		SchemaRejects: true,
+	},
+	{
+		Name: "looprail-when", Section: "when",
+		Title: "A looprail step with `when` runs its looprail only when the condition holds, and is skipped otherwise. batch.toml gets `tickets` by name. A skipped step has no outputs, so the step that reads the report runs only when batch passed.",
+		TOML: `
+[metadata]
+spec_version = "1.3.2"
+name = "approve"
+
+[inputs.static]
+approved = {
+  description = "Whether a person approved the batch.",
+  schema = { type = "boolean" }
+}
+tickets = {
+  description = "The tickets of the batch.",
+  schema = { type = "array", items = { type = "integer" } }
+}
+
+[[step.batch]]
+kind = "looprail"
+description = "Runs the approved batch."
+looprail = "batch.toml"
+when = "{{ inputs.approved }}"
+
+[[step.show]]
+kind = "shell"
+description = "Prints the batch's report."
+needs = ["batch"]
+when = "{{ steps.batch.status == 'passed' }}"
+run = ["echo {{ steps.batch.outputs.report }}"]
+`,
+		Files: map[string]string{"batch.toml": `[metadata]
+spec_version = "1.0.0"
+name = "batch"
+
+[inputs.static]
+tickets = {
+  description = "The tickets.",
+  schema = { type = "array", items = { type = "integer" } }
+}
+
+[[step.work]]
+kind = "shell"
+description = "Works the tickets and reports."
+run = ["./work {{ inputs.tickets }} > $LOOPRAIL_OUTPUTS"]
+
+[step.work.outputs]
+report = {
+  description = "What it did.",
+  schema = { type = "string" }
+}
+
+[outputs.report]
+description = "What the batch did."
+from = "{{ steps.work.outputs.report }}"
+`},
+	},
+	{
+		Name: "looprail-when-each", Section: "when", JSON: true,
+		Title: "With `for_each`, `when` is checked for each item, and may read the item's fields that the looprail does not take: ticket.toml declares only `issue`, and the items it is not approved for are skipped.",
+		TOML: `
+{
+  "metadata": { "spec_version": "1.3.2", "name": "tickets" },
+  "state": {
+    "tickets": {
+      "description": "The tickets, each approved or not.",
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["issue", "approved"],
+          "properties": { "issue": { "type": "integer" }, "approved": { "type": "boolean" } }
+        }
+      },
+      "default": [
+        { "issue": 101, "approved": true },
+        { "issue": 102, "approved": false },
+        { "issue": 103, "approved": true }
+      ]
+    }
+  },
+  "step": {
+    "ticket": {
+      "kind": "looprail",
+      "description": "Runs each approved ticket.",
+      "looprail": "ticket.toml",
+      "for_each": "{{ state.tickets }}",
+      "when": "{{ each.approved }}"
+    }
+  }
+}
+`,
+		Files: map[string]string{"ticket.toml": `[metadata]
+spec_version = "1.0.0"
+name = "ticket"
+
+[inputs.static]
+issue = {
+  description = "The issue.",
+  schema = { type = "integer" }
+}
+
+[[step.fix]]
+kind = "shell"
+description = "Fixes the issue."
+run = ["./fix {{ inputs.issue }}"]
+`},
+	},
+	{
+		Name: "looprail-when-since", Section: "looprail", Rule: "spec-since",
+		Title: "A looprail step may set `when` from spec 1.3.2.",
+		TOML: `
+[metadata]
+spec_version = "1.3.1"
+name = "batch"
 
 [inputs.static]
 go = {
   description = "Whether to run it.",
   schema = { type = "boolean" }
 }
+
+[[step.change]]
+kind = "looprail"
+description = "Runs the change looprail."
+looprail = "change.toml"
+when = "{{ inputs.go }}"
 `,
-		Files:         map[string]string{"change.toml": "[metadata]\nspec_version = \"1.0.0\"\nname = \"change\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"},
-		Err:           "step.change.when: a looprail step has no when",
-		SchemaRejects: true,
+		Files: map[string]string{"change.toml": exChange},
+		Err:   "step.change.when: `when` on a looprail step needs spec_version 1.3.2; this file declares 1.3.1",
 	},
 	{
 		Name: "looprail-outputs", Section: "looprail-outputs",

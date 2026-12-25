@@ -435,3 +435,261 @@ max_loops = 2
 		t.Errorf("w/probe passed with the loop paths %v", got)
 	}
 }
+
+// batchChild is LRP-0052's child, batch: it inherits ticket by name,
+// records each call in calls and hands back report = "done". Ticket 3 fails
+// its first call.
+const batchChild = `[metadata]
+spec_version = "1.0.0"
+name = "batch"
+[inputs.static]
+ticket = { description = "The ticket.", schema = { type = "integer" } }
+[[step.record]]
+kind = "shell"
+description = "Records the call."
+run = ["echo call {{ inputs.ticket }} >> calls; test {{ inputs.ticket }} != 3 || test -f failed || { touch failed; exit 1; }; printf '{\"report\":\"done\"}' > \"$LOOPRAIL_OUTPUTS\""]
+[step.record.outputs]
+report = { description = "The report.", schema = { type = "string" } }
+[outputs.report]
+description = "The report."
+from = "{{ steps.record.outputs.report }}"
+`
+
+// batchHead starts a caller of batch.toml with its report in the state.
+const batchHead = `[metadata]
+spec_version = "1.3.2"
+name = "caller"
+[state.report]
+description = "The last report of batch."
+schema = { type = "string" }
+default = "none"
+`
+
+// batchRun runs caller in a folder of its own, beside batch.toml, with the
+// static inputs, and returns the exit code and the front that heard it.
+func batchRun(t *testing.T, caller string, static map[string]any) (int, *childFront, Report) {
+	t.Helper()
+	dir := writeLooprails(t, map[string]string{"batch.toml": batchChild, "caller.toml": batchHead + caller})
+	inDir(t, dir)
+	front := &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
+	var report Report
+	code, err := Run(context.Background(), Config{File: loadIn(t, dir, "caller.toml"), Static: static, Dir: filepath.Join(dir, "run"), Mode: Fresh, Front: front, Output: io.Discard, Report: &report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code, front, report
+}
+
+// lastStatus is the last status front heard of step, or of its item i
+// when i is not negative.
+func (f *childFront) lastStatus(step string, i int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	status := ""
+	for _, ev := range f.events {
+		if ev.Step == step && ev.Status != "" && (i < 0 && ev.Item == nil || ev.Item != nil && *ev.Item == i) {
+			status = ev.Status
+		}
+	}
+	return status
+}
+
+// heard tells whether front heard of any step whose name starts with
+// prefix.
+func (f *childFront) heard(prefix string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.events, func(ev engine.Event) bool { return strings.HasPrefix(ev.Step, prefix) })
+}
+
+func readOr(name, none string) string {
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return none
+	}
+	return string(b)
+}
+
+const batchCall = `
+[inputs.static]
+approved = { description = "Whether to run the batch.", schema = { type = "boolean" } }
+ticket = { description = "The ticket.", schema = { type = "integer" } }
+[[step.batch]]
+kind = "looprail"
+description = "Runs the approved batch."
+looprail = "batch.toml"
+when = "{{ inputs.approved }}"
+state_update = { set = { report = "{{ outputs.report }}" } }
+[[step.status]]
+kind = "shell"
+description = "Reads the batch's status."
+needs = ["batch"]
+run = ["echo {{ steps.batch.status }} > status"]
+`
+
+func TestALooprailStepRunsOnlyWhenItsConditionHolds(t *testing.T) {
+	const show = `
+[[step.show]]
+kind = "shell"
+description = "Prints the report of a batch that ran."
+needs = ["batch"]
+when = "{{ steps.batch.status == 'passed' }}"
+run = ["echo {{ steps.batch.outputs.report }} > shown"]
+`
+	for _, c := range []struct {
+		approved                       bool
+		status, calls, shown, reported string
+	}{
+		{false, engine.Skipped, "", "", "none"},
+		{true, engine.Passed, "call 7\n", "done\n", "done"},
+	} {
+		t.Run(fmt.Sprint("approved ", c.approved), func(t *testing.T) {
+			code, front, report := batchRun(t, batchCall+show, map[string]any{"approved": c.approved, "ticket": int64(7)})
+			if code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+			if got := front.lastStatus("batch", -1); got != c.status {
+				t.Errorf("batch %s, want %s", got, c.status)
+			}
+			if got := readOr("calls", ""); got != c.calls {
+				t.Errorf("the child was called %q, want %q", got, c.calls)
+			}
+			if front.heard("batch/") != c.approved {
+				t.Errorf("the front heard of the child's steps: %v, want %v", front.heard("batch/"), c.approved)
+			}
+			if got := readOr("status", ""); got != c.status+"\n" {
+				t.Errorf("status read %q, want %s", got, c.status)
+			}
+			if got := readOr("shown", ""); got != c.shown {
+				t.Errorf("show printed %q, want %q", got, c.shown)
+			}
+			if got := report.State["report"]; got != c.reported {
+				t.Errorf("the state's report is %v, want %q", got, c.reported)
+			}
+		})
+	}
+}
+
+func TestASkippedLooprailStepHasNoOutputsToRead(t *testing.T) {
+	code, front, _ := batchRun(t, batchCall+`
+[[step.read]]
+kind = "shell"
+description = "Reads the report without a guard."
+needs = ["batch"]
+run = ["echo {{ steps.batch.outputs.report }} > shown"]
+`, map[string]any{"approved": false, "ticket": int64(7)})
+	front.mu.Lock()
+	defer front.mu.Unlock()
+	failed := slices.ContainsFunc(front.events, func(ev engine.Event) bool {
+		return ev.Step == "read" && ev.Status == engine.Failed && strings.Contains(ev.Error, "steps.batch.outputs.report has no value")
+	})
+	if code == 0 || !failed || readOr("shown", "") != "" {
+		t.Errorf("exit %d, shown %q: want read failed, as batch has no report", code, readOr("shown", ""))
+	}
+}
+
+// A loop that reaches a conditional looprail step again evaluates its
+// condition again, and a skip hands back nothing from the pass before.
+func TestALoopEvaluatesALooprailStepsConditionAgain(t *testing.T) {
+	code, _, report := batchRun(t, `
+[inputs.static]
+ticket = { description = "The ticket.", schema = { type = "integer" } }
+[state.approved]
+description = "Whether this pass runs the batch."
+schema = { type = "boolean" }
+default = false
+[[step.decide]]
+kind = "shell"
+description = "Approves the first and the third pass."
+run = ["n=$(( $(cat passes 2>/dev/null || echo 0) + 1 )); echo $n > passes; a=true; test $n != 2 || a=false; printf '{\"approved\":%s}' $a > \"$LOOPRAIL_OUTPUTS\""]
+state_update = { set = { approved = "{{ outputs.approved }}" } }
+[step.decide.outputs]
+approved = { description = "Whether to run the batch.", schema = { type = "boolean" } }
+[[step.batch]]
+kind = "looprail"
+description = "Runs the approved batch."
+needs = ["decide"]
+looprail = "batch.toml"
+when = "{{ state.approved }}"
+state_update = { set = { report = "{{ outputs.report }}" } }
+[[step.show]]
+kind = "shell"
+description = "Prints the report of a batch that ran."
+needs = ["batch"]
+when = "{{ steps.batch.status == 'passed' }}"
+run = ["echo {{ steps.batch.outputs.report }} >> shown"]
+[[step.again]]
+kind = "shell-gate"
+description = "Records the pass, and sends the run back until the third."
+needs = ["show"]
+run = ["S={{ steps.batch.status }}; R={{ state.report }}; echo $S $(cat calls 2>/dev/null | wc -l) $R >> log; test $(cat passes) -ge 3"]
+accept_exit = [0]
+on_fail = "decide"
+max_loops = 2
+`, map[string]any{"ticket": int64(7)})
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got, want := readOr("log", ""), "passed 1 done\nskipped 1 done\npassed 2 done\n"; got != want {
+		t.Errorf("the passes were %q, want %q", got, want)
+	}
+	if got := readOr("shown", ""); got != "done\ndone\n" {
+		t.Errorf("show printed %q, want the report of the first and the third pass only", got)
+	}
+	if report.State["report"] != "done" {
+		t.Errorf("the state's report is %v", report.State["report"])
+	}
+}
+
+// A retry of a looprail step evaluates each item's condition again: the
+// item that passed is kept, the skipped one stays skipped without its child
+// ever starting, and the failed one runs again. The items are ordered, as
+// only ordered items keep the ones that passed across a retry (LRP-0049).
+func TestARetriedLooprailStepKeepsItsSkippedItems(t *testing.T) {
+	dir := writeLooprails(t, map[string]string{"batch.toml": batchChild, "caller.toml": batchHead + `
+[state.tickets]
+description = "The tickets. B has no ticket, which batch.toml needs, so it would fail if it ran."
+schema = { type = "array", items = { type = "object" } }
+default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = [], run = true, ticket = 3 }]
+[[step.batch]]
+kind = "looprail"
+description = "Runs the approved tickets."
+looprail = "batch.toml"
+for_each = "{{ state.tickets }}"
+each_key = "{{ each.name }}"
+each_needs = "{{ each.needs }}"
+when = "{{ each.run }}"
+`})
+	inDir(t, dir)
+	front := &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
+	retried := false
+	front.answer = func(q engine.Question) engine.Answer {
+		if q.Step == "batch" && !retried {
+			retried = true
+			return engine.Answer{Action: engine.ActionRetry}
+		}
+		return engine.Answer{Action: engine.ActionStop}
+	}
+	code, err := Run(context.Background(), Config{File: loadIn(t, dir, "caller.toml"), Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: Fresh, Front: front, Output: io.Discard})
+	if err != nil || code != 0 {
+		t.Fatalf("exit %d, %v", code, err)
+	}
+	if !retried {
+		t.Error("batch was never retried")
+	}
+	var got []string
+	for i := range 3 {
+		got = append(got, front.lastStatus("batch", i))
+	}
+	if want := []string{engine.Passed, engine.Skipped, engine.Passed}; !slices.Equal(got, want) {
+		t.Errorf("the items are %v, want %v", got, want)
+	}
+	calls := strings.Split(strings.TrimSpace(readOr("calls", "")), "\n")
+	slices.Sort(calls)
+	if want := []string{"call 1", "call 3", "call 3"}; !slices.Equal(calls, want) {
+		t.Errorf("the child was called %q, want A once, B never and C twice", calls)
+	}
+	if front.heard("batch[1]/") {
+		t.Error("the front heard of a step of the skipped item's child")
+	}
+}

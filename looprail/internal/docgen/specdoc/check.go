@@ -47,7 +47,6 @@ func (e example) Valid() bool { return e.Err == "" }
 var noExample = map[string]string{
 	"looprail-path":            "it fails only when looprail cannot read its own working directory",
 	"json-encode":              "every JSON value looprail accepts has a TOML form",
-	"spec-since":               "every field and kind entered the format in 1.0.0 or before, so no file that declares a spec version looprail reads can use one that is newer",
 	"override-reusable-inline": "an override's agent takes only a name, so no override puts an inline command in place of a named agent",
 }
 
@@ -279,8 +278,10 @@ func ruleExamples(examples []example) (map[string][]example, error) {
 
 // checkSince fails on a field or kind with no entry in since, on an entry
 // for neither, on one whose LRP is not implemented or accepted at its
-// version, and on a spec.Version below the highest entry. places are the
-// fields fields.go describes, and the loader must name them the same.
+// version, and on a spec.Version below the highest entry. It checks each
+// entry of spec.KindFieldSince the same way, and fails on one for a field
+// that is not common or that its kind may not set. places are the fields
+// fields.go describes, and the loader must name them the same.
 func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error {
 	byNumber := map[int]lrp.Proposal{}
 	for _, p := range set.Proposals() {
@@ -301,9 +302,19 @@ func checkSince(since map[string]spec.Since, places []string, set lrp.Set) error
 		}
 	}
 	highest, at := spec.SpecVersion{}, ""
-	for _, place := range slices.Sorted(maps.Keys(since)) {
-		s := since[place]
-		if !kinds[place] && !slices.Contains(places, place) {
+	entries := maps.Clone(since)
+	for _, k := range slices.Sorted(maps.Keys(spec.KindFieldSince)) {
+		for f, s := range spec.KindFieldSince[k] {
+			place := "step." + f + " on " + k
+			if !slices.Contains(spec.CommonFields, f) || slices.Contains(spec.KindDenies[k], f) {
+				fail("KindFieldSince in spec/since.go has %s, which is no common field the kind may set; remove it", place)
+			}
+			entries[place] = s
+		}
+	}
+	for _, place := range slices.Sorted(maps.Keys(entries)) {
+		s := entries[place]
+		if _, ok := since[place]; ok && !kinds[place] && !slices.Contains(places, place) {
 			fail("SinceTable in spec/since.go has %s, which is no field or kind; remove it", place)
 		}
 		v, err := spec.ParseVersion(s.Version)

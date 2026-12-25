@@ -1627,9 +1627,6 @@
               "until": false,
               "url": {
                 "const": ""
-              },
-              "when": {
-                "const": ""
               }
             },
             "required": [

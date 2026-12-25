@@ -12,9 +12,11 @@
 - **Enums.** Comparing an enum with a string that is not one of its values fails at load. A value is an enum when its schema has `enum` or `const`: an input, an output or a state entry that has one, a `choice` question and a step's `status`.
 - **No value.** A reference with no value equals nothing: `==` is false, `!=` true.
 - **With for_each,** `when` is checked per item. Items where it is false are skipped. A step with every item skipped, or an empty list, is skipped.
+- **Each time it is reached.** `when` is checked once the step's `needs` are met, and again each time a loop reaches the step. A skipped step has no outputs, not even those of an earlier loop, and applies no `state_update`. A step that reads one guards on the step's `status`.
+- **Looprail steps** may set `when` from spec 1.3.2. Its references are the caller's, and a false `when` skips the step before its looprail gets any input, so its looprail runs no step. The looprail must still load.
 
 {% examples "when" %}
 
 {% rulesOf "when" %}
 
-{% lrps 19 %}
+{% lrps 19 52 %}
