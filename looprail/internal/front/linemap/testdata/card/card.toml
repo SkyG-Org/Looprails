@@ -1,5 +1,6 @@
 # The full card: a shell step whose command has a token of each class,
-# an agent step with a brief file, and every kind of read.
+# an agent step with a brief file, and every kind of read. A step and an
+# output hold a comment and a number, which their TOML views colour.
 [metadata]
 spec_version = "1.3.0"
 name = "Card"
@@ -24,6 +25,8 @@ description = "Counts the lines."
 run = [
   "grep --count -v \"$HOME\" {{ inputs.file }} 3 | wc -l > \"$LOOPRAIL_OUTPUTS\""
 ]
+# A count that fails once is tried once more.
+retries = 1
 timeout = "5m"
 
 [step.tally.outputs.lines]
@@ -49,4 +52,5 @@ provider = "claude"
 
 [outputs.lines]
 description = "How many lines."
+# The count the tally left in the state.
 from = "{{ state.count }}"
