@@ -81,8 +81,9 @@ func removeOld(dir string, now time.Time) {
 
 // recoverClaims returns to the queue the claims a sender left behind: this
 // process's own, which no send of it still holds, and others older than
-// five minutes, and at once any that is not a queue file, which returnClaim
-// removes unread. Age decides, not whether the pid lives, since run can exec
+// five minutes. One that is not a queue file it removes at once, unread,
+// where it lies, a folder with all it holds, so it never takes this
+// process's claim name. Age decides, not whether the pid lives, since run can exec
 // itself and keep its pid. Renaming a claim to this process's name first
 // makes sure only one sender returns it.
 func (c *client) recoverClaims(dir string, now time.Time) {
@@ -98,7 +99,14 @@ func (c *client) recoverClaims(dir string, now time.Time) {
 			continue
 		}
 		fi, err := e.Info()
-		if err != nil || queueFile(fi) && now.Sub(fi.ModTime()) <= staleClaim {
+		if err != nil {
+			continue
+		}
+		if !queueFile(fi) {
+			os.RemoveAll(path)
+			continue
+		}
+		if now.Sub(fi.ModTime()) <= staleClaim {
 			continue
 		}
 		if os.Rename(path, own) == nil {

@@ -367,14 +367,9 @@ func TestABodyStaysUnderItsCap(t *testing.T) {
 	// OK, so the send never hangs and a long bound costs nothing.
 	telemetrytest.SetSendTimeout(t, 30*time.Second)
 	now := time.Now()
-	// A full queue, which holds more than one body does.
 	var lines []string
-	for size := 0; ; {
-		line := commandLine(len(lines), now)
-		if size += len(line) + 1; size > telemetry.MaxQueueBytes || len(lines) == telemetry.MaxQueueLines {
-			break
-		}
-		lines = append(lines, line)
+	for i := range telemetry.MaxQueueLines - 1 {
+		lines = append(lines, commandLine(i, now))
 	}
 	writeQueue(t, lines)
 	telemetry.Start()
@@ -441,7 +436,7 @@ func otherFile(t *testing.T, lines ...string) (path string, unchanged func()) {
 }
 
 func TestAQueueThatIsNotAFileIsReplacedAndLeftAlone(t *testing.T) {
-	for _, kind := range []string{"symlink", "hard link", "fifo"} {
+	for _, kind := range []string{"symlink", "hard link", "fifo", "folder"} {
 		t.Run(kind, func(t *testing.T) {
 			c := telemetrytest.On(t)
 			telemetry.Record(telemetry.MCPEvent{Client: "first"})
@@ -462,6 +457,8 @@ func TestAQueueThatIsNotAFileIsReplacedAndLeftAlone(t *testing.T) {
 				err = os.Link(other, queue)
 			case "fifo":
 				err = syscall.Mkfifo(queue, 0o600)
+			case "folder":
+				err = os.MkdirAll(filepath.Join(queue, "inside"), 0o700)
 			}
 			if err != nil {
 				t.Skipf("cannot make a %s: %v", kind, err)
@@ -500,6 +497,16 @@ func TestFilesThatAreNotQueueFilesAreRemovedUnread(t *testing.T) {
 		t.Skipf("cannot make a hard link: %v", err)
 	}
 	if err := syscall.Mkfifo(filepath.Join(dir, "queue.997.sending"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "queue.996.sending", "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	big := filepath.Join(dir, "queue.995.sending")
+	if err := os.WriteFile(big, []byte(commandLine(2, time.Now())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, telemetry.MaxQueueRead+1); err != nil {
 		t.Fatal(err)
 	}
 	telemetry.Start()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -84,26 +85,22 @@ func TestTheQueueKeepsUnderItsSize(t *testing.T) {
 	}
 }
 
-func TestAQueuePastItsCapKeepsItsNewestLines(t *testing.T) {
-	telemetrytest.On(t)
-	pad := strings.Repeat("x", 1000)
-	var lines []string
-	for i := range 2 * telemetry.MaxQueueBytes / 1000 {
-		lines = append(lines, fmt.Sprintf(`{"n":%d,"pad":%q}`, i, pad))
-	}
-	writeQueue(t, lines)
-	telemetry.Record(telemetry.CommandEvent{Command: "run"})
-
-	fi, err := os.Stat(filepath.Join(telemetryDir(t), "queue.jsonl"))
-	if err != nil {
+func TestAQueuePastItsReadCapIsReplaced(t *testing.T) {
+	c := telemetrytest.On(t)
+	writeQueue(t, []string{commandLine(1, time.Now())})
+	if err := os.Truncate(filepath.Join(telemetryDir(t), "queue.jsonl"), telemetry.MaxQueueRead+1); err != nil {
 		t.Fatal(err)
 	}
-	if fi.Size() > telemetry.MaxQueueBytes {
-		t.Fatalf("the queue is %d bytes, over %d", fi.Size(), telemetry.MaxQueueBytes)
+	telemetry.Record(telemetry.MCPEvent{Client: "after"})
+	telemetry.Start()
+	telemetry.WaitForTest()
+
+	var clients []any
+	for _, it := range c.Items() {
+		clients = append(clients, it.Payload.Data["client"])
 	}
-	got := queueLines(t)
-	if len(got) < 2 || got[len(got)-2] != lines[len(lines)-1] || !strings.Contains(got[len(got)-1], `"event":"command"`) {
-		t.Fatalf("the queue does not end with the newest line and the new one")
+	if !reflect.DeepEqual(clients, []any{"after"}) {
+		t.Fatalf("sent the events of clients %v, want only the one recorded after the queue broke", clients)
 	}
 }
 
