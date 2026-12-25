@@ -315,6 +315,15 @@ func TestLiveServedInputsChipOpensEveryInput(t *testing.T) {
 	}
 }
 
+// On the Expert page run --web serves, scrolling the Outputs modal's body
+// leaves the header and the modal as they are, and scrolling the line
+// with no modal open drops the parts of the header that scroll away and
+// brings them back at its top, as testdata/live-scroll.js checks.
+func TestLiveServedHeaderStaysWhileAModalScrolls(t *testing.T) {
+	browserTest(t)
+	liveServedScenario(t, "live-scroll.js")
+}
+
 // Every element of the web inventory on the live page is found by its
 // data-el, as testdata/live-elements.js checks.
 func TestLiveElementsAreFoundByTheirName(t *testing.T) {
