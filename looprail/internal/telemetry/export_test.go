@@ -43,4 +43,5 @@ const (
 	MaxQueueBytes = maxQueueBytes
 	MaxQueueLines = maxQueueLines
 	MaxBodyBytes  = maxBodyBytes
+	MaxQueueRead  = maxQueueRead
 )
