@@ -2,9 +2,11 @@ package telemetry
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,12 +36,15 @@ func lockPath(dir string) string { return filepath.Join(dir, "lock") }
 // to, rewrites or claims the queue, and never across a send. Without it a
 // Record that opened the queue just before a sender claimed it writes into
 // the claim after the sender read it, and the event is lost. It waits at
-// most lockWait, and reports false when it could not take the lock.
+// most lockWait, and reports false when it could not take the lock. A lock
+// that is not a queue file is replaced, so a link there does not stop
+// telemetry for good.
 func lockQueue(dir string) (unlock func(), ok bool) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false
 	}
-	f, err := os.OpenFile(lockPath(dir), os.O_CREATE|os.O_RDWR, 0o600)
+	path := lockPath(dir)
+	f, err := orFresh(path, func() (*os.File, error) { return openQueue(path, os.O_CREATE|os.O_RDWR) })
 	if err != nil {
 		return nil, false
 	}
@@ -57,33 +62,131 @@ func lockQueue(dir string) (unlock func(), ok bool) {
 	return func() { f.Close() }, true
 }
 
-// readLines reads a queue file. A missing file is an empty queue.
-func readLines(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+// errNotQueue is a file in the queue's folder that looprail did not write: a
+// link, a file with more than one name, or anything but a regular file.
+// Telemetry never writes into it, nor sends what it holds.
+var errNotQueue = errors.New("not a queue file")
+
+// openQueue opens a queue file without following a link, and without
+// waiting on a pipe, and refuses one that is not a queue file.
+func openQueue(path string, flag int) (*os.File, error) {
+	if fi, err := os.Lstat(path); err == nil && !queueFile(fi) {
+		return nil, errNotQueue
+	}
+	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, errNotQueue
+	}
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !queueFile(fi) {
+		f.Close()
+		return nil, cmp.Or(err, errNotQueue)
+	}
+	return f, nil
+}
+
+// queueFile reports whether fi is a regular file with one name, as every
+// queue file looprail writes is.
+func queueFile(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return fi.Mode().IsRegular() && ok && st.Nlink == 1
+}
+
+// orFresh runs open, and when what it finds at path is not a queue file,
+// removes that unread and runs open again, which then makes a new file or
+// finds none. Its caller holds the queue's lock, unless path is the lock.
+func orFresh[T any](path string, open func() (T, error)) (T, error) {
+	v, err := open()
+	if errors.Is(err, errNotQueue) {
+		if err = os.Remove(path); err == nil {
+			v, err = open()
+		}
+	}
+	return v, err
+}
+
+// maxQueueRead caps a read of a queue file at the queue's cap and one line.
+const maxQueueRead = maxQueueBytes + maxLineBytes
+
+// readQueue reads an open queue file. Of one past maxQueueRead, which no
+// queue looprail writes is, it reads only the whole lines of the last
+// maxQueueRead bytes, the newest; whole reports that it read all the file.
+func readQueue(f *os.File) (data []byte, whole bool, err error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	start := max(fi.Size()-maxQueueRead, 0)
+	data, err = io.ReadAll(io.NewSectionReader(f, start, maxQueueRead))
+	if err != nil {
+		return nil, false, err
+	}
+	if start > 0 {
+		_, data, _ = bytes.Cut(data, []byte("\n"))
+	}
+	return data, start == 0 && int64(len(data)) == fi.Size(), nil
+}
+
+// readLines reads a queue file, touching it first when touch is not zero.
+// A missing file is an empty queue, and one that is not a queue file is
+// errNotQueue, unread.
+func readLines(path string, touch time.Time) ([]string, error) {
+	f, err := openQueue(path, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	if !touch.IsZero() {
+		tv := syscall.NsecToTimeval(touch.UnixNano())
+		if err := syscall.Futimes(int(f.Fd()), []syscall.Timeval{tv, tv}); err != nil {
+			return nil, err
+		}
+	}
+	data, _, err := readQueue(f)
+	if err != nil {
+		return nil, err
+	}
+	return splitLines(data), nil
+}
+
+// loadLines is readLines for a caller holding the queue's lock: a file that
+// is not a queue file is removed unread, and is an empty queue.
+func loadLines(path string, touch time.Time) ([]string, error) {
+	return orFresh(path, func() ([]string, error) { return readLines(path, touch) })
+}
+
+func splitLines(data []byte) []string {
 	var lines []string
 	for line := range strings.Lines(string(data)) {
 		if line = strings.TrimRight(line, "\r\n"); line != "" {
 			lines = append(lines, line)
 		}
 	}
-	return lines, nil
+	return lines
 }
 
 // appendQueue adds one line, and rewrites the queue only when the line would
-// take it past its cap.
+// take it past its cap, or it was too big to read whole. A queue that is not
+// a queue file is removed unread, and the line starts a new one.
 func appendQueue(dir string, line []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	path := queuePath(dir)
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	f, err := orFresh(path, func() (*os.File, error) {
+		return openQueue(path, os.O_RDWR|os.O_APPEND|os.O_CREATE)
+	})
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, whole, err := readQueue(f)
+	if err != nil {
 		return err
 	}
 	unended := len(data) > 0 && data[len(data)-1] != '\n'
@@ -91,24 +194,16 @@ func appendQueue(dir string, line []byte) error {
 	if unended {
 		queued++
 	}
-	if len(data)+len(line)+2 <= maxQueueBytes && queued+1 <= maxQueueLines {
+	if whole && len(data)+len(line)+2 <= maxQueueBytes && queued+1 <= maxQueueLines {
 		var add []byte
 		if unended {
 			add = append(add, '\n')
 		}
 		add = append(append(add, line...), '\n')
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-		if err != nil {
-			return err
-		}
-		_, werr := f.Write(add)
-		return errors.Join(werr, f.Close())
-	}
-	lines, err := readLines(path)
-	if err != nil {
+		_, err := f.Write(add)
 		return err
 	}
-	return writeLines(path, append(lines, string(line)))
+	return writeLines(path, append(splitLines(data), string(line)))
 }
 
 // requeue puts lines back at the head of the queue, as the oldest. Its
@@ -119,7 +214,7 @@ func requeue(dir string, lines []string) error {
 		return nil
 	}
 	path := queuePath(dir)
-	queued, err := readLines(path)
+	queued, err := loadLines(path, time.Time{})
 	if err != nil {
 		return err
 	}

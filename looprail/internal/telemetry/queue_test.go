@@ -84,6 +84,29 @@ func TestTheQueueKeepsUnderItsSize(t *testing.T) {
 	}
 }
 
+func TestAQueuePastItsCapKeepsItsNewestLines(t *testing.T) {
+	telemetrytest.On(t)
+	pad := strings.Repeat("x", 1000)
+	var lines []string
+	for i := range 2 * telemetry.MaxQueueBytes / 1000 {
+		lines = append(lines, fmt.Sprintf(`{"n":%d,"pad":%q}`, i, pad))
+	}
+	writeQueue(t, lines)
+	telemetry.Record(telemetry.CommandEvent{Command: "run"})
+
+	fi, err := os.Stat(filepath.Join(telemetryDir(t), "queue.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > telemetry.MaxQueueBytes {
+		t.Fatalf("the queue is %d bytes, over %d", fi.Size(), telemetry.MaxQueueBytes)
+	}
+	got := queueLines(t)
+	if len(got) < 2 || got[len(got)-2] != lines[len(lines)-1] || !strings.Contains(got[len(got)-1], `"event":"command"`) {
+		t.Fatalf("the queue does not end with the newest line and the new one")
+	}
+}
+
 func TestAMalformedLineIsSkipped(t *testing.T) {
 	telemetrytest.On(t)
 	writeQueue(t, []string{"not json", commandLine(7, time.Now()), `{"event":"nonsense","at":"2026-01-01T00:00:00Z"}`, `{"half":`})
