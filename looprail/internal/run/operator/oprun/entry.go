@@ -43,7 +43,7 @@ func AskRun(ctx context.Context, dir, question string, self []string) (answer, p
 		if err != nil || !ended {
 			return answer, path, err
 		}
-	case owned(dir):
+	case rundir.Running(dir):
 		return "", "", rundir.StartedHere(dir, "asked")
 	}
 	o, err := Open(Config{Dir: dir, File: f, Self: self, Cwd: st.Project})
@@ -80,11 +80,6 @@ func AskLive(ctx context.Context, dir, question string, send Sender) (answer, pa
 	return askRunner(ctx, dir, send, r, func(msg string) error {
 		return fmt.Errorf("the operator gave no answer: %s", msg)
 	})
-}
-
-func owned(dir string) bool {
-	_, err := rundir.Owner(dir)
-	return err == nil
 }
 
 // replyMode is the mode the replies of AskRun and ReflectRun name: the
@@ -147,7 +142,7 @@ func askRunner(ctx context.Context, dir string, send Sender, r events.OperatorRe
 		switch {
 		case errors.Is(err, attach.ErrGone):
 			return "", "", true, nil
-		case err != nil && ctx.Err() == nil && !owned(dir):
+		case err != nil && ctx.Err() == nil && !rundir.Running(dir):
 			return "", "", true, nil
 		case err != nil:
 			return "", "", false, err
@@ -298,7 +293,7 @@ func ReflectRun(ctx context.Context, dir string, self []string) (reflection, pat
 			return text, path, err
 		}
 	}
-	if owned(dir) && st.Finished == nil {
+	if rundir.Running(dir) && st.Finished == nil {
 		return "", "", errLive
 	}
 	o, err := Open(Config{Dir: dir, File: f, Self: self, Cwd: st.Project})
