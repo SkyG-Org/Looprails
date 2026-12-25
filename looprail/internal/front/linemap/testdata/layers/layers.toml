@@ -1,0 +1,141 @@
+# The marks of the layers: stages of steps at once that share a when,
+# with the skip track past them, down the middle and round a lane in it,
+# a stage of one of two, a fan, a when alone in its stage, a way back,
+# state keys that steps set, append to and read, in a template and as the
+# whole state file, temp folders, agents of each lifetime and an output
+# read at two later stages.
+[metadata]
+spec_version = "1.3.0"
+name = "Layers"
+description = "Plans, drafts twice when asked, merges, lints, checks, reviews each item and ships."
+
+[inputs.static.mode]
+description = "How to run."
+schema = { type = "string", minLength = 1 }
+
+[state.notes]
+description = "Notes on the way."
+schema = { type = "array", items = { type = "string" } }
+default = []
+
+[state.verdict]
+description = "The last verdict."
+schema = { type = "string" }
+default = ""
+
+[limits.shell]
+max_parallel = 2
+
+[config.tmpdirs.SCRATCH]
+max_size = "1GB"
+
+[[step.plan]]
+kind = "shell"
+description = "Plans the items."
+timeout = "5m"
+run = ["cat \"$LOOPRAIL_STATE\" > /dev/null; echo '{}' > $LOOPRAIL_OUTPUTS"]
+
+[step.plan.outputs.items]
+description = "The items to review."
+schema = { type = "array", maxItems = 4, items = { type = "string" } }
+
+[step.plan.outputs.plan]
+description = "The plan."
+schema = { type = "string" }
+
+[step.plan.state_update]
+set = { verdict = "{{ outputs.plan }}" }
+
+[[step.draft_a]]
+kind = "agent"
+description = "Drafts one way."
+needs = ["plan"]
+when = "{{ inputs.mode == 'full' }}"
+brief_text = "Draft it one way."
+agent = { name = "writer" }
+
+[[step.draft_b]]
+kind = "agent"
+description = "Drafts another way."
+needs = ["plan"]
+when = "{{ inputs.mode == 'full' }}"
+brief_text = "Draft it another way."
+agent = { name = "writer" }
+
+[[step.merge]]
+kind = "shell"
+description = "Merges the drafts with the plan."
+needs = ["draft_a", "draft_b"]
+run = ["echo {{ steps.plan.outputs.plan }}"]
+
+[[step.lint_a]]
+kind = "shell"
+description = "Lints the text."
+needs = ["merge"]
+when = "{{ state.verdict != '' }}"
+run = ["echo '{}' > $LOOPRAIL_OUTPUTS"]
+
+[step.lint_a.outputs.note]
+description = "What it found."
+schema = { type = "string" }
+
+[[step.lint_a.state_update.append]]
+notes = "{{ outputs.note }}"
+
+[[step.lint_b]]
+kind = "shell"
+description = "Lints the links."
+needs = ["merge"]
+when = "{{ state.verdict != '' }}"
+run = ["echo {{ state.notes }}"]
+
+[[step.lint_c]]
+kind = "shell"
+description = "Lints the spelling."
+needs = ["merge"]
+when = "{{ state.verdict != '' }}"
+run = ["true"]
+
+[[step.check]]
+kind = "shell-gate"
+description = "Checks the whole against the plan."
+needs = ["lint_a", "lint_b", "lint_c"]
+run = ["test -n {{ steps.plan.outputs.plan }}"]
+accept_exit = [0]
+on_fail = "merge"
+max_loops = 3
+
+[[step.review]]
+kind = "agent"
+description = "Reviews each item."
+needs = ["check"]
+for_each = "{{ steps.plan.outputs.items }}"
+brief = "review.md"
+agent = { name = "reviewer" }
+
+[[step.ship]]
+kind = "wait"
+description = "Waits for the word to ship."
+needs = ["review"]
+when = "{{ state.verdict == 'ok' }}"
+timeout = "1h"
+until = { signal = true }
+
+[outputs.notes]
+description = "The notes."
+from = "{{ state.notes }}"
+
+[agents.writer]
+lifetime = "run"
+
+[[agents.writer.llm]]
+provider = "claude"
+
+[agents.reviewer]
+lifetime = "item"
+
+[[agents.reviewer.llm]]
+provider = "claude"
+
+[operator]
+agent = { name = "writer" }

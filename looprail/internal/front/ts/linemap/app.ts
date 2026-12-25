@@ -200,6 +200,31 @@ namespace looprail.linemap.app {
     render();
   }
 
+  // B2: drawLayers writes the Show chips into el, one toggle per layer of
+  // address.shows, in its order, each pressed while its layer is shown.
+  export function drawLayers(el: HTMLElement): void {
+    const esc = looprail.escape.esc;
+    looprail.markup.put(
+      el,
+      '<span class="cap" id="lm-layers-cap">Show</span>' +
+        address.shows
+          .map((l) => '<button class="lm-btn chip" type="button" data-layer="' + esc(l.id) + '" aria-pressed="' + place.layers.includes(l.id) + '" title="' + esc(l.says) + '">' + esc(l.name) + '</button>')
+          .join(''),
+    );
+  }
+
+  // setLayer shows the layer id on the line, or stops showing it, in
+  // place: the spotlight, the marks of a state key and the full card stay,
+  // and the stop in the spotlight stays in view.
+  export function setLayer(id: string): void {
+    if (!address.layers.includes(id)) return;
+    const on = !place.layers.includes(id);
+    place.layers = address.layers.filter((l) => (l === id ? on : place.layers.includes(l)));
+    render(true);
+    write(false);
+    inView();
+  }
+
   // setState shows the State page at the state key k.
   export function setState(k: string): void {
     place.state = k;

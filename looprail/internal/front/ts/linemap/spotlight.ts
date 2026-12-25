@@ -38,18 +38,29 @@ namespace looprail.linemap.spotlight {
     return new Set(st ? [...st.set_by, ...st.appended_by, ...st.read_by, ...st.file_read_by] : []);
   }
 
-  // L14, SP3: mark sets the spotlight on the drawn map: the picked stop
-  // .sel, its neighbours .nb, the tracks and dots that touch it .lit, and
-  // the state chips of the keys it touches .mine. The style dims every
-  // other stop to 40 %, a neighbour to 80 %, and every other track to
-  // 30 %. With no stop picked, the marks of the state key touch do the
-  // same for the steps that touch it: each .hl, every other stop .dim,
-  // and the map .has-state.
+  // mine are the state keys of f the stop id touches: those it sets,
+  // appends to or reads, in a template or as the whole state file, and
+  // for outputs those an output is taken from.
+  export function mine(f: FileDef, id: string): Set<string> {
+    return new Set((f.state || []).filter((k) => touched(f, k.name).has(id) || (id === 'outputs' && k.outputs.length > 0)).map((k) => k.name));
+  }
+
+  // L14, SP3, S1, B2: mark sets the spotlight on the drawn map: the picked
+  // stop .sel, its neighbours .nb, the tracks and dots that touch it .lit,
+  // the state chips and ledger rows of the keys it touches .mine, its
+  // stage's zone, skip track and guide .on, the label of a way back that
+  // touches it and what lives at it .lit. The style dims every other stop
+  // to 40 %, a neighbour to 80 %, every other track to 30 %, and every
+  // other mark of a layer. With no stop picked, the marks of the state key
+  // touch do the same for the steps that touch it: each .hl, every other
+  // stop .dim, the key's ledger row pressed and .on, and the map
+  // .has-state.
   export function mark(map: HTMLElement, f: FileDef, id: string | null, touch: string | null = null): void {
     const near = id ? neighbours(f, id) : new Set<string>();
-    const s = id ? data.step(f, id) : undefined;
-    const keys = new Set([...(s?.state_update.map((u) => u.name) || []), ...(s?.reads.filter((r) => r.scope === 'state').map((r) => r.name) || [])]);
+    const keys = id ? mine(f, id) : new Set<string>();
     const marked = !id && touch ? touched(f, touch) : null;
+    const stage = id ? String(layout.of(f).nodes.get(id)?.stage ?? '') : '';
+    const lives = layout.lives(f);
     map.classList.toggle('has-sel', !!id);
     map.classList.toggle('has-state', !!marked);
     for (const el of map.querySelectorAll<HTMLElement>('.st.stop[data-step]')) {
@@ -60,9 +71,17 @@ namespace looprail.linemap.spotlight {
     }
     for (const el of map.querySelectorAll<SVGElement>('.e[data-a]')) el.classList.toggle('lit', !!id && (el.dataset.a === id || el.dataset.b === id));
     for (const el of map.querySelectorAll<SVGElement>('.jn, .gate')) el.classList.toggle('lit', !!id && (el.dataset.step === id || el.dataset.fan === id));
-    for (const el of map.querySelectorAll<HTMLElement>('.sc[data-state]')) {
-      el.classList.toggle('mine', keys.has(el.dataset.state!));
-      el.classList.toggle('on', !!marked && el.dataset.state === touch);
+    for (const el of map.querySelectorAll<HTMLElement>('.lpl[data-a], .lpn[data-a]')) el.classList.toggle('lit', !!id && (el.dataset.a === id || el.dataset.b === id));
+    for (const el of map.querySelectorAll<Element>('[data-g]')) el.classList.toggle('on', !!stage && el.getAttribute('data-g') === stage);
+    for (const el of map.querySelectorAll<Element>('[data-life]')) {
+      const l = lives[Number(el.getAttribute('data-life'))];
+      el.classList.toggle('lit', !!id && !!l && (l.whole || l.steps.includes(id)));
+    }
+    for (const el of map.querySelectorAll<Element>('.sc[data-state], .srow[data-state], .sln[data-state]')) {
+      const k = el.getAttribute('data-state')!;
+      el.classList.toggle('mine', keys.has(k));
+      el.classList.toggle('on', !!marked && k === touch);
+      if (el.matches('.srow')) el.setAttribute('aria-pressed', String(!!marked && k === touch));
     }
   }
 
@@ -132,14 +151,6 @@ namespace looprail.linemap.spotlight {
     if (had && !el.contains(document.activeElement)) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
   }
 
-  // description is what a stop says of itself: a step's description, or
-  // what a terminus is.
-  function description(f: FileDef, id: string): string {
-    const s = data.step(f, id);
-    if (s) return s.description || '';
-    return id === 'inputs' ? 'What ' + f.name + ' takes in.' : 'What a run gives back.';
-  }
-
   // links are the steps of names as links that put each in the spotlight,
   // or "nothing".
   function links(f: FileDef, at: string[], names: string[]): string {
@@ -175,7 +186,7 @@ namespace looprail.linemap.spotlight {
       '><button class="lm-btn sp-x" type="button" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button>' +
       (named ? '<p class="sp-h k-' + esc(kind) + '"><span class="pk-i">' + marks.picture(f, id, 22) + '</span><b class="nm">' + esc(id) + '</b>' + marks.pill(kind) + '</p>' : '') +
       '<p class="sp-d">' +
-      esc(description(f, id)) +
+      esc(words.describe(f, id)) +
       '</p>' +
       (rows.length ? '<dl class="sp-f">' + rows.map((r) => '<div><dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd></div>').join('') + '</dl>' : '') +
       (chips ? '<p class="chips">' + chips + '</p>' : '') +
