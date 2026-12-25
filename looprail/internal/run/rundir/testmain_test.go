@@ -3,6 +3,7 @@ package rundir
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -26,6 +27,18 @@ func holdRun(dir string) int {
 	}
 	<-ctx.Done()
 	if err := rec.Finish(130, EndCancelled); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// idleEnv makes the test binary a process unrelated to any run, which
+// reads its input until it ends, as cat does.
+const idleEnv = "LR_TEST_IDLE"
+
+func idle() int {
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -66,6 +79,9 @@ const runDirOwnedEnv = "LR_TEST_RUN_DIR_OWNED"
 func TestMain(m *testing.M) {
 	if dir := os.Getenv(holdRunEnv); dir != "" {
 		os.Exit(holdRun(dir))
+	}
+	if os.Getenv(idleEnv) != "" {
+		os.Exit(idle())
 	}
 	if dir := os.Getenv(appendRepliesEnv); dir != "" {
 		os.Exit(appendReplies(dir))
