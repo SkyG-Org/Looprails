@@ -183,3 +183,53 @@ func TestMCPPasteSignsIn(t *testing.T) {
 		t.Errorf("calls %d", srv.Calls.Load())
 	}
 }
+
+// A registration answer the go-sdk cannot read, which holds the client's
+// secret, shows on the form of run --std as its failure, and no byte of it
+// reaches the events or the run's folder.
+func TestStdHidesAnUnreadableRegistration(t *testing.T) {
+	const secret = "Zx9q7Lm"
+	srv := mcpauthtest.Start(t, mcpauthtest.Options{RegisterStatus: http.StatusCreated, RegisterBody: `{"client_id":"c-Wq3","client_secret":"` + secret + `","redirect_uris":"x"}`})
+	dir := filepath.Join(t.TempDir(), "run")
+	cmd := exec.Command(os.Args[0], "run", "--std", "--dir", dir, writeLooprail(t, signInLooprail(srv.URL)))
+	cmd.Env = append(os.Environ(), asCLIEnv+"=1", rundir.RunDirEnv+"="+filepath.Join(t.TempDir(), "runs"))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, wait := startAnotherWith(t, cmd, stdin)
+	var form stdLine
+	waitfor.WaitFor(t, "the failed sign-in form", func() bool {
+		for _, l := range stdLines(stdout) {
+			if l.Event == "authorize" && len(l.Servers) == 1 && l.Servers[0].State == events.AuthorizeFailed {
+				form = l
+				return true
+			}
+		}
+		return false
+	})
+	if want := "failed to decode successful registration response: the registration endpoint's answer could not be read"; !strings.HasSuffix(form.Servers[0].Error, want) {
+		t.Errorf("the failure %q", form.Servers[0].Error)
+	}
+	b, _ := json.Marshal(map[string]any{"id": "cancel", "authorize": events.AuthorizeChoice{Form: form.ID, Action: events.AuthorizeCancel}})
+	if _, err := stdin.Write(append(b, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	for _, part := range []string{secret, "c-Wq3", "redirect_uris"} {
+		if strings.Contains(stdout.String(), part) {
+			t.Errorf("the events hold %q", part)
+		}
+	}
+	filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			b, _ := os.ReadFile(p)
+			for _, part := range []string{secret, "c-Wq3", "redirect_uris"} {
+				if strings.Contains(string(b), part) {
+					t.Errorf("%s holds %q", p, part)
+				}
+			}
+		}
+		return nil
+	})
+}

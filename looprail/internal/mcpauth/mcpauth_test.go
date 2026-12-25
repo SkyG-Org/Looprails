@@ -2,7 +2,9 @@ package mcpauth_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -182,9 +184,15 @@ type cancelOnFailure struct {
 	mcpauthtest.Person
 	mu  sync.Mutex
 	why string
+	// forms is every form it was shown, as JSON.
+	forms []string
 }
 
 func (c *cancelOnFailure) Authorize(ctx context.Context, form events.Authorize) (events.AuthorizeChoice, error) {
+	b, _ := json.Marshal(form)
+	c.mu.Lock()
+	c.forms = append(c.forms, string(b))
+	c.mu.Unlock()
 	for _, s := range form.Servers {
 		if s.State == events.AuthorizeFailed {
 			c.mu.Lock()
@@ -437,6 +445,60 @@ func TestAFailedSignInHidesWhatTheServerSaid(t *testing.T) {
 	failed = person.failed()
 	if !errors.Is(err, mcpauth.ErrDeclined) || strings.Contains(failed, "Vb8n") || !strings.Contains(failed, "?key=[env.TRACKER_KEY]") {
 		t.Errorf("err %v, failure %q", err, failed)
+	}
+}
+
+// A registration answer the go-sdk cannot read, which it repeats body and
+// all, shows its status and none of its body on any form, in the error the
+// logs get or in the store, whatever the client's secret looks like.
+func TestAnUnreadableRegistrationHidesItsAnswer(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		says   string
+	}{
+		{"a short secret", http.StatusCreated, `{"client_id":"c-Wq3","client_secret":"Zx9q7Lm","redirect_uris":"x"}`, "failed to decode successful registration response: the registration endpoint's answer could not be read"},
+		{"a secret with a comma", http.StatusCreated, `{"client_id":"c-Wq3","client_secret":"a7Q2,x9Lm","redirect_uris":"x"}`, "failed to decode successful registration response: the registration endpoint's answer could not be read"},
+		{"a secret with a space", http.StatusOK, `{"client_id":"c-Wq3","client_secret":"Zx9 q7LmP2vT4","redirect_uris":"x"}`, "failed to decode successful registration response: the registration endpoint's answer could not be read"},
+		{"no JSON", http.StatusCreated, `Zx9q7Lm`, "failed to decode successful registration response: the registration endpoint's answer could not be read"},
+		{"an unreadable refusal", http.StatusBadRequest, `{"error":"Zx9q7Lm"`, "failed to decode registration error response: the registration endpoint's answer could not be read"},
+		{"a refusal", http.StatusBadRequest, `{"error":"invalid_client_metadata","error_description":"Zx9q7Lm"}`, "the registration endpoint refused the client: invalid_client_metadata"},
+		{"a refusal of no known code", http.StatusBadRequest, `{"error":"Zx9q7Lm"}`, "the registration endpoint refused the client"},
+		{"another status", http.StatusInternalServerError, `{"client_secret":"Zx9q7Lm"}`, "registration failed with status 500 Internal Server Error: the registration endpoint's answer could not be read"},
+		{"a refused redirect", http.StatusCreated, `{"client_id":"c-Wq3","client_secret":"Zx9q7Lm","redirect_uris":["javascript:Zx9q7Lm"]}`, "failed to register client: redirect_uris[0]: the registration endpoint's answer could not be read"},
+		{"an unreadable logo", http.StatusCreated, `{"client_id":"c-Wq3","client_secret":"Zx9q7Lm","redirect_uris":["http://127.0.0.1/callback"],"logo_uri":"http://[Zx9q7Lm"}`, "failed to register client: logo_uri: the registration endpoint's answer could not be read"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := mcpauthtest.Start(t, mcpauthtest.Options{RegisterStatus: tt.status, RegisterBody: tt.body})
+			person := &cancelOnFailure{}
+			opts := options(t, person)
+			_, err := mcpauth.Open(context.Background(), []mcpauth.Server{{Name: "tracker", URL: srv.URL}}, opts)
+			failed := person.failed()
+			if !errors.Is(err, mcpauth.ErrDeclined) || !strings.HasSuffix(failed, tt.says) {
+				t.Fatalf("err %v, failure %q", err, failed)
+			}
+			shown := map[string]string{"the error": err.Error()}
+			person.mu.Lock()
+			for i, form := range person.forms {
+				shown[fmt.Sprintf("form %d", i)] = form
+			}
+			person.mu.Unlock()
+			filepath.Walk(opts.Store.Dir, func(p string, info os.FileInfo, err error) error {
+				if err == nil && !info.IsDir() {
+					b, _ := os.ReadFile(p)
+					shown[p] = string(b)
+				}
+				return nil
+			})
+			for where, text := range shown {
+				for _, part := range []string{"Zx9", "a7Q2", "c-Wq3", "redirect_uris\"", "javascript", "{\"client"} {
+					if strings.Contains(text, part) {
+						t.Errorf("%s %q holds %q", where, text, part)
+					}
+				}
+			}
+		})
 	}
 }
 
