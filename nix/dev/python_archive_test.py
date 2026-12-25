@@ -3,7 +3,8 @@ module no rule names, and fails on a forbidden kind of file. A platform wheel
 fails on a RECORD that omits the CLI, a CLI that is missing, not executable,
 of another target or of another version, and a CLI that says another version
 when it runs. A compressed CLI that is missing, truncated or corrupt is a
-problem, not a traceback. check_test.nu runs it: python3 -P
+problem, not a traceback. A release build refuses a version that is not its
+day, such as DAY.post1. check_test.nu runs it: python3 -P
 python_archive_test.py.
 """
 
@@ -169,12 +170,12 @@ class PlatformWheel(unittest.TestCase):
     def test_the_cli_version_is_the_one_of_the_wheel(self) -> None:
         for cli, version in (
             (CLI, VERSION),
-            (CLI, f"{VERSION}.post2"),
             ("2026.12.17-dev+c0ffee0", "2026.12.17.dev0+gc0ffee0"),
         ):
             self.assertIsNone(archive.cli_version_problem(cli, version), (cli, version))
         for cli, version in (
             ("2026.12.18+c0ffee0", VERSION),
+            (CLI, f"{VERSION}.post1"),
             ("2026.12.17-dev+c0ffee0", VERSION),
             (CLI, "2026.12.17.dev0+gc0ffee0"),
             ("2026.12.17-dev+c0ffee0", "2026.12.17.dev0+gbadbad0"),
@@ -225,6 +226,21 @@ class CompressedCli(unittest.TestCase):
         for data in (good[:-4], corrupt, b"not gzip"):
             self.asset.write_bytes(data)
             self.assertIn("does not decompress", archive.read_cli(self.dir, TARGET)[1], data)
+
+
+class ReleaseVersion(unittest.TestCase):
+    """A release's version is its day, with no .postN: one release a day."""
+
+    def test_a_release_is_its_day(self) -> None:
+        self.assertIsNone(archive.release_problem(VERSION, VERSION))
+
+    def test_a_release_build_refuses_a_post_or_another_day(self) -> None:
+        with tempfile.TemporaryDirectory() as away:
+            for version in (f"{VERSION}.post1", "2026.12.18", "2026.12.170"):
+                with self.subTest(version=version):
+                    found = archive.build(away, version, VERSION)
+                    self.assertEqual(found, [f"{version} is not the release version {VERSION}"])
+            self.assertEqual(list(Path(away).iterdir()), [])
 
 
 if __name__ == "__main__":

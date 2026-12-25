@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // ResponseLines are the operator's response to a failure question, as a
@@ -19,9 +20,9 @@ func ResponseLines(r *events.OperatorResponse) []string {
 		return nil
 	}
 	var out []string
-	add := func(label, text string) {
-		if text = strings.TrimSpace(text); text != "" {
-			out = append(out, "  "+label+": "+strings.Join(strings.Fields(Clean(text)), " "))
+	add := func(label, s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, "  "+label+": "+strings.Join(strings.Fields(text.Clean(s)), " "))
 		}
 	}
 	if r.Verdict == events.VerdictStopped {

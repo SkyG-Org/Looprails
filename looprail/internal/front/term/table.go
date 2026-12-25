@@ -255,7 +255,7 @@ const noteLimit = 300
 
 // noteText is an operator's note on one line, cut to noteLimit characters.
 func noteText(s string) string {
-	r := []rune(strings.Join(strings.Fields(Clean(s)), " "))
+	r := []rune(strings.Join(strings.Fields(text.Clean(s)), " "))
 	if len(r) <= noteLimit {
 		return string(r)
 	}

@@ -115,6 +115,38 @@ func TestTheSignInScreenOfNoRunDrawsTheRunsForm(t *testing.T) {
 	}
 }
 
+// The list's sign-in screen draws no control character a looprail file
+// gives the servers and harnesses it names (#1799), while a harness's
+// command is still run as the file gives it.
+func TestTheSignInScreenOfNoRunCleansTheFilesText(t *testing.T) {
+	const esc = `\u001b]0;PWNED\u0007\u001b[2J\u001b[31m`
+	for _, raw := range []string{
+		`{"event":"authorize","id":"authorize-1","file":"t` + esc + `.toml","step":"a` + esc + `","redirect":"http://127.0.0.1:33418/callback","servers":[{"name":"tracker` + esc + `","url":"https://mcp.example.com/` + esc + `","issuer":"https://login.example.com` + esc + `","scopes":["read` + esc + `"],"state":"open","link":"https://login.example.com/authorize?state=s1"},{"name":"notes` + esc + `","url":"https://notes.example.com/mcp","state":"failed","error":"no` + esc + `\nmore` + esc + `"}]}`,
+		`{"event":"authorize","id":"authorize-harness-1","file":"triage.toml","servers":[],"redirect":"","intake":"http://127.0.0.1:9/i","harnesses":[{"name":"pi` + esc + `","command":["pi` + esc + `","--mode"],"agents":["coder` + esc + `"],"state":"choose","hint":"run` + esc + `","methods":[{"id":"login","name":"Terminal` + esc + `","description":"Signs` + esc + `","type":"terminal","args":["/login"]}]}]}`,
+	} {
+		var form events.Authorize
+		if err := json.Unmarshal([]byte(raw), &form); err != nil {
+			t.Fatal(err)
+		}
+		m := &signIn{title: "Sign in", pane: newRequestsPane()}
+		m.pane.cancel = "Cancel"
+		m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
+		m.Update(signInForm{form: form, answers: make(chan events.AuthorizeChoice, 1)})
+		screen := m.View()
+		for _, bad := range []string{"\x07", "\x1b]", "\x1b[2J", "\x1b[31m"} {
+			if strings.Contains(screen, bad) {
+				t.Errorf("the screen draws %q from the file:\n%q", bad, screen)
+			}
+		}
+		if !strings.Contains(screen, "]0;PWNED[2J[31m") {
+			t.Errorf("the screen does not show the file's text cleaned:\n%s", screen)
+		}
+		if len(form.Harnesses) > 0 && m.req.Authorize.Harnesses[0].Command[0] != form.Harnesses[0].Command[0] {
+			t.Errorf("the command to run became %q", m.req.Authorize.Harnesses[0].Command[0])
+		}
+	}
+}
+
 // Esc, q or ctrl+c leave the list's sign-in screen at once while a server
 // does not answer, cancel the sign-in and count it as cancelled.
 func TestTheSignInScreenIsLeftWhileAServerDoesNotAnswer(t *testing.T) {

@@ -3,8 +3,6 @@ package term
 import (
 	"fmt"
 	"os"
-	"strings"
-	"unicode"
 
 	xterm "golang.org/x/term"
 
@@ -79,30 +77,5 @@ func stepLabel(s *model.Step) string {
 
 // Cut is s on one line, cut to lineWidth characters and an ellipsis.
 func Cut(s string) string {
-	return text.ClipHard(Clean(s), lineWidth+1)
-}
-
-// CleanLines is text with each of its lines cleaned as Clean cleans s: it
-// keeps its newlines and draws no escape.
-func CleanLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = Clean(l)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// Clean turns tabs and newlines into spaces and drops other control
-// characters, the escape among them, so text an agent wrote stays on one
-// line and cannot move the cursor or repaint the terminal.
-func Clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' {
-			return ' '
-		}
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
+	return text.ClipHard(text.Clean(s), lineWidth+1)
 }

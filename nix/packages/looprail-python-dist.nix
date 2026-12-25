@@ -3,10 +3,9 @@
 # decompressed from its .gz in cli, a looprail-release build. Its version is the CLI's for the same commit,
 # which python-archive.py checks against the wheel's. A release takes the
 # public version and the commit's day, and python-archive.py refuses a
-# version that is not that day or a post of it, so a tagged build cannot
-# publish a development stamp. The stamp, build, archive rules and offline
-# install are python-archive.py build, the same command the python-dist
-# check runs.
+# version that is not that day, so a release cannot publish a development
+# stamp. The stamp, build, archive rules and offline install are
+# python-archive.py build, the same command the python-dist check runs.
 { pkgs, version, pythonSrc, cli, release ? false, day ? "" }:
 assert release -> day != "" || throw "looprail-python-dist: a release needs the commit's day";
 let

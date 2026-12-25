@@ -771,6 +771,46 @@ def "test the python-dist check passes a new module and fails on a forbidden fil
   rm --recursive --force $top
 }
 
+# What breaks the workflows' runner rules in the files of DIR: a job not on
+# [self-hosted, nixos], ubuntu-latest anywhere, and a python-v tag in
+# python-release.yml. The lookahead lets the helper python-version-of-tag
+# through, which names no tag. The one exception is run-cli of
+# python-release.yml, on the GitHub runner of each release target from its
+# matrix: the Nix runners cannot run the CLI of every target, and a person
+# decided on #1723 to keep it there.
+def workflow-problems [dir: path] {
+  ls $dir | where type == file | sort-by name | each {|f|
+    let name = $f.name | path basename
+    let text = open --raw $f.name
+    let jobs = $text | from yaml | get --optional jobs | default {} | transpose job spec
+    let exempt = {|j| $name == "python-release.yml" and $j.job == "run-cli" and ($j.spec | get --optional runs-on) == '${{ matrix.runner }}' }
+    let runners = $jobs
+    | where {|j| not (do $exempt $j) and ($j.spec | get --optional runs-on) != [self-hosted nixos] }
+    | each {|j| $"($name): the job ($j.job) does not run on [self-hosted, nixos]" }
+    let latest = if ($text | str contains "ubuntu-latest") { [$"($name) names ubuntu-latest"] } else { [] }
+    let tags = if $name == "python-release.yml" and ($text =~ 'python-v(?!ersion)') { [$"($name) names a python-v tag"] } else { [] }
+    $runners | append $latest | append $tags
+  } | flatten
+}
+
+def "test every workflow job runs on the nix runners, and the python release has no python-v tag" [] {
+  let workflows = $looprail_dev | path join .. .. .. .github workflows | path expand
+  assert equal (workflow-problems $workflows) []
+  let dir = ^mktemp -d -t looprail-workflows.XXXXXX | str trim
+  "jobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: [self-hosted, nixos]\n" | save ($dir | path join a.yml)
+  "jobs:\n  run-cli:\n    runs-on: ${{ matrix.runner }}\n" | save ($dir | path join b.yml)
+  mkdir ($dir | path join c)
+  "# python-version-of-tag is no tag.\non:\n  push:\n    tags: [\"python-v*\"]\njobs:\n  run-cli:\n    runs-on: ${{ matrix.runner }}\n  publish:\n    runs-on: [self-hosted]\n" | save ($dir | path join python-release.yml)
+  assert equal (workflow-problems $dir) [
+    "a.yml: the job a does not run on [self-hosted, nixos]"
+    "a.yml names ubuntu-latest"
+    "b.yml: the job run-cli does not run on [self-hosted, nixos]"
+    "python-release.yml: the job publish does not run on [self-hosted, nixos]"
+    "python-release.yml names a python-v tag"
+  ]
+  rm --recursive --force $dir
+}
+
 def "test nix-build skips a change that reaches no source and refuses an untracked source" [] {
   let top = repo
   mkdir ($top | path join nix/dev) ($top | path join site)
@@ -1911,6 +1951,7 @@ def main [] {
     { name: "python-dist accepts a new module and rejects a version mismatch and a forbidden file", run: { test python-dist accepts a new module and rejects a version mismatch and a forbidden file } }
     { name: "the archive rules refuse a bad platform wheel", run: { test the archive rules refuse a bad platform wheel } }
     { name: "the python-dist check passes a new module and fails on a forbidden file", run: { test the python-dist check passes a new module and fails on a forbidden file } }
+    { name: "every workflow job runs on the nix runners, and the python release has no python-v tag", run: { test every workflow job runs on the nix runners, and the python release has no python-v tag } }
     { name: "nix-build skips a change that reaches no source and refuses an untracked source", run: { test nix-build skips a change that reaches no source and refuses an untracked source } }
     { name: "nix-files finds the files of a worktree and skips the folders inside it", run: { test nix-files finds the files of a worktree and skips the folders inside it } }
     { name: "check --state records a failed result and exits 0", run: { test check --state records a failed result and exits 0 } }

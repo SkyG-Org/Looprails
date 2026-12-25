@@ -145,6 +145,15 @@ func TestElapsed(t *testing.T) {
 	}
 }
 
+func TestCleanDropsControlCharacters(t *testing.T) {
+	if got, want := Clean("a\x1b]0;x\x07\tb\nc\x7f"), "a]0;x b c"; got != want {
+		t.Errorf("Clean = %q, want %q", got, want)
+	}
+	if got, want := CleanLines("one\x1b[31m\ttwo\nthree\u009b2J\r"), "one[31m two\nthree2J"; got != want {
+		t.Errorf("CleanLines = %q, want %q", got, want)
+	}
+}
+
 func TestImportsNoLooprailPackage(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")

@@ -55,6 +55,7 @@ const (
 	devVersion    = "dev"
 	maxQueueBytes = 256 << 10
 	maxQueueLines = 2000
+	maxLineBytes  = 16 << 10
 	maxBodyBytes  = 256 << 10
 	sendTimeout   = 2 * time.Second
 	staleClaim    = 5 * time.Minute
@@ -229,7 +230,7 @@ func (c *client) batch() (out []byte) {
 	if err != nil {
 		return out
 	}
-	lines, err := readLines(queuePath(dir))
+	lines, err := readLines(queuePath(dir), time.Time{})
 	if err != nil {
 		return out
 	}
