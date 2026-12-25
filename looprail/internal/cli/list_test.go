@@ -253,15 +253,30 @@ who = { description = "who \u001b[42mgreen", schema = { type = "string" }, defau
 kind = "shell"
 description = "step \u001b[41mbg"
 run = ["true"]
+
+[[step.b]]
+kind = "agent"
+description = "Codes."
+brief = "b.md"
+agent = { name = "co\u001b[1mder" }
+
+[agents."co\u001b[1mder"]
+lifetime = "step"
+
+[[agents."co\u001b[1mder".llm]]
+provider = "claude"
+model = "opus"
 `
 
 // TestListDropsTheControlCharactersAFileGives checks that list's text, its
-// browse view and the catalog's text hold no control character a file gives,
-// in a name, a description, an input, a step or an error, and that --json
-// keeps them as the file has them.
+// browse view, its run form, its overrides, its notes and the catalog's text
+// hold no control character a file gives, in a name, a description, an
+// input, a step, an agent or an error, and that --json keeps them as the
+// file has them.
 func TestListDropsTheControlCharactersAFileGives(t *testing.T) {
 	f := newListFixture(t)
 	f.add(t, f.project, "esc.toml", escLooprail)
+	f.add(t, f.project, "b.md", "Do it.\n")
 	f.add(t, f.project, "bad.toml", "[metadata]\nspec_version = \"1.2.8\"\nname = \"bad\"\n\n[[step.\"bad\\u001b[31mstep\"]]\nkind = \"shell\"\nrun = [\"true\"]\n")
 	t.Chdir(f.project)
 	t.Setenv("COLUMNS", "300")
@@ -323,4 +338,32 @@ func TestListDropsTheControlCharactersAFileGives(t *testing.T) {
 			t.Errorf("the run form has no %q:\n%s", want, form)
 		}
 	}
+
+	ov := typeKeys(v, "ctrl+o")
+	if !ov.form.ov.open {
+		t.Fatalf("the overrides are not open:\n%s", ov.View())
+	}
+	overrides := ov.View()
+	clean("the overrides", overrides)
+	for _, want := range []string{"Overrides · esc[1m", "@co[1mder"} {
+		if !strings.Contains(overrides, want) {
+			t.Errorf("the overrides have no %q:\n%s", want, overrides)
+		}
+	}
+
+	// Every note shows on the status line cleaned, whatever built it.
+	v = typeKeys(selectRow(t, newTestListView(t, f), "esc.toml"), "l")
+	if !strings.Contains(v.note, "needs no login") {
+		t.Fatalf("l on esc: note %q", v.note)
+	}
+	clean("the login note", v.View())
+	if !strings.Contains(v.View(), "esc[1m needs no login") {
+		t.Errorf("the status line has no cleaned name:\n%s", v.View())
+	}
+	v.note = "Started esc\x1b]0;PWNED\x07 in the background"
+	clean("the start note", v.View())
+	v = selectRow(t, v, "esc.toml")
+	v.openForm()
+	v.form.note = "Not started: esc\x1b[2J"
+	clean("the form's note", v.View())
 }

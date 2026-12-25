@@ -362,13 +362,13 @@ func (v *listView) openForm() {
 		return
 	}
 	if e.Errors != nil {
-		v.note = text.Clean(filepath.Base(e.File)) + " is not valid, so it cannot start: e edits it, r reads it again."
+		v.note = filepath.Base(e.File) + " is not valid, so it cannot start: e edits it, r reads it again."
 		v.open[e.File] = true
 		return
 	}
 	f, err := newRunForm(*e, v.project, v.home)
 	if err != nil {
-		v.note = text.Clean(err.Error())
+		v.note = err.Error()
 		return
 	}
 	v.form = f
@@ -468,9 +468,9 @@ func (v listView) status() string {
 	case v.typing:
 		return v.strong(ui.Attention, "/") + v.filter + v.out.Faint("█")
 	case v.form != nil && v.form.note != "":
-		return v.strong(ui.Failure, v.form.note)
+		return v.strong(ui.Failure, text.Clean(v.form.note))
 	case v.note != "":
-		return v.note
+		return text.Clean(v.note)
 	case v.filter != "":
 		return v.out.Faint("filter: ") + v.strong(ui.Attention, v.filter) + v.out.Faint(fmt.Sprintf("  %d of %d · esc clears", len(v.shown), len(v.all)))
 	}

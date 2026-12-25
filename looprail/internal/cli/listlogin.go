@@ -199,7 +199,7 @@ func signInListed(ctx context.Context, env environ, project string, s signing, i
 	case len(servers) == 0:
 		what = "the harnesses"
 	}
-	err = tui.SignIn(ctx, "Sign in to "+what+" of "+s.entry.Name, in, out, func(ctx context.Context, ask mcpauth.Asker) error {
+	err = tui.SignIn(ctx, text.Clean("Sign in to "+what+" of "+s.entry.Name), in, out, func(ctx context.Context, ask mcpauth.Asker) error {
 		if len(servers) > 0 {
 			if _, err := mcpauth.Open(ctx, servers, mcpauth.Options{Store: env.grants(), Ask: ask, File: s.entry.File}); err != nil {
 				return err
