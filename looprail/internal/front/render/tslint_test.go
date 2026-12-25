@@ -274,8 +274,10 @@ var markupCalls = map[string]int{
 	"ts/linemap/legend.ts":                   1,
 	"ts/linemap/map-narrow.ts":               2,
 	"ts/linemap/map-wide.ts":                 2,
-	"ts/linemap/map.ts":                      2,
+	"ts/linemap/app.ts":                      1,
+	"ts/linemap/map.ts":                      3,
 	"ts/linemap/spotlight.ts":                3,
+	"ts/linemap/trail.ts":                    1,
 	"ts/simple/page.ts":                      2,
 }
 
