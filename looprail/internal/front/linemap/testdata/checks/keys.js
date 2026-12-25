@@ -7,10 +7,12 @@
 // ends the pick; a pick moves with the focus; Escape ends it and leaves the
 // focus on its stop, but does nothing while the Theme dialog is open.
 // Another stop, the strip's ← and → move the spotlight; the strip's ✕, the
-// card's ✕ and a tap on the empty map end it. A redraw keeps the focus on
-// the stop it was on, and a focused stop is not dimmed. Under reduced motion nothing
-// animates, with a stop picked too, and a file with an on_fail draws its
-// way back, so its drift is among what holds still. Enter on a nested chip
+// card's ✕ and a tap on the empty map end it; a step link of the card
+// moves it and the focus, and one clicked with Ctrl is left to the browser.
+// A redraw keeps the focus on the stop it was on, and a focused stop is
+// not dimmed. Under reduced motion nothing animates, with a stop picked
+// too, and a file with an on_fail draws its way back, so its drift is
+// among what holds still. Enter on a nested chip
 // dives and puts the focus on Back, and Enter on Back comes back.
 (() => {
   const $ = (s) => document.querySelector(s);
@@ -157,6 +159,36 @@
     $('#lm-page-map .spot .sp-d').click();
     await tick();
     want('the pick after a tap on the card', sel(), order[0]);
+    // A step link of the card: a click with Ctrl is left to the browser,
+    // which opens its address; a plain one moves the spotlight and, from
+    // the keyboard, puts the focus on the stop it names. The stop is one
+    // whose needs name a step, so its card has a link.
+    const data = looprail.linemap.data;
+    const f = looprail.linemap.app.shown();
+    const from = order.find((id) => (data.step(f, id)?.needs || []).some((n) => data.step(f, n)));
+    if (from) {
+      stopOf(from).click();
+      await tick();
+      const link = $('#lm-page-map .spot a.sl[data-key]');
+      want('a step link on the card of ' + from, !!link, true);
+      const to = link.dataset.key;
+      let left = null;
+      const keep = (e) => {
+        left = !e.defaultPrevented;
+        e.preventDefault();
+      };
+      window.addEventListener('click', keep, { once: true });
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+      await tick();
+      want('a Ctrl click on a step link left to the browser', left, true);
+      want('the pick after a Ctrl click on a step link', sel(), from);
+      link.focus();
+      link.click();
+      await tick();
+      want('the pick after a step link', sel(), to);
+      want('the focus after a step link', document.activeElement?.dataset?.key, to);
+      want('the focus after a step link is on a stop', document.activeElement.matches('.st.stop'), true);
+    }
     // A redraw with no new pick keeps the focus on a neighbour stop, though
     // the strip's → and the card's link carry its key too; and a stop with
     // the keyboard focus is not dimmed, so its ring shows.

@@ -153,8 +153,11 @@ namespace looprail.linemap.map {
       }
       else if ((el = hit('.spot button.sc[data-state]'))) app().setState(el.dataset.state!);
       else if ((el = hit('.spot a.sl[data-key]'))) {
-        e.preventDefault();
-        app().select(el.dataset.key!);
+        // followStep leaves a modified click to the browser. The new card
+        // never links to its own stop, so a link that had the focus hands
+        // it to the stop it named.
+        const had = document.activeElement === el;
+        if (marks.followStep(e, el) && had) focusStop(el.dataset.key!);
       } else if (app().current().sel && hit('#lm-mhost') && !hit('.st, .spot, button, a')) end();
     });
     document.addEventListener('keydown', (e: KeyboardEvent) => {

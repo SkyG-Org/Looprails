@@ -115,7 +115,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 /* L14: the spotlight. The picked stop and the tracks into and out of it
    stay full; its neighbours dim to 80 %, the other stops to 40 %, the
    other tracks to 30 %. A stop with the keyboard focus is full, so its
-   ring shows. Nothing fades in: the dimming is at once. */
+   ring keeps its contrast: opacity would dim the ring with the stop.
+   Only Tab focuses a stop that is not picked; the arrow keys move the
+   spotlight with the focus. Nothing fades in: the dimming is at once. */
 .lm-map .st.sel .si { border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 26%, transparent) }
 .lm-map .st.each.sel:not(.fan) .si { box-shadow: 4px -4px 0 -2px var(--card), 4px -4px 0 0 var(--accent), 0 0 0 5px color-mix(in srgb, var(--accent) 26%, transparent) }
 .lm-map .st.sel .nm { color: var(--accent) }

@@ -99,6 +99,8 @@ What lives across the stops (`layout.ts: lives()`): the temp folders, each named
 
 A stop is one `<button>`, words included, with `aria-pressed`: pressing it puts it in the spotlight, `sel` in the address, and pressing the picked stop ends the spotlight. On a stop the arrow keys move the focus along the line's order (`layout.ts: of()`), Home and End to the termini, and the spotlight moves with it; Escape ends it. The wide map draws when its box is at least 0.85 of its natural width, or 1000 px or wider (`map.ts: wideFits()`); the narrow map otherwise. The tracks' SVG is `aria-hidden`.
 
+Under the spotlight a stop with the keyboard focus stays full, not dimmed, because opacity would dim its `--accent` ring with it and take away the ring's contrast. Only Tab puts the focus on a stop that is not picked, since the arrow keys move the spotlight with the focus.
+
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
 | L1 | A stop: a 42 px disc with the kind's picture, the name, then the kind word (wide) or the kind's pill (narrow); a kind the theme has no fill for draws in `--edge` | `[step.<id>]`, `kind` | `Step.Name`, `Step.Kind` | `steps[].name`, `.kind` | `marks.ts: stop()`, `label()`, `pill()`; `map-wide.ts: draw()`, `map-narrow.ts: draw()` | `kit.mini(kind, 28)`, `kit.icon(kind)`, `--card`, `--edge`, `--k-<kind>`, `--f-<kind>` |
@@ -114,7 +116,7 @@ A stop is one `<button>`, words included, with `aria-pressed`: pressing it puts 
 | L11 | Stacked ring: `for_each` over a `looprail` step; a second ring offset up and right, no fan | `for_each` and `looprail` on one step | `Step.ForEach`, `Step.Looprail` | `steps[].for_each`, `.runs` | `marks.ts: stop()`, class `each` | `--card`, `--edge` |
 | L12 | Way back: a 2.6 px dashed arrow from a step to its `on_fail` target, with an arrowhead; over or under the line on a wide map, overlapping ones 20 px apart; down the left edge on a narrow one. When `on_fail` sends a gate's rejection ahead, the same arrow points forward | `[step.<id>].on_fail`, `max_loops` | `Step.OnFail`, `Step.MaxLoops`, `Step.Ahead` | `steps[].on_fail.step`, `.ahead` | `marks.ts: wayBack()`; the arrowhead from `looprail.kit.defs` | `--fail`; the shared `drift` animation of `shapes.css`, still under reduced motion |
 | L13 | Nested chip under a `looprail` stop: the looprail icon, the base name of the file it runs, "N steps", " · for each item" with a `for_each`, and "Dive in ›", named "Dive in: `<child name>`, `<file>`, N steps". Where it sits and how big it is are under the table | `[step.<id>].looprail`, `for_each` | `Step.Looprail`, `Step.Child`, `len(Step.Child.Steps)` | `steps[].runs.file`, `.runs.path`, `.for_each`; `files[k].name`, `.steps.length` | `marks.ts: nestChip()`, `nests()`; `map-wide.ts: columns()`, `draw()` → `.sw.nestw > button.nest[data-nest]`; `map-narrow.ts: draw()` → `.vnest`; `app.ts: dive()` | `kit.icon("looprail")`, `--k-looprail` tint, dashed border |
-| L14 | Hover and focus turn the disc's ring and the tracks that touch the stop `--accent`. A picked stop has an `--accent` ring and name; other stops dim to 40 %, its neighbours (one track or one `on_fail` away) to 80 %, the tracks that miss it to 30 %; a focused stop stays full | none | none | none | `linemap.css`; `map.ts: near()`, on `pointerover` and `focusin`; `spotlight.ts: mark()`, `neighbours()` | `--accent` |
+| L14 | Hover and focus turn the disc's ring and the tracks that touch the stop `--accent`. A picked stop has an `--accent` ring and name; other stops dim to 40 %, its neighbours (one track or one `on_fail` away) to 80 %, the tracks that miss it to 30 %; a stop with the keyboard focus stays full | none | none | none | `linemap.css`; `map.ts: near()`, on `pointerover` and `focusin`; `spotlight.ts: mark()`, `neighbours()` | `--accent` |
 | L15 | The demo's "signal" arrow. **Not shipped**: the file does not say who sends a signal, so no arrow, row or key entry is drawn | none | none | none | none | none |
 
 The nested chip (L13):
@@ -187,7 +189,9 @@ What the looprail shown sets up around its steps, the child's once dived in (`se
 
 ## Spotlight card
 
-The card of the stop in the spotlight (`app.ts: select()`). It moves with the spotlight: another stop, the strip's ← and →, the arrow keys on a stop, or a step link of the card. It ends, and the focus goes back to its stop, with the same stop pressed again, Escape, a tap on the empty map, the strip's ✕ or the card's ✕ (`map.ts: listen()`). Escape first closes the full card, when `card=1`, and puts the focus on "Full card". Back, Forward and a reload come back to the pick, as `sel` in the address.
+The card of the stop in the spotlight (`app.ts: select()`). It moves with the spotlight: another stop, the strip's ← and →, the arrow keys on a stop, or a step link of the card. A step link that had the focus puts it on the stop it names. A click on a step link with Ctrl, Meta, Shift or Alt follows its address instead, so it opens in a new tab or window.
+
+The spotlight ends, and the focus goes back to its stop, with the same stop pressed again, Escape, a tap on the empty map, the strip's ✕ or the card's ✕ (`map.ts: listen()`). Escape first closes the full card, when `card=1`, and puts the focus on "Full card". Back, Forward and a reload come back to the pick, as `sel` in the address.
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
