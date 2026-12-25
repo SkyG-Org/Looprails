@@ -471,11 +471,29 @@ func (m MD) keep(href string) bool {
 	if safeHref(href) {
 		return true
 	}
-	if !m.Relative || href == "" || strings.HasPrefix(href, "//") {
+	if !m.Relative || !onSite(href) {
 		return false
 	}
 	u, err := url.Parse(href)
 	return err == nil && u.Scheme == "" && u.Host == ""
+}
+
+// onSite says whether a browser opens href on the page's own host, as far
+// as its first characters tell. A browser drops an href's leading spaces and
+// control bytes and every tab and line break in it, and reads a backslash as
+// a slash, so " //host", "/\host", "\\host" and "/<tab>/host" all name
+// another host.
+func onSite(href string) bool {
+	if href == "" || href[0] == ' ' {
+		return false
+	}
+	for i := 0; i < len(href); i++ {
+		if href[i] < ' ' || href[i] == 0x7f {
+			return false
+		}
+	}
+	slash := func(c byte) bool { return c == '/' || c == '\\' }
+	return len(href) < 2 || !slash(href[0]) || !slash(href[1])
 }
 
 // safeHref keeps in-page anchors and absolute web links. A relative path is
