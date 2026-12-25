@@ -1,7 +1,9 @@
-// The checks TestEveryLooprailFileDraws runs on the page of any looprail
-// file: no script error, both termini, one stop per step of the file shown,
-// and nothing wider than the window, also with a stop picked. It runs first
-// in the head, so it sees every error of the page's own scripts.
+// The checks of any looprail file's page: no script error, both termini,
+// one stop per step of the file shown, and nothing wider than the window,
+// also with a stop picked. It runs first in the head, so it sees every
+// error of the page's own scripts. A check put after it in the head, as
+// keys.js is, sets window.afterAny to the checks it runs once these pass,
+// and an error of the page while they run fails the load too.
 (() => {
   const errors = [];
   addEventListener('error', (e) => errors.push('error: ' + e.message));
@@ -36,6 +38,7 @@
     if (!location.hash.includes('sel=')) throw new Error('pressing a stop picks nothing');
     lineIs(f, 'with a stop picked');
     fits('with a stop picked');
+    if (window.afterAny) await window.afterAny();
     if (errors.length) throw new Error(errors.join('; '));
   };
 

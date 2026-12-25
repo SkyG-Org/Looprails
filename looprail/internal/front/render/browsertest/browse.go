@@ -8,7 +8,10 @@
 // calls Run, which stops it when the tests end.
 //
 // Each page opens in a tab of a browser context of its own, so pages share
-// no storage unless a test opens them in one NewProfile, as a reload does.
+// no storage unless a test opens them in one NewProfile, as a reload does,
+// or a package opens every page in the one Shared profile of its test
+// binary, which saves the cost of a context per page. A Tab loads one page
+// after another in one tab, which saves the cost of a tab per page.
 // Dark mode and reduced motion are emulated per tab with Dark and
 // ReducedMotion, never set as browser flags. SiteHost resolves to this
 // machine, so a page served at http://looprails.io:<port>/ is served as
@@ -40,6 +43,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
@@ -89,18 +93,51 @@ type Profile struct {
 func NewProfile(t testing.TB) *Profile {
 	t.Helper()
 	b := start(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	res, err := cdp.Call(ctx, b.browser(), target.CreateBrowserContext, target.CreateBrowserContextParams{})
+	p, err := b.newProfile()
 	if err != nil {
 		t.Fatalf("browser context: %v", err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		_, _ = cdp.Call(ctx, b.browser(), target.DisposeBrowserContext, target.DisposeBrowserContextParams(res))
+		_, _ = cdp.Call(ctx, b.browser(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: p.id})
 	})
-	return &Profile{id: res.BrowserContextID}
+	return p
+}
+
+var (
+	sharedMu      sync.Mutex
+	sharedProfile *Profile
+)
+
+// Shared is the one Profile of the test binary: it lives until Run
+// returns, not until one test ends, so its tabs share storage with the
+// pages of every test that uses it. A package whose pages write no storage
+// and need none cleared uses it, as a context of its own costs each page
+// about half a CPU-second.
+func Shared(t testing.TB) *Profile {
+	t.Helper()
+	b := start(t)
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	if sharedProfile == nil {
+		p, err := b.newProfile()
+		if err != nil {
+			t.Fatalf("browser context: %v", err)
+		}
+		sharedProfile = p
+	}
+	return sharedProfile
+}
+
+func (b *shared) newProfile() (*Profile, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	res, err := cdp.Call(ctx, b.browser(), target.CreateBrowserContext, target.CreateBrowserContextParams{})
+	if err != nil {
+		return nil, err
+	}
+	return &Profile{id: res.BrowserContextID}, nil
 }
 
 func Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option) string {
@@ -113,16 +150,8 @@ func Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option
 // only catches a tab that hangs.
 func (p *Profile) Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option) string {
 	t.Helper()
-	var c tab
-	for _, o := range opts {
-		o(&c)
-	}
-	w, h, ok := strings.Cut(size, ",")
-	width, err1 := strconv.ParseInt(w, 10, 64)
-	height, err2 := strconv.ParseInt(h, 10, 64)
-	if !ok || err1 != nil || err2 != nil {
-		t.Fatalf("window size %q is not width,height", size)
-	}
+	c := options(opts)
+	width, height := parseSize(t, size)
 	b := start(t)
 	b.slots <- struct{}{}
 	defer func() { <-b.slots }()
@@ -130,6 +159,86 @@ func (p *Profile) Browse(t testing.TB, budget time.Duration, size, url string, o
 	if err != nil {
 		t.Fatalf("browser: %s: %v", url, err)
 	}
+	return verdict(t, url, out)
+}
+
+// Tab is one tab, in a browser context of its own, that loads one page
+// after another: each load after the first sets the window to its size
+// and its media, and clears the local and session storage the page before
+// it left, so it sees what a new tab would. The loads share a renderer,
+// which a new tab per load would start again. The tab holds one of the
+// binary's tab slots until Close, or until the test that opened it ends,
+// so a test that opens a second tab closes the first.
+type Tab struct {
+	b     *shared
+	p     *Profile
+	o     *openTab
+	close func()
+}
+
+func NewTab(t testing.TB) *Tab {
+	t.Helper()
+	p := NewProfile(t)
+	b := start(t)
+	b.slots <- struct{}{}
+	tab := &Tab{b: b, p: p}
+	tab.close = sync.OnceFunc(func() {
+		if tab.o != nil {
+			tab.o.close()
+		}
+		<-b.slots
+	})
+	t.Cleanup(tab.Close)
+	return tab
+}
+
+// Close closes the tab and frees its slot.
+func (tb *Tab) Close() { tb.close() }
+
+// Browse loads url in the tab, as Profile.Browse does in a tab of its own.
+// Loads of one tab run one after another.
+func (tb *Tab) Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option) string {
+	t.Helper()
+	c := options(opts)
+	width, height := parseSize(t, size)
+	again := tb.o != nil
+	if !again {
+		o, err := tb.b.newTab(tb.p.id, width, height)
+		if err != nil {
+			t.Fatalf("browser: new tab: %v", err)
+		}
+		tb.o = o
+	}
+	out, err := tb.o.load(width, height, budget, url, c, again)
+	if err != nil {
+		t.Fatalf("browser: %s: %v", url, err)
+	}
+	return verdict(t, url, out)
+}
+
+func options(opts []Option) tab {
+	var c tab
+	for _, o := range opts {
+		o(&c)
+	}
+	return c
+}
+
+func parseSize(t testing.TB, size string) (width, height int64) {
+	t.Helper()
+	w, h, ok := strings.Cut(size, ",")
+	width, err1 := strconv.ParseInt(w, 10, 64)
+	height, err2 := strconv.ParseInt(h, 10, 64)
+	if !ok || err1 != nil || err2 != nil {
+		t.Fatalf("window size %q is not width,height", size)
+	}
+	return width, height
+}
+
+// verdict answers the page's DOM when its checks passed, and fails the
+// test with what they found otherwise.
+func verdict(t testing.TB, url, out string) string {
+	t.Helper()
 	tag := bodyTag.FindString(out)
 	if strings.Contains(tag, `data-test="passed"`) {
 		return out
@@ -278,27 +387,88 @@ func (b *shared) browser() *chromedp.Browser {
 	return chromedp.FromContext(b.ctx).Browser
 }
 
-// open does what --virtual-time-budget did: virtual time stays paused until
-// the page starts to load, then runs for budget, never past a pending fetch.
-func (b *shared) open(id cdp.BrowserContextID, width, height int64, budget time.Duration, url string, c tab) (string, error) {
-	deadline := budget * 9 / 2
+// deadline is how long a load may take in real time: it only catches a
+// tab that hangs.
+func deadline(budget time.Duration) time.Duration {
 	if slow() {
-		deadline = budget * 8
+		return budget * 8
 	}
-	cctx, ccancel := context.WithTimeout(context.Background(), deadline)
-	defer ccancel()
-	created, err := cdp.Call(cctx, b.browser(), target.CreateTarget, target.CreateTargetParams{
-		URL: "about:blank", BrowserContextID: id, Width: width, Height: height, NewWindow: new(true),
-	})
+	return budget * 9 / 2
+}
+
+// open loads url in a new tab of the context id, and closes the tab.
+func (b *shared) open(id cdp.BrowserContextID, width, height int64, budget time.Duration, url string, c tab) (string, error) {
+	o, err := b.newTab(id, width, height)
 	if err != nil {
 		return "", fmt.Errorf("new tab: %w", err)
 	}
-	tctx, tcancel := chromedp.NewContext(b.ctx, chromedp.WithTargetID(created.TargetID))
-	defer tcancel()
-	ctx, cancel := context.WithTimeout(tctx, deadline)
+	defer o.close()
+	return o.load(width, height, budget, url, c, false)
+}
+
+type openTab struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func (b *shared) newTab(id cdp.BrowserContextID, width, height int64) (*openTab, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := chromedp.Run(ctx, func(ctx context.Context, s *chromedp.Target) (string, error) {
-		if len(c.media) > 0 {
+	created, err := cdp.Call(ctx, b.browser(), target.CreateTarget, target.CreateTargetParams{
+		URL: "about:blank", BrowserContextID: id, Width: width, Height: height, NewWindow: new(true),
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The first Run on a context binds the tab's life to the context it is
+	// given, so it gets tctx, which lives until close, and a watchdog
+	// rather than a timeout.
+	tctx, tcancel := chromedp.NewContext(b.ctx, chromedp.WithTargetID(created.TargetID))
+	attached := make(chan error, 1)
+	go func() { attached <- chromedp.Do(tctx) }()
+	select {
+	case err = <-attached:
+	case <-time.After(time.Minute):
+		err = errors.New("the tab did not attach within a minute")
+	}
+	if err != nil {
+		tcancel()
+		return nil, err
+	}
+	return &openTab{ctx: tctx, cancel: tcancel}, nil
+}
+
+func (o *openTab) close() { o.cancel() }
+
+// clearStorage is what a load after the first runs in the page before it.
+// No page writes storage as it unloads, so the next page finds none.
+const clearStorage = `try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}`
+
+// load does what --virtual-time-budget did: virtual time stays paused until
+// the page starts to load, then runs for budget, never past a pending fetch.
+// again is a load after the first in the tab, which sets its window size
+// and media and clears what the page before it stored.
+func (o *openTab) load(width, height int64, budget time.Duration, url string, c tab, again bool) (string, error) {
+	ctx, cancel := context.WithTimeout(o.ctx, deadline(budget))
+	defer cancel()
+	return chromedp.Run(ctx, func(ctx context.Context, s *chromedp.Target) (string, error) {
+		if again {
+			win, err := cdp.Call(ctx, s, browser.GetWindowForTarget, browser.GetWindowForTargetParams{})
+			if err != nil {
+				return "", err
+			}
+			if _, err := cdp.Call(ctx, s, browser.SetWindowBounds, browser.SetWindowBoundsParams{WindowID: win.WindowID, Bounds: &browser.Bounds{Width: width, Height: height}}); err != nil {
+				return "", err
+			}
+			res, err := cdp.Call(ctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: clearStorage})
+			if err != nil {
+				return "", err
+			}
+			if res.ExceptionDetails != nil {
+				return "", errors.New(res.ExceptionDetails.Text)
+			}
+		}
+		if len(c.media) > 0 || again {
 			if _, err := cdp.Call(ctx, s, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: c.media}); err != nil {
 				return "", err
 			}
@@ -344,7 +514,6 @@ func (b *shared) open(id cdp.BrowserContextID, width, height int64, budget time.
 		}
 		return dom, nil
 	})
-	return out, err
 }
 
 func Run(m *testing.M) int {

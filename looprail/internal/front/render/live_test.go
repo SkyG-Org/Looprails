@@ -185,7 +185,7 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 
 // liveScenario draws the live page of fixture, as liveFile does, with
 // testdata/script, and runs it in headless Chromium at a phone's size and
-// a desktop's side by side, or at sizes.
+// a desktop's, or at sizes, one after another in one tab.
 func liveScenario(t *testing.T, fixture, script string, sizes ...string) {
 	t.Helper()
 	if len(sizes) == 0 {
@@ -193,13 +193,7 @@ func liveScenario(t *testing.T, fixture, script string, sizes ...string) {
 		return
 	}
 	browsertest.Chromium(t)
-	file := liveFile(t, fixture, script)
-	for _, size := range sizes {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, "file://"+file)
-		})
-	}
+	browseSizes(t, "file://"+liveFile(t, fixture, script), sizes...)
 }
 
 func browserTest(t *testing.T) {
@@ -280,20 +274,14 @@ func TestLiveServedAskOperatorIsTheSimplePagesControl(t *testing.T) {
 
 // liveServedScenario draws the Expert page run --web serves for ship.toml,
 // as liveFile does, with testdata/script, at a phone's size and a
-// desktop's.
+// desktop's, one after another in one tab.
 func liveServedScenario(t *testing.T, script string) {
 	t.Helper()
 	page, err := LiveServed("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := livePageFile(t, page, "ship.toml", script)
-	for _, size := range []string{"390,844", "1400,1000"} {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, "file://"+file)
-		})
-	}
+	browseSizes(t, "file://"+livePageFile(t, page, "ship.toml", script), "390,844", "1400,1000")
 }
 
 // On the Expert page run --web serves, the header's +N chip opens every

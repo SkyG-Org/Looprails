@@ -1,6 +1,7 @@
 // The checks TestTheKeyboardWalksTheLine and
 // TestTheWalkHoldsStillUnderReducedMotion run on the page of any looprail
-// file: the stops are in
+// file, in the one load that runs the checks of any.js first, which sees
+// the page's errors and runs these as its window.afterAny: the stops are in
 // reading order, so Tab reaches them so; the arrow keys walk the line, Home
 // and End go to the termini; pressing a stop picks it and pressing it again
 // ends the pick; a pick moves with the focus; Escape ends it and leaves the
@@ -11,8 +12,6 @@
 // animates, with a stop picked too, and a file with an on_fail draws its
 // way back, so its drift is among what holds still.
 (() => {
-  const errors = [];
-  addEventListener('error', (e) => errors.push('error: ' + e.message));
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
   const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -175,19 +174,13 @@
       if (d.files[d.root].steps.some((s) => s.on_fail) && !$('#lm-page-map .lm-map .e.fail')) throw new Error('the page draws no way back to hold still');
       still();
     }
-    if (errors.length) throw new Error(errors.join('; '));
   };
 
-  addEventListener('load', () =>
-    setTimeout(() => {
-      run().then(
-        () => {
-          document.body.dataset.test = 'passed';
-        },
-        (e) => {
-          document.body.dataset.failure = String(e.message || e);
-        },
-      );
-    }, 30),
-  );
+  // any.js leaves its stop picked; pressing it again ends the pick.
+  window.afterAny = async () => {
+    stops()[0].click();
+    await tick();
+    want('the pick after pressing the stop any.js picked', sel(), null);
+    await run();
+  };
 })();

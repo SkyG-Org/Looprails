@@ -251,7 +251,8 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 // put on it with --checkJs, with the TypeScript compiler nix develop
 // provides, against the declarations of the page's own TypeScript. Each
 // test script is checked as the browser loads it: with the live prelude
-// for a live one, but never with another test's script.
+// for a live one, but never with another test's script, so each is a
+// program of its own, and the programs are checked side by side.
 func TestPageScriptsTypeCheck(t *testing.T) {
 	tsc := lookTSC(t)
 	decls := declarations(t, tsc)
@@ -264,9 +265,12 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 		if strings.HasPrefix(name, "live-") {
 			files = append(files, "testdata/live-prelude.js")
 		}
-		if out, err := typeCheck(tsc, append(files, test)); err != nil {
-			t.Errorf("tsc on %s: %v\n%s", name, err, out)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if out, err := typeCheck(tsc, append(files, test)); err != nil {
+				t.Errorf("tsc on %s: %v\n%s", name, err, out)
+			}
+		})
 	}
 }
 
@@ -452,6 +456,21 @@ func browse(t *testing.T, size, url string, opts ...browsertest.Option) {
 func browseIn(t *testing.T, p *browsertest.Profile, size, url string) {
 	t.Helper()
 	p.Browse(t, 20*time.Second, size, url)
+}
+
+// browseSizes loads url at each of sizes, a sub-test each, one after
+// another in one tab, which clears the storage between them: a tab per
+// size would start a renderer each. It closes the tab when done, so a test
+// that runs two scenarios holds one tab slot at a time.
+func browseSizes(t *testing.T, url string, sizes ...string) {
+	t.Helper()
+	tab := browsertest.NewTab(t)
+	defer tab.Close()
+	for _, size := range sizes {
+		t.Run(size, func(t *testing.T) {
+			tab.Browse(t, 20*time.Second, size, url)
+		})
+	}
 }
 
 // browseWithin is browse with a virtual time budget of its own, for a page

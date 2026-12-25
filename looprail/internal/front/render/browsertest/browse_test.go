@@ -66,3 +66,33 @@ func TestProfilesKeepTheirStorage(t *testing.T) {
 	p.Browse(t, 20*time.Second, "800,600", got)
 	Browse(t, 20*time.Second, "800,600", none)
 }
+
+// Each load of a Tab has its own window size and media, and a load after
+// the first finds none of the storage the page before it left.
+func TestATabLoadsAsANewTabWould(t *testing.T) {
+	Chromium(t)
+	t.Parallel()
+	tab := NewTab(t)
+	tab.Browse(t, 20*time.Second, "1440,1000", testPage(t, 15*time.Second, `
+  localStorage.setItem("k", "v");
+  sessionStorage.setItem("k", "v");
+  if (outerHeight !== 1000 || innerWidth !== 1440) return "window height " + outerHeight + ", page width " + innerWidth;
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "" : "not dark";`), Dark)
+	tab.Browse(t, 20*time.Second, "390,844", testPage(t, 15*time.Second, `
+  if (outerHeight !== 844 || innerWidth !== 390) return "window height " + outerHeight + ", page width " + innerWidth;
+  if (matchMedia("(prefers-color-scheme: dark)").matches) return "still dark";
+  if (localStorage.getItem("k") !== null || sessionStorage.getItem("k") !== null) return "k leaked";
+  return "";`))
+}
+
+// The Shared profile is one profile, whose tabs share its storage.
+func TestTheSharedProfileIsOne(t *testing.T) {
+	Chromium(t)
+	t.Parallel()
+	first, second := Shared(t), Shared(t)
+	if first != second {
+		t.Fatal("two shared profiles")
+	}
+	first.Browse(t, 20*time.Second, "800,600", testPage(t, 15*time.Second, `localStorage.setItem("shared", "v"); return "";`))
+	second.Browse(t, 20*time.Second, "800,600", testPage(t, 15*time.Second, `return localStorage.getItem("shared") === "v" ? "" : "no shared";`))
+}
