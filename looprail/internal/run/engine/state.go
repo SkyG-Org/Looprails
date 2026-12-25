@@ -342,18 +342,26 @@ type updated struct {
 
 // update applies n's state_update with the outputs its units ended with,
 // unit by unit in item order, and each unit's updates in the order they
-// apply. An update whose output has no value in a unit is passed over. The
-// updates hold all or none: one that fails the state's check changes
-// nothing, and its error is returned. The change is saved with the next
-// checkpoint, which the step's settling makes, so a continued run never
-// applies it twice.
+// apply. An update whose output has no value in a unit is passed over, and
+// so is an item kept from an earlier attempt whose updates the state
+// already holds. The updates hold all or none: one that fails the state's
+// check changes nothing, and its error is returned. The change, and the
+// items it applied, are saved with the next checkpoint, which the step's
+// settling makes, so neither a continued run nor a retry applies it twice.
 func (r *run) update(n *node, units []unitOutputs) error {
 	if len(n.step.Updates) == 0 {
 		return nil
 	}
 	next := maps.Clone(r.state)
 	var done []updated
+	var items []int
 	for _, unit := range units {
+		if unit.item != nil {
+			if r.ck.applied(n.step.Name, n.st.Loops, *unit.item) {
+				continue
+			}
+			items = append(items, *unit.item)
+		}
 		for _, u := range n.step.Updates {
 			out, ok := unit.outputs[u.Output]
 			if !ok {
@@ -377,6 +385,7 @@ func (r *run) update(n *node, units []unitOutputs) error {
 	if len(done) > 0 {
 		r.ck.keepState(maps.Clone(r.state))
 	}
+	r.ck.markApplied(n.step.Name, n.st.Loops, items)
 	return nil
 }
 
