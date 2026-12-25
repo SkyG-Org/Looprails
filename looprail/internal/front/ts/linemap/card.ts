@@ -89,7 +89,7 @@ namespace looprail.linemap.card {
   // writes it.
   export const valueOf = (f: FileDef, v: unknown): string => code(f.format === 'json' ? syntax.json(JSON.stringify(v)) : syntax.toml(tomlOf(v)));
 
-  const note = (html: string): string => ' <span class="note">' + html + '</span>';
+  const note = marks.note;
 
   // sec is a section of the card, or nothing when it has no body.
   const sec = (title: string, body: string, cls = ''): string =>
@@ -107,17 +107,10 @@ namespace looprail.linemap.card {
     return w ? ' <span class="type">' + syntax.words(w) + '</span>' : '';
   }
 
-  // link is the stop id of the looprail at the end of at, as a link that
-  // puts it in the spotlight.
-  function link(at: string[], id: string): string {
-    const key = marks.key(at, id);
-    return '<a class="sl" href="' + esc(app().addressOf(key)) + '" data-key="' + esc(key) + '" data-role="go"><code>' + esc(id) + '</code></a>';
-  }
-
-  // links are the stops of names that f has as links, and the rest as
-  // code.
-  const links = (f: FileDef, at: string[], names: string[]): string =>
-    names.map((n) => (data.isStop(f, n) ? link(at, n) : '<code>' + esc(n) + '</code>')).join(', ');
+  // link and links are step links as marks.ts draws them, which the sheet
+  // follows by their role, go.
+  const link = (at: string[], id: string): string => marks.stepLink(at, id, id, 'go');
+  const links = (f: FileDef, at: string[], names: string[]): string => marks.stepLinks(f, at, names, 'go');
 
   // skey is a state key as a button that opens the State page at it.
   const skey = (k: string): string =>
@@ -302,7 +295,7 @@ namespace looprail.linemap.card {
       s.outputs
         .map((o) => {
           const taken = (f.outputs || []).filter((x) => x.from.includes('steps.' + s.name + '.outputs.' + o.name)).map((x) => '<code>outputs.' + esc(x.name) + '</code>');
-          const used = [...o.read_by.map((n) => (data.isStop(f, n) ? link(at, n) : '<code>' + esc(n) + '</code>')), ...taken];
+          const used = [...(o.read_by.length ? [links(f, at, o.read_by)] : []), ...taken];
           return (
             '<li><code class="ref">' +
             esc(o.name) +

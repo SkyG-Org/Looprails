@@ -26,17 +26,10 @@ namespace looprail.linemap.setupPage {
   const address = looprail.linemap.address;
   const app = () => looprail.linemap.app;
 
-  const note = (html: string): string => ' <span class="note">' + html + '</span>';
+  const note = marks.note;
+  const link = marks.stepLink;
+  const links = marks.stepLinks;
   const code = (html: string): string => '<code class="hl">' + html + '</code>';
-
-  // link is the stop id of the looprail at the end of at, as a link that
-  // puts it in the spotlight on the Line map.
-  function link(at: string[], id: string): string {
-    const key = marks.key(at, id);
-    return '<a class="sl" href="' + esc(app().addressOf(key)) + '" data-key="' + esc(key) + '"><code>' + esc(id) + '</code></a>';
-  }
-
-  const links = (f: FileDef, at: string[], names: string[]): string => names.map((n) => (data.isStop(f, n) ? link(at, n) : '<code>' + esc(n) + '</code>')).join(', ');
 
   // U1: group is one block: its heading, which a table link puts the focus
   // on, and its body, or nothing when it has none. block is the name the
@@ -456,10 +449,8 @@ namespace looprail.linemap.setupPage {
       const t = e.target;
       if (!t.closest('#lm-page-setup')) return;
       let el: HTMLElement | null;
-      if ((el = t.closest<HTMLElement>('a.sl[data-key]'))) {
-        e.preventDefault();
-        app().select(el.dataset.key!);
-      } else if ((el = t.closest<HTMLElement>('a.bl[data-block]'))) {
+      if (marks.followStep(e, t)) return;
+      if ((el = t.closest<HTMLElement>('a.bl[data-block]'))) {
         e.preventDefault();
         const to = el.dataset.to || '';
         app().setBlock(el.dataset.block!, to ? to.split('/') : []);

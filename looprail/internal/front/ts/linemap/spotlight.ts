@@ -145,11 +145,7 @@ namespace looprail.linemap.spotlight {
   function links(f: FileDef, at: string[], names: string[]): string {
     if (!names.length) return 'nothing';
     return names
-      .map((n) => {
-        if (!data.step(f, n)) return '<code>' + esc(n) + '</code>';
-        const key = marks.key(at, n);
-        return '<a class="sl" href="' + esc(looprail.linemap.app.addressOf(key)) + '" data-key="' + esc(key) + '"><code>' + esc(n) + '</code></a>';
-      })
+      .map((n) => (data.step(f, n) ? marks.stepLink(at, n) : '<code>' + esc(n) + '</code>'))
       .join(', ');
   }
 

@@ -19,6 +19,16 @@ addEventListener('load', () => {
     return r.width >= 40 && r.height >= 40 ? '' : (el.textContent.trim() || el.getAttribute('aria-label')) + ' is ' + Math.round(r.width) + ' by ' + Math.round(r.height);
   };
   const shown = (el) => !!el && el.getClientRects().length > 0;
+  // tallLinks says which step or table link shown inside el is less than
+  // 40 px high on a phone, where each may stand alone on its line.
+  const tallLinks = (el) => {
+    if (innerWidth >= 900) return '';
+    for (const a of el.querySelectorAll('a.sl, a.bl')) {
+      const h = a.getBoundingClientRect().height;
+      if (shown(a) && h < 40) return 'the link ' + a.textContent.trim() + ' is ' + Math.round(h) + ' px high';
+    }
+    return '';
+  };
   const tick = () => new Promise((r) => setTimeout(r, 30));
   const foot = (path) => {
     const t = $('.lm-foot').textContent.replace(/\s+/g, ' ');
@@ -1266,7 +1276,7 @@ addEventListener('load', () => {
             continue;
           }
           const got = [...dd.querySelectorAll('a.sl')].map((a) => a.dataset.key);
-          const b = is('the writers of ' + k.name, got.join(), want.join()) || is('how they write', [...dd.querySelectorAll('.note')].map((n) => n.textContent).join(), [...k.set_by.map(() => 'set'), ...k.appended_by.map(() => 'append')].join());
+          const b = tallLinks(skeys()[i]) || is('the writers of ' + k.name, got.join(), want.join()) || is('how they write', [...dd.querySelectorAll('.note')].map((n) => n.textContent).join(), [...k.set_by.map(() => 'set'), ...k.appended_by.map(() => 'append')].join());
           if (b) return b;
         }
         return '';
@@ -1332,6 +1342,7 @@ addEventListener('load', () => {
           is('the heading', head.querySelector('h2').textContent, 'Setup') ||
           is('the sentence', head.querySelector('p').textContent, 'What ' + root.name + ', ' + base(root.path) + ', sets up around its steps.') ||
           is('the blocks', groupTitles().join(' | '), setupTitles(root).join(' | ')) ||
+          tallLinks(pg) ||
           fits('on Setup')
         );
       }),
@@ -1555,7 +1566,7 @@ addEventListener('load', () => {
           const where = li.querySelector('[data-row="where"] dd');
           if (where.querySelectorAll('a, code').length < e.at.length) return li.dataset.name + ' names ' + where.textContent + ' for ' + e.at.length + ' places';
           const used = li.querySelector('[data-row="used by"] dd');
-          const c = is('the users of ' + e.name, used ? [...used.querySelectorAll('a.sl')].map((a) => a.dataset.key).join() : '', e.used_by.filter((n) => byName.has(n)).join());
+          const c = is('the users of ' + e.name, used ? [...used.querySelectorAll('a.sl')].map((a) => a.dataset.key).join() : '', e.used_by.filter((n) => byName.has(n)).join()) || tallLinks(li);
           if (c) return c;
         }
         return '';

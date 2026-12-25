@@ -25,6 +25,42 @@ namespace looprail.linemap.marks {
   // at: the steps dived through, then its name, joined by /.
   export const key = (at: string[], id: string): string => [...at, id].join('/');
 
+  // note is a few words beside a value, muted.
+  export const note = (html: string): string => ' <span class="note">' + html + '</span>';
+
+  // stepLink is the stop id of the looprail at the end of at, as a link
+  // that puts it in the spotlight on the Line map; text is what it reads,
+  // and role, when given, its data-role.
+  export function stepLink(at: string[], id: string, text = id, role = ''): string {
+    const k = key(at, id);
+    return (
+      '<a class="sl" href="' +
+      esc(looprail.linemap.app.addressOf(k)) +
+      '" data-key="' +
+      esc(k) +
+      '"' +
+      (role ? ' data-role="' + esc(role) + '"' : '') +
+      '><code>' +
+      esc(text) +
+      '</code></a>'
+    );
+  }
+
+  // stepLinks are the names that f has as stops as links, and the rest as
+  // code, joined by commas.
+  export const stepLinks = (f: FileDef, at: string[], names: string[], role = ''): string =>
+    names.map((n) => (data.isStop(f, n) ? stepLink(at, n, n, role) : '<code>' + esc(n) + '</code>')).join(', ');
+
+  // followStep follows a plain click on a step link inside t: the Line map
+  // with that step in the spotlight. It says whether it did.
+  export function followStep(e: MouseEvent, t: Element): boolean {
+    const el = t.closest<HTMLElement>('a.sl[data-key]');
+    if (!el || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+    e.preventDefault();
+    looprail.linemap.app.select(el.dataset.key!);
+    return true;
+  }
+
   // kindOf is the kind a stop draws as: its step's kind, or the terminus.
   export function kindOf(f: FileDef, id: string): string {
     if (data.termini.includes(id)) return id;

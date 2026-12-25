@@ -10,21 +10,13 @@ namespace looprail.linemap.statePage {
   type FileDef = looprail.linemap.data.FileDef;
   type StateDef = looprail.linemap.data.StateDef;
   const esc = looprail.escape.esc;
-  const data = looprail.linemap.data;
   const marks = looprail.linemap.marks;
   const card = looprail.linemap.card;
   const app = () => looprail.linemap.app;
 
-  const note = (html: string): string => ' <span class="note">' + html + '</span>';
-
-  // link is the stop id of the looprail at the end of at, as a link that
-  // puts it in the spotlight on the Line map.
-  function link(at: string[], id: string, text = id): string {
-    const key = marks.key(at, id);
-    return '<a class="sl" href="' + esc(app().addressOf(key)) + '" data-key="' + esc(key) + '"><code>' + esc(text) + '</code></a>';
-  }
-
-  const links = (f: FileDef, at: string[], names: string[]): string => names.map((n) => (data.isStop(f, n) ? link(at, n) : '<code>' + esc(n) + '</code>')).join(', ');
+  const note = marks.note;
+  const link = marks.stepLink;
+  const links = marks.stepLinks;
 
   // SP1: head is the page's heading and the sentence that names the
   // looprail shown, or says it keeps no state.
@@ -113,13 +105,9 @@ namespace looprail.linemap.statePage {
       if (e.defaultPrevented || e.button !== 0 || !(e.target instanceof Element)) return;
       const t = e.target;
       if (!t.closest('#lm-page-state')) return;
-      let el: HTMLElement | null;
-      if ((el = t.closest<HTMLElement>('button[data-touch]'))) app().setTouch(el.dataset.touch!);
-      else if ((el = t.closest<HTMLElement>('a.sl[data-key]'))) {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault();
-        app().select(el.dataset.key!);
-      }
+      const el = t.closest<HTMLElement>('button[data-touch]');
+      if (el) app().setTouch(el.dataset.touch!);
+      else marks.followStep(e, t);
     });
   }
 }

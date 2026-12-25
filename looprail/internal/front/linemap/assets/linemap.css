@@ -416,6 +416,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   .lm-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 29; background: color-mix(in srgb, var(--ink) 35%, transparent) }
   .lm-insp .seg { margin-left: 0 }
   .lm-insp dl > div, .lm-pg dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
+  /* A step or table link of State and Setup often stands alone on its line here: a tap target 40 px high. */
+  .lm-pg a.sl, .lm-pg a.bl { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: .3em; max-width: 100%; min-height: 40px; vertical-align: middle }
+  .lm-pg a.sl code, .lm-pg a.bl code { min-width: 0 }
 }
 
 @media (prefers-reduced-motion: reduce) {
