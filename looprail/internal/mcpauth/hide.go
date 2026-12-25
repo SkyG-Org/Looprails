@@ -34,10 +34,14 @@ var registrationCodes = []string{
 // unread are the texts the go-sdk names a client registration that failed
 // with, each followed by what the registration endpoint answered, body and
 // all, which may hold the client's secret. statusText is the one of them
-// followed by the answer's status first.
-var unread = []string{"failed to decode successful registration response", "failed to decode registration error response", statusText}
+// followed by the answer's status first, and errorText the one the go-sdk
+// names an unreadable refusal with, whose status is refusedStatus.
+var unread = []string{"failed to decode successful registration response", errorText, statusText}
 
-const statusText = "registration failed with status"
+const (
+	errorText  = "failed to decode registration error response"
+	statusText = "registration failed with status"
+)
 
 // registerText is the text the go-sdk names any failed client
 // registration with. Followed by one of urlFields, the registration
@@ -57,11 +61,15 @@ func (s *Session) say(e *entry, err error) string {
 	if errors.As(err, &re) {
 		msg = strings.Replace(msg, re.Error(), answered(re), 1)
 	}
+	// refused keeps only the status and the error code of a refusal the
+	// go-sdk read. unreadable is not asked of its text, which it would
+	// take for a status whose answer went unread.
 	var ce *oauthex.ClientRegistrationError
 	if errors.As(err, &ce) {
 		msg = strings.Replace(msg, ce.Error(), refused(ce), 1)
+	} else {
+		msg = unreadable(msg)
 	}
-	msg = unreadable(msg)
 	msg = redact.Text(msg, s.hiding(e).Replace)
 	if len(msg) <= maxSaid {
 		return msg
@@ -86,14 +94,20 @@ func answered(re *oauth2.RetrieveError) string {
 }
 
 // refused is what a registration endpoint that refused the client
-// answered, as a failure names it.
+// answered, as a failure names it: its status, which the go-sdk reads a
+// refusal of alone, and its error code. Like answered, it names no other
+// text the server sent, its error_description too, which may hold anything.
 func refused(ce *oauthex.ClientRegistrationError) string {
-	msg := "the registration endpoint refused the client"
+	msg := statusText + " " + refusedStatus
 	if slices.Contains(registrationCodes, ce.ErrorCode) {
 		msg += ": " + ce.ErrorCode
 	}
 	return msg
 }
+
+// refusedStatus is the status of the registration answers the go-sdk reads
+// as a refusal, or fails to: no other status.
+var refusedStatus = strconv.Itoa(http.StatusBadRequest) + " " + http.StatusText(http.StatusBadRequest)
 
 // unreadable is msg with what a registration endpoint answered, which the
 // go-sdk could not read, cut to its status, or to the name of the field
@@ -116,6 +130,9 @@ func unreadable(msg string) string {
 			continue
 		}
 		head, rest := msg[:i+len(text)], msg[i+len(text):]
+		if text == errorText {
+			head += " with status " + refusedStatus
+		}
 		if text == statusText {
 			// The status is the code and a text the server chose, so it is
 			// told by its code alone.
