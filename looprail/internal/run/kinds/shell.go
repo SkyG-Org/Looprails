@@ -147,13 +147,6 @@ type shellRun struct {
 
 func (r *shellRun) close() { r.log.Close() }
 
-// note writes a line of looprail's own into output.log.
-func (r *shellRun) note(format string, args ...any) {
-	w := r.secrets.writer(r.log)
-	fmt.Fprintf(w, format+"\n", args...)
-	closeLog(w)
-}
-
 func closeLog(w io.Writer) {
 	if h, ok := w.(*hidingWriter); ok {
 		h.Close()
@@ -200,13 +193,13 @@ func (r *shellRun) runAll(ctx context.Context, a attempt, keep bool) (engine.Res
 		return engine.Result{Err: err}, false
 	}
 	if a.of > 1 {
-		r.note("looprail: attempt %d of %d", a.n, a.of)
+		r.secrets.note(r.log, "looprail: attempt %d of %d", a.n, a.of)
 	}
 	field := r.list.field
 	for i, text := range r.list.texts {
 		if slices.Contains(done, i) {
 			fmt.Fprintf(t.Output, "looprail: %s %s[%d] exited 0 before the checkpoint; not running it again\n", t.Step.Name, field, i)
-			r.note("looprail: %s[%d] exited 0 before the checkpoint; not running it again", field, i)
+			r.secrets.note(r.log, "looprail: %s[%d] exited 0 before the checkpoint; not running it again", field, i)
 			continue
 		}
 		line, err := r.list.render(i)
@@ -311,7 +304,7 @@ func (r *shellRun) command(ctx context.Context, a attempt, i int, line string) r
 	if t.Changed != nil {
 		t.Changed(engine.Change{Commands: []string{line}})
 	}
-	r.note("$ %s", line)
+	r.secrets.note(r.log, "$ %s", line)
 	a.shows(func(w *engine.Wait) { w.Command = line })
 	start, err := r.log.Seek(0, io.SeekEnd)
 	if err != nil {

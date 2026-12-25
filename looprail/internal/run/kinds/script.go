@@ -149,19 +149,12 @@ type scriptRun struct {
 	secrets *secrets
 }
 
-// note writes a line of looprail's own into output.log.
-func (r *scriptRun) note(format string, args ...any) {
-	w := r.secrets.writer(r.log)
-	fmt.Fprintf(w, format+"\n", args...)
-	closeLog(w)
-}
-
 // attempt runs the runtime's command once and reads its result. Any way it
 // fails may pass next time, so each is retried.
 func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool) {
 	t := r.t
 	if a.of > 1 {
-		r.note("looprail: attempt %d of %d", a.n, a.of)
+		r.secrets.note(r.log, "looprail: attempt %d of %d", a.n, a.of)
 	}
 	line := strings.Join(r.argv, " ")
 	group, err := procgroup.New()
@@ -174,18 +167,20 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	if t.Changed != nil {
 		t.Changed(engine.Change{Commands: []string{line}})
 	}
-	r.note("$ %s", line)
+	r.secrets.note(r.log, "$ %s", line)
 	start, err := r.log.Seek(0, io.SeekEnd)
 	if err != nil {
 		group.Release()
 		return engine.Result{Err: err}, false
 	}
 	end := &tail{}
-	stderr := r.secrets.writer(io.MultiWriter(r.log, t.Output, end))
+	// As in a shell step, output.log and the end the error quotes are
+	// hidden, and the terminal gets the command's output as it is.
+	file := r.secrets.writer(io.MultiWriter(r.log, end))
 	stdout := &capped{max: maxStdout}
 	cmd := exec.CommandContext(ctx, r.argv[0], r.argv[1:]...)
 	cmd.Dir, cmd.Env = t.Cwd, r.env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, io.MultiWriter(file, t.Output)
 	group.Join(cmd)
 	var grace time.Duration
 	if a.timeout != "" {
@@ -195,7 +190,7 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	err = cmd.Run()
 	stop.ended()
 	group.Release()
-	closeLog(stderr)
+	closeLog(file)
 	code, failure, text := r.ended(ctx, a, stop, err)
 	var v scriptOutcome
 	if failure == "" {
@@ -219,7 +214,7 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	if !v.rejected {
 		r.showStdout(stdout.buf.Bytes())
 	}
-	r.note("looprail: %v", err)
+	r.secrets.note(r.log, "looprail: %v", err)
 	r.keepOutput(start, a)
 	return engine.Result{Err: &engine.CommandError{Msg: fmt.Sprintf("the runtime's command (%s) %v", line, err), Output: end.String(), Log: t.Log.Dir()}, Rejected: v.rejected}, true
 }

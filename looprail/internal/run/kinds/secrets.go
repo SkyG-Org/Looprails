@@ -142,6 +142,14 @@ func (s *secrets) writer(w io.Writer) io.Writer {
 	return &hidingWriter{hide: s.Hide, w: w}
 }
 
+// note writes a line of looprail's own into a step's output.log, w, with
+// the values hidden.
+func (s *secrets) note(w io.Writer, format string, args ...any) {
+	h := s.writer(w)
+	fmt.Fprintf(h, format+"\n", args...)
+	closeLog(h)
+}
+
 // scope resolves env references from the values, and the rest through the
 // task's scope.
 func (s *secrets) scope(r tmpl.Resolver) envScope {
