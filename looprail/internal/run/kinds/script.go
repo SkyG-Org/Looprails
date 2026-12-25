@@ -111,11 +111,21 @@ func (sc Script) Run(ctx context.Context, t *engine.Task) engine.Result {
 	if grace == 0 {
 		grace = termGrace
 	}
+	// The command gets the variables the MCP servers name, as a shell
+	// step's commands do, so it hides them as a shell step does.
+	servers, err := MCPServersFromEnv()
+	if err != nil {
+		return engine.Result{Err: err}
+	}
+	sec := stepSecrets(s, servers)
+	if sec != nil {
+		t.Log.Hide(sec.Hide)
+	}
 	r := &scriptRun{
 		t: t, argv: append(append([]string{}, s.ExternalRuntime.Command...), path), stdin: stdin,
-		env: harness.MergeEnv(RunEnv(runDir), t.Tmpdirs.Env()), log: log, grace: grace,
+		env: harness.MergeEnv(RunEnv(runDir), t.Tmpdirs.Env()), log: log, grace: grace, secrets: sec,
 	}
-	return attempts(ctx, t, sc.timeLimit(), r.attempt)
+	return sec.hideResult(attempts(ctx, t, sc.timeLimit(), r.attempt))
 }
 
 // timeLimit is how an attempt is put under the step's timeout.
@@ -134,6 +144,9 @@ type scriptRun struct {
 	env   []string
 	log   *os.File
 	grace time.Duration
+	// secrets hides the values of the variables the command is given in
+	// what it writes, nil for none.
+	secrets *secrets
 }
 
 // attempt runs the runtime's command once and reads its result. Any way it
@@ -141,7 +154,7 @@ type scriptRun struct {
 func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool) {
 	t := r.t
 	if a.of > 1 {
-		fmt.Fprintf(r.log, "looprail: attempt %d of %d\n", a.n, a.of)
+		r.secrets.note(r.log, "looprail: attempt %d of %d", a.n, a.of)
 	}
 	line := strings.Join(r.argv, " ")
 	group, err := procgroup.New()
@@ -154,17 +167,20 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	if t.Changed != nil {
 		t.Changed(engine.Change{Commands: []string{line}})
 	}
-	fmt.Fprintf(r.log, "$ %s\n", line)
+	r.secrets.note(r.log, "$ %s", line)
 	start, err := r.log.Seek(0, io.SeekEnd)
 	if err != nil {
 		group.Release()
 		return engine.Result{Err: err}, false
 	}
 	end := &tail{}
+	// As in a shell step, output.log, the end the error quotes and the
+	// live lines all get stderr with the values hidden.
+	stderr := r.secrets.writer(io.MultiWriter(r.log, end, t.Output))
 	stdout := &capped{max: maxStdout}
 	cmd := exec.CommandContext(ctx, r.argv[0], r.argv[1:]...)
 	cmd.Dir, cmd.Env = t.Cwd, r.env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, io.MultiWriter(r.log, t.Output, end)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(r.stdin), stdout, stderr
 	group.Join(cmd)
 	var grace time.Duration
 	if a.timeout != "" {
@@ -174,6 +190,7 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	err = cmd.Run()
 	stop.ended()
 	group.Release()
+	closeLog(stderr)
 	code, failure, text := r.ended(ctx, a, stop, err)
 	var v scriptOutcome
 	if failure == "" {
@@ -197,7 +214,7 @@ func (r *scriptRun) attempt(ctx context.Context, a attempt) (engine.Result, bool
 	if !v.rejected {
 		r.showStdout(stdout.buf.Bytes())
 	}
-	fmt.Fprintf(r.log, "looprail: %v\n", err)
+	r.secrets.note(r.log, "looprail: %v", err)
 	r.keepOutput(start, a)
 	return engine.Result{Err: &engine.CommandError{Msg: fmt.Sprintf("the runtime's command (%s) %v", line, err), Output: end.String(), Log: t.Log.Dir()}, Rejected: v.rejected}, true
 }
@@ -264,10 +281,15 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 // showStdout writes the start of what the command printed to output.log,
-// up to shownStdout, so an author sees what the runtime rejected.
+// up to shownStdout, so an author sees what the runtime rejected. Its
+// secrets are hidden before it is cut, so no cut lets a value's start
+// through.
 func (r *scriptRun) showStdout(out []byte) {
 	if len(out) == 0 {
 		return
+	}
+	if r.secrets != nil {
+		out = []byte(r.secrets.Hide(string(out)))
 	}
 	fmt.Fprintln(r.log, "looprail: the command printed:")
 	shown := out[:min(len(out), shownStdout)]

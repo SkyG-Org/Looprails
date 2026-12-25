@@ -63,7 +63,7 @@ func (sh Shell) Run(ctx context.Context, t *engine.Task) engine.Result {
 	if within == nil {
 		within = withTimeLimit
 	}
-	return attempts(ctx, t, within, r.attempt)
+	return r.secrets.hideResult(attempts(ctx, t, within, r.attempt))
 }
 
 // commandList is the commands a step runs in order through sh -c: the field
@@ -147,23 +147,6 @@ type shellRun struct {
 
 func (r *shellRun) close() { r.log.Close() }
 
-// note writes a line of looprail's own into output.log.
-func (r *shellRun) note(format string, args ...any) {
-	w := r.logWriter()
-	fmt.Fprintf(w, format+"\n", args...)
-	closeLog(w)
-}
-
-// logWriter is what writes into output.log: the file itself, or, when the
-// step has secrets, a writer that hides them and must be closed with
-// closeLog.
-func (r *shellRun) logWriter() io.Writer {
-	if r.secrets == nil {
-		return r.log
-	}
-	return &hidingWriter{hide: r.secrets.Hide, w: r.log}
-}
-
 func closeLog(w io.Writer) {
 	if h, ok := w.(*hidingWriter); ok {
 		h.Close()
@@ -210,13 +193,13 @@ func (r *shellRun) runAll(ctx context.Context, a attempt, keep bool) (engine.Res
 		return engine.Result{Err: err}, false
 	}
 	if a.of > 1 {
-		r.note("looprail: attempt %d of %d", a.n, a.of)
+		r.secrets.note(r.log, "looprail: attempt %d of %d", a.n, a.of)
 	}
 	field := r.list.field
 	for i, text := range r.list.texts {
 		if slices.Contains(done, i) {
 			fmt.Fprintf(t.Output, "looprail: %s %s[%d] exited 0 before the checkpoint; not running it again\n", t.Step.Name, field, i)
-			r.note("looprail: %s[%d] exited 0 before the checkpoint; not running it again", field, i)
+			r.secrets.note(r.log, "looprail: %s[%d] exited 0 before the checkpoint; not running it again", field, i)
 			continue
 		}
 		line, err := r.list.render(i)
@@ -321,16 +304,17 @@ func (r *shellRun) command(ctx context.Context, a attempt, i int, line string) r
 	if t.Changed != nil {
 		t.Changed(engine.Change{Commands: []string{line}})
 	}
-	r.note("$ %s", line)
+	r.secrets.note(r.log, "$ %s", line)
 	a.shows(func(w *engine.Wait) { w.Command = line })
 	start, err := r.log.Seek(0, io.SeekEnd)
 	if err != nil {
 		group.Release()
 		return ran{err: err}
 	}
-	file := r.logWriter()
 	end := &tail{}
-	out := io.MultiWriter(file, t.Output, end)
+	// output.log, the end the error quotes and the live lines all get the
+	// output with the values hidden.
+	out := r.secrets.writer(io.MultiWriter(r.log, end, t.Output))
 	cmd := shellCommand(ctx, line)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = t.Cwd, r.env, out, out
 	group.Join(cmd)
@@ -342,7 +326,7 @@ func (r *shellRun) command(ctx context.Context, a attempt, i int, line string) r
 	err = cmd.Run()
 	stop.ended()
 	group.Release()
-	closeLog(file)
+	closeLog(out)
 	res := ran{}
 	text := "exit 0"
 	var exit *exec.ExitError

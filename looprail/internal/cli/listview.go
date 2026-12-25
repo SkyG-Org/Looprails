@@ -12,6 +12,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // listEntry is one looprail of the list: what catalog found, and how many
@@ -52,12 +53,14 @@ func (e listEntry) status() string {
 // loginMarks are the marks a looprail's name carries by its login.
 var loginMarks = map[string]string{catalog.LoginNeeded: "◆", catalog.LoginMayNeed: "◇"}
 
-// shownName is the name as its row shows it, with its login's mark.
+// shownName is the name as its row shows it, cleaned, with its login's
+// mark.
 func (e listEntry) shownName() string {
+	name := text.Clean(e.Name)
 	if m := loginMarks[e.Login]; m != "" && e.Errors == nil {
-		return e.Name + " " + m
+		return name + " " + m
 	}
-	return e.Name
+	return name
 }
 
 // loadLooprails lists the looprails as list does, marks them with mark,
@@ -465,9 +468,9 @@ func (v listView) status() string {
 	case v.typing:
 		return v.strong(ui.Attention, "/") + v.filter + v.out.Faint("█")
 	case v.form != nil && v.form.note != "":
-		return v.strong(ui.Failure, v.form.note)
+		return v.strong(ui.Failure, text.Clean(v.form.note))
 	case v.note != "":
-		return v.note
+		return text.Clean(v.note)
 	case v.filter != "":
 		return v.out.Faint("filter: ") + v.strong(ui.Attention, v.filter) + v.out.Faint(fmt.Sprintf("  %d of %d · esc clears", len(v.shown), len(v.all)))
 	}
@@ -653,12 +656,13 @@ func (v listView) legend() string {
 
 // detail is what an open row shows: the description, the file, a clash,
 // the inputs with their schemas and the steps; or, for a file that does not
-// load, its errors.
+// load, its errors. What the file gives shows with its control characters
+// dropped.
 func (v listView) detail(e listEntry, width int) []string {
 	var out []string
 	if e.Errors != nil {
-		out = append(out, v.mark(ui.Failure, ui.Fail)+v.strong(ui.Failure, " not valid ")+v.out.Faint(e.File))
-		for _, l := range listErrorLines(e.Errors) {
+		out = append(out, v.mark(ui.Failure, ui.Fail)+v.strong(ui.Failure, " not valid ")+v.out.Faint(text.Clean(e.File)))
+		for _, l := range catalog.ErrorLines(e.Errors) {
 			for _, w := range wordWrap(l, width-2) {
 				out = append(out, "  "+v.out.Paint(ui.Failure, w))
 			}
@@ -666,8 +670,8 @@ func (v listView) detail(e listEntry, width int) []string {
 		return append(out, v.out.Faint("It cannot start until the file is fixed: e edits it, r reads it again."))
 	}
 	out = append(out, v.loginLines(e, width)...)
-	out = append(out, wordWrap(e.Description, width)...)
-	out = append(out, v.out.Faint(e.File+" · "+e.Scope))
+	out = append(out, wordWrap(text.CleanLines(e.Description), width)...)
+	out = append(out, v.out.Faint(text.Clean(e.File)+" · "+e.Scope))
 	out = append(out, v.clashLines(e, width)...)
 	out = append(out, v.out.Bold("Inputs")+v.out.Faint(fmt.Sprintf(" · %d", len(e.Inputs))))
 	decls := e.Decls()
@@ -676,12 +680,12 @@ func (v listView) detail(e listEntry, width int) []string {
 	}
 	nw := 0
 	for _, in := range decls {
-		nw = max(nw, utf8.RuneCountInString(in.Name))
+		nw = max(nw, utf8.RuneCountInString(text.Clean(in.Name)))
 	}
 	for _, in := range decls {
-		out = append(out, "  "+v.out.Paint(ui.Active, padCut(in.Name, nw))+"  "+catalog.DescribeInput(in))
+		out = append(out, "  "+v.out.Paint(ui.Active, padCut(text.Clean(in.Name), nw))+"  "+text.Clean(catalog.DescribeInput(in)))
 		if in.Description != "" {
-			for _, l := range wordWrap(in.Description, width-nw-4) {
+			for _, l := range wordWrap(text.CleanLines(in.Description), width-nw-4) {
 				out = append(out, strings.Repeat(" ", nw+4)+v.out.Faint(l))
 			}
 		}
@@ -689,13 +693,13 @@ func (v listView) detail(e listEntry, width int) []string {
 	out = append(out, v.out.Bold("Steps")+v.out.Faint(fmt.Sprintf(" · %d", len(e.Steps))))
 	sw := 0
 	for _, s := range e.Steps {
-		sw = max(sw, utf8.RuneCountInString(s.Name))
+		sw = max(sw, utf8.RuneCountInString(text.Clean(s.Name)))
 	}
 	for i, s := range e.Steps {
 		g := kindGlyphs[s.Kind]
-		line := v.out.Faint(fmt.Sprintf("  %2d ", i+1)) + v.out.Kind(s.Kind) + padCut(s.Name, sw) + "  " + v.kind(g, padCut(s.Kind, 14), false)
+		line := v.out.Faint(fmt.Sprintf("  %2d ", i+1)) + v.out.Kind(s.Kind) + padCut(text.Clean(s.Name), sw) + "  " + v.kind(g, padCut(text.Clean(s.Kind), 14), false)
 		if s.Description != "" {
-			line += v.out.Faint(s.Description)
+			line += v.out.Faint(text.Clean(s.Description))
 		}
 		out = append(out, line)
 	}
@@ -713,26 +717,14 @@ func (v listView) clashLines(e listEntry, width int) []string {
 		}
 		for _, f := range c.Files {
 			if f != e.File {
-				out = append(out, v.mark(ui.Attention, ui.Notice)+v.strong(ui.Attention, " clash ")+v.out.Paint(ui.Attention, e.Name+" is also the name of "+f))
+				out = append(out, v.mark(ui.Attention, ui.Notice)+v.strong(ui.Attention, " clash ")+v.out.Paint(ui.Attention, text.Clean(e.Name)+" is also the name of "+text.Clean(f)))
 			}
 		}
 	}
-	for _, l := range wordWrap("looprail run "+e.Name+" cannot tell them apart, so a run started here names this file.", width) {
+	for _, l := range wordWrap("looprail run "+text.Clean(e.Name)+" cannot tell them apart, so a run started here names this file.", width) {
 		out = append(out, v.out.Faint(l))
 	}
 	return out
-}
-
-func listErrorLines(errs []catalog.LoadError) []string {
-	var lines []string
-	for _, e := range errs {
-		text := e.Message
-		if e.Field != "" {
-			text = e.Field + ": " + text
-		}
-		lines = append(lines, strings.Split(text, "\n")...)
-	}
-	return lines
 }
 
 // wordWrap breaks text into lines of at most width runes, at spaces where

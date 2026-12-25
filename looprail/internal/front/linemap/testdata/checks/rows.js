@@ -532,8 +532,13 @@ addEventListener('load', () => {
       b.click();
       const dlg = $('dialog#theme-dialog.thm');
       const open = !!dlg && dlg.open && !!dlg.querySelector('select[data-thm="style"]');
-      if (dlg) dlg.close();
-      return open ? '' : 'the Theme button opens no Theme dialog';
+      if (!open) return 'the Theme button opens no Theme dialog';
+      // Done closes it as a reader does, and gives the focus back at once.
+      // dlg.close() alone leaves that to the close event, which a tab not
+      // shown gets late, and its focus would land in a later check.
+      dlg.querySelector('.thm-foot [data-thm-close]').click();
+      if (dlg.open) return 'Done leaves the Theme dialog open';
+      return document.activeElement === b ? '' : 'Done gives the focus to ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 60));
     },
     B1: () => {
       const bar = $('#lm-bar');

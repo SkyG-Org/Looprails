@@ -95,6 +95,7 @@ Telemetry keeps its files in `~/.looprail/telemetry/`, a folder only you can rea
 | `queue.<pid>.sending` | The batch a process is sending. Another process puts one older than five minutes back in the queue. |
 | `lock` | The lock a process holds while it changes the queue. An event that waits more than 250 ms for it is dropped. |
 
+- A queue, `.sending` or `lock` file that is not a regular file with one name, such as a link, a pipe or a folder, or that is over 32 MB, is removed unread. Telemetry never writes to it or sends what it holds, and a new queue or lock takes its place.
 - The queue and the `.sending` files are deleted once nobody has touched them for 30 days, and an event older than 30 days is never sent.
 - `id` and `config.json` are never deleted, so the notice never shows again and an older looprail stays off.
 - An event that cannot be written, because the home is read-only or full, is dropped.

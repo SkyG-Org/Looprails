@@ -83,7 +83,14 @@
     was.hero.forEach(function (c, i) { ringsHero[i].setAttribute('class', c); }); was.chip.forEach(function (c, i) { ringsChip[i].setAttribute('class', c); });
     if (ride) { cur = lenAt(ride.x, ride.y); go(dest, Math.max(250, left)); } else cur = to = spot(dest);
   }
-  function lenAt(x, y) { var best = 0, bd = 1e12; for (var l = 0; l <= total; l += 3) { var p = track.getPointAtLength(l), dd = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y); if (dd < bd) { bd = dd; best = l; } } return best; }
+  // lenAt is the length along the track of its point nearest (x, y), to 3px. It samples each track once, as getPointAtLength is slow.
+  var pts = null, ptsOf = null;
+  function lenAt(x, y) {
+    if (ptsOf !== track) { pts = []; ptsOf = track; for (var m = 0; m <= total; m += 3) pts.push(track.getPointAtLength(m)); }
+    var best = 0, bd = 1e12;
+    for (var j = 0; j < pts.length; j++) { var p = pts[j], dd = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y); if (dd < bd) { bd = dd; best = j * 3; } }
+    return best;
+  }
   function state(list, i, st) { list[i].setAttribute('class', 'stop ' + (list === ringsHero ? 'hero' : 'chip') + (st ? ' st-' + st : '')); }
   // spot(n) is where the robot stops: the hero's stops are 0 to 4, the sections' chips 5 on.
   function spot(n) { return n < stops.length ? heroL[n] : chipL[n - stops.length]; }

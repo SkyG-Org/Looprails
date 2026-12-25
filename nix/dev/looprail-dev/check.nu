@@ -691,7 +691,8 @@ def python-unit [c: record] {
 # same python-archive.py build the Nix package runs. The fixture is a release
 # of its own day, so a dev stamp left in the copy fails the check. The CLI of
 # each target of release-targets.json is built from the checkout, stamped
-# with that day's CLI version, so the platform wheels are checked too, and the
+# with that day's CLI version and compressed as looprail-release compresses
+# it, so the platform wheels are checked too, and the
 # host's is installed and runs a looprail through cli_path().
 def python-dist [c: record] {
   let py = python-tool python3
@@ -711,6 +712,7 @@ def python-dist [c: record] {
       with-env { GOOS: $t.os, GOARCH: $t.arch, CGO_ENABLED: "0" } {
         logged $c go build -trimpath $"-ldflags=-s -w -X main.version=($cli_version)" -o $out ./cmd/looprail | ignore
       }
+      logged $c gzip -9 -n $out | ignore
     }
     let flags = $targets | each {|t| [--target $"($t.os)/($t.arch)"] } | flatten
     with-env (python-env $work | merge { HOME: $work }) {

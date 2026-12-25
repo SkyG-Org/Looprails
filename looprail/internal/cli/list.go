@@ -17,6 +17,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 func init() {
@@ -99,7 +100,8 @@ func listCmd(c *call) int {
 // writeListing prints the list as text: the looprails that load as a table,
 // each file that does not as a failed check with its errors, and the
 // clashing names. A file shows under the project as a relative path, and
-// under home after ~/.
+// under home after ~/. What a file gives, its names, description, path and
+// errors, shows with its control characters dropped.
 func writeListing(o *ui.Out, res catalog.Listing, project, home string) {
 	if len(res.Looprails) == 0 {
 		o.Line("no looprails found")
@@ -111,16 +113,16 @@ func writeListing(o *ui.Out, res catalog.Listing, project, home string) {
 	}}
 	var broken []ui.Check
 	for _, l := range res.Looprails {
-		file := shortPath(l.File, project, home)
+		file := text.Clean(shortPath(l.File, project, home))
 		if l.Errors != nil {
-			broken = append(broken, ui.Check{State: ui.Failed, Name: file, Detail: strings.Join(listErrorLines(l.Errors), "\n")})
+			broken = append(broken, ui.Check{State: ui.Failed, Name: file, Detail: strings.Join(catalog.ErrorLines(l.Errors), "\n")})
 			continue
 		}
-		name := l.Name
+		name := text.Clean(l.Name)
 		if m := loginMarks[l.Login]; m != "" {
 			name += " " + m + " " + loginWords[l.Login]
 		}
-		t.Rows = append(t.Rows, []string{name, l.Scope, inputsText(l), fmt.Sprint(len(l.Steps)), l.Description, file})
+		t.Rows = append(t.Rows, []string{name, l.Scope, inputsText(l), fmt.Sprint(len(l.Steps)), text.Clean(l.Description), file})
 	}
 	if len(t.Rows) > 0 {
 		o.Table(t)
@@ -138,9 +140,9 @@ func writeListing(o *ui.Out, res catalog.Listing, project, home string) {
 		for _, c := range res.Clashes {
 			files := make([]string, len(c.Files))
 			for i, f := range c.Files {
-				files[i] = shortPath(f, project, home)
+				files[i] = text.Clean(shortPath(f, project, home))
 			}
-			o.Text(2, c.Name+" is the name of "+strings.Join(files, " and ")+": run it by its path.")
+			o.Text(2, text.Clean(c.Name)+" is the name of "+strings.Join(files, " and ")+": run it by its path.")
 		}
 	}
 }

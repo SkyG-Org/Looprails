@@ -14,13 +14,15 @@ check both run this file, so the rules live in one place.
         SRC is a writable copy of python/ with the license beside
         pyproject.toml. Stamps VERSION into its _version.py, builds the sdist
         and then the pure wheel from the sdist into SRC/dist. With --cli, DIR
-        holds looprail-OS-ARCH, the CLI of each target, stamped V, and a
+        holds looprail-OS-ARCH.gz, the gzip-compressed CLI of each target,
+        stamped V, as the looprail-release package holds them, and a
         platform wheel of each target is the pure wheel with that CLI at
         looprail/_bin/looprail. Checks them all, installs the pure wheel
         offline into a temporary target and imports it outside SRC, then, when
         a target is the host's, installs its wheel the same way and runs a
         looprail through cli_path() with no looprail on PATH. With DAY, a
-        release, VERSION must be DAY or DAY.postN.
+        release, VERSION must be DAY: one looprail release a day, and its
+        Python package has the release's date for its version.
 
     python-archive.py said DIST --target OS/ARCH --cli-version V
         OS/ARCH is the host's. Runs `looprail version` of the CLI unpacked
@@ -30,7 +32,7 @@ check both run this file, so the rules live in one place.
 
 A platform wheel's version is the CLI's for the same commit, without the
 CLI's local +REV part, which PyPI refuses: the CLI says YYYY.M.D+REV for the
-release VERSION YYYY.M.D or YYYY.M.D.postN, and YYYY.M.D-dev+REV for the
+release VERSION YYYY.M.D, and YYYY.M.D-dev+REV for the
 local build YYYY.M.D.dev0+gREV, as nix/packages/version.nix makes them. The
 CLI has no --version flag; `looprail version` prints it. dist and build can
 run only the host's CLI, so they check the CLI of another target only to
@@ -40,6 +42,7 @@ carry V; the release runs said for each target on a runner of that target.
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import os
@@ -51,6 +54,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -304,8 +308,8 @@ def binary_format(data: bytes) -> str:
 
 def cli_version_problem(cli_version: str, version: str) -> str | None:
     """Whether the CLI version is the one built from the commit of VERSION."""
-    release = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(\.post[1-9][0-9]*)?", version)
-    if release and re.fullmatch(re.escape(release[1]) + r"\+[0-9a-f]+", cli_version):
+    release = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+    if release and re.fullmatch(re.escape(version) + r"\+[0-9a-f]+", cli_version):
         return None
     local = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)\.dev0\+(.+)", version)
     if local and cli_version.startswith(local[1] + "-dev+"):
@@ -483,9 +487,9 @@ def host_target() -> str | None:
 
 
 def release_problem(version: str, day: str) -> str | None:
-    if re.fullmatch(re.escape(day) + r"(\.post[1-9][0-9]*)?", version):
+    if version == day:
         return None
-    return f"{version} is not {day} or {day}.postN"
+    return f"{version} is not the release version {day}"
 
 
 def run(*args: str, cwd: str | None = None, env: dict[str, str] | None = None) -> None:
@@ -514,6 +518,19 @@ def install_and_import(wheel: Path, version: str, cli_version: str = "") -> None
             fixture = Path(away) / "smoke.json"
             fixture.write_text(FIXTURE)
             run("-P", "-c", SMOKE_CLI, str(site), cli_version, str(fixture), cwd=away, env=env)
+
+
+def read_cli(folder: Path, target: str) -> tuple[bytes, str]:
+    """The CLI of TARGET, decompressed from looprail-OS-ARCH.gz in FOLDER,
+    or the problem that stops it."""
+    os_name, arch = target.split("/")
+    asset = folder / f"looprail-{os_name}-{arch}.gz"
+    if not asset.is_file():
+        return b"", f"{asset} is missing: --cli holds no CLI for {target}"
+    try:
+        return gzip.decompress(asset.read_bytes()), ""
+    except (OSError, EOFError, zlib.error) as e:
+        return b"", f"{asset} does not decompress: {e}"
 
 
 def build(
@@ -552,12 +569,11 @@ def build(
     run("-m", "build", "--no-isolation", "--wheel", "--outdir", str(dist), str(sdists[0]))
     pure = next(dist.glob("*-py3-none-any.whl"))
     for target in targets:
-        os_name, arch = target.split("/")
-        binary = Path(cli or "") / f"looprail-{os_name}-{arch}"
-        if not binary.is_file():
-            return [f"{binary} is missing: --cli holds no CLI for {target}"]
-        data = platform_wheel(pure, binary.read_bytes(), target)
-        if platform_wheel(pure, binary.read_bytes(), target) != data:
+        binary, problem = read_cli(Path(cli or ""), target)
+        if problem:
+            return [problem]
+        data = platform_wheel(pure, binary, target)
+        if platform_wheel(pure, binary, target) != data:
             return [f"the {target} wheel is not reproducible"]
         (dist / wheel_name(pure.name, target)).write_bytes(data)
     found = dist_problems(dist, version, targets, cli_version)

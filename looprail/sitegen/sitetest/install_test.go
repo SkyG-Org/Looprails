@@ -2,6 +2,7 @@ package sitetest
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -91,6 +92,9 @@ case "$last" in
 esac
 `
 
+// notGzip is a release asset that is not gzip data.
+var notGzip = []byte("not gzip\n")
+
 // scriptCollector stands in for the binaries' collector: it keeps each
 // post's headers and body, and answers after hold, or when the client
 // gives up.
@@ -141,10 +145,24 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 		}
 	}
 	binary := []byte("#!/bin/sh\necho looprail\n")
-	sum := sha256.Sum256(binary)
-	release := func(t *testing.T, sums string) string {
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(binary); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	asset := gz.Bytes()
+	sum := sha256.Sum256(asset)
+	// release serves the compressed binary as the release does, or, with
+	// corrupt, a .gz whose checksum is in sums but which does not decompress.
+	release := func(t *testing.T, sums string, corrupt bool) string {
 		dir := t.TempDir()
-		files := map[string][]byte{"looprail-linux-amd64": binary, "SHA256SUMS": []byte(sums)}
+		files := map[string][]byte{"looprail-linux-amd64.gz": asset, "SHA256SUMS": []byte(sums)}
+		if corrupt {
+			files["looprail-linux-amd64.gz"] = notGzip
+		}
 		for name, b := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
 				t.Fatal(err)
@@ -152,8 +170,13 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 		}
 		return dir
 	}
-	good := hex.EncodeToString(sum[:]) + "  looprail-linux-amd64\n"
-	bad := strings.Repeat("0", 64) + "  looprail-linux-amd64\n"
+	good := hex.EncodeToString(sum[:]) + "  looprail-linux-amd64.gz\n"
+	bad := strings.Repeat("0", 64) + "  looprail-linux-amd64.gz\n"
+	// A raw binary's checksum does not stand in for the .gz's.
+	raw := sha256.Sum256(binary)
+	rawSums := hex.EncodeToString(raw[:]) + "  looprail-linux-amd64\n"
+	notGzipSum := sha256.Sum256(notGzip)
+	corruptSums := hex.EncodeToString(notGzipSum[:]) + "  looprail-linux-amd64.gz\n"
 	closed := func() string {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -169,6 +192,7 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 		env              []string
 		hold             time.Duration
 		unreachable      bool
+		corrupt          bool // the .gz matches its checksum but does not decompress
 		exit             int
 		data             map[string]string // nil: nothing sent
 	}{
@@ -181,6 +205,10 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 		{name: "darwin-aarch64", s: "Darwin", m: "aarch64", sums: good, exit: 1, data: map[string]string{"os": "darwin", "arch": "arm64", "outcome": "unsupported_platform"}},
 		{name: "download-failed", s: "Linux", m: "aarch64", sums: good, exit: 22, data: map[string]string{"os": "linux", "arch": "arm64", "outcome": "download_failed"}},
 		{name: "checksum-failed", s: "Linux", m: "x86_64", sums: bad, exit: 1, data: map[string]string{"os": "linux", "arch": "amd64", "outcome": "checksum_failed"}},
+		{name: "raw-binary-sum", s: "Linux", m: "x86_64", sums: rawSums, exit: 1, data: map[string]string{"os": "linux", "arch": "amd64", "outcome": "checksum_failed"}},
+		// A .gz that passes its checksum but does not decompress fails with
+		// an error and sends no event: no outcome names it.
+		{name: "decompress-failed", s: "Linux", m: "x86_64", sums: corruptSums, corrupt: true, exit: 1},
 		{name: "telemetry-off", s: "Linux", m: "x86_64", sums: good, env: []string{"LOOPRAIL_TELEMETRY=off"}},
 		{name: "telemetry-OFF", s: "FreeBSD", m: "x86_64", sums: good, exit: 1, env: []string{"LOOPRAIL_TELEMETRY= OFF\n"}},
 		{name: "telemetry-o-ff", s: "Linux", m: "x86_64", sums: good, env: []string{"LOOPRAIL_TELEMETRY=o ff"}, data: map[string]string{"os": "linux", "arch": "amd64", "outcome": "installed"}},
@@ -205,7 +233,7 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 			home := t.TempDir()
 			cmd := exec.Command("sh", installScript(t))
 			cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"REAL_CURL="+realCurl, "FAKE_S="+c.s, "FAKE_M="+c.m, "FAKE_RELEASE="+release(t, c.sums),
+				"REAL_CURL="+realCurl, "FAKE_S="+c.s, "FAKE_M="+c.m, "FAKE_RELEASE="+release(t, c.sums, c.corrupt),
 				telemetry.EnvURL+"="+endpoint, telemetry.EnvTelemetry+"=", telemetry.EnvDoNotTrack+"=")
 			cmd.Env = append(cmd.Env, c.env...)
 			var stdout, stderr bytes.Buffer
@@ -222,9 +250,22 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 			if exit != c.exit {
 				t.Errorf("install.sh exited %d, want %d\n%s", exit, c.exit, stderr.String())
 			}
-			_, statErr := os.Stat(filepath.Join(home, ".local", "bin", "looprail"))
+			installedPath := filepath.Join(home, ".local", "bin", "looprail")
+			info, statErr := os.Stat(installedPath)
 			if installed := statErr == nil; installed != (c.exit == 0) {
 				t.Errorf("install.sh installed looprail: %v, want %v", installed, c.exit == 0)
+			}
+			if statErr == nil {
+				got, err := os.ReadFile(installedPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, binary) || info.Mode().Perm() != 0o755 {
+					t.Errorf("install.sh installed %q, mode %v, want the decompressed binary %q, mode 0755", got, info.Mode().Perm(), binary)
+				}
+			}
+			if c.corrupt && !strings.Contains(stderr.String(), "could not decompress looprail-linux-amd64.gz") {
+				t.Errorf("install.sh said no decompression error:\n%s", stderr.String())
 			}
 			if took > 2*time.Second {
 				t.Errorf("install.sh took %s", took)

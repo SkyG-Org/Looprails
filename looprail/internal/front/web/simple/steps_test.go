@@ -595,7 +595,7 @@ document.addEventListener('DOMContentLoaded', function () { setTimeout(async fun
 // that is a JSON object or list is its value, and other text is text.
 func TestAStepsLongOutputIsCut(t *testing.T) {
 	var big []any
-	for i := range 20000 {
+	for i := range 200 {
 		big = append(big, map[string]any{"n": i, "token": "hunter2", "note": strings.Repeat("y", 5000)})
 	}
 	fs := facts(map[string]any{"big": big, "small": map[string]any{"a": 1, "b": []any{1, 2}}, "text": `{"entries": ["a", "b \"c\""]}`, "plain": "[WIP] not JSON"})

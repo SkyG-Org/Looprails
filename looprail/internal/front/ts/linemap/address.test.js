@@ -94,3 +94,20 @@ test('block names a block of the Setup page of the looprail shown', () => {
   assert.equal(address.read('#setup&at=each&block=env', doc).block, 'env');
   assert.equal(address.read('#setup&at=each&block=config', doc).block, null, "the child's Setup page has no Config block");
 });
+
+test('each address the shell can open shows its page and writes itself back', () => {
+  const cases = [
+    ['map', '#map', 'map', '#map'],
+    ['state', '#state', 'state', '#state'],
+    ['setup', '#setup', 'setup', '#setup'],
+    ['state key', '#state=seen', 'state', '#state=seen'],
+    ['a pick', '#state&sel=each&card=1', 'state', '#state&sel=each&card=1'],
+    ['dived in', '#setup&at=each', 'setup', '#setup&at=each'],
+    ['unknown page', '#nowhere', 'map', '#map'],
+  ];
+  for (const [name, hash, page, back] of cases) {
+    const p = address.read(hash, doc);
+    assert.equal(p.page, page, name);
+    assert.equal(address.write(p, doc), back, name);
+  }
+});

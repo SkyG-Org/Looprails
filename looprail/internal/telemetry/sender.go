@@ -81,7 +81,9 @@ func removeOld(dir string, now time.Time) {
 
 // recoverClaims returns to the queue the claims a sender left behind: this
 // process's own, which no send of it still holds, and others older than
-// five minutes. Age decides, not whether the pid lives, since run can exec
+// five minutes. One that is not a queue file it removes at once, unread,
+// where it lies, a folder with all it holds, so it never takes this
+// process's claim name. Age decides, not whether the pid lives, since run can exec
 // itself and keep its pid. Renaming a claim to this process's name first
 // makes sure only one sender returns it.
 func (c *client) recoverClaims(dir string, now time.Time) {
@@ -97,7 +99,14 @@ func (c *client) recoverClaims(dir string, now time.Time) {
 			continue
 		}
 		fi, err := e.Info()
-		if err != nil || now.Sub(fi.ModTime()) <= staleClaim {
+		if err != nil {
+			continue
+		}
+		if !queueFile(fi) {
+			os.RemoveAll(path)
+			continue
+		}
+		if now.Sub(fi.ModTime()) <= staleClaim {
 			continue
 		}
 		if os.Rename(path, own) == nil {
@@ -107,7 +116,7 @@ func (c *client) recoverClaims(dir string, now time.Time) {
 }
 
 func (c *client) returnClaim(dir, path string) {
-	lines, err := readLines(path)
+	lines, err := loadLines(path, time.Time{})
 	if err != nil || requeue(dir, lines) != nil {
 		return
 	}
@@ -115,14 +124,16 @@ func (c *client) returnClaim(dir, path string) {
 }
 
 // claim takes the queue for this process, so no other sends the same events.
-// The touch before the rename keeps the claim from looking stale at once.
+// It renames the queue, which never follows a link, then reads the claim,
+// and removes one that is not a queue file unread. The touch keeps the
+// claim from looking stale; no other sender looks before the lock is free.
 // Lines that do not fit in one body go back to the queue.
 func (c *client) claim(dir string, now time.Time) (sent []string, body []byte, ok bool) {
 	queue, own := queuePath(dir), claimPath(dir, c.pid)
-	if os.Chtimes(queue, now, now) != nil || os.Rename(queue, own) != nil {
+	if os.Rename(queue, own) != nil {
 		return nil, nil, false
 	}
-	lines, err := readLines(own)
+	lines, err := loadLines(own, now)
 	if err != nil {
 		return nil, nil, false
 	}
