@@ -2,7 +2,7 @@ Get the `looprail` binary, check it, then let your agents run looprails. The bin
 
 ### Get the binary
 
-On Linux or Apple silicon macOS, the installer puts `looprail` in `~/.local/bin` and verifies the download. Add that folder to your `PATH`.
+On Linux or Apple silicon macOS, the installer verifies the download, decompresses it and puts `looprail` in `~/.local/bin`. Add that folder to your `PATH`.
 
 ```sh
 curl -fsSL https://looprails.io/install.sh | sh
@@ -14,12 +14,19 @@ Or download it from the latest GitHub release. Every release is on the [releases
 
 | System | Binary |
 | ------ | ------ |
-| Linux x86_64 | [looprail-linux-amd64](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-linux-amd64) |
-| Linux arm64 | [looprail-linux-arm64](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-linux-arm64) |
-| macOS arm64 | [looprail-darwin-arm64](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-darwin-arm64) |
+| Linux x86_64 | [looprail-linux-amd64.gz](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-linux-amd64.gz) |
+| Linux arm64 | [looprail-linux-arm64.gz](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-linux-arm64.gz) |
+| macOS arm64 | [looprail-darwin-arm64.gz](https://github.com/SkyG-Org/Looprails/releases/latest/download/looprail-darwin-arm64.gz) |
 | Checksums | [SHA256SUMS](https://github.com/SkyG-Org/Looprails/releases/latest/download/SHA256SUMS) |
 
-Check the download with `sha256sum -c --ignore-missing SHA256SUMS`, then `chmod +x` it and put it on `PATH` as `looprail`.
+Each binary is compressed with gzip, and `SHA256SUMS` holds the checksums of the `.gz` files. Check the download, then decompress it and put it on `PATH` as `looprail`:
+
+```sh
+grep ' looprail-<os>-<arch>.gz$' SHA256SUMS | sha256sum -c   # on macOS: | shasum -a 256 -c
+gunzip looprail-<os>-<arch>.gz
+chmod +x looprail-<os>-<arch>
+mv looprail-<os>-<arch> ~/.local/bin/looprail   # or another folder on PATH
+```
 
 ### Check the install
 

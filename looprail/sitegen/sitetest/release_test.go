@@ -16,8 +16,8 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
-// releaseFiles are the files of a release: a binary for each release target
-// and SHA256SUMS.
+// releaseFiles are the files of a release: a gzip-compressed binary for each
+// release target, looprail-<os>-<arch>.gz, and SHA256SUMS.
 func releaseFiles(t *testing.T) map[string]bool {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(Root(t), "nix", "packages", "release-targets.json"))
@@ -30,7 +30,7 @@ func releaseFiles(t *testing.T) map[string]bool {
 	}
 	files := map[string]bool{"SHA256SUMS": true}
 	for _, target := range targets {
-		files["looprail-"+target.OS+"-"+target.Arch] = true
+		files["looprail-"+target.OS+"-"+target.Arch+".gz"] = true
 	}
 	return files
 }

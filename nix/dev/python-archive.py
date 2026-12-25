@@ -14,7 +14,8 @@ check both run this file, so the rules live in one place.
         SRC is a writable copy of python/ with the license beside
         pyproject.toml. Stamps VERSION into its _version.py, builds the sdist
         and then the pure wheel from the sdist into SRC/dist. With --cli, DIR
-        holds looprail-OS-ARCH, the CLI of each target, stamped V, and a
+        holds looprail-OS-ARCH.gz, the gzip-compressed CLI of each target,
+        stamped V, as the looprail-release package holds them, and a
         platform wheel of each target is the pure wheel with that CLI at
         looprail/_bin/looprail. Checks them all, installs the pure wheel
         offline into a temporary target and imports it outside SRC, then, when
@@ -41,6 +42,7 @@ carry V; the release runs said for each target on a runner of that target.
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import os
@@ -52,6 +54,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -517,6 +520,19 @@ def install_and_import(wheel: Path, version: str, cli_version: str = "") -> None
             run("-P", "-c", SMOKE_CLI, str(site), cli_version, str(fixture), cwd=away, env=env)
 
 
+def read_cli(folder: Path, target: str) -> tuple[bytes, str]:
+    """The CLI of TARGET, decompressed from looprail-OS-ARCH.gz in FOLDER,
+    or the problem that stops it."""
+    os_name, arch = target.split("/")
+    asset = folder / f"looprail-{os_name}-{arch}.gz"
+    if not asset.is_file():
+        return b"", f"{asset} is missing: --cli holds no CLI for {target}"
+    try:
+        return gzip.decompress(asset.read_bytes()), ""
+    except (OSError, EOFError, zlib.error) as e:
+        return b"", f"{asset} does not decompress: {e}"
+
+
 def build(
     src: str,
     version: str,
@@ -553,12 +569,11 @@ def build(
     run("-m", "build", "--no-isolation", "--wheel", "--outdir", str(dist), str(sdists[0]))
     pure = next(dist.glob("*-py3-none-any.whl"))
     for target in targets:
-        os_name, arch = target.split("/")
-        binary = Path(cli or "") / f"looprail-{os_name}-{arch}"
-        if not binary.is_file():
-            return [f"{binary} is missing: --cli holds no CLI for {target}"]
-        data = platform_wheel(pure, binary.read_bytes(), target)
-        if platform_wheel(pure, binary.read_bytes(), target) != data:
+        binary, problem = read_cli(Path(cli or ""), target)
+        if problem:
+            return [problem]
+        data = platform_wheel(pure, binary, target)
+        if platform_wheel(pure, binary, target) != data:
             return [f"the {target} wheel is not reproducible"]
         (dist / wheel_name(pure.name, target)).write_bytes(data)
     found = dist_problems(dist, version, targets, cli_version)
