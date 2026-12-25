@@ -163,7 +163,8 @@ jobs:
   # on a runner of its target: `looprail version` must say the commit's stable
   # CLI version, which must be the wheel's own version with the commit's +REV.
   # It is the one job off the Nix runners, since they cannot run the CLI of
-  # every target, so its steps use the runner's own shasum and python3.
+  # every target, so its steps use the runner's own shasum and python3. A
+  # person decided on #1723 to keep it here, as the one recorded exception.
   run-cli:
     name: run the CLI of ${{ matrix.target }}
     needs: verify

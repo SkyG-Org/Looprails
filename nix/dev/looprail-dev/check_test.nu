@@ -773,9 +773,11 @@ def "test the python-dist check passes a new module and fails on a forbidden fil
 
 # What breaks the workflows' runner rules in the files of DIR: a job not on
 # [self-hosted, nixos], ubuntu-latest anywhere, and a python-v tag in
-# python-release.yml, where python-version-of-tag is no tag. run-cli of python-release.yml alone runs on the GitHub
-# runner of each release target, from its matrix, since the Nix runners cannot
-# run the CLI of every target.
+# python-release.yml. The lookahead lets the helper python-version-of-tag
+# through, which names no tag. The one exception is run-cli of
+# python-release.yml, on the GitHub runner of each release target from its
+# matrix: the Nix runners cannot run the CLI of every target, and a person
+# decided on #1723 to keep it there.
 def workflow-problems [dir: path] {
   ls $dir | where type == file | sort-by name | each {|f|
     let name = $f.name | path basename
