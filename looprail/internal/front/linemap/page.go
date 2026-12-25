@@ -42,7 +42,7 @@ var (
 	scripts = []string{
 		"linemap/data.js", "linemap/syntax.js", "linemap/source.js", "linemap/address.js",
 		"linemap/layout.js", "linemap/words.js", "linemap/marks.js",
-		"linemap/card.js", "linemap/spotlight.js", "linemap/trail.js", "linemap/map-wide.js", "linemap/map-narrow.js", "linemap/legend.js", "linemap/map.js",
+		"linemap/card.js", "linemap/spotlight.js", "linemap/trail.js", "linemap/state-page.js", "linemap/setup-page.js", "linemap/map-wide.js", "linemap/map-narrow.js", "linemap/legend.js", "linemap/map.js",
 		"linemap/app.js",
 	}
 	sheets = []string{"linemap.css"}

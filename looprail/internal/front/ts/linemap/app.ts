@@ -24,7 +24,7 @@ namespace looprail.linemap.app {
   // the same one. data-step and data-role tell a stop from the strip's
   // ← → and from a card's link, which carry the same data-key.
   const zones = ['.lm-head', '#lm-trail', '#lm-page-map', '#lm-page-state', '#lm-page-setup', '.lm-foot'];
-  const marks = ['data-page', 'data-key', 'data-step', 'data-role', 'data-nest', 'data-layer', 'data-at', 'data-view', 'data-card', 'data-state', 'data-block'];
+  const marks = ['data-page', 'data-key', 'data-step', 'data-role', 'data-nest', 'data-layer', 'data-at', 'data-view', 'data-card', 'data-state', 'data-touch', 'data-block', 'data-below', 'data-file'];
 
   let place: Place;
 
@@ -75,29 +75,6 @@ namespace looprail.linemap.app {
     }
   }
 
-  // heading is the head of the State or the Setup page, which names the
-  // looprail shown, the child's once dived in; the pages' own contents
-  // come under it.
-  function heading(page: 'state' | 'setup', f: FileDef): string {
-    const esc = looprail.escape.esc;
-    const name = '<b>' + esc(f.name) + '</b>';
-    const say =
-      page === 'state'
-        ? f.state?.length
-          ? 'The <code>[state.*]</code> keys ' + name + ' keeps across its steps, and the steps that touch each.'
-          : name + ' keeps no state.'
-        : 'What ' + name + ', <code>' + esc(looprail.linemap.words.base(f.path)) + '</code>, sets up around its steps.';
-    return '<div class="lm-phead" data-head="' + page + '"><h2>' + address.pages[page] + '</h2><p>' + say + '</p></div>';
-  }
-
-  // heads writes the head of the State or the Setup page when it shows.
-  function heads(): void {
-    const f = shown();
-    if (place.page === 'map') return;
-    const host = document.getElementById('lm-page-' + place.page);
-    if (host) looprail.markup.put(host, f ? heading(place.page, f) : '');
-  }
-
   // render draws the page from place, and keeps the keyboard focus on the
   // same control: it finds it again by its data- attributes, inside the
   // same region. Unless keep is set, it writes the address in place of the
@@ -117,8 +94,9 @@ namespace looprail.linemap.app {
     head();
     pages();
     looprail.linemap.trail.drawBar(document.getElementById('lm-trail')!, data.doc(), place);
-    heads();
     if (place.page === 'map') looprail.linemap.map.draw(document.getElementById('lm-page-map')!);
+    else if (place.page === 'state') looprail.linemap.statePage.draw(document.getElementById('lm-page-state')!);
+    else looprail.linemap.setupPage.draw(document.getElementById('lm-page-setup')!);
     stick();
     if (again && zone && !zone.contains(document.activeElement)) zone.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
     if (!keep) write(false);
@@ -181,8 +159,10 @@ namespace looprail.linemap.app {
   // trail. It keeps the page shown, ends the spotlight, the marks of a
   // state key and the State page's key, and is one new entry of the
   // history, from the top, at once. The focus goes to Back, or at the
-  // root to the chip of the step it came out of.
-  export function dive(at: string[]): void {
+  // root to the chip of the step it came out of. With block, it shows the
+  // Setup page of the looprail dived into at that block, with the focus
+  // on the block's heading.
+  export function dive(at: string[], block?: string): void {
     const from = place.at;
     place.at = data.at(data.doc(), place.file, at) ? at : [];
     place.sel = null;
@@ -191,9 +171,18 @@ namespace looprail.linemap.app {
     place.card = false;
     place.view = 'card';
     place.block = null;
+    const f = shown();
+    if (block && f && data.blocks(f).includes(block)) {
+      place.page = 'setup';
+      place.block = block;
+    }
     render(true);
     write(true);
     settle(true);
+    if (place.block) {
+      toBlock(true);
+      return;
+    }
     const out = from.length > place.at.length && same(from.slice(0, place.at.length), place.at) ? looprail.linemap.marks.key(place.at, from[place.at.length]) : null;
     const to =
       document.querySelector<HTMLElement>('#lm-trail .lm-back') ||
@@ -215,6 +204,60 @@ namespace looprail.linemap.app {
   export function setState(k: string): void {
     place.state = k;
     setPage('state');
+  }
+
+  // setTouch marks the steps of the state key k on the Line map and dims
+  // the rest, which ends the spotlight; from another page it shows the
+  // Line map, as a new entry of the history. For null it clears the
+  // marks, in place.
+  export function setTouch(k: string | null): void {
+    const f = shown();
+    place.touch = k && f && data.isState(f, k) ? k : null;
+    if (place.touch) {
+      place.sel = null;
+      place.card = false;
+      place.view = 'card';
+    }
+    if (place.touch && place.page !== 'map') {
+      setPage('map');
+      return;
+    }
+    render(true);
+    write(false);
+  }
+
+  // setBlock shows the block of the Setup page a table link names: of the
+  // looprail shown, or with at of the looprail at the end of that dive,
+  // which holds the table. It is one new entry of the history; the block
+  // comes into view and its heading takes the focus.
+  export function setBlock(block: string, at: string[] = place.at): void {
+    const f = data.at(data.doc(), place.file, at);
+    if (!f || !data.blocks(f).includes(block)) return;
+    const moved = !same(at, place.at);
+    if (moved) {
+      place.at = at;
+      place.sel = null;
+      place.touch = null;
+      place.state = null;
+    }
+    place.page = 'setup';
+    place.card = false;
+    place.view = 'card';
+    place.block = block;
+    render(true);
+    write(true);
+    if (moved) settle(true);
+    toBlock(true);
+  }
+
+  // toBlock brings the Setup page's block the address names into view, at
+  // once, and with focus set puts the focus on its heading.
+  function toBlock(focus: boolean): void {
+    if (place.page !== 'setup' || !place.block) return;
+    const el = [...document.querySelectorAll<HTMLElement>('#lm-page-setup [data-block]')].find((x) => x.dataset.block === place.block && x.matches('.group'));
+    if (!el) return;
+    el.scrollIntoView({ block: 'start' });
+    if (focus) el.querySelector<HTMLElement>(':scope > h3')?.focus({ preventScroll: true });
   }
 
   // addressOf is the address of the Line map with the stop of key in the
@@ -239,11 +282,18 @@ namespace looprail.linemap.app {
     else history.replaceState(null, '', hash);
   }
 
-  // settle brings what the address points at into view: the top of the
-  // page when top is set, at once, then the stop in the spotlight.
+  // SP9: settle brings what the address points at into view, at once:
+  // the top of the page when top is set, then the stop in the spotlight,
+  // the State page's key, in the middle of the window, or the Setup
+  // page's block.
   export function settle(top: boolean): void {
     if (top) window.scrollTo(0, 0);
     inView();
+    if (place.page === 'state' && place.state) {
+      const k = place.state;
+      [...document.querySelectorAll<HTMLElement>('#lm-page-state li.skey[data-state]')].find((x) => x.dataset.state === k)?.scrollIntoView({ block: 'center' });
+    }
+    toBlock(false);
   }
 
   // setPage shows page, from its top, as a new entry of the history.

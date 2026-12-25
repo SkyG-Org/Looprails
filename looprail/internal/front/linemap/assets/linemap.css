@@ -124,6 +124,14 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map.has-sel .st.stop:focus-visible { opacity: 1 }
 .lm-map.has-sel .e:not(.lit) { opacity: .3 }
 .lm-map.has-sel :is(.jn, .gate):not(.lit) { opacity: .4 }
+/* SP3, B5: the marks of a state key, which "Steps on the map" sets: the
+   steps that touch it ringed, every other stop at 40 %, the tracks at
+   32 %. A stop with the keyboard's focus stays full. */
+.lm-map .st.hl .si { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent) }
+.lm-map.has-state .st.stop.dim { opacity: .4 }
+.lm-map.has-state .st.stop.dim:focus-visible { opacity: 1 }
+.lm-map.has-state :is(.e, .jn, .gate) { opacity: .32 }
+.lm-map .sc.on { color: var(--on-accent); background: var(--accent); border-color: var(--accent) }
 .lm-map .st.stop, .lm-map .spot { scroll-margin: 9rem 1rem 1.5rem }
 
 /* P1-P8: the spotlight card, at its stop. A control of it is 40 px
@@ -258,13 +266,76 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-insp .runhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem }
 
 /* V1-V5: the lines of the file, with their numbers in a gutter that stays
-   in place while a long line scrolls */
-.lm-insp .srcf { margin: .8rem 0 0; min-width: 0 }
-.lm-insp .srcf figcaption { margin-bottom: .25rem; font: .74rem var(--mono); color: var(--muted) }
-.lm-insp .src { display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code); border-radius: 4px; max-height: 30rem; overflow: auto }
-.lm-insp .src pre { margin: 0; padding: .55rem .6rem; background: none; border-radius: 0; max-height: none; overflow: visible; font-size: .78rem; line-height: 1.55 }
-.lm-insp .src .gut { position: sticky; left: 0; z-index: 1; text-align: right; color: color-mix(in srgb, var(--muted) 70%, transparent); background: var(--code); border-right: 1px solid var(--line); user-select: none }
+   in place while a long line scrolls, on the full card and on the State
+   and Setup pages */
+:is(.lm-insp, .lm-pg) .srcf { margin: .8rem 0 0; min-width: 0 }
+:is(.lm-insp, .lm-pg) .srcf figcaption { margin-bottom: .25rem; font: .74rem var(--mono); color: var(--muted) }
+:is(.lm-insp, .lm-pg) .src { display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code); border-radius: 4px; max-height: 30rem; overflow: auto }
+:is(.lm-insp, .lm-pg) .src pre { margin: 0; padding: .55rem .6rem; background: none; border-radius: 0; max-height: none; overflow: visible; font-size: .78rem; line-height: 1.55 }
+:is(.lm-insp, .lm-pg) .src .gut { position: sticky; left: 0; z-index: 1; text-align: right; color: color-mix(in srgb, var(--muted) 70%, transparent); background: var(--code); border-right: 1px solid var(--line); user-select: none }
 .lm-scrim { display: none }
+
+/* SP1-SP9, U1-U17: the State and Setup pages. A block is a card of the
+   page; the blocks sit side by side where they fit, a wide one across the
+   page. Long lines scroll inside their own block, and each control that
+   stands alone on its line is 40 px high at least. */
+.lm-pg { font-size: .88rem; overflow-wrap: anywhere }
+.lm-pg p { margin: 0 }
+.lm-pg code { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; white-space: pre-wrap }
+.lm-pg .groups { display: grid; gap: 0 1.6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); align-items: start }
+.lm-pg .group { min-width: 0; margin-bottom: 1.1rem; scroll-margin-top: 5rem }
+.lm-pg .group.wide { grid-column: 1 / -1 }
+.lm-pg .group > h3 { margin: 0 0 .45rem; font: 700 .72rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-pg .group > h3 code { font-size: .95em; letter-spacing: 0; text-transform: none }
+.lm-pg .group > h3:focus { outline: none }
+.lm-pg .group > h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lm-pg h4 { margin: .6rem 0 .3rem; font: 650 .8rem var(--sans); color: var(--muted) }
+.lm-pg .list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem }
+.lm-pg .list > li { min-width: 0; padding: .5rem .65rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px }
+.lm-pg .inhead { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem }
+.lm-pg .inname { font-weight: 650 }
+.lm-pg .type, .lm-pg .note { font-size: .8rem; color: var(--muted) }
+.lm-pg .type .hl { font-family: var(--mono) }
+.lm-pg .idesc { margin-top: .2rem }
+.lm-pg .used { margin-top: .25rem; font-size: .8rem; color: var(--muted) }
+.lm-pg .from { margin: .3rem 0 .5rem; font-size: .82rem; color: var(--muted) }
+.lm-pg a { color: var(--accent); text-decoration: none }
+.lm-pg a:hover { text-decoration: underline }
+.lm-pg a.sl code { font-weight: 600 }
+.lm-pg dl { margin: .35rem 0 0; display: grid; gap: .2rem }
+.lm-pg dl > div { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
+.lm-pg dt { font: .74rem var(--mono); color: var(--muted); overflow-wrap: anywhere }
+.lm-pg dd { margin: 0; min-width: 0 }
+.lm-pg pre { margin: .3rem 0 0; padding: .45rem .6rem; background: var(--code); border-radius: 4px; font: .8rem/1.55 var(--mono); white-space: pre; overflow: auto; max-height: 22rem; overflow-wrap: normal }
+.lm-pg pre.brieftext { white-space: pre-wrap; overflow-wrap: anywhere }
+.lm-pg pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.lm-pg details.sch { margin-top: .35rem }
+.lm-pg details.sch summary { display: inline-flex; align-items: center; min-width: 40px; min-height: 40px; cursor: pointer; font: 600 .72rem var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--edge) }
+.lm-pg details.sch summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lm-state .skey { scroll-margin: 6rem 0 }
+.lm-state .skey.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent) }
+.lm-state .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; margin-left: auto; padding: 0 .8rem; border-radius: 20px; color: var(--accent); font-size: .8rem; font-weight: 600 }
+.lm-setup .stable { overflow-x: auto }
+.lm-setup table.limits { width: 100%; border-collapse: collapse; font-size: .84rem }
+.lm-setup table.limits :is(th, td) { padding: .3rem .8rem .3rem 0; text-align: left; vertical-align: baseline; border-bottom: 1px solid var(--line) }
+.lm-setup table.limits th { font: 600 .74rem var(--sans); color: var(--muted) }
+.lm-setup .slots { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 12rem; margin-right: .4rem; vertical-align: -1px }
+.lm-setup .slots i { width: 9px; height: 13px; border: 1px solid var(--edge); border-radius: 2px; background: transparent }
+.lm-setup .slots i.on { background: var(--kf, var(--edge)); border-color: color-mix(in srgb, var(--kf, var(--edge)) 60%, var(--ink)) }
+.lm-setup .lnum { font: 600 .84rem var(--mono) }
+.lm-setup .life { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem }
+.lm-setup .life li { display: grid; gap: .1rem; min-width: 0; padding: .35rem .6rem; background: var(--card); border: 1px solid var(--line); border-radius: 4px }
+.lm-setup .llm { list-style: none; margin: .2rem 0 0; padding: 0; display: grid; gap: .2rem }
+.lm-setup .llm h4 { margin: .3rem 0 0 }
+.lm-setup .eg + .eg { margin-top: .5rem }
+.lm-setup .env.found { border-style: dashed }
+.lm-setup .below { margin-top: .5rem }
+.lm-setup a.dive { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 .3rem; min-height: 40px; padding: .2rem .7rem; color: var(--k-looprail); background: color-mix(in srgb, var(--k-looprail) 8%, var(--card)); border: 1.5px dashed color-mix(in srgb, var(--k-looprail) 60%, transparent); border-radius: 8px; font-weight: 600 }
+.lm-setup a.dive code { color: var(--fg) }
+.lm-setup .chooser .list > li:has(> a.fl) { padding: 0 .65rem }
+.lm-setup .chooser a.fl { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6rem; min-height: 40px }
+.lm-setup .chooser a.fl span { color: var(--muted) }
+.lm-setup .chooser a.fl[aria-current] code { font-weight: 700 }
 
 /* The wide map: stops at their places along the line, over the tracks */
 .lm-map.hmap { margin: 0 auto }
@@ -344,7 +415,10 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   .lm-insp.sheet .sheet-x { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: .5rem; width: calc(100% + 1.8rem); min-height: 44px; margin: 0 -.9rem .5rem; padding: 0 1rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; background: var(--bg); font-weight: 600 }
   .lm-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 29; background: color-mix(in srgb, var(--ink) 35%, transparent) }
   .lm-insp .seg { margin-left: 0 }
-  .lm-insp dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
+  .lm-insp dl > div, .lm-pg dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
+  /* A step or table link of State and Setup often stands alone on its line here: a tap target 40 px high. */
+  .lm-pg a.sl, .lm-pg a.bl { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: .3em; max-width: 100%; min-height: 40px; vertical-align: middle }
+  .lm-pg a.sl code, .lm-pg a.bl code { min-width: 0 }
 }
 
 @media (prefers-reduced-motion: reduce) {

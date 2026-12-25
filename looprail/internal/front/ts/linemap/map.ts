@@ -13,7 +13,9 @@
 // the picked stop ends it, as do Escape, a tap on the empty map and either
 // ✕, and the focus goes back to its stop. Escape first closes the full
 // card, when it is open. The tracks that touch the stop under the pointer
-// or the keyboard's focus turn --accent.
+// or the keyboard's focus turn --accent. The marks of a state key, which
+// its "Steps on the map" on the State page sets, end with Escape or the
+// strip's ✕.
 namespace looprail.linemap.map {
   type FileDef = looprail.linemap.data.FileDef;
   const layout = looprail.linemap.layout;
@@ -64,8 +66,8 @@ namespace looprail.linemap.map {
     else looprail.linemap.narrow.draw(map, f, place.at, place.sel);
     box.dataset.map = map.classList.contains('hmap') ? 'wide' : 'narrow';
     const picked = spotlight.idOf(f, place.at, place.sel);
-    spotlight.drawStrip(host.querySelector<HTMLElement>('#lm-strip')!, f, place.at, picked);
-    spotlight.mark(map, f, picked);
+    spotlight.drawStrip(host.querySelector<HTMLElement>('#lm-strip')!, f, place.at, picked, place.touch);
+    spotlight.mark(map, f, picked, place.touch);
     looprail.linemap.legend.draw(host.querySelector<HTMLElement>('#lm-legend')!, f);
     looprail.linemap.card.draw(host.querySelector<HTMLElement>('#lm-insp')!, host.querySelector<HTMLElement>('#lm-scrim')!);
   }
@@ -107,9 +109,14 @@ namespace looprail.linemap.map {
     ['End', Infinity],
   ]);
 
-  // end ends the spotlight, and puts the focus back on its stop.
+  // end ends the spotlight, and puts the focus back on its stop; with no
+  // stop picked it clears the marks of a state key.
   function end(): void {
     const sel = app().current().sel;
+    if (!sel && app().current().touch) {
+      app().setTouch(null);
+      return;
+    }
     app().select(null, { still: true });
     if (sel) focusStop(sel);
   }
@@ -164,7 +171,7 @@ namespace looprail.linemap.map {
       if (place.sel && place.card) {
         app().select(place.sel, { still: true });
         document.querySelector<HTMLElement>('#lm-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
-      } else if (place.sel) end();
+      } else if (place.sel || place.touch) end();
     });
     document.addEventListener('pointerover', (e: PointerEvent) => near(stopOf(e.target)?.dataset.step || null));
     document.addEventListener('focusin', (e: FocusEvent) => {
