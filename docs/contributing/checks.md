@@ -41,7 +41,7 @@ The registry in `nix/dev/looprail-dev/check.nu` is the only list of checks, and 
 | The module's design   | `structure`, `structure-vocabulary`                                             | No new copy, denied import or re-declared vocabulary, as [The structure checks](structure.md) say                                       |
 | The repo's own tools  | `tooling`, `nix-build`                                                          | The `looprail-dev` commands and hooks, and the Nix packages when what they are built from changed                                       |
 
-- Go checks run with `-count=1` and a five-minute timeout per package. None calls a paid model or needs credentials.
+- Go checks run with `-count=1` and a five-minute timeout per `go test` run. A package too slow for one runs as several, each with `run` or `skip` in `nix/dev/go-packages.toml`. None calls a paid model or needs credentials.
 - The checks catch regressions. They do not prove backwards compatibility, or replace reviewing a deliberate format or protocol change.
 - Nor do they enforce design beyond what `parity` and `structure` name, comment quality, every documentation rule, or deterministic concurrency.
 

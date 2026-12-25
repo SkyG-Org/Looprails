@@ -241,3 +241,44 @@ func TestThePageDefinesNoGlobalButTheRoot(t *testing.T) {
 		}
 	}
 }
+
+// The syntax colours, --syn-*, are the line map page's own: theme.css
+// declares them, and no other sheet of the old render, no file of the
+// Simple page and no script of the Expert page, the Simple page or the
+// shared modules names one, so the run pages look as they did. The
+// files are found by walking those folders.
+func TestOnlyThePageUsesTheSyntaxColours(t *testing.T) {
+	front := filepath.Dir(pkgDir)
+	theme := filepath.Join(front, "render", "assets", "css", "theme.css")
+	walked := 0
+	for _, w := range []struct {
+		dir string
+		ext []string
+	}{
+		{filepath.Join(front, "render", "assets", "css"), []string{".css"}},
+		{filepath.Join(front, "web"), nil},
+		{filepath.Join(front, "ts", "expert"), []string{".ts", ".js"}},
+		{filepath.Join(front, "ts", "simple"), []string{".ts", ".js"}},
+		{filepath.Join(front, "ts", "common"), []string{".ts", ".js"}},
+	} {
+		err := filepath.WalkDir(w.dir, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() || path == theme || (w.ext != nil && !slices.Contains(w.ext, filepath.Ext(path))) {
+				return err
+			}
+			walked++
+			if strings.Contains(read(t, path), "--syn-") {
+				t.Errorf("%s names a syntax colour, --syn-*, which only the line map page uses", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if walked == 0 {
+		t.Fatal("the walk found no file")
+	}
+	if !strings.Contains(read(t, theme), "--syn-string:") {
+		t.Error("theme.css declares no --syn-string")
+	}
+}

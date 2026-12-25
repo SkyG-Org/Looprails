@@ -312,6 +312,10 @@ type Session struct {
 	// cancel the turn against the next prompt's start, as stopDropped says.
 	dropMu    sync.Mutex
 	dropStops []chan struct{}
+	// cutOff is closed once the harness answered the last prompt cut off
+	// by its context, or stopWait passed, as prompt says. Nil when no
+	// prompt was cut off.
+	cutOff chan struct{}
 	// Agent and Version are the name and version the harness gave in
 	// initialize.
 	Agent   string
@@ -756,10 +760,11 @@ func isLimitError(err error) bool {
 func (s *Session) Prompt(ctx context.Context, text string) (Turn, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	s.waitCutOff(ctx)
 	s.client.begin(s.id, func(err error) { cancel(err) })
 	s.promptStarted(ctx)
 	resp, err := call(ctx, s, "session/prompt", func(ctx context.Context) (acp.PromptResponse, error) {
-		return s.conn.Prompt(ctx, acp.PromptRequest{SessionId: s.id, Prompt: []acp.ContentBlock{acp.TextBlock(text)}})
+		return s.prompt(ctx, acp.PromptRequest{SessionId: s.id, Prompt: []acp.ContentBlock{acp.TextBlock(text)}})
 	})
 	s.client.tasks.PromptEnded()
 	var abandoned *abandonment
@@ -805,6 +810,62 @@ func (s *Session) Prompt(ctx context.Context, text string) (Turn, error) {
 		return turn, nil
 	}
 	return turn, fmt.Errorf("the turn ended with %s, not end_turn", turn.Stop)
+}
+
+// prompt sends session/prompt and returns its answer. When ctx ends first,
+// it sends session/cancel and returns ctx's error at once, and the answer
+// to the cancelled prompt is waited for in the background: a harness may
+// read session/cancel after a prompt sent next, and cancel that prompt
+// instead, as acp-go-sdk's agents do, which queue notifications but serve
+// each request at once. Its answer shows the cancel was read, so the next
+// prompt waits for it, for stopWait at most. The request itself is not
+// cancelled, which would end the turn before the cancel is read.
+func (s *Session) prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptResponse, error) {
+	type answer struct {
+		resp acp.PromptResponse
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		resp, err := s.conn.Prompt(context.WithoutCancel(ctx), req)
+		got <- answer{resp, err}
+	}()
+	select {
+	case a := <-got:
+		return a.resp, a.err
+	case <-ctx.Done():
+	}
+	done := make(chan struct{})
+	s.dropMu.Lock()
+	s.cutOff = done
+	s.dropMu.Unlock()
+	go func() {
+		defer close(done)
+		wait := time.NewTimer(stopWait)
+		defer wait.Stop()
+		select {
+		case <-got:
+		case <-wait.C:
+		case <-s.conn.Done():
+		}
+	}()
+	_ = s.conn.Cancel(context.Background(), acp.CancelNotification{SessionId: req.SessionId})
+	return acp.PromptResponse{}, ctx.Err()
+}
+
+// waitCutOff waits until the harness answered the last prompt cut off by
+// its context, as prompt says, or ctx ends.
+func (s *Session) waitCutOff(ctx context.Context) {
+	s.dropMu.Lock()
+	done := s.cutOff
+	s.dropMu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 func lastLine(s string) string {

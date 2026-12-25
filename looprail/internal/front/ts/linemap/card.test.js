@@ -4,7 +4,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { card } = require('../load.js').load('common/escape', 'linemap/data', 'linemap/syntax', 'linemap/card').linemap;
+const { card } = require('../load.js').load('common/escape', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/layout', 'linemap/words', 'common/kit', 'linemap/marks', 'linemap/card').linemap;
 
 const hidden = '‹hidden›';
 const step = (extra) => ({ name: 'x', kind: 'shell', number: 1, needs: [], gate: false, limit_keys: [], keys: [], reads: [], reads_state_file: false, outputs: [], state_update: [], ...extra });
@@ -55,4 +55,12 @@ test('a masked value is the placeholder, with what it takes beside it', () => {
   assert.match(rows.cwd, /^<span class="t-hid" title="looprail render does not write this value into the page">‹hidden›<\/span> · takes <code>env\.HOME<\/code>$/);
   assert.equal((rows.until.match(/t-hid/g) || []).length, 1);
   assert.ok(text(rows.until).includes('Authorization = "‹hidden›"'));
+});
+
+test('a value of the document is written back as TOML', () => {
+  assert.equal(card.tomlOf('x "y"'), '"x \\"y\\""');
+  assert.equal(card.tomlOf(3), '3');
+  assert.equal(card.tomlOf([1, 'a', true]), '[1, "a", true]');
+  assert.equal(card.tomlOf({ provider: 'claude', 'a b': 1, n: { m: [] } }), '{ provider = "claude", "a b" = 1, n = { m = [] } }');
+  assert.equal(card.tomlOf({}), '{}');
 });

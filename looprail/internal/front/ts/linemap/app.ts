@@ -202,6 +202,15 @@ namespace looprail.linemap.app {
     to?.focus({ preventScroll: true });
   }
 
+  // setView shows the full card in view, Card or TOML: with a stop in the
+  // spotlight, its full card opens in it; with none, the overview shows
+  // in it. The address keeps the view either way.
+  export function setView(view: 'card' | 'toml'): void {
+    place.view = view;
+    if (place.sel) place.card = true;
+    render();
+  }
+
   // setState shows the State page at the state key k.
   export function setState(k: string): void {
     place.state = k;
@@ -260,6 +269,7 @@ namespace looprail.linemap.app {
 
   function start(): void {
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    looprail.linemap.syntax.hide(data.doc().hidden);
     place = address.read(location.hash, data.doc());
     render();
     settle(true);

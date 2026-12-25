@@ -102,6 +102,9 @@
   --end-cancelled: light-dark(#72533c, #ceb396);
   --on-end: light-dark(#fff5e5, #1e130d);
   --track-done: light-dark(#3d4538, #a5c1b4);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="oat"] {
   --bg: light-dark(#f8f5ee, #221d19); --panel: light-dark(#f3ece1, #29231f); --fg: light-dark(#2f241c, #e5ddd0);
@@ -132,6 +135,9 @@
   --end-cancelled: light-dark(#68574a, #cdbcab);
   --on-end: light-dark(#f8f5ee, #221d19);
   --track-done: light-dark(#35483a, #92c7aa);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="ink-and-cream"] {
   --bg: light-dark(#fdf9ef, #110b08); --panel: light-dark(#f9f0de, #1a120d); --fg: light-dark(#170d08, #faf3e5);
@@ -162,6 +168,9 @@
   --end-cancelled: light-dark(#553d2b, #e1c9af);
   --on-end: light-dark(#fdf9ef, #110b08);
   --track-done: light-dark(#35473f, #aabba6);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="clay"] {
   --bg: light-dark(#fff4ec, #1f1410); --panel: light-dark(#ffe8dc, #271a14); --fg: light-dark(#2a1914, #f5e3d2);
@@ -192,6 +201,9 @@
   --end-cancelled: light-dark(#715142, #d2b1a0);
   --on-end: light-dark(#fff4ec, #1f1410);
   --track-done: light-dark(#3f4f34, #a0c9b6);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="moss"] {
   --bg: light-dark(#f8f8ea, #16180f); --panel: light-dark(#f0f0d9, #1c1f14); --fg: light-dark(#211e0d, #eae9d3);
@@ -222,6 +234,9 @@
   --end-cancelled: light-dark(#5e5c3e, #b8ba9d);
   --on-end: light-dark(#f8f8ea, #16180f);
   --track-done: light-dark(#39463c, #8aa176);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="plum"] {
   --bg: light-dark(#fef2f2, #1e131c); --panel: light-dark(#fbe8ea, #261823); --fg: light-dark(#2d1724, #f5e3e2);
@@ -252,6 +267,9 @@
   --end-cancelled: light-dark(#6c515d, #cbb1bf);
   --on-end: light-dark(#fef2f2, #1e131c);
   --track-done: light-dark(#3a4b28, #9cc2af);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="harbour"] {
   --bg: light-dark(#f1f6fb, #141a23); --panel: light-dark(#e6eff7, #19202a); --fg: light-dark(#1a2230, #e2e9f0);
@@ -282,6 +300,9 @@
   --end-cancelled: light-dark(#4d5b6e, #b0bed0);
   --on-end: light-dark(#f1f6fb, #141a23);
   --track-done: light-dark(#556053, #84b797);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="tidewater"] {
   --bg: light-dark(#eef8f5, #0c1a1b); --panel: light-dark(#e1f2ee, #102022); --fg: light-dark(#0b2326, #deebe8);
@@ -312,6 +333,9 @@
   --end-cancelled: light-dark(#415f5f, #a2bebb);
   --on-end: light-dark(#eef8f5, #0c1a1b);
   --track-done: light-dark(#3e4533, #91a077);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="kingfisher"] {
   --bg: light-dark(#fdf6e8, #1f1611); --panel: light-dark(#faeed7, #271b15); --fg: light-dark(#2a1a10, #f3e6d2);
@@ -342,6 +366,9 @@
   --end-cancelled: light-dark(#70543e, #ceb59c);
   --on-end: light-dark(#fdf6e8, #1f1611);
   --track-done: light-dark(#404638, #a7ba89);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 :root[data-palette="letterpress"] {
   --bg: light-dark(#f6f5f2, #141517); --panel: light-dark(#efede9, #1b1c1e); --fg: light-dark(#191512, #ecebe8);
@@ -372,6 +399,9 @@
   --end-cancelled: light-dark(#5c5751, #c0bcb6);
   --on-end: light-dark(#f6f5f2, #141517);
   --track-done: light-dark(#3a473c, #8fc8af);
+  --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
+  --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
+  --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
 }
 
 /* The colour-vision corrections, after the styles: over any style they
@@ -380,18 +410,21 @@
   --k-shell: light-dark(#28361a, #a8ae00); --k-shell-gate: light-dark(#951950, #ffdbdd); --k-agent: light-dark(#5d0000, #f06607); --k-agent-gate: light-dark(#4c0452, #ad75f8); --k-decision-model: light-dark(#7554d2, #a09acf); --k-human: light-dark(#b7348c, #ee5b9c); --k-api: light-dark(#387a07, #b2ff98); --k-mcp: light-dark(#915242, #bf937e); --k-looprail: light-dark(#00796e, #14cd97); --k-wait: light-dark(#002d8a, #00caff); --k-inputs: light-dark(#784000, #ffcd35); --k-script: light-dark(#2211ff, #6644ff); --k-script-gate: light-dark(#2211ff, #6644ff);
   --f-shell: #b2cd00; --f-shell-gate: #ff768b; --f-agent: #d15b00; --f-agent-gate: #d194f1; --f-decision-model: #9968ea; --f-human: #d34c93; --f-api: #bdff70; --f-mcp: #e3b59f; --f-looprail: #a7fce3; --f-wait: #7ed4ff; --f-inputs: #ff8900; --f-script: #0000e8; --f-script-gate: #0000e8;
   --st-running: light-dark(#0f61eb, #8482ff); --st-asking: light-dark(#6f6f00, #f1f200); --st-failed: light-dark(#5a011d, #ff5713);
+  --syn-key: light-dark(#1e62a2, #93dbff); --syn-string: light-dark(#2e3b00, #9fd88a); --syn-number: light-dark(#9e3b00, #feaa63); --syn-type: light-dark(#046f77, #65d0c3); --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#692e9f, #ca93fb); --syn-flag: light-dark(#596b0a, #e4d734); --syn-variable: light-dark(#b21443, #ff8a8e); --syn-placeholder: light-dark(#a32f77, #f495c9); --syn-ref: light-dark(#3b45cb, #aab9ff); --syn-punct: light-dark(#5e5a66, #b0abb8);
   --fail: var(--st-failed); --end-passed: var(--st-running); --st-waiting: var(--k-wait); --f-knob: var(--f-shell); --sat: var(--st-asking);
 }
 :root[data-vision="deuteranopia"] {
   --k-shell: light-dark(#6b3400, #ffb965); --k-shell-gate: light-dark(#662949, #e068a6); --k-agent: light-dark(#8c4000, #f58800); --k-agent-gate: light-dark(#4e1531, #ffa1e3); --k-decision-model: light-dark(#0051b0, #6abbff); --k-human: light-dark(#8a457c, #ffdaff); --k-api: light-dark(#435c44, #d0f7ae); --k-mcp: light-dark(#a35800, #bfb18e); --k-looprail: light-dark(#686d4c, #ffec22); --k-wait: light-dark(#004774, #009fda); --k-inputs: light-dark(#620000, #b88752); --k-script: light-dark(#f800f8, #0000f8); --k-script-gate: light-dark(#f800f8, #0000f8);
   --f-shell: #ffb45b; --f-shell-gate: #9c747e; --f-agent: #af7200; --f-agent-gate: #ffa3b6; --f-decision-model: #5b8cff; --f-human: #f476d7; --f-api: #91a981; --f-mcp: #f8e7b5; --f-looprail: #ffec22; --f-wait: #b4ecff; --f-inputs: #f27e00; --f-script: #0000f8; --f-script-gate: #0000f8;
   --st-running: light-dark(#375ded, #0093ff); --st-asking: light-dark(#402a00, #fdef00); --st-failed: light-dark(#d22000, #cc7d58);
+  --syn-key: light-dark(#135198, #c8d4bb); --syn-string: light-dark(#035843, #54b498); --syn-number: light-dark(#803200, #ffb370); --syn-type: light-dark(#024966, #63e9f7); --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#7f4aaf, #cfa6ff); --syn-flag: light-dark(#8b5900, #f6e36a); --syn-variable: light-dark(#ae275d, #ff8686); --syn-placeholder: light-dark(#93247a, #f395c7); --syn-ref: light-dark(#3942ce, #8f9eff); --syn-punct: light-dark(#5e5a66, #b0abb8);
   --fail: var(--st-failed); --end-passed: var(--st-running); --st-waiting: var(--k-wait); --f-knob: var(--f-shell); --sat: var(--st-asking);
 }
 :root[data-vision="tritanopia"] {
   --k-shell: light-dark(#736e00, #93af00); --k-shell-gate: light-dark(#79463c, #f5603b); --k-agent: light-dark(#6b004d, #ffc9ff); --k-agent-gate: light-dark(#c83321, #d7aea4); --k-decision-model: light-dark(#2466d7, #72b3ff); --k-human: light-dark(#ab3da7, #f876d2); --k-api: light-dark(#495123, #a7d394); --k-mcp: light-dark(#9a0400, #b7866a); --k-looprail: light-dark(#006e1e, #3da274); --k-wait: light-dark(#004400, #42ffed); --k-inputs: light-dark(#3d2c00, #c8fe62); --k-script: light-dark(#f800f8, #0000f8); --k-script-gate: light-dark(#f800f8, #0000f8);
   --f-shell: #ada800; --f-shell-gate: #ffb494; --f-agent: #ffdbe9; --f-agent-gate: #e14844; --f-decision-model: #6b81fe; --f-human: #b95fa4; --f-api: #afd28d; --f-mcp: #ff8c00; --f-looprail: #a2fedc; --f-wait: #00c69d; --f-inputs: #7f8460; --f-script: #0000f8; --f-script-gate: #0000f8;
   --st-running: light-dark(#007d0f, #27a700); --st-asking: light-dark(#531600, #ffe4a0); --st-failed: light-dark(#d10c67, #ff4b88);
+  --syn-key: light-dark(#3c449c, #97e8ff); --syn-string: light-dark(#0e4900, #9fd88a); --syn-number: light-dark(#97501a, #ffb370); --syn-type: light-dark(#016f77, #5fd4d0); --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#792da1, #cfa6ff); --syn-flag: light-dark(#4c5400, #e0d370); --syn-variable: light-dark(#bb194a, #ff889c); --syn-placeholder: light-dark(#94026d, #cd8ccc); --syn-ref: light-dark(#6b45be, #9fa7f9); --syn-punct: light-dark(#5e5a66, #b0abb8);
   --fail: var(--st-failed); --end-passed: var(--st-running); --st-waiting: var(--k-wait); --f-knob: var(--f-shell); --sat: var(--st-asking);
 }
 

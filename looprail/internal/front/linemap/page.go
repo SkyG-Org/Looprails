@@ -40,7 +40,7 @@ var packed = packfs.Open(builtPack)
 var (
 	shared  = []string{"common/escape.js", "common/markup.js", "common/kit.js", "common/theme.js"}
 	scripts = []string{
-		"linemap/data.js", "linemap/syntax.js", "linemap/address.js",
+		"linemap/data.js", "linemap/syntax.js", "linemap/source.js", "linemap/address.js",
 		"linemap/layout.js", "linemap/words.js", "linemap/marks.js",
 		"linemap/card.js", "linemap/spotlight.js", "linemap/trail.js", "linemap/map-wide.js", "linemap/map-narrow.js", "linemap/legend.js", "linemap/map.js",
 		"linemap/app.js",

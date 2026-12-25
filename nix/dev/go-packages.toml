@@ -115,7 +115,20 @@ acp = [
 shell = [{ run = "^TestShell", packages = ["./internal/run/kinds"] }]
 web = [
   { packages = ["./internal/front/render"] },
-  { packages = ["./internal/front/linemap"] },
+  # The two keyboard walks of linemap each take minutes on a CI runner, so
+  # each is a run of its own, with the five-minute timeout of its own.
+  {
+    skip = "^(TestTheKeyboardWalksTheLine|TestTheWalkHoldsStillUnderReducedMotion)$",
+    packages = ["./internal/front/linemap"]
+  },
+  {
+    run = "^TestTheKeyboardWalksTheLine$",
+    packages = ["./internal/front/linemap"]
+  },
+  {
+    run = "^TestTheWalkHoldsStillUnderReducedMotion$",
+    packages = ["./internal/front/linemap"]
+  },
   { packages = ["./internal/front/progress"] },
   { packages = ["./internal/front/web/simple"] },
   {
