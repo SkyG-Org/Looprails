@@ -1,0 +1,121 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: pending-ci: looprail-dev fix-main pending asks GitHub
+# not tested: watch-ci: watches a GitHub Actions run
+# not tested: main-green: looprail-dev fix-main check asks GitHub
+# not tested: ticket: looprail-dev ticket read asks GitHub
+# not tested: setup: fetches origin and adds a worktree to the main checkout
+# not tested: draft: pushes and opens a pull request
+# not tested: sync: git fetch from origin
+# not tested: land: merges the pull request on GitHub
+# not tested: cleanup: fetches origin and removes a worktree of the main checkout
+
+[[test]]
+name = "scope-item makes the issue its own parent"
+run = ["scope-item"]
+given.inputs.issue = 497
+expect.steps.scope-item.outputs.items = [
+  { issue = 497, create_issue = true, parent = 497 }
+]
+
+[[test]]
+name = "waves-item hands ticket-waves the waves with the ticket branch as the base"
+run = ["waves-item"]
+
+[test.given]
+inputs.worktrees_root = ".worktrees"
+state.waves = [[501, 502], [503]]
+state.wave_issues = [499, 500]
+steps.ticket.outputs.branch = "ticket/497/split-the-runner"
+
+[test.expect]
+steps.waves-item.outputs.items = [
+  {
+    waves = [[501, 502], [503]],
+    wave_issues = [499, 500],
+    worktrees_root = ".worktrees",
+    base = "ticket/497/split-the-runner",
+    check_main = false
+  },
+]
+
+[[test]]
+name = "landed passes when ticket-waves left no ticket open"
+run = ["landed"]
+given.state.open_left = [0]
+expect.steps.landed.accepted = true
+
+[[test]]
+name = "landed rejects when a ticket is left open"
+run = ["landed"]
+given.state.open_left = [2]
+expect.steps.landed.accepted = false
+
+[[test]]
+name = "merge-round empties the feedback"
+run = ["merge-round"]
+given.state.feedback = [
+  {
+    title = "Conflict in run.go",
+    body = "Both sides changed the retry loop."
+  }
+]
+expect.state.feedback = []
+
+[[test]]
+name = "resolve-round hands the coder the merge's feedback"
+run = ["resolve-round"]
+
+[test.given]
+state.feedback = [
+  {
+    title = "Conflict in run.go",
+    body = "Both sides changed the retry loop."
+  }
+]
+steps.ticket.outputs.task = "Issue #497: Split the runner"
+steps.ticket.outputs.worktree = ".worktrees/ticket-497-split-the-runner"
+
+[test.expect]
+steps.resolve-round.outputs.items = [
+  {
+    task = "Issue #497: Split the runner",
+    worktree = ".worktrees/ticket-497-split-the-runner",
+    feedback = [
+      {
+        title = "Conflict in run.go",
+        body = "Both sides changed the retry loop."
+      }
+    ]
+  },
+]
+
+[[test]]
+name = "resolve-round hands over nothing when the merge left no feedback"
+run = ["resolve-round"]
+
+[test.given]
+state.feedback = []
+steps.ticket.outputs.task = "Issue #497: Split the runner"
+steps.ticket.outputs.worktree = ".worktrees/ticket-497-split-the-runner"
+
+[test.expect]
+steps.resolve-round.outputs.items = []
+
+[[test]]
+name = "merged passes when the merge left no feedback"
+run = ["merged"]
+given.state.feedback = []
+expect.steps.merged.accepted = true
+
+[[test]]
+name = "merged rejects while the merge's feedback is left"
+run = ["merged"]
+given.state.feedback = [
+  {
+    title = "Conflict in run.go",
+    body = "Both sides changed the retry loop."
+  }
+]
+expect.steps.merged.accepted = false

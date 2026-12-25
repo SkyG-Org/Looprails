@@ -1,0 +1,364 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: diff: fetches the remote branch and reads a git checkout
+
+# ===============
+# review
+# ===============
+#
+[[test]]
+name = "the review brief shows the task, the summary and the diff"
+run = ["review"]
+
+[test.given]
+inputs.task = "Apply the --timeout flag to every shell step."
+inputs.summary = "Threaded the timeout through runShell."
+inputs.decisions = [
+  { question = "Should 0 mean no timeout?", answer = "Yes, 0 turns it off." }
+]
+steps.diff.outputs.diff = { file = "fixtures/review/two-files.patch" }
+
+[test.expect]
+steps.review.brief_contains = [
+  "Apply the --timeout flag to every shell step.",
+  "Threaded the timeout through runShell.",
+  "diff --git a/looprail/internal/run/shell.go"
+]
+
+# ===============
+# cite
+# ===============
+#
+# A quote from a file of the worktree is not tested: cite keeps it only when
+# HEAD holds the file, so the fixture would have to be a git repository.
+[[test]]
+name = "cite keeps quotes found in the task and the decisions, and numbers the findings"
+run = ["cite"]
+
+[test.given]
+# The quote matches across the line break: whitespace is collapsed.
+inputs.task = "Apply the --timeout flag\nto every shell step."
+inputs.summary = "Threaded the timeout through runShell."
+inputs.decisions = [
+  { question = "Should 0 mean no timeout?", answer = "Yes, 0 turns it off." }
+]
+state.findings = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [{ quote = "flag to every shell step", source = "task" }]
+  },
+  {
+    title = "A timeout of 0 kills the step at once",
+    body = "The decision says 0 turns it off.",
+    files = [],
+    evidence = [{ quote = "Yes, 0 turns it off.", source = "decisions" }]
+  }
+]
+
+[test.expect]
+steps.cite.outputs.findings = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [{ quote = "flag to every shell step", source = "task" }],
+    index = 0
+  },
+  {
+    title = "A timeout of 0 kills the step at once",
+    body = "The decision says 0 turns it off.",
+    files = [],
+    evidence = [{ quote = "Yes, 0 turns it off.", source = "decisions" }],
+    index = 1
+  }
+]
+
+[[test]]
+name = "cite drops a made-up quote and one from a missing file, and keeps the finding"
+run = ["cite"]
+
+[test.given]
+inputs.summary = "Threaded the timeout through runShell."
+state.findings = [
+  {
+    title = "The summary overstates the change",
+    body = "It claims agent steps too.",
+    files = [],
+    evidence = [
+      { quote = "covers agent steps as well", source = "summary" },
+      {
+        quote = "func runShell(",
+        source = "looprail/internal/run/missing.go:12"
+      }
+    ]
+  }
+]
+
+[test.expect]
+steps.cite.outputs.findings = [
+  {
+    title = "The summary overstates the change",
+    body = "It claims agent steps too.",
+    files = [],
+    evidence = [],
+    index = 0
+  }
+]
+steps.cite.log_contains = [
+  "Dropped 2 quotes not found in their source: The summary overstates the change"
+]
+
+[[test]]
+name = "cite gives no findings on a clean review"
+run = ["cite"]
+given.state.findings = []
+expect.steps.cite.outputs.findings = []
+expect.state.findings = []
+
+# ===============
+# slice
+# ===============
+#
+[[test]]
+name = "slice cuts the diff to the file the finding lists"
+run = ["slice"]
+cwd = "fixtures/review"
+
+[test.given]
+steps.review.outputs.clean = false
+steps.diff.outputs.patch = "two-files.patch"
+item = {
+  title = "Agent steps ignore the timeout",
+  body = "Only runShell takes it.",
+  files = ["looprail/internal/run/shell.go"],
+  evidence = [],
+  index = 0
+}
+
+[test.expect]
+steps.slice.outputs.audit_diff = { file = "fixtures/review/shell-go.patch" }
+
+[[test]]
+name = "slice gives the whole diff when the finding lists no file"
+run = ["slice"]
+cwd = "fixtures/review"
+
+[test.given]
+steps.review.outputs.clean = false
+steps.diff.outputs.patch = "two-files.patch"
+item = {
+  title = "A timeout of 0 kills the step at once",
+  body = "The decision says 0 turns it off.",
+  files = [],
+  evidence = [],
+  index = 1
+}
+
+[test.expect]
+steps.slice.outputs.audit_diff = { file = "fixtures/review/two-files.patch" }
+
+[[test]]
+name = "slice is skipped on a clean review"
+run = ["slice"]
+given.steps.review.outputs.clean = true
+given.steps.diff.outputs.patch = "two-files.patch"
+given.steps.cite.outputs.findings = []
+expect.steps.slice.status = "skipped"
+
+# ===============
+# sort
+# ===============
+#
+[[test]]
+name = "sort puts a bug in must_fix with the finding's files and evidence"
+run = ["sort"]
+
+[test.given]
+state.must_fix = []
+state.findings = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [{ quote = "flag to every shell step", source = "task" }],
+    index = 0
+  }
+]
+item = {
+  title = "Agent steps ignore the timeout",
+  body = "Only runShell takes it.",
+  index = 0,
+  audit = "bug",
+  audit_confidence = 0.92
+}
+
+[test.expect]
+steps.sort.outputs.must_fix = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    category = "bug",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [{ quote = "flag to every shell step", source = "task" }]
+  }
+]
+steps.sort.outputs.optional_fix = []
+state.must_fix = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    category = "bug",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [{ quote = "flag to every shell step", source = "task" }]
+  }
+]
+
+[[test]]
+name = "sort drops a confident ignore and logs it"
+run = ["sort"]
+
+[test.given]
+state.findings = [
+  {
+    title = "Prefer early returns",
+    body = "A matter of taste.",
+    files = [],
+    evidence = [],
+    index = 0
+  }
+]
+item = {
+  title = "Prefer early returns",
+  body = "A matter of taste.",
+  index = 0,
+  audit = "ignore",
+  audit_confidence = 0.9
+}
+
+[test.expect]
+steps.sort.outputs = { must_fix = [], optional_fix = [] }
+steps.sort.log_contains = [
+  "Ignored, with a confidence of 0.9: Prefer early returns"
+]
+
+[[test]]
+name = "sort keeps an ignore below the confidence cutoff as optional_fix"
+run = ["sort"]
+
+[test.given]
+state.findings = [
+  {
+    title = "Prefer early returns",
+    body = "A matter of taste.",
+    files = [],
+    evidence = [],
+    index = 0
+  }
+]
+item = {
+  title = "Prefer early returns",
+  body = "A matter of taste.",
+  index = 0,
+  audit = "ignore",
+  audit_confidence = 0.5
+}
+
+[test.expect]
+steps.sort.outputs.must_fix = []
+steps.sort.outputs.optional_fix = [
+  {
+    title = "Prefer early returns",
+    body = "A matter of taste.",
+    category = "ignore",
+    files = [],
+    evidence = []
+  }
+]
+
+# ===============
+# unanswered
+# ===============
+#
+[[test]]
+name = "unanswered puts a finding with no answer in must_fix with an empty category"
+run = ["unanswered"]
+
+[test.given]
+steps.review.outputs.clean = false
+state.findings = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [],
+    index = 0
+  }
+]
+item = {
+  title = "Agent steps ignore the timeout",
+  body = "Only runShell takes it.",
+  index = 0,
+  audit = ""
+}
+
+[test.expect]
+steps.unanswered.outputs.must_fix = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    category = "",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = []
+  }
+]
+steps.unanswered.outputs.optional_fix = []
+steps.unanswered.log_contains = [
+  "Unanswered by the audit, so it is must_fix: Agent steps ignore the timeout"
+]
+
+[[test]]
+name = "unanswered skips a finding the audit answered"
+run = ["unanswered"]
+
+[test.given]
+steps.review.outputs.clean = false
+item = {
+  title = "Agent steps ignore the timeout",
+  body = "Only runShell takes it.",
+  index = 0,
+  audit = "bug",
+  audit_confidence = 0.92
+}
+
+[test.expect]
+steps.unanswered.status = "skipped"
+
+# ===============
+# chain
+# ===============
+#
+[[test]]
+name = "cite then slice: each cited finding gets its part of the diff"
+run = ["cite", "slice"]
+cwd = "fixtures/review"
+
+[test.given]
+inputs.task = "Apply the --timeout flag to every shell step."
+steps.review.outputs.clean = false
+steps.diff.outputs.patch = "two-files.patch"
+state.findings = [
+  {
+    title = "Agent steps ignore the timeout",
+    body = "Only runShell takes it.",
+    files = ["looprail/internal/run/shell.go"],
+    evidence = [{ quote = "every shell step", source = "task" }]
+  }
+]
+
+[test.expect]
+steps.slice.entries = [
+  { audit_diff = { file = "fixtures/review/shell-go.patch" } }
+]

@@ -1,0 +1,17 @@
+[metadata]
+spec_version = "1.2.9"
+
+[[test]]
+name = "the fix brief holds the comment's file, line and text"
+run = ["fix"]
+
+[test.given.inputs]
+file = "src/a.go"
+line = 4
+text = "// TODO: handle the empty case"
+
+[test.expect]
+steps.fix.brief_contains = [
+  "Line 4 of `src/a.go`",
+  "// TODO: handle the empty case",
+]

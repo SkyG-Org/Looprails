@@ -1,0 +1,176 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: pending-ci (approved): looprail-dev fix-main pending asks GitHub
+# not tested: watch-ci: watches a GitHub Actions run
+# not tested: main-green: looprail-dev fix-main check asks GitHub
+# not tested: update-tickets: sets the project Status on GitHub
+
+# parallel
+
+[[test]]
+name = "parallel puts every ready ticket in one wave"
+run = ["parallel"]
+
+[test.given]
+inputs.tickets = [16, 17, 19]
+steps.schedule.outputs.answer = "One parallel wave"
+
+[test.expect]
+steps.parallel.outputs.waves = [[16, 17, 19]]
+steps.parallel.outputs.summary = "One parallel wave without overlap checks: #16, #17, #19"
+state.checked_waves = [[16, 17, 19]]
+state.schedule_summary = "One parallel wave without overlap checks: #16, #17, #19"
+
+[[test]]
+name = "parallel is skipped when the person chose to plan waves"
+run = ["parallel"]
+given.inputs.tickets = [16, 17, 19]
+given.steps.schedule.outputs.answer = "Plan waves"
+expect.steps.parallel.status = "skipped"
+
+# planner
+
+[[test]]
+name = "planner's brief names the tickets"
+run = ["planner"]
+given.inputs.tickets = [16]
+given.inputs.checkout = ".worktrees/planned-main"
+given.steps.schedule.outputs.answer = "Plan waves"
+expect.steps.planner.brief_contains = [
+  "the GitHub issues [16], all rated ready to implement"
+]
+
+# check-plan
+
+[[test]]
+name = "check-plan accepts a plan with every ticket in one wave and no shared file"
+run = ["check-plan"]
+
+[test.given]
+inputs.tickets = [3, 9, 11]
+steps.schedule.outputs.answer = "Plan waves"
+steps.planner.outputs = {
+  summary = "#3 and #11 both change the CLI.",
+  waves = 2
+}
+state.plan = [
+  {
+    number = 1,
+    tickets = [
+      { issue = 3, files = ["looprail/internal/cli/"] },
+      { issue = 9, files = ["site/mds/running.md"] },
+    ]
+  },
+  {
+    number = 2,
+    tickets = [{ issue = 11, files = ["looprail/internal/cli/run.go"] }]
+  },
+]
+
+[test.expect]
+steps.check-plan.accepted = true
+steps.check-plan.outputs.waves = [[3, 9], [11]]
+steps.check-plan.outputs.problems = []
+state.checked_waves = [[3, 9], [11]]
+state.plan_problems = []
+
+[[test]]
+name = "check-plan rejects a plan that leaves a ticket out, and records why"
+run = ["check-plan"]
+
+[test.given]
+inputs.tickets = [3, 9, 11]
+steps.schedule.outputs.answer = "Plan waves"
+steps.planner.outputs = { summary = "No ticket shares a file.", waves = 1 }
+state.plan = [
+  {
+    number = 1,
+    tickets = [
+      { issue = 3, files = ["looprail/internal/cli/"] },
+      { issue = 9, files = ["site/mds/running.md"] },
+    ]
+  },
+]
+
+[test.expect]
+steps.check-plan.accepted = false
+steps.check-plan.outputs.waves = []
+state.plan_problems = [
+  "#11 is in no wave; put every ready ticket in exactly one"
+]
+
+# pending-ci
+
+[[test]]
+name = "pending-ci is skipped when the person declined the batch"
+run = ["pending-ci"]
+given.inputs.check_main = true
+given.steps.approve.outputs.answer = false
+expect.steps.pending-ci.status = "skipped"
+
+# waves-item
+
+[[test]]
+name = "waves-item hands ticket-waves the approved waves"
+run = ["waves-item"]
+
+[test.given]
+inputs.worktrees_root = ".worktrees"
+state.checked_waves = [[3, 9], [11]]
+steps.approve.outputs.answer = true
+
+[test.expect]
+steps.waves-item.outputs.items = [
+  {
+    waves = [[3, 9], [11]],
+    worktrees_root = ".worktrees",
+    check_main = false
+  },
+]
+
+[[test]]
+name = "waves-item hands over nothing when the person declined"
+run = ["waves-item"]
+
+[test.given]
+inputs.worktrees_root = ".worktrees"
+state.checked_waves = [[3, 9], [11]]
+steps.approve.outputs.answer = false
+
+[test.expect]
+steps.waves-item.outputs.items = []
+
+# landed
+
+[[test]]
+name = "landed passes and gives the report when every ticket landed"
+run = ["landed"]
+
+[test.given]
+state.open_left = [0]
+state.report = [".looprail/runs/r1/report.md"]
+steps.approve.outputs.answer = true
+
+[test.expect]
+steps.landed.accepted = true
+steps.landed.outputs = { open = 0, report = ".looprail/runs/r1/report.md" }
+
+[[test]]
+name = "landed rejects when a ticket is left open"
+run = ["landed"]
+
+[test.given]
+state.open_left = [2]
+state.report = [".looprail/runs/r1/report.md"]
+steps.approve.outputs.answer = true
+
+[test.expect]
+steps.landed.accepted = false
+steps.landed.outputs.open = 2
+
+[[test]]
+name = "landed is skipped when the person declined the batch"
+run = ["landed"]
+given.steps.approve.outputs.answer = false
+expect.steps.landed.status = "skipped"

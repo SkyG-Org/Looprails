@@ -1,0 +1,247 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: read with an issue: reads the issue from GitHub
+# not tested: issues: links and edits GitHub issues
+
+# print and list read nix/dev/generated-files.toml from the git checkout they
+# run in. A test runs where a run of the looprail starts, so no cwd is given.
+
+[[test]]
+name = "read takes the task's first line as the title"
+run = ["read"]
+
+[test.given]
+inputs.task = "Add a --json flag to looprail list\n\nPrint the runs as a JSON array."
+inputs.issue = 0
+
+[test.expect]
+steps.read.outputs = {
+  source = "text",
+  title = "Add a --json flag to looprail list"
+}
+state.scoped_task = [
+  {
+    source = "text",
+    title = "Add a --json flag to looprail list",
+    text = "Add a --json flag to looprail list\n\nPrint the runs as a JSON array."
+  },
+]
+
+[[test]]
+name = "read fails with neither a task nor an issue"
+run = ["read"]
+given.inputs.task = ""
+given.inputs.issue = 0
+expect.steps.read.status = "failed"
+expect.steps.read.error_contains = "Give the task as text, or --issue <n>"
+
+[[test]]
+name = "planner brief names where the task came from"
+run = ["planner"]
+given.steps.read.outputs = { source = "#59", title = "Version the spec" }
+expect.steps.planner.brief_contains = ["(from #59: \"Version the spec\")"]
+
+[[test]]
+name = "print passes a valid plan and prints it as Markdown"
+run = ["print"]
+
+[test.given]
+steps.read.outputs.source = "text"
+steps.planner.outputs.title = "JSON output for looprail list"
+steps.planner.outputs.summary = "One wave: the flag and its docs touch different files."
+state.plan = [
+  {
+    number = 1,
+    title = "Flag and docs",
+    goal = "looprail list prints JSON.",
+    tasks = [
+      {
+        id = "A",
+        title = "Add --json to looprail list",
+        body = "Print the runs as a JSON array.",
+        type = "feature",
+        category = "easy",
+        files = ["looprail/cmd/list.go"]
+      },
+      {
+        id = "B",
+        title = "Document --json",
+        body = "Describe the flag in the README.",
+        type = "chore",
+        category = "easy",
+        files = ["README.md"]
+      },
+    ]
+  },
+]
+
+[test.expect]
+state.plan_problems = []
+steps.print.outputs.waves = 1
+steps.print.outputs.tasks = 2
+# The same waves as the state's plan.
+steps.print.outputs.checked_plan = [
+  {
+    number = 1,
+    title = "Flag and docs",
+    goal = "looprail list prints JSON.",
+    tasks = [
+      {
+        id = "A",
+        title = "Add --json to looprail list",
+        body = "Print the runs as a JSON array.",
+        type = "feature",
+        category = "easy",
+        files = ["looprail/cmd/list.go"]
+      },
+      {
+        id = "B",
+        title = "Document --json",
+        body = "Describe the flag in the README.",
+        type = "chore",
+        category = "easy",
+        files = ["README.md"]
+      },
+    ]
+  },
+]
+steps.print.outputs.plan = """
+# JSON output for looprail list
+
+One wave: the flag and its docs touch different files.
+
+1 waves, 2 tasks. The tasks of a wave are worked on at the same time; a wave starts once the wave before it is on main.
+
+## Wave 1: Flag and docs
+
+looprail list prints JSON.
+
+### A Add --json to looprail list
+
+Type: feature. Category: easy. Files: `looprail/cmd/list.go`
+
+Print the runs as a JSON array.
+
+### B Document --json
+
+Type: chore. Category: easy. Files: `README.md`
+
+Describe the flag in the README."""
+
+[[test]]
+name = "print records the problem and fails on a plan with no waves"
+run = ["print"]
+
+[test.given]
+steps.read.outputs.source = "text"
+steps.planner.outputs.title = "JSON output for looprail list"
+steps.planner.outputs.summary = "Nothing yet."
+state.plan = []
+
+[test.expect]
+steps.print.status = "failed"
+steps.print.error_contains = "the plan has no waves"
+state.plan_problems = ["the plan has no waves"]
+
+[[test]]
+name = "list is skipped without create_issue"
+run = ["list"]
+given.inputs.create_issue = false
+expect.steps.list.status = "skipped"
+
+[[test]]
+name = "list files a parent, the wave and its task"
+run = ["list"]
+
+[test.given]
+inputs.create_issue = true
+inputs.parent = 0
+steps.read.outputs.source = "text"
+steps.planner.outputs.title = "JSON output for looprail list"
+steps.planner.outputs.summary = "One task does it."
+state.filed = [101]
+state.plan = [
+  {
+    number = 1,
+    title = "The flag",
+    goal = "looprail list prints JSON.",
+    tasks = [
+      {
+        id = "A",
+        title = "Add --json to looprail list",
+        body = "Print the runs as a JSON array.",
+        type = "feature",
+        category = "easy",
+        files = ["looprail/cmd/list.go"]
+      },
+    ]
+  },
+]
+
+[test.expect]
+state.filed = []
+steps.list.outputs.items = [
+  {
+    key = "parent",
+    title = "JSON output for looprail list",
+    body = "## Summary\n\nOne task does it.",
+    type = "feature"
+  },
+  {
+    key = "wave-1",
+    title = "Wave 1: The flag",
+    body = "## Summary\n\nlooprail list prints JSON.\n\nWave 1 of 1 of the plan \"JSON output for looprail list\". Its tasks are worked on at the same time, once the wave before it is on main.",
+    type = "feature"
+  },
+  {
+    key = "task-A",
+    title = "Add --json to looprail list",
+    body = "## Summary\n\nPrint the runs as a JSON array.\n\n## Files\n\n- `looprail/cmd/list.go`\n\nTask A of wave 1 of the plan \"JSON output for looprail list\".",
+    type = "feature"
+  },
+]
+
+[[test]]
+name = "list files no parent when the waves nest under an issue"
+run = ["list"]
+
+[test.given]
+inputs.create_issue = true
+inputs.parent = 59
+steps.read.outputs.source = "#59"
+steps.planner.outputs.title = "JSON output for looprail list"
+steps.planner.outputs.summary = "One task does it."
+state.plan = [
+  {
+    number = 1,
+    title = "The flag",
+    goal = "looprail list prints JSON.",
+    tasks = [
+      {
+        id = "A",
+        title = "Add --json to looprail list",
+        body = "Print the runs as a JSON array.",
+        type = "feature",
+        category = "easy",
+        files = ["looprail/cmd/list.go"]
+      },
+    ]
+  },
+]
+
+[test.expect]
+steps.list.outputs.items = [
+  {
+    key = "wave-1",
+    title = "Wave 1: The flag",
+    body = "## Summary\n\nlooprail list prints JSON.\n\nWave 1 of 1 of #59. Its tasks are worked on at the same time, once the wave before it is merged into the branch of the issue.",
+    type = "feature"
+  },
+  {
+    key = "task-A",
+    title = "Add --json to looprail list",
+    body = "## Summary\n\nPrint the runs as a JSON array.\n\n## Files\n\n- `looprail/cmd/list.go`\n\nTask A of wave 1 of #59.",
+    type = "feature"
+  },
+]

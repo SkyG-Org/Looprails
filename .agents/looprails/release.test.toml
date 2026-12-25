@@ -1,0 +1,24 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: pending-ci: asks GitHub for the active run
+# not tested: watch-ci: watches a GitHub run
+# not tested: check: fetches origin, fast-forwards main and reads GitHub releases
+# not tested: build: runs nix build on a clean main and reads GitHub releases
+# not tested: publish: creates the GitHub release
+
+[[test]]
+name = "notes brief names the base commit and the last release"
+run = ["notes"]
+
+[test.given]
+steps.check.outputs.base = "4be1d07"
+steps.check.outputs.previous = "looprail-2026.12.2"
+steps.check.outputs.paths = ["looprail", "README.md", "docs"]
+
+[test.expect]
+steps.notes.brief_contains = [
+  "everything on main since `4be1d07`",
+  "the last looprail release is `looprail-2026.12.2`",
+  "git log --first-parent 4be1d07..HEAD",
+]

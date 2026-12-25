@@ -1,0 +1,236 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: collect: reads the project with gh and fetches origin/main
+
+# ===============
+# verify
+# ===============
+#
+[[test]]
+name = "the verifier's brief names its issue and the commit"
+run = ["verify"]
+
+[test.given]
+item = { issue = 412, title = "runs list ignores --json" }
+steps.collect.outputs.worktree = ".worktrees/followups-main"
+steps.collect.outputs.main_sha = "4f2a9c1"
+
+[test.expect]
+steps.verify.brief_contains = [
+  "origin/main at 4f2a9c1",
+  "issue #412, \"runs list ignores --json\"",
+  "gh issue view 412 --comments",
+]
+
+# ===============
+# group
+# ===============
+#
+[[test]]
+name = "the grouper's brief names the commit"
+run = ["group"]
+given.steps.collect.outputs.worktree = ".worktrees/followups-main"
+given.steps.collect.outputs.main_sha = "4f2a9c1"
+expect.steps.group.brief_contains = ["origin/main at 4f2a9c1"]
+
+# ===============
+# check-groups
+# ===============
+#
+[[test]]
+name = "check-groups accepts groups that hold every finding once"
+run = ["check-groups"]
+
+[test.given]
+steps.collect.outputs.main_sha = "4f2a9c1"
+state.findings = [
+  {
+    issue = 412,
+    finding = "runs list ignores --json",
+    evidence = "looprail/internal/cli/runs.go:88 prints the table only"
+  },
+  {
+    issue = 415,
+    finding = "runs show ignores --json",
+    evidence = "looprail/internal/cli/runs.go:140 prints text only"
+  },
+]
+state.dropped = [
+  {
+    issue = 420,
+    finding = "The run folder is not locked",
+    reason = "Fixed by #431"
+  },
+]
+state.groups = [
+  {
+    key = "runs-json",
+    title = "Make the runs commands honour --json",
+    summary = "Both findings are in runs.go and share the output code.",
+    findings = [
+      { issue = 412, finding = "runs list ignores --json" },
+      { issue = 415, finding = "runs show ignores --json" },
+    ]
+  },
+]
+
+[test.expect]
+state.group_problems = []
+steps.check-groups.accepted = true
+steps.check-groups.outputs.problems = []
+# The summary is also printed to the log.
+steps.check-groups.log_contains = [
+  "1 group(s) merge the 2 follow-up(s) that still apply; 1 follow-up(s) whose findings no longer apply are closed as obsolete.",
+  "Key `runs-json`. Merges #412, #415.",
+  "  - The run folder is not locked: Fixed by #431",
+]
+
+[[test]]
+name = "check-groups rejects groups that leave a finding out"
+run = ["check-groups"]
+
+[test.given]
+steps.collect.outputs.main_sha = "4f2a9c1"
+state.findings = [
+  {
+    issue = 412,
+    finding = "runs list ignores --json",
+    evidence = "looprail/internal/cli/runs.go:88 prints the table only"
+  },
+  {
+    issue = 415,
+    finding = "runs show ignores --json",
+    evidence = "looprail/internal/cli/runs.go:140 prints text only"
+  },
+]
+state.dropped = []
+state.groups = [
+  {
+    key = "runs-json",
+    title = "Make the runs commands honour --json",
+    summary = "The finding is in runs.go.",
+    findings = [{ issue = 412, finding = "runs list ignores --json" }]
+  },
+]
+
+[test.expect]
+state.group_problems = [
+  "\"#415: runs show ignores --json\" is in no group; put every finding in exactly one",
+]
+steps.check-groups.accepted = false
+steps.check-groups.outputs.summary = ""
+
+# ===============
+# items
+# ===============
+#
+# not tested: items for an approved plan: reads the repo's link with gh
+# A declined plan returns before gh and the state are read.
+[[test]]
+name = "items files nothing when the plan is declined"
+run = ["items"]
+given.steps.approve.outputs.answer = false
+given.steps.collect.outputs.main_sha = "4f2a9c1"
+expect.steps.items.outputs.items = []
+
+# ===============
+# close
+# ===============
+#
+# not tested: close for an approved plan: comments on and closes issues with gh
+[[test]]
+name = "close is skipped when the plan is declined"
+run = ["close"]
+given.steps.approve.outputs.answer = false
+given.steps.collect.outputs.main_sha = "4f2a9c1"
+expect.steps.close.status = "skipped"
+
+# ===============
+# report
+# ===============
+#
+# The report goes to a file named by the time under .tmp/, so its path is not checked.
+[[test]]
+name = "report lists the filed issue with what it merges, and leaves this run's follow-ups out of the duplicates"
+run = ["report"]
+
+[test.given]
+steps.approve.outputs.answer = true
+steps.collect.outputs.main_sha = "4f2a9c1"
+state.findings = [
+  {
+    issue = 412,
+    finding = "runs list ignores --json",
+    evidence = "looprail/internal/cli/runs.go:88 prints the table only"
+  },
+  {
+    issue = 415,
+    finding = "runs show ignores --json",
+    evidence = "looprail/internal/cli/runs.go:140 prints text only"
+  },
+]
+state.dropped = [
+  {
+    issue = 420,
+    finding = "The run folder is not locked",
+    reason = "Fixed by #431"
+  },
+]
+state.groups = [
+  {
+    key = "runs-json",
+    title = "Make the runs commands honour --json",
+    summary = "Both findings are in runs.go and share the output code.",
+    findings = [
+      { issue = 412, finding = "runs list ignores --json" },
+      { issue = 415, finding = "runs show ignores --json" },
+    ]
+  },
+]
+state.filed = [501]
+state.filed_urls = ["https://github.com/SkyG-Org/LoopRail/issues/501"]
+state.filed_related = [
+  "- #412 runs list ignores --json\n- #388 Add --json to every command",
+]
+
+[test.expect.steps.report]
+outputs.filed = 1
+log_contains = [
+  "| [#501](https://github.com/SkyG-Org/LoopRail/issues/501) | Make the runs commands honour --json | #412, #415 |",
+  "  - The run folder is not locked: Fixed by #431",
+  "- #388 Add --json to every command",
+]
+
+[[test]]
+name = "report fails when fewer issues were filed than there are groups"
+run = ["report"]
+
+[test.given]
+steps.approve.outputs.answer = true
+steps.collect.outputs.main_sha = "4f2a9c1"
+state.findings = [
+  {
+    issue = 412,
+    finding = "runs list ignores --json",
+    evidence = "looprail/internal/cli/runs.go:88 prints the table only"
+  },
+]
+state.dropped = []
+state.groups = [
+  {
+    key = "runs-json",
+    title = "Make the runs commands honour --json",
+    summary = "The finding is in runs.go.",
+    findings = [{ issue = 412, finding = "runs list ignores --json" }]
+  },
+]
+state.filed = []
+state.filed_urls = []
+state.filed_related = []
+
+[test.expect.steps.report]
+status = "failed"
+error_contains = "There are 1 group(s), but 0 issue(s) were filed"
+
+# not tested: cleanup: removes a git worktree

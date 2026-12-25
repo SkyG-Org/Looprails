@@ -1,0 +1,57 @@
+[metadata]
+spec_version = "1.2.9"
+
+[[test]]
+name = "each comment of a file is listed as file:line:text"
+run = ["list"]
+cwd = "fixtures"
+given.inputs.target = "single"
+expect.steps.list.outputs.comments = [
+  "single/a.go:3:// TODO: handle the empty list",
+  "single/a.go:9:// FIXME: wrong for negative numbers",
+]
+
+[[test]]
+name = "a folder with no comments gives an empty list"
+run = ["list"]
+cwd = "fixtures"
+given.inputs.target = "clean"
+expect.steps.list.outputs.comments = []
+
+[[test]]
+name = "three comments in two files count as 3"
+run = ["count"]
+
+[test.given]
+state.total = 0
+steps.list.outputs.comments = [
+  "src/a.go:3:// TODO: one",
+  "src/a.go:9:// FIXME: two",
+  "src/b.go:1:// TODO: three",
+]
+
+[test.expect]
+state.total = 3
+steps.count.outputs = {
+  total = 3,
+  by_file = { "src/a.go" = 2, "src/b.go" = 1 }
+}
+
+[[test]]
+name = "an empty list counts as 0"
+run = ["count"]
+given.steps.list.outputs.comments = []
+expect.state.total = 0
+expect.steps.count.outputs = { total = 0, by_file = {} }
+
+# The count does not depend on the order grep walks the files in.
+[[test]]
+name = "a folder of two files is listed and counted"
+run = ["list", "count"]
+cwd = "fixtures"
+given.inputs.target = "src"
+expect.state.total = 3
+expect.steps.count.outputs = {
+  total = 3,
+  by_file = { "src/a.go" = 2, "src/b.go" = 1 }
+}

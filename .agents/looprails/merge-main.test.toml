@@ -1,0 +1,168 @@
+[metadata]
+spec_version = "1.2.9"
+
+# ===============
+# merge
+# ===============
+#
+# not tested: merge with a message: fetches origin and commits in the checkout
+# With no message it returns before any git command.
+[[test]]
+name = "merge does nothing with an empty merge_main"
+run = ["merge"]
+
+[test.given.inputs]
+worktree = "."
+merge_main = ""
+remote = "origin/main"
+
+[test.expect.steps.merge.outputs]
+conflicted = false
+clean = []
+
+# ===============
+# settle
+# ===============
+#
+# not tested: settle on an open merge: needs a git repo stopped in a merge, which a fixture cannot hold
+[[test]]
+name = "settle hands back nothing with an empty merge_main"
+run = ["settle"]
+
+[test.given]
+inputs.worktree = "."
+inputs.merge_main = ""
+inputs.remote = "origin/main"
+state.failures = []
+steps.merge.outputs = { conflicted = false, clean = [] }
+
+[test.expect]
+state.feedback = []
+steps.settle.outputs.feedback = []
+
+# ===============
+# resolve-round
+# ===============
+#
+[[test]]
+name = "resolve-round hands the coder nothing without resolve"
+run = ["resolve-round"]
+
+[test.given]
+inputs = { resolve = false, task = "", worktree = "." }
+state.feedback = [
+  {
+    title = "Fix the checks the merge of origin/main broke",
+    body = "lint fails."
+  },
+]
+
+[test.expect]
+steps.resolve-round.outputs.items = []
+
+[[test]]
+name = "resolve-round hands the coder the task and what settle left"
+run = ["resolve-round"]
+
+[test.given]
+inputs = {
+  resolve = true,
+  task = "Add a --json flag to runs list",
+  worktree = "."
+}
+state.feedback = [
+  {
+    title = "Fix the checks the merge of origin/main broke",
+    body = "lint fails."
+  },
+]
+
+[test.expect]
+steps.resolve-round.outputs.items = [
+  {
+    task = "Add a --json flag to runs list",
+    worktree = ".",
+    feedback = [
+      {
+        title = "Fix the checks the merge of origin/main broke",
+        body = "lint fails."
+      },
+    ]
+  },
+]
+
+[[test]]
+name = "resolve-round fails when resolve has feedback and no task"
+run = ["resolve-round"]
+
+[test.given]
+inputs = { resolve = true, task = "", worktree = "." }
+state.feedback = [
+  {
+    title = "Fix the checks the merge of origin/main broke",
+    body = "lint fails."
+  },
+]
+
+[test.expect.steps.resolve-round]
+status = "failed"
+error_contains = "resolve needs the task."
+
+# ===============
+# resolved
+# ===============
+#
+[[test]]
+name = "resolved passes without resolve, whatever settle left"
+run = ["resolved"]
+given.inputs.resolve = false
+given.state.feedback = [
+  {
+    title = "Fix the checks the merge of origin/main broke",
+    body = "lint fails."
+  },
+]
+expect.steps.resolved.accepted = true
+
+[[test]]
+name = "resolved passes with resolve once settle left nothing"
+run = ["resolved"]
+given.inputs.resolve = true
+given.state.feedback = []
+expect.steps.resolved.accepted = true
+
+[[test]]
+name = "resolved sends the run back to merge while feedback is left"
+run = ["resolved"]
+given.inputs.resolve = true
+given.state.feedback = [
+  {
+    title = "Fix the checks the merge of origin/main broke",
+    body = "lint fails."
+  },
+]
+expect.steps.resolved.accepted = false
+
+# ===============
+# Chain
+# ===============
+#
+[[test]]
+name = "settle replaces stale feedback, so resolve-round hands over nothing"
+run = ["settle", "resolve-round"]
+
+[test.given]
+inputs = {
+  worktree = ".",
+  merge_main = "",
+  remote = "origin/main",
+  resolve = true,
+  task = "Add a --json flag to runs list"
+}
+state.failures = []
+state.feedback = [{ title = "A stale entry", body = "From an earlier loop." }]
+steps.merge.outputs = { conflicted = false, clean = [] }
+
+[test.expect]
+state.feedback = []
+steps.resolve-round.outputs.items = []

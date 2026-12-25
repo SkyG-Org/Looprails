@@ -1,0 +1,24 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: pending-ci (check_main true): looprail-dev fix-main pending asks GitHub
+# not tested: watch-ci: watches a GitHub Actions run
+# not tested: main-green (check_main true): looprail-dev fix-main check asks GitHub
+# not tested: plan: looprail-dev wave open asks GitHub before the jq that picks the wave
+# not tested: close-waves: closes issues on GitHub
+# not tested: more: looprail-dev wave open asks GitHub before the jq that decides
+# not tested: report: looprail-dev wave report asks GitHub
+
+# Only the `when` is tested here: with check_main false no command runs.
+
+[[test]]
+name = "pending-ci is skipped when the caller checked main already"
+run = ["pending-ci"]
+given.inputs.check_main = false
+expect.steps.pending-ci.status = "skipped"
+
+[[test]]
+name = "main-green is skipped when the caller checked main already"
+run = ["main-green"]
+given.inputs.check_main = false
+expect.steps.main-green.status = "skipped"

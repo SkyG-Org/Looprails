@@ -1,0 +1,98 @@
+[metadata]
+spec_version = "1.2.9"
+
+# ===============
+# code
+# ===============
+#
+[[test]]
+name = "the coder's brief holds the task, the feedback, the decisions and the answers"
+run = ["code"]
+
+[test.given]
+inputs.task = "Add a --json flag to runs list"
+inputs.worktree = "."
+inputs.feedback = [
+  {
+    title = "The flag is not in the help text",
+    body = "runs list --help does not name --json."
+  },
+]
+inputs.decisions = [
+  { question = "Print times as UTC?", answer = "Yes, RFC 3339." },
+]
+state.answers = [
+  { question = "Keep the table as the default?", answer = "Yes." },
+]
+
+[test.expect]
+steps.code.brief_contains = [
+  "Add a --json flag to runs list",
+  "The flag is not in the help text",
+  "Keep the table as the default?",
+]
+
+# ===============
+# record
+# ===============
+#
+[[test]]
+name = "record adds the question and the person's answer to the answers"
+run = ["record"]
+
+[test.given]
+state.answers = []
+steps.code.outputs.blocked = "Keep the table as the default?"
+steps.answer.outputs.answer = "Yes."
+
+[test.expect]
+state.answers = [
+  { question = "Keep the table as the default?", answer = "Yes." },
+]
+
+[[test]]
+name = "record is skipped when the coder did not stop"
+run = ["record"]
+given.state.answers = []
+given.steps.code.outputs.blocked = ""
+expect.steps.record.status = "skipped"
+expect.state.answers = []
+
+# ===============
+# unblocked
+# ===============
+#
+[[test]]
+name = "unblocked passes when blocked is empty"
+run = ["unblocked"]
+given.inputs.worktree = "."
+given.steps.code.outputs.blocked = ""
+expect.steps.unblocked.accepted = true
+
+[[test]]
+name = "unblocked sends a blocked coder back"
+run = ["unblocked"]
+given.inputs.worktree = "."
+given.steps.code.outputs.blocked = "Keep the table as the default?"
+expect.steps.unblocked.accepted = false
+expect.steps.unblocked.log_contains = ["The coder is blocked"]
+
+# not tested: stage: git add changes a repo's index, and a fixture cannot hold a git repo
+
+# ===============
+# passing
+# ===============
+#
+[[test]]
+name = "passing accepts when no check failed"
+run = ["passing"]
+given.state.failures = []
+expect.steps.passing.accepted = true
+
+[[test]]
+name = "passing sends the failures back to the coder"
+run = ["passing"]
+given.state.failures = [
+  { name = "lint", status = "failed", report = "unused variable" },
+]
+expect.steps.passing.accepted = false

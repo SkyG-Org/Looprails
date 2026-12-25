@@ -1,0 +1,36 @@
+[metadata]
+spec_version = "1.2.9"
+
+# The brief names no value, so the test only checks that it renders.
+[[test]]
+name = "the hello brief renders"
+run = ["hello"]
+expect.steps.hello.brief_contains = ["hello from looprail", "`matches`"]
+
+[[test]]
+name = "a file written, read back and matching passes"
+run = ["verify"]
+
+[test.given.steps.hello.outputs]
+wrote = true
+read_back = true
+matches = true
+note = "/tmp/run/hello-4812.txt"
+
+[test.expect]
+steps.verify.exit = 0
+
+[[test]]
+name = "a file that does not match fails with the agent's note"
+run = ["verify"]
+
+[test.given.steps.hello.outputs]
+wrote = true
+read_back = true
+matches = false
+note = "read back an empty file"
+
+[test.expect]
+steps.verify.status = "failed"
+steps.verify.exit = 1
+steps.verify.log_contains = ["read back an empty file"]
