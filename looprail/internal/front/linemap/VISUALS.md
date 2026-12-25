@@ -4,11 +4,12 @@ Each row is one element the page draws: what it shows, where the looprail file s
 
 `TestEachRowIsDrawn` in `page_test.go` has a sub-test per row id, run at 390 px and at 1440 px on the pages of every fixture of `testdata/`; the checks are in `testdata/checks/rows.js`, and each takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
-Beside the rows, `map_test.go` holds four things.
+Beside the rows, `map_test.go` holds five things.
 
-- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width and motion mode that the two walks below make, before the walk, so running this test alone does not run them.
-- `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends.
-- `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked too. The web check runs each of the two walks on its own, so that each stays within its timeout.
+- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width and motion mode that the two walks below make, so running this test alone does not run them. They check the line before the walk, and after it dive into every looprail step, at any depth, and back out.
+- `TestEveryLooprailStepRunsAFileOfTheDocument` holds every looprail step of them to a file of the document, so the chip's "file not found" form is never drawn for a file `spec` accepted.
+- `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
+- `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked and dived in too. The web check runs each of the two walks on its own, so that each stays within its timeout.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.
 
 `TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.js`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `theme.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.
@@ -59,8 +60,33 @@ A stop is one `<button>`, words included, with `aria-pressed`: pressing it puts 
 | L10 | Fan-out: the disc becomes a capsule and thin 2 px tracks part at a fork dot and meet at a join dot, one per slot. They count the smaller of the step's lowest `max_parallel` and `maxItems`, at most 8 and at least 2, or 3 when the file gives neither, which no text states | `[step.<id>].for_each` on a step that is not a `looprail` step; `[limits.*].max_parallel`; `maxItems` of what `for_each` names | `Step.ForEach`, `Step.ForEachRef`; `Step.LimitKey()`, `File.AgentLimitKey()`, `Step.DecisionLimitKeys()`; `Declaration.Schema` | `steps[].for_each.max_items`, `.limit_keys`, `limits[]` | `layout.ts: fanCount()`, `limit()`, `eachAtOnce()`; `marks.ts: fan()`, `fanDots()` | `--edge` |
 | L11 | Stacked ring: `for_each` over a `looprail` step; a second ring offset up and right, no fan | `for_each` and `looprail` on one step | `Step.ForEach`, `Step.Looprail` | `steps[].for_each`, `.runs` | `marks.ts: stop()`, class `each` | `--card`, `--edge` |
 | L12 | Way back: a 2.6 px dashed arrow from a step to its `on_fail` target, with an arrowhead; over or under the line on a wide map, overlapping ones 20 px apart; down the left edge on a narrow one. When `on_fail` sends a gate's rejection ahead, the same arrow points forward | `[step.<id>].on_fail`, `max_loops` | `Step.OnFail`, `Step.MaxLoops`, `Step.Ahead` | `steps[].on_fail.step`, `.ahead` | `marks.ts: wayBack()`; the arrowhead from `looprail.kit.defs` | `--fail`; the shared `drift` animation of `shapes.css`, still under reduced motion |
+| L13 | Nested chip under a `looprail` stop: the looprail icon, the base name of the file it runs, "N steps", " · for each item" with a `for_each`, and "Dive in ›", named "Dive in: `<child name>`, `<file>`, N steps". Where it sits and how big it is are under the table | `[step.<id>].looprail`, `for_each` | `Step.Looprail`, `Step.Child`, `len(Step.Child.Steps)` | `steps[].runs.file`, `.runs.path`, `.for_each`; `files[k].name`, `.steps.length` | `marks.ts: nestChip()`, `nests()`; `map-wide.ts: columns()`, `draw()` → `.sw.nestw > button.nest[data-nest]`; `map-narrow.ts: draw()` → `.vnest`; `app.ts: dive()` | `kit.icon("looprail")`, `--k-looprail` tint, dashed border |
 | L14 | Hover and focus turn the disc's ring and the tracks that touch the stop `--accent`. A picked stop has an `--accent` ring and name; other stops dim to 40 %, its neighbours (one track or one `on_fail` away) to 80 %, the tracks that miss it to 30 %; a focused stop stays full | none | none | none | `linemap.css`; `map.ts: near()`, on `pointerover` and `focusin`; `spotlight.ts: mark()`, `neighbours()` | `--accent` |
 | L15 | The demo's "signal" arrow. **Not shipped**: the file does not say who sends a signal, so no arrow, row or key entry is drawn | none | none | none | none | none |
+
+The nested chip (L13):
+
+- On the wide map it sits under the stop in its stage, which widens to 188 px, and is at least 40 px high in the window.
+- On the narrow map it sits under the stop's row, full width, and is 44 px high.
+- It covers no other stop. Where it shares its stage with another lane, the lanes sit 168 px apart.
+- A file the document does not hold draws as a static "file not found" chip. That never happens for a file `spec` accepted.
+
+## Trail bar
+
+The bar shows only when dived in, over every page.
+
+- Diving into a looprail step (L13) adds its name to `at` in the address. The Line map, State and Setup then draw the looprail it runs, by the same code.
+- The header still names the root (H5), and State and Setup name the child in their heads.
+- A dive, Back and a crumb each end the spotlight, the marks and the State page's key. Each adds one entry to the history and jumps to the top with no animation.
+- After a dive or Back the focus is on Back, or, back at the root, on the chip dived from.
+- The browser's Back, Forward and a reload come back to the dive.
+- A pick in another looprail, from a link, dives there first (`app.ts: select()`).
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| T1 | Back, "‹ Back", 40 by 40 px at least, named "Back to `<file>`" (the root's name one level down): it goes up one level | none | none | none | `trail.ts: drawBar()` → `#lm-trail button.lm-back[data-at]`; `app.ts: dive()` | `--line`, `--fg`; the bar `--k-looprail` |
+| T2 | The trail: the root's name, then "step · file" for each level, each a link to its level at least 40 px high, the last bold and marked `aria-current="location"`. It wraps, one crumb per level, and never scrolls sideways; the root's name is never clipped | each level's `[step.<id>].looprail` | `Step.Name`, `Step.Looprail` | `steps[].name`, `steps[].runs.path` along the `at` path | `trail.ts: trail()` → `nav.trail`, `.crumb`, `.tr-s`, `.tr-f`, `.sep` | `--muted`, `--fg`, `--accent` on focus |
+| T3 | The head of the child's Line map: "`<step>` runs `<child name>` once", or "once for each item of `<for_each>` (at most N), all at once", then the child's path, its step count and its input count | parent's `[step.<id>].for_each`, child's `[metadata].name` | `Step.ForEach`, `Step.Child.Name`, `len(Child.Steps)`, `len(Child.Static)` | parent `steps[].for_each.text`, `.max_items`; child `files[k].name`, `.path`, `.steps.length`, `.inputs[]` of `group: "static"` | `trail.ts: childHead()`, written into `#lm-mhead` by `map.ts: draw()`; `syntax.ts: text()`, `path()` | `kit.mini("looprail", 22)`, `--muted` |
 
 ## Spotlight card
 

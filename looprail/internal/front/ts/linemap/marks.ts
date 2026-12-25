@@ -1,6 +1,6 @@
 // The pieces both maps draw: a stop and its words, a track with its
 // corners rounded, the fork and join dots, the gate bar, the thin tracks of
-// a fan and the way back of an on_fail. Each returns markup as a string;
+// a fan, the way back of an on_fail and the chip under a looprail step. Each returns markup as a string;
 // every name it writes goes through looprail.escape.esc, and the rest is
 // numbers, the markup looprail.kit draws for a kind, and its own words.
 namespace looprail.linemap.marks {
@@ -85,7 +85,7 @@ namespace looprail.linemap.marks {
     if (!s) return c + ' term';
     if (s.when !== undefined) c += ' cond';
     if (s.for_each) c += ' each';
-    if (s.runs || s.kind === 'looprail') c += ' nst';
+    if (nests(s)) c += ' nst';
     return c;
   }
 
@@ -121,6 +121,47 @@ namespace looprail.linemap.marks {
       (o.narrow ? '<span class="vr">' + disc + '</span>' : disc) +
       words +
       '</button>'
+    );
+  }
+
+  // nests says s runs a looprail, so its stop carries the nested chip.
+  export const nests = (s: StepDef | undefined): boolean => !!s && (!!s.runs || s.kind === 'looprail');
+
+  // chev is the chevron of "Dive in".
+  const chev = '<svg class="ic chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+
+  // L13: nestChip is the chip under the stop of s, a looprail step of the
+  // looprail at the end of at: the looprail icon, the base name of the
+  // file it runs, its step count, "for each item" for a for_each, and
+  // "Dive in", which dives into it. A file the document does not hold,
+  // which spec never lets through, draws the same words with "file not
+  // found", as no button.
+  export function nestChip(at: string[], s: StepDef): string {
+    const words = looprail.linemap.words;
+    const path = s.runs?.path || '';
+    const c = s.runs ? data.doc().files[s.runs.file] : undefined;
+    const size = c ? words.many(c.steps.length, 'step', 'steps') : 'file not found';
+    const what = '<span class="nf"><code>' + esc(words.base(path)) + '</code><span>' + size + (s.for_each ? ' · for each item' : '') + '</span></span>';
+    if (!c) return '<span class="nest static" title="' + esc(path) + '">' + kit.icon('looprail') + what + '</span>';
+    return (
+      '<button class="nest" type="button" data-nest="' +
+      esc(key(at, s.name)) +
+      '" title="Dive in: ' +
+      esc(c.name) +
+      ', ' +
+      esc(path) +
+      '" aria-label="Dive in: ' +
+      esc(c.name) +
+      ', ' +
+      esc(words.base(path)) +
+      ', ' +
+      size +
+      '">' +
+      kit.icon('looprail') +
+      what +
+      '<span class="nv">Dive in' +
+      chev +
+      '</span></button>'
     );
   }
 

@@ -229,6 +229,25 @@ addEventListener('load', () => {
     }
     return '';
   };
+  // The nested looprails: the chip of a looprail step, the words it
+  // draws, and a dive.
+  const base = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+  const many = (n, one, more) => n + ' ' + (n === 1 ? one : more);
+  const chipOf = (id) => {
+    const b = stopOf(id);
+    return b ? b.parentElement.querySelector(':scope > .nest, :scope > .vnest > .nest') : null;
+  };
+  const meets = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  const at = () => {
+    const m = /[#&]at=([^&]*)/.exec(location.hash);
+    return m ? m[1].split('/').map(decodeURIComponent).join('/') : '';
+  };
+  const lineOf = (f) => same('the stops', order(), ['inputs', ...f.steps.map((s) => s.name), 'outputs']);
+  const fits = (when) => (document.documentElement.scrollWidth > innerWidth ? when + ', the page is ' + document.documentElement.scrollWidth + ' px wide' : '');
+  const home = async () => {
+    location.hash = '#map';
+    await tick();
+  };
   const legendGroup = (name) => $('#lm-legend .lg[data-group="' + name + '"]');
   const items = (name) => [...legendGroup(name).querySelectorAll('.lgi')].map((el) => el.textContent.trim());
   const opened = (fn) => {
@@ -537,6 +556,43 @@ addEventListener('load', () => {
       }
       return '';
     },
+    L13: () => {
+      if (!root) return '';
+      const nested = steps.filter((s) => s.runs || s.kind === 'looprail');
+      const chips = $$('#lm-page-map .lm-map .nest');
+      if (chips.length !== nested.length) return 'the map has ' + chips.length + ' nested chips, want ' + nested.length;
+      for (const s of nested) {
+        const b = stopOf(s.name);
+        const chip = chipOf(s.name);
+        if (!chip) return s.name + ' has no nested chip under it';
+        const c = s.runs && d.files[s.runs.file];
+        if (!c) return s.name + ' runs no file of the document';
+        const size = many(c.steps.length, 'step', 'steps');
+        if (chip.tagName !== 'BUTTON' || chip.dataset.nest !== s.name) return s.name + "'s chip is a " + chip.tagName + ' that dives into ' + chip.dataset.nest;
+        const words =
+          is(s.name + "'s chip's name", chip.getAttribute('aria-label'), 'Dive in: ' + c.name + ', ' + base(s.runs.path) + ', ' + size) ||
+          is(s.name + "'s chip", chip.textContent, base(s.runs.path) + size + (s.for_each ? ' · for each item' : '') + 'Dive in');
+        if (words) return words;
+        if (!chip.querySelector(':scope > svg.ic use[href="#icon-looprail"]')) return s.name + "'s chip has no looprail icon";
+        if (css(chip, 'border-top-style') !== 'dashed') return s.name + "'s chip is not dashed";
+        const r = chip.getBoundingClientRect();
+        const min = wide() ? 40 : 44;
+        if (r.height < min - 0.5 || r.width < 40) return s.name + "'s chip is " + Math.round(r.width) + ' by ' + Math.round(r.height) + ', want ' + min + ' high';
+        const disc = discOf(s.name);
+        if (wide()) {
+          if (b.closest('.sw.up') ? r.bottom > disc.top + 0.5 : r.top < disc.bottom - 0.5) return s.name + "'s chip is not on the outer side of its stop";
+        } else {
+          const row = b.getBoundingClientRect();
+          if (r.top < Math.max(disc.bottom, b.querySelector('.vt').getBoundingClientRect().bottom) - 0.5) return s.name + "'s chip is not under its row";
+          if (Math.abs(r.right - row.right) > 1 || r.left > row.left + parseFloat(css(map(), '--gw')) + 1) return s.name + "'s chip is not the row's full width";
+        }
+        for (const o of stops()) {
+          if (o === b) continue;
+          for (const el of o.querySelectorAll('.si, .nm, .kd')) if (meets(el.getBoundingClientRect(), r)) return s.name + "'s chip covers " + o.dataset.step;
+        }
+      }
+      return fits('with the nested chips');
+    },
     L14: () => {
       if (!root) return '';
       const b = stopOf('inputs');
@@ -798,6 +854,151 @@ addEventListener('load', () => {
         is('the title dived in', document.title, child.name + ': Line map - looprail') ||
         foot(child.path)
       );
+    },
+    // T1-T3 run after H5, which dives, and each starts from the root's
+    // Line map.
+    T1: async () => {
+      await home();
+      const bar = $('#lm-trail');
+      if (shown(bar)) return 'the trail bar shows at the root';
+      if (!dive) return '';
+      const child = d.files[dive.runs.file];
+      const pad = document.body.style.minHeight;
+      document.body.style.minHeight = '4000px';
+      try {
+        const start = history.length;
+        scrollTo(0, 1500);
+        chipOf(dive.name).focus();
+        chipOf(dive.name).click();
+        await tick();
+        if (at() !== dive.name) return 'Dive in writes ' + location.hash;
+        if (history.length !== start + 1) return 'a dive made ' + (history.length - start) + ' history entries';
+        if (scrollY !== 0) return 'a dive left the page at ' + scrollY;
+        const line = lineOf(child);
+        if (line) return 'dived in, ' + line;
+        const back = $('#lm-trail button.lm-back');
+        if (!shown(bar) || !back) return 'dived in, the bar shows no Back';
+        const bad = is('Back', back.textContent, 'Back') || is("Back's name", back.getAttribute('aria-label'), 'Back to ' + root.name) || big(back) || fits('dived in');
+        if (bad) return bad;
+        if (document.activeElement !== back) return 'a dive leaves the focus on ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 60));
+        for (const page of ['state', 'setup']) {
+          $('nav.lm-menu a[data-page="' + page + '"]').click();
+          await tick();
+          if (!shown(bar) || at() !== dive.name) return 'on ' + page + ', dived in, the bar is gone: ' + location.hash;
+          const head = $('#lm-page-' + page + ' .lm-phead');
+          if (!head || !head.textContent.includes(child.name)) return 'the ' + page + " page's head does not name " + child.name;
+          const wide = fits('on ' + page + ' dived in');
+          if (wide) return wide;
+        }
+        $('nav.lm-menu a[data-page="map"]').click();
+        await tick();
+        const deeper = child.steps.find((s) => s.runs && d.files[s.runs.file]);
+        if (deeper) {
+          chipOf(deeper.name).click();
+          await tick();
+          if (at() !== dive.name + '/' + deeper.name) return 'Dive in, one level down, writes ' + location.hash;
+          const up = is("Back's name two levels down", $('#lm-trail button.lm-back').getAttribute('aria-label'), 'Back to ' + base(dive.runs.path));
+          if (up) return up;
+          $('#lm-trail button.lm-back').click();
+          await tick();
+          if (at() !== dive.name) return 'Back from two levels down writes ' + location.hash;
+          if (document.activeElement !== $('#lm-trail button.lm-back')) return 'Back, one level down, leaves the focus off Back';
+        }
+        $('#lm-trail button.lm-back').click();
+        await tick();
+        if (at() || shown(bar)) return 'Back writes ' + location.hash + (shown(bar) ? ', and the bar still shows' : '');
+        const again = lineOf(root);
+        if (again) return 'after Back, ' + again;
+        if (document.activeElement !== chipOf(dive.name)) return 'Back leaves the focus off the chip dived from';
+        chipOf(dive.name).click();
+        await tick();
+        history.back();
+        await tick();
+        if (at() || lineOf(root)) return "the browser's Back writes " + location.hash;
+        history.forward();
+        await tick();
+        if (at() !== dive.name || lineOf(child)) return "the browser's Forward writes " + location.hash;
+        return '';
+      } finally {
+        document.body.style.minHeight = pad;
+        await home();
+      }
+    },
+    T2: async () => {
+      await home();
+      const path = [];
+      const files = [root];
+      for (let f = root; f && path.length < 3; ) {
+        const s = f.steps.find((x) => x.runs && d.files[x.runs.file]);
+        if (!s) break;
+        chipOf(s.name).click();
+        await tick();
+        path.push(s);
+        f = d.files[s.runs.file];
+        files.push(f);
+      }
+      if (!path.length) return '';
+      try {
+        const nav = $('#lm-trail nav.trail');
+        if (!nav || nav.getAttribute('aria-label') !== 'The looprails you dived through') return 'dived in, there is no trail';
+        const crumbs = [...nav.children];
+        if (crumbs.length !== path.length + 1) return 'the trail has ' + crumbs.length + ' crumbs, ' + path.length + ' levels down';
+        const first = crumbs[0];
+        const top = is('the first crumb', first.tagName + ' ' + first.textContent + ' ' + first.dataset.at, 'A ' + root.name + ' ');
+        if (top) return top;
+        if (first.scrollWidth > first.clientWidth + 1) return "the root's name is clipped";
+        for (const [i, s] of path.entries()) {
+          const last = i === path.length - 1;
+          const link = crumbs[i + 1].querySelector(last ? ':scope > b[aria-current="location"]' : ':scope > a[data-at]');
+          if (!link) return 'crumb ' + (i + 1) + ' is no ' + (last ? 'bold current crumb' : 'link');
+          const bad =
+            is('the separator', crumbs[i + 1].querySelector(':scope > .sep[aria-hidden="true"]')?.textContent, '›') ||
+            is('the step of crumb ' + (i + 1), link.querySelector('.tr-s')?.textContent, s.name) ||
+            is('the file of crumb ' + (i + 1), link.querySelector('.tr-f')?.textContent, base(s.runs.path)) ||
+            (last ? '' : is('where crumb ' + (i + 1) + ' goes', link.dataset.at, path.slice(0, i + 1).map((x) => x.name).join('/'))) ||
+            big(link);
+          if (bad) return bad;
+        }
+        if (nav.querySelectorAll('[aria-current="location"]').length !== 1) return 'the trail marks more than one crumb current';
+        if (css(nav, 'flex-wrap') !== 'wrap' || nav.scrollWidth > nav.clientWidth + 1) return 'the trail scrolls sideways';
+        const wide = big(first) || fits(path.length + ' levels down');
+        if (wide) return wide;
+        if (path.length > 1) {
+          crumbs[1].querySelector('a').click();
+          await tick();
+          if (at() !== path[0].name || lineOf(files[1])) return 'the second crumb writes ' + location.hash;
+        }
+        $('#lm-trail nav.trail a.crumb').click();
+        await tick();
+        if (at() || lineOf(root)) return 'the first crumb writes ' + location.hash;
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    T3: async () => {
+      await home();
+      const head = $('#lm-mhead');
+      if (shown(head)) return 'the root shows the head of a child';
+      if (!dive) return '';
+      location.hash = '#map&at=' + encodeURIComponent(dive.name);
+      await tick();
+      try {
+        const child = d.files[dive.runs.file];
+        if (!shown(head)) return 'dived in, the Line map has no head';
+        const fe = dive.for_each;
+        const often = fe ? 'once for each item of ' + fe.text + (fe.max_items !== undefined ? ' (at most ' + fe.max_items + ')' : '') + ', all at once' : 'once';
+        const inputs = (child.inputs || []).filter((i) => i.group === 'static').length;
+        const bad =
+          is('the head', head.querySelector('.lm-child-t')?.textContent, dive.name + ' runs ' + child.name + ' ' + often) ||
+          is("the head's path", head.querySelector('.lm-child-p')?.textContent, child.path + ' · ' + many(child.steps.length, 'step', 'steps') + ' · ' + many(inputs, 'input', 'inputs'));
+        if (bad) return bad;
+        if (!head.querySelector('.lm-child-t > svg')) return 'the head has no looprail shape';
+        if (!head.querySelector('.lm-child-p code .hl')) return "the head's path does not go through syntax.ts";
+        return fits('with the head of a child');
+      } finally {
+        await home();
+      }
     },
   };
 
