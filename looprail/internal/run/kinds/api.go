@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/httpx"
@@ -122,10 +124,14 @@ func renderRequest(f requestFields, sec *secrets, r tmpl.Resolver) (*apiRequest,
 	if jsonBody && req.header.Get("Content-Type") == "" {
 		req.header.Set("Content-Type", "application/json")
 	}
+	req.line = sec.Hide(req.method + " " + req.target)
 	if _, err := req.build(context.Background()); err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return nil, fmt.Errorf("url %s: %w", sec.Hide(req.target), ue.Err)
+		}
 		return nil, err
 	}
-	req.line = sec.Hide(req.method + " " + req.target)
 	return req, nil
 }
 
@@ -140,6 +146,17 @@ func (r *apiRequest) build(ctx context.Context) (*http.Request, error) {
 	}
 	req.Header = r.header.Clone()
 	return req, nil
+}
+
+// named is err with the request named as the step wrote it, its secrets
+// hidden, in place of the URL a *url.Error names: that one is escaped and
+// quoted, so its secrets may show in a form hide does not know.
+func (r *apiRequest) named(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", r.line, ue.Err)
+	}
+	return err
 }
 
 // reply is what a server answered a request: its status, and its body as
@@ -185,7 +202,7 @@ func (r *apiRequest) send(ctx context.Context, t *engine.Task, attempt int, time
 	}
 	resp, err := (&http.Client{Transport: r.transport, CheckRedirect: httpx.NoRedirects}).Do(req)
 	if err != nil {
-		err = timedOutAs(err)
+		err = timedOutAs(r.named(err))
 		res := logs.Entry{Source: logs.SourceAPI, Kind: logs.KindResult, Block: block, Text: r.sec.Hide(err.Error())}
 		if attempt > 0 {
 			res.Data = logs.APIResultData{Attempt: attempt}

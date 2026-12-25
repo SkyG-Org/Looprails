@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,8 +25,13 @@ import (
 
 const secret = "s3cr3t/t0ken+&x"
 
-// noSecret fails when the secret, or its JSON or URL form, shows anywhere
-// the run wrote: its output, its step states or its run folder.
+// quotedSecret is a secret that each quoting and URL escape writes in its
+// own way.
+const quotedSecret = `Pa ss<w>"rd=1;é`
+
+// noSecret fails when either secret, in any of its forms, or the start of
+// secret's query form, shows anywhere the run wrote: its output, its step
+// states or its run folder.
 func noSecret(t *testing.T, r runResult) {
 	t.Helper()
 	states, _ := json.Marshal(r.st.last)
@@ -37,13 +43,40 @@ func noSecret(t *testing.T, r runResult) {
 		}
 		return nil
 	})
+	forms := append(secretForms(secret), secretForms(quotedSecret)...)
 	for where, text := range texts {
-		for _, form := range []string{secret, "s3cr3t%2Ft0ken"} {
+		for _, form := range append(forms, "s3cr3t%2Ft0ken") {
 			if strings.Contains(text, form) {
-				t.Errorf("%s holds the secret:\n%s", where, text)
+				t.Errorf("%s holds the secret %q:\n%s", where, form, text)
 			}
 		}
 	}
+}
+
+// secretForms is each form of v the run must not write: v, its query and
+// path escapes and its URL.EscapedPath segment, and each of those quoted
+// once and twice, as json.Marshal, JSON without HTML escapes, either with
+// / as \/, and strconv.Quote write it inside the quotes. It builds them
+// from the standard library, not with redact.Forms, so a form Forms
+// leaves out still fails noSecret.
+func secretForms(v string) []string {
+	quotings := func(s string) []string {
+		marshalled, _ := json.Marshal(s)
+		html := string(marshalled[1 : len(marshalled)-1])
+		plain := jsonNoHTML(s)
+		quoted := strconv.Quote(s)
+		return []string{html, plain, strings.ReplaceAll(html, "/", `\/`), strings.ReplaceAll(plain, "/", `\/`), quoted[1 : len(quoted)-1]}
+	}
+	segment := (&url.URL{Path: "/" + v}).EscapedPath()
+	var forms []string
+	for _, b := range []string{v, url.QueryEscape(v), url.PathEscape(v), strings.TrimPrefix(segment, "/")} {
+		forms = append(forms, b)
+		for _, once := range quotings(b) {
+			forms = append(forms, once)
+			forms = append(forms, quotings(once)...)
+		}
+	}
+	return forms
 }
 
 // stepLog is the records the step wrote, by kind. It fails when the run
@@ -233,6 +266,79 @@ body = "plain {{ env.WF_TOKEN }}"
 	noSecret(t, r)
 }
 
+// TestAPIStepHidesASecretQuotedOrEscaped runs requests that carry the
+// secret where Go writes it escaped or quoted, the URL's path, its query
+// and its user, and to a server that echoes it escaped as JSON in its own
+// ways, as PHP and Python do.
+func TestAPIStepHidesASecretQuotedOrEscaped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			once, _ := json.Marshal(map[string]string{"k": auth})
+			twice := jsonNoHTML(string(once))
+			io.WriteString(w, `{"php":"`+strings.ReplaceAll(jsonNoHTML(auth), "/", `\/`)+`","twice":"`+twice+`"}`)
+			return
+		}
+		io.WriteString(w, r.Method+" "+r.RequestURI)
+	}))
+	defer srv.Close()
+	for _, c := range []struct {
+		name, value, url, header string
+		// err is what the step's error holds, or "" when it passes with
+		// the body.
+		err, body string
+	}{
+		{name: "path and query of a request that fails", value: quotedSecret, url: "http://127.0.0.1:1/p/{{ env.WF_TOKEN }}?k={{ env.WF_TOKEN }}",
+			err: "GET http://127.0.0.1:1/p/[env.WF_TOKEN]?k=[env.WF_TOKEN]: dial tcp 127.0.0.1:1: "},
+		{name: "user of a url that does not parse", value: quotedSecret, url: "http://u:{{ env.WF_TOKEN }}@127.0.0.1:8080/x",
+			err: "url http://u:[env.WF_TOKEN]@127.0.0.1:8080/x: net/url: invalid userinfo"},
+		{name: "path echoed", value: quotedSecret, url: srv.URL + "/p/{{ env.WF_TOKEN }}", body: "GET /p/[env.WF_TOKEN]"},
+		{name: "header echoed as JSON", value: secret, url: srv.URL, header: "Bearer {{ env.WF_TOKEN }}",
+			body: `{"php":"Bearer [env.WF_TOKEN]","twice":"{\"k\":\"Bearer [env.WF_TOKEN]\"}"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("WF_TOKEN", c.value)
+			headers := ""
+			if c.header != "" {
+				headers = fmt.Sprintf("headers = { Authorization = %q }", c.header)
+			}
+			r := runLooprail(t, fmt.Sprintf(`
+[[step.get]]
+kind = "api"
+description = "Gets."
+url = %q
+%s
+`, c.url, headers), nil)
+			get := r.st.get("get")
+			if c.err != "" {
+				if get.Status != "failed" || !strings.Contains(get.Error, c.err) {
+					t.Errorf("exit %d: %+v, want the error %q", r.code, get, c.err)
+				}
+			} else if r.code != 0 || get.Outputs["body"] != c.body {
+				t.Errorf("exit %d: %+v, want the body %q", r.code, get, c.body)
+			}
+			if res := stepLog(t, r, "get")[logs.KindResult]; strings.HasPrefix(c.err, "GET") && (len(res) != 1 || !strings.HasPrefix(res[0].Text, c.err)) {
+				t.Errorf("result records %+v, want %q", res, c.err)
+			}
+			noSecret(t, r)
+		})
+	}
+}
+
+// jsonNoHTML is s as a JSON string, without its quotes, as a server that
+// does not escape HTML writes it. It repeats redact's own jsonInner on
+// purpose, so the forms the tests expect do not come from the code they
+// test.
+func jsonNoHTML(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		panic(err)
+	}
+	quoted := strings.TrimSuffix(b.String(), "\n")
+	return quoted[1 : len(quoted)-1]
+}
+
 // redirectToTarget starts a server that answers every request with a 307 to
 // a second server. It returns the first one's address, and a func that
 // reports each request the second one got, as its headers and body.
@@ -408,6 +514,48 @@ arguments = { channel = "C1", text = "fail" }
 	a.namesTheLogFolder(t, r, recs)
 	if a.qs[0].Failure.Error != "post answered with an error: no channel [env.WF_TOKEN]" {
 		t.Errorf("failure error %q", a.qs[0].Failure.Error)
+	}
+	noSecret(t, r)
+}
+
+// An mcp step hides a secret a server quotes back, as JSON that escapes no
+// HTML in its text and as Go's %q in its error.
+func TestMCPStepHidesASecretQuotedBack(t *testing.T) {
+	t.Setenv("WF_TOKEN", quotedSecret)
+	s := mcp.NewServer(&mcp.Implementation{Name: "quoter", Version: "1"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "post"}, func(_ context.Context, _ *mcp.CallToolRequest, in postIn) (*mcp.CallToolResult, any, error) {
+		if in.Channel == "fail" {
+			return nil, nil, fmt.Errorf("no channel for %q", in.Text)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: `{"text":"` + jsonNoHTML(in.Text) + `"}`}}}, nil, nil
+	})
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
+	defer srv.Close()
+	r := runLooprail(t, `
+[[step.ok]]
+kind = "mcp"
+description = "Posts."
+url = "{{ inputs.base }}"
+tool = "post"
+arguments = { channel = "C1", text = "{{ env.WF_TOKEN }}" }
+
+[[step.fails]]
+kind = "mcp"
+description = "Posts nowhere."
+needs = ["ok"]
+url = "{{ inputs.base }}"
+tool = "post"
+arguments = { channel = "fail", text = "{{ env.WF_TOKEN }}" }
+`, map[string]any{"base": srv.URL})
+	if ok := r.st.get("ok"); ok.Outputs["text"] != `{"text":"[env.WF_TOKEN]"}` {
+		t.Errorf("exit %d: %+v", r.code, ok)
+	}
+	fails := r.st.get("fails")
+	if fails.Status != "failed" || !strings.Contains(fails.Error, `no channel for "[env.WF_TOKEN]"`) {
+		t.Errorf("exit %d: %+v", r.code, fails)
+	}
+	if got := failedOutput(t, stepLog(t, r, "fails"), logs.SourceMCP); !strings.Contains(got, `no channel for "[env.WF_TOKEN]"`) {
+		t.Errorf("output %q", got)
 	}
 	noSecret(t, r)
 }
