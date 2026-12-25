@@ -96,8 +96,14 @@ namespace looprail.liveDesign {
   const K = looprail.kit;
   const E = looprail.escape.esc;
   const VIEW = 'overview';
-  // The ids the page's own elements take, which no step may.
-  const TAKEN = ['index', VIEW, 'prev', 'next', 'counter', 'picker', 'arrow', 'arrow-fail', 'arrow-hot', 'runbar', 'requests', 'theme-open', 'theme-dialog', 'thm-title', 'thm-mode', 'thm-mode-hint', 'thm-style', 'thm-vision', 'thm-vision-hint', 'lrpick'];
+  // The ids the page's own elements take, which no step may: pageIDs in
+  // render/model.go without the icons, which a Go test keeps the same.
+  const TAKEN = [
+    'index', VIEW, 'prev', 'next', 'counter', 'picker', 'arrow', 'arrow-fail', 'arrow-hot',
+    'runbar', 'requests', 'theme-open', 'theme-dialog', 'thm-title', 'thm-mode', 'thm-mode-hint', 'thm-style', 'thm-vision', 'thm-vision-hint', 'lrpick',
+    'lrq-title', 'lrq-panel', 'lrq-error', 'lrq-text', 'lrq-fix', 'lrc-title', 'lrc-sub', 'lrm-title', 'lrm-sub', 'lio-title', 'lop-box',
+    'rout-title', 'runkill-title', 'runkill-words', 'signal-title', 'signal-words',
+  ];
 
   function slug(text: string): string {
     const s = String(text).replace(/[^A-Za-z0-9._-]/g, '_');
