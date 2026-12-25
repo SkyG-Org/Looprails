@@ -3,7 +3,8 @@
 # YYYY.M.D-dev+<rev>, which every other CLI build is. An uncommitted tree's rev
 # ends in -dirty. day is the bare YYYY.M.D, the label the website shows.
 # python is the PEP 440 form of that date for a local build. A public Python
-# release passes its own version into the dist derivation.
+# release passes day, the date of its looprail release, into the dist
+# derivation as its version.
 self:
 let
   date = self.lastModifiedDate;
