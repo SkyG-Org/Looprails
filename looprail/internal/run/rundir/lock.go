@@ -176,12 +176,19 @@ func recordPID(lock *os.File) error {
 // file. Elsewhere, with no fdinfo in /proc to ask, Owner trusts a held lock
 // and the PID it records, so a probe of the lock by another process at the
 // moment a dead run's PID is reused can still name that PID.
+//
+// On Linux the caller must be able to read /proc/<pid>/fd of the runner:
+// a runner of another user is an error that says so, and a runner in
+// another PID namespace, as in another container sharing the run folder,
+// reads as no process running the run.
 func Owner(dir string) (int, error) {
 	pid, fi, err := recordedPID(dir)
 	if err != nil {
 		return 0, err
 	}
-	if !holds(pid, fi) {
+	if ok, err := holds(pid, fi); err != nil {
+		return 0, fmt.Errorf("the run in %s: %w", dir, err)
+	} else if !ok {
 		return 0, noOwner(dir)
 	}
 	return pid, nil
