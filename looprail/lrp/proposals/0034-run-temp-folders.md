@@ -27,8 +27,8 @@ A run needs temporary folders with configurable sharing, size limits and lifetim
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `max_size` | string | no limit | The most the folder may hold: a number then a unit, with no space. The decimal units are `B`, `KB`, `MB`, `GB` and `TB`, each 1000 times the last. The binary units are `KiB`, `MiB`, `GiB` and `TiB`, each 1024 times the last. The number is more than zero, and may have a fraction, as `1.5GiB`. |
-| `on_full` | `evict` or `fail` | `evict` | What happens when the folder holds more than `max_size`. See [The size limit](#the-size-limit-lrp-0034). Needs `max_size`. |
+| `max_size` | string | no limit | The most the folder may hold. `""` means unset. Write a positive number followed by a unit with no space, as in `1.5GiB`. The decimal units are `B`, `KB`, `MB`, `GB` and `TB`, each 1000 times the last. The binary units are `KiB`, `MiB`, `GiB` and `TiB`, each 1024 times the last. |
+| `on_full` | `evict`, `fail` or `""` | `evict` | What happens when the folder exceeds [the size limit](#the-size-limit-lrp-0034). `""` means unset. A nonempty `on_full` requires `max_size`. |
 | `share` | true or false | true | Whether the steps of the looprails this run runs see the folder. See [Child looprails](#child-looprails-lrp-0034). |
 
 An entry with any other key fails at load, naming it.

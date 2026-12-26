@@ -1188,6 +1188,9 @@ def "test the lrp check exempts only the two tmpdir blank wrappers" [] {
     { path: $.'$defs'.tmpdir.properties.other, to: $blank_action, why: "a different property in the tmpdir definition" }
     { path: $.'$defs'.tmpdir.properties.max_size.anyOf.1.pattern, to: '^.*$', why: "a changed pattern" }
     { path: $.'$defs'.tmpdir.properties.on_full.anyOf.1.enum, to: [evict fail stop], why: "a changed enum" }
+    { path: $.'$defs'.tmpdir.properties.on_full.anyOf.1, to: { enum: $action.enum, minLength: 1 }, why: "another constraint inside the alternative" }
+    { path: $.'$defs'.tmpdir.properties.on_full, to: ($blank_action | insert enum [evict]), why: "an enum beside the anyOf" }
+    { path: $.'$defs'.tmpdir.properties, to: ($accepted.'$defs'.tmpdir.properties | reject max_size | insert min_size $blank_size), why: "a renamed field that accepts blank" }
     { path: $.'$defs'.tmpdir.properties.on_full.anyOf.0.const, to: stop, why: "a nonempty alternative" }
     { path: $.'$defs'.tmpdir.properties.on_full.anyOf, to: ($blank_action.anyOf | append { const: stop }), why: "a third alternative" }
     { path: $.'$defs'.tmpdir.properties.on_full.type, to: integer, why: "a changed property type" }

@@ -172,13 +172,13 @@ func (m *model) object(t reflect.Type, name, where string) map[string]any {
 		if f.Type != "" {
 			r.Type = f.Type
 		}
-		r.Rules = append(schemaRules(f.Schema), f.Rules...)
+		r.Rules = append(schemaRules(f.Schema, f.Blank), f.Rules...)
 		if f.Blank {
 			blank(s)
 			r.Rules = append(r.Rules, "Empty means unset.")
 		}
 		if len(f.Elem) > 0 {
-			r.Rules = append(r.Rules, prefixRules("Each entry: ", schemaRules(f.Elem))...)
+			r.Rules = append(r.Rules, prefixRules("Each entry: ", schemaRules(f.Elem, false))...)
 		}
 		if f.OrString {
 			s = orString(s)
@@ -326,7 +326,7 @@ func plural(typ string) string {
 	return typ
 }
 
-func schemaRules(kw map[string]any) []string {
+func schemaRules(kw map[string]any, allowBlank bool) []string {
 	var out []string
 	for _, k := range slices.Sorted(maps.Keys(kw)) {
 		switch v := kw[k].(type) {
@@ -335,9 +335,12 @@ func schemaRules(kw map[string]any) []string {
 				out = append(out, "No entry may be listed twice.")
 			}
 		case []string:
-			switch k {
-			case "enum":
-				out = append(out, "Must be "+oneOf(v)+".")
+			if k == "enum" {
+				if allowBlank {
+					out = append(out, "If nonempty, use "+codeList(v, "or")+".")
+				} else {
+					out = append(out, "Must be "+oneOf(v)+".")
+				}
 			}
 		case map[string]any:
 			if k == "propertyNames" {
