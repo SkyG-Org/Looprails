@@ -91,12 +91,7 @@ name = "blank"
 
 [config.tmpdirs]
 GOCACHE = { max_size = "", on_full = "" }
-
-[[step.a]]
-kind = "shell"
-description = "Runs a."
-run = ["true"]
-`,
+` + exShell,
 	},
 	{Name: "tmpdir-name", Rule: "tmpdir-name", TOML: exTmpBase + "\n[config.tmpdirs]\n\"1A\" = {}\n", Err: "config.tmpdirs.1A: a variable's name is letters, digits and _, not starting with a digit", SchemaRejects: true},
 	{Name: "tmpdir-reserved", Rule: "tmpdir-reserved", TOML: exTmpBase + "\n[config.tmpdirs]\nPATH = {}\n", Err: "config.tmpdirs.PATH: PATH is reserved; a temp folder may not be one of PATH, PWD, or start with LOOPRAIL_, which looprail uses itself", SchemaRejects: true},

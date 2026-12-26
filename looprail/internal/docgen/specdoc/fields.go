@@ -303,7 +303,7 @@ var fields = map[string]field{
 		Rules: []string{"A size is a number above zero, with an optional fraction, then `B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`, with no space."},
 	},
 	"tmpdir.on_full": {
-		Desc:   "What happens when the folder holds more than `max_size`: `evict` removes the files changed least recently, `fail` fails the step that found it over. Unset, it is `evict`. Needs `max_size`. See [The size limit](#the-size-limit).",
+		Desc:   "A nonempty `on_full` requires `max_size`. If the folder exceeds the limit, `evict` (the default) removes the files changed least recently and `fail` fails the step. See [The size limit](#the-size-limit).",
 		Schema: map[string]any{"enum": spec.OnFulls}, Blank: true,
 	},
 	"tmpdir.share": {Desc: "Whether the steps of the looprails this run runs see the folder. Unset, it is true. See [Child looprails](#temp-folders-and-child-looprails)."},

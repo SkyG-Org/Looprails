@@ -244,9 +244,9 @@ class Tmpdir(_Model):
     """
 
     on_full: TmpdirOnFull | None = None
-    """What happens when the folder holds more than `max_size`: `evict` removes the files changed
-    least recently, `fail` fails the step that found it over. Unset, it is `evict`. Needs
-    `max_size`. See [The size limit](#the-size-limit).
+    """A nonempty `on_full` requires `max_size`. If the folder exceeds the limit, `evict` (the
+    default) removes the files changed least recently and `fail` fails the step. See [The size
+    limit](#the-size-limit).
     """
 
     share: StrictBool | None = None
