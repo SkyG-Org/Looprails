@@ -1,5 +1,5 @@
 use cli.nu [no-command]
-use shared.nu [root git-locked work-branch push-branch commit-message refuse-staged-executables]
+use shared.nu [merging root git-locked work-branch push-branch commit-message refuse-staged-executables]
 
 # Commands that update main, start a review base, or commit and push the work.
 export def --wrapped "main branch" [...words: string] { no-command branch $words }
@@ -80,4 +80,19 @@ export def "main branch start" [
     ^git -C $top rev-parse HEAD | str trim
   }
   {base: $sha} | to json --raw
+}
+
+# Stage for Nix. Leave an open merge to merge settle.
+export def "main branch checkpoint" [enabled: bool] {
+  let top = root
+  if $enabled and not (merging $top) {
+    main branch commit "Checkpoint coder changes" --push
+  } else {
+    ^git -C $top add -A
+  }
+}
+
+# Publish committed work without staging an open merge.
+export def "main branch publish" [enabled: bool] {
+  if $enabled { push-branch (root) }
 }

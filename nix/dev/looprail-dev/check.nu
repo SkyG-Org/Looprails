@@ -282,6 +282,7 @@ export const looprail_titles = [
   ["planned-next-simple.toml" "Planned Next (Simple)"]
   ["release.toml" "Release"]
   ["review.toml" "Review"]
+  ["task-single.toml" "Single Task"]
   ["ticket-batch.toml" "Ticket Batch"]
   ["ticket-single.toml" "Single Ticket"]
   ["ticket-single-waves.toml" "Single Ticket in Waves"]

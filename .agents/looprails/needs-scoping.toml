@@ -32,7 +32,7 @@
 [metadata]
 name = "Needs Scoping"
 description = "Takes the tickets that need scoping from the Looprails: Roadmap columns a person picks (Planned Next (Simple) with the [Needs Scoping] prefix, Backlog, Needs Scoping, Follow Up and Community), checks each ticket's claims against origin/main, then settles them one at a time: it offers the routes with their costs and a recommendation, records the person's answer as a comment on the ticket, rewrites the description in place, and drops the [Needs Scoping] prefix. Nothing is implemented."
-spec_version = "1.2.5"
+spec_version = "1.2.8"
 
 [config]
 enable_nix = true
@@ -328,12 +328,14 @@ outputs = {
 state_update = { append = [{ scopes = "{{ outputs.scope }}" }] }
 
 [[step.pick]]
-kind = "shell"
+kind = "script"
 description = "Takes the first ticket whose answer is not recorded yet, as this round's, with the words of its question and its routes, the recommended one picked; with every ticket settled it gives none, and no question is asked."
 needs = ["scope"]
-run = [
-  '''jq '(.answered // []) as $a | [.scopes[] | select((.issue as $i | $a | index($i)) == null)] as $left | ($left[0] // null) as $t | (if $t == null then "" else ([($t.options[] | select(.id == $t.recommendation) | .label)] | first // "") end) as $rec | {left: ($left | length), ask: (if $t == null then "" else "\($t.summary)\n\n\($t.plan)\n\n\(if $rec == "" then "" else "My pick is \($rec)." end)\n\nWhich route?" end), options: (if $t == null then [] else [$t.options[] | {id: .id, label: .label, description: .description, selected: (.id == $t.recommendation), issue: $t.issue, title: $t.title, column: $t.column, need: $t.need, summary: $t.summary, plan: $t.plan}] end)}' "$LOOPRAIL_STATE" > $LOOPRAIL_OUTPUTS''',
-]
+runtime = "jq"
+input = { answered = "{{ state.answered }}", scopes = "{{ state.scopes }}" }
+script = '''
+(.answered // []) as $a | [.scopes[] | select((.issue as $i | $a | index($i)) == null)] as $left | ($left[0] // null) as $t | (if $t == null then "" else ([($t.options[] | select(.id == $t.recommendation) | .label)] | first // "") end) as $rec | {left: ($left | length), ask: (if $t == null then "" else "\($t.summary)\n\n\($t.plan)\n\n\(if $rec == "" then "" else "My pick is \($rec)." end)\n\nWhich route?" end), options: (if $t == null then [] else [$t.options[] | {id: .id, label: .label, description: .description, selected: (.id == $t.recommendation), issue: $t.issue, title: $t.title, column: $t.column, need: $t.need, summary: $t.summary, plan: $t.plan}] end)}
+'''
 outputs = {
   left = {
     description = "How many tickets are still to settle; 0 when every one is settled.",
@@ -430,24 +432,28 @@ state_update = {
 }
 
 [[step.more]]
-kind = "shell-gate"
+kind = "script-gate"
 description = "Passes when every ticket the sweep took has its answer recorded, and sends the run back to pick the next one otherwise, so a person answers one ticket at a time."
 needs = ["apply"]
-run = [
-  "jq -e '(.scopes | length) == (.answered | length)' \"$LOOPRAIL_STATE\" > /dev/null"
-]
-accept_exit = [0]
+runtime = "jq"
+input = { scopes = "{{ state.scopes }}", answered = "{{ state.answered }}" }
+script = "(.scopes | length) == (.answered | length)"
 on_fail = "pick"
 max_loops = 40
 
 [[step.report]]
-kind = "shell"
+kind = "script"
 description = "Summarises the sweep as Markdown: the tickets taken with the column each came from and what each needed, and the route the person picked."
 needs = ["more"]
-run = [
-  '''jq -r --arg sha {{ steps.list.outputs.main_sha }} '. as $s | "Checked against origin/main at \($sha). \($s.scopes | length) ticket(s) taken; \($s.picks | length) settled.\n", ([$s.scopes[] | . as $r | (([$s.picks[] | select(.issue == $r.issue) | "**\(.label)**"] | first) // "not settled") as $p | "- #\($r.issue) \($r.title) (\($r.column), \($r.need)): \($p)"] | join("\n"))' "$LOOPRAIL_STATE" > $TMPDIR/summary.md''',
-  '''jq --rawfile summary $TMPDIR/summary.md '{summary: $summary, settled: (.picks | length), swept: (.scopes | length)}' "$LOOPRAIL_STATE" > $LOOPRAIL_OUTPUTS''',
-]
+runtime = "jq"
+input = {
+  sha = "{{ steps.list.outputs.main_sha }}",
+  scopes = "{{ state.scopes }}",
+  picks = "{{ state.picks }}"
+}
+script = '''
+.sha as $sha | . as $s | (["Checked against origin/main at \($sha). \($s.scopes | length) ticket(s) taken; \($s.picks | length) settled.\n", ([$s.scopes[] | . as $r | (([$s.picks[] | select(.issue == $r.issue) | "**\(.label)**"] | first) // "not settled") as $p | "- #\($r.issue) \($r.title) (\($r.column), \($r.need)): \($p)"] | join("\n"))] | join("\n") + "\n") as $summary | {summary: $summary, settled: (.picks | length), swept: (.scopes | length)}
+'''
 outputs = {
   summary = {
     description = "The sweep as Markdown: the tickets taken with their column and what each needed, and the route the person picked.",

@@ -366,11 +366,15 @@ export def "main decide review-diff" [
   { diff: $cut.diff, patch: $copy } | to json --raw
 }
 
+def review-decisions [] {
+  open --raw ($env.LOOPRAIL_CURRENT_RUN_DIR | path join state.json) | from json | get inputs.decisions | default []
+}
+
 # The diff the audit sees for one of review.toml's findings.
 #
 # Review.toml runs this once per finding. Its title and body come in
 # FINDING_TITLE and FINDING_BODY, and the task and the decisions the audit's
-# state holds in AUDIT_TASK and AUDIT_DECISIONS. Prints {"audit_diff": <the
+# state holds in AUDIT_TASK and the review run inputs. Prints {"audit_diff": <the
 # diff>}. The diff is the sections of the FILES the finding lists, without
 # generated files, when the audit's whole state then fits the size limit;
 # failing that, or when it lists no file the diff changes, the whole diff
@@ -386,7 +390,7 @@ export def "main decide audit-slice" [
   if ($title | is-empty) or ($body | is-empty) {
     error make --unspanned { msg: "Set FINDING_TITLE and FINDING_BODY to the finding's title and body." }
   }
-  let others = [$title $body ($files | to json --raw) ($env.AUDIT_TASK? | default "") ($env.AUDIT_DECISIONS? | default "")]
+  let others = [$title $body ($files | to json --raw) ($env.AUDIT_TASK? | default "") (review-decisions | to json --raw)]
     | each {|t| size-of $t } | math sum
   let diff = open --raw $patch | decode utf-8
   let slice = audit-slice $diff $files $others (generated-files (root))
@@ -405,7 +409,7 @@ export def "main decide audit-slice" [
 # A looprail cannot hand a shell step a list of objects, so the findings come
 # from the run state's findings, which the review step sets, in
 # $LOOPRAIL_STATE. A source is task, summary or decisions, whose texts come in
-# CITE_TASK, CITE_SUMMARY and CITE_DECISIONS, the last the JSON list of
+# CITE_TASK, CITE_SUMMARY and the review run inputs, the last the list of
 # {question, answer} review takes, or a path:line of the worktree, the
 # directory this runs in. A quote is kept when it occurs, its whitespace
 # collapsed, in its source's text, whatever the line; for a file, anywhere in
@@ -417,7 +421,7 @@ export def "main decide audit-slice" [
 # to stderr each quote it drops.
 export def "main decide cite" [] {
   let findings = lr-get-state findings | default []
-  let decisions = $env.CITE_DECISIONS? | default "" | if ($in | is-empty) { [] } else { $in | from json | default [] }
+  let decisions = review-decisions
   let texts = {
     task: ($env.CITE_TASK? | default "")
     summary: ($env.CITE_SUMMARY? | default "")

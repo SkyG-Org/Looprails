@@ -5,7 +5,7 @@
 [metadata]
 name = "Review"
 description = "Reviews the worktree's change since base once, keeps of the evidence each finding quotes only what it finds in the source the quote names, has the jev decision model sort each finding, from the part of the diff for the files it lists, into one of 14 categories, which the table audit_routes in looprail-dev's decide.nu routes to must_fix, optional_fix or ignore, and hands back the must_fix and optional_fix ones, each with its category, files and evidence, with any it left unanswered in must_fix."
-spec_version = "1.1.0"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -262,7 +262,7 @@ description = "Keeps in each of the review's findings only the evidence whose qu
 needs = ["review"]
 cwd = "{{ inputs.worktree }}"
 run = [
-  "CITE_TASK={{ inputs.task }} CITE_SUMMARY={{ inputs.summary }} CITE_DECISIONS=\"$(jq -c '.inputs.decisions' \"$LOOPRAIL_CURRENT_RUN_DIR/state.json\")\" looprail-dev decide cite > \"$LOOPRAIL_OUTPUTS\""
+  "CITE_TASK={{ inputs.task }} CITE_SUMMARY={{ inputs.summary }} looprail-dev decide cite > \"$LOOPRAIL_OUTPUTS\""
 ]
 outputs = {
   findings = {
@@ -303,7 +303,7 @@ when = "{{ steps.review.outputs.clean == false }}"
 for_each = "{{ steps.cite.outputs.findings }}"
 cwd = "{{ inputs.worktree }}"
 run = [
-  "set -- {{ steps.diff.outputs.patch }} -- {{ each.files }}; FINDING_TITLE={{ each.title }} FINDING_BODY={{ each.body }} AUDIT_TASK={{ inputs.task }} AUDIT_DECISIONS=\"$(jq -c '.inputs.decisions' \"$LOOPRAIL_CURRENT_RUN_DIR/state.json\")\" looprail-dev decide audit-slice \"$@\" > \"$LOOPRAIL_OUTPUTS\""
+  "set -- {{ steps.diff.outputs.patch }} -- {{ each.files }}; FINDING_TITLE={{ each.title }} FINDING_BODY={{ each.body }} AUDIT_TASK={{ inputs.task }} looprail-dev decide audit-slice \"$@\" > \"$LOOPRAIL_OUTPUTS\""
 ]
 outputs = {
   audit_diff = {

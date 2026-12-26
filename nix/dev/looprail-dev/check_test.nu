@@ -11,6 +11,7 @@ use branch.nu *
 use diff.nu *
 use autofix.nu *
 use merge.nu *
+use task.nu *
 use ticket.nu [ticket-of prs-for]
 use pr.nu [body-for-base issue-to-close]
 use worktree.nu *
@@ -1351,11 +1352,18 @@ def "test diff --base shows what changed after base and leaves out what a merge 
   rm --recursive --force $top $origin $other
 }
 
+def "test task branch and reuse" [] {
+  let task = main task read abc | from json
+  assert equal $task.branch "task/ba7816bf8f01"
+  assert equal $task.start "origin/main"
+  let resumed = main task read abc --reuse $task.branch | from json
+  assert equal $resumed.start "origin/task/ba7816bf8f01"
+  assert str contains $resumed.task $task.branch
+}
+
 def "test ticket read hands the code loop origin/main as its base" [] {
   let found = ticket-of { number: 7, title: "Fix it", body: "", comments: [], issueType: null } ".worktrees"
-  assert equal $found.items.0.base "origin/main"
-  assert equal $found.items.0.remote "origin/main"
-  assert equal $found.items.0.merge_main "Fix it"
+  assert equal $found.start "origin/main"
   assert equal $found.branch "feature/7/fix-it"
 }
 
@@ -1374,21 +1382,17 @@ def "test ticket read names a ticket branch and hands a task the ticket branch a
   assert equal $ticket.branch "ticket/7/fix-it"
   let task = ticket-of ($issue | merge { number: 9 }) ".worktrees" "ticket/7/fix-it"
   assert equal $task.branch "feature/9/fix-it"
-  assert equal $task.items.0.base "origin/ticket/7/fix-it"
-  assert equal $task.items.0.remote "origin/ticket/7/fix-it"
+  assert equal $task.start "origin/ticket/7/fix-it"
 }
 
 def "test ticket read --reuse starts from the earlier branch and catches it up with the base first" [] {
   let issue = { number: 7, title: "Fix it", body: "", comments: [], issueType: null }
   let fresh = ticket-of $issue ".worktrees" "ticket/3/x"
   assert equal $fresh.start "origin/ticket/3/x"
-  assert equal $fresh.catch_up []
   let reused = ticket-of $issue ".worktrees" "ticket/3/x" "" "bug/7/old"
   assert equal $reused.branch "bug/7/old"
   assert equal $reused.worktree ".worktrees/bug-7-old"
   assert equal $reused.start "origin/bug/7/old"
-  assert equal ($reused.catch_up | length) 1
-  assert equal ($reused.catch_up.0 | reject task) { worktree: ".worktrees/bug-7-old", merge_main: "Fix it", remote: "origin/ticket/3/x", resolve: true }
   assert str contains $reused.task "bug/7/old already holds work"
 }
 
@@ -1543,25 +1547,26 @@ def "test merge start opens a merge of a moved main, and settle hands back a con
 
   do $push_main main.txt "main\n"
   "work\n" | save ($top | path join work.txt)
-  assert equal (do $in_top { main merge start "" }) { conflicted: false, clean: [] } "an empty message merges nothing"
+  assert equal (do $in_top { main merge start "" }) { conflicted: false, clean: false } "an empty message merges nothing"
   let start = do $in_top { main merge start "the work" }
-  assert equal $start { conflicted: false, clean: [{ worktree: (^git -C $top rev-parse --show-toplevel | str trim) }] }
+  assert equal $start { conflicted: false, clean: true }
   assert equal (^git -C $top log -1 --format=%s | str trim) "the work"
   assert (merging $top)
 
   { failures: [{ name: docs, status: failed, report: "too long" }] } | to json | save --force $state
   let broken = do $in_top { main merge settle "the work" false }
+  assert $broken.needs_fix
   assert equal ($broken.feedback | get title) ["Fix the checks the merge of origin/main broke"]
   assert str contains $broken.feedback.0.body "fail on it: docs."
   assert (merging $top) "a broken merge stays open"
 
   { failures: [] } | to json | save --force $state
-  assert equal (do $in_top { main merge settle "the work" false }) { feedback: [] }
+  assert equal (do $in_top { main merge settle "the work" false }) { feedback: [], needs_fix: false }
   assert not (merging $top) "a passing merge is committed"
 
   do $push_main file.txt "main side\n"
   "branch side\n" | save --force ($top | path join file.txt)
-  assert equal (do $in_top { main merge start "more work" }) { conflicted: true, clean: [] }
+  assert equal (do $in_top { main merge start "more work" }) { conflicted: true, clean: false }
   let conflict = do $in_top { main merge settle "more work" true }
   assert equal ($conflict.feedback | get title) ["Resolve the conflicts of the merge of origin/main"]
   assert str contains $conflict.feedback.0.body "conflicts in: file.txt."
@@ -1629,12 +1634,15 @@ def "test worktree add records the ticket, its commits carry it once, and worktr
   let path = do $add
   assert equal (do $add) $path "a resumed run keeps the worktree"
   "work\n" | save ($path | path join work.txt)
-  do { cd $path; main branch commit "Fix it" } | ignore
+  do { cd $path; main branch checkpoint false }
+  assert equal (^git -C $path rev-parse HEAD) (^git -C $top rev-parse HEAD)
+  do { cd $path; main branch checkpoint true } | ignore
+  assert equal (^git -C $origin rev-parse $branch) (^git -C $path rev-parse HEAD)
   "docs\n" | save ($path | path join docs.txt)
   do { cd $path; main branch commit "(issue-5): Fix it - Sync the docs (#5)" } | ignore
   assert equal (^git -C $path log --format=%s origin/main..HEAD | lines) [
     "(issue-5): Fix it - Sync the docs (#5)"
-    "(issue-5): Fix it (#5)"
+    "(issue-5): Fix it - Checkpoint coder changes (#5)"
   ]
   ^git -C $path push -q origin $"($branch):main"
   do { cd $top; main worktree remove $path }
@@ -1899,8 +1907,8 @@ def main [] {}
 # Every command main.nu defines, as it is typed after `looprail-dev`.
 const nested_commands = [
   "check" "check list" "hook" "hook pre-commit" "hook pre-push" "auto-fix" "lint" "test" "gen" "gen site" "run" "demo"
-  "diff" "branch" "branch update-main" "branch start" "branch commit" "merge" "merge start" "merge settle"
-  "worktree" "worktree add" "worktree remove" "ticket" "ticket read" "ticket pr" "pr" "pr open" "pr merge" "pr scrap"
+  "diff" "branch" "branch update-main" "branch start" "branch commit" "branch checkpoint" "branch publish" "merge" "merge start" "merge settle"
+  "worktree" "worktree add" "worktree remove" "task" "task read" "task pr" "ticket" "ticket read" "ticket pr" "pr" "pr open" "pr merge" "pr scrap"
   "scope" "scope read" "scope print" "scope issues" "scope link" "wave" "wave open" "wave report" "wave close"
   "followup" "followup list" "followup check" "followup items" "followup close" "followup report"
   "planned" "planned list" "planned checklist" "planned check-review" "planned triage" "planned check" "planned done"
@@ -1911,7 +1919,7 @@ const nested_commands = [
 ]
 
 # The commands looprail-dev had before it was cut down, none of which is left.
-const removed_commands = [task review ci parallel atlas project issue]
+const removed_commands = [review ci parallel atlas project issue]
 
 def "test every command is nested under its use and no flat name is left" [] {
   let main = $looprail_dev | path join main.nu
@@ -2066,6 +2074,7 @@ def main [] {
     { name: "diff snapshots the checkout against the selected remote branch", run: { test diff snapshots the checkout against the selected remote branch } }
     { name: "branch start commits the work once, and with a base commits nothing", run: { test branch start commits the work once, and with a base commits nothing } }
     { name: "diff --base shows what changed after base and leaves out what a merge of origin/main brought, and all of it on main", run: { test diff --base shows what changed after base and leaves out what a merge of origin/main brought, and all of it on main } }
+    { name: "task branch and reuse", run: { test task branch and reuse } }
     { name: "ticket read hands the code loop origin/main as its base", run: { test ticket read hands the code loop origin/main as its base } }
     { name: "ticket read names the branch from the issue type, whatever the labels", run: { test ticket read names the branch from the issue type, whatever the labels } }
     { name: "ticket read names a ticket branch and hands a task the ticket branch as its base", run: { test ticket read names a ticket branch and hands a task the ticket branch as its base } }

@@ -8,7 +8,7 @@
 [metadata]
 name = "Planned Next (Simple)"
 description = "Takes every open ticket of the Planned Next (Simple) column of the Looprails: Roadmap project: triages each one against origin/main, asks a person to review the proposed categories, retitles those that need scoping [Needs Scoping] and moves those too big for one agent to Planned Next (Complex), each with a comment that says why, then runs ticket-batch on the ready ones, which asks whether to plan waves or run all ready tickets in parallel in one wave and runs the waves into main, each ticket on its own pull request into main that closes it."
-spec_version = "1.2.4"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -326,6 +326,13 @@ description = "Runs ticket-batch on the ready tickets, which asks whether to pla
 needs = ["apply-triage"]
 for_each = "{{ steps.apply-triage.outputs.items }}"
 looprail = ".agents/looprails/ticket-batch.toml"
+input = {
+  tickets = "{{ each.tickets }}",
+  triage = "{{ each.triage }}",
+  worktrees_root = "{{ each.worktrees_root }}",
+  checkout = "{{ each.checkout }}",
+  check_main = "{{ each.check_main }}"
+}
 state_update = { append = [{ reports = "{{ outputs.report }}" }] }
 
 [[step.cleanup]]

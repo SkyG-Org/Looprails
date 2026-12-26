@@ -20,7 +20,7 @@ def "test every tag question is a yes-no question" [] {
 }
 
 def "test the categories table holds the tag questions" [] {
-  let run = file-issue | get step.categories.0.run | str join "\n"
+  let run = file-issue | get step.categories.0.script
   let keys = $run | parse --regex '\{key: "(?<key>[a-z_]+)", label: "[^"]+", cutoff: [0-9.]+\}' | get key | sort
   assert equal $keys (tagged) "every tag question has a label and a cutoff in categories, and every row a question"
 }
@@ -51,7 +51,7 @@ def step-script [name: string, values: record] {
     } $in
 }
 
-# A run of step NAME with gh faked: GH_DIR holds what it answers, comments.json
+# A run of step NAME with gh faked: GH_DIR holds what it answers, comments.tsv
 # for the issue's comments and labels for the repository's labels, one per
 # line, and gets calls, one line per call, and body-<n> for each body sent.
 def run-step [name: string, values: record, state: record, inputs: record, comments: list, labels: list] {
@@ -62,7 +62,7 @@ def run-step [name: string, values: record, state: record, inputs: record, comme
 printf "%s\n" "$*" >> "$GH_DIR/calls"
 for a in "$@"; do case "$a" in body=*) n=$(ls "$GH_DIR" | grep -c "^body-"); printf "%s" "${a#body=}" > "$GH_DIR/body-$n" ;; esac; done
 case "$1 $2" in
-  "api --paginate") cat "$GH_DIR/comments.json" ;;
+  "api --paginate") cat "$GH_DIR/comments.tsv" ;;
   "api -X") ;;
   "api repos/"*) echo $((500 + $(ls "$GH_DIR" | grep -c "^body-"))) ;;
   "label list") cat "$GH_DIR/labels" ;;
@@ -71,7 +71,8 @@ esac
 '
   $gh | save --raw ($bin | path join gh)
   ^chmod +x ($bin | path join gh)
-  $comments | to json | save --raw ($dir | path join comments.json)
+  $comments | each {|c| [$c.user.login ($c.body | lines | first) ($c.id | into string)] | str join "	" } | str join "
+" | save --raw ($dir | path join comments.tsv)
   $labels | str join "\n" | save --raw ($dir | path join labels)
   "" | save --raw ($dir | path join calls)
   $state | to json | save --raw ($dir | path join state.json)
@@ -84,6 +85,11 @@ esac
     LOOPRAIL_CURRENT_RUN_DIR: ($dir | path join run)
     LOOPRAIL_OUTPUTS: ($dir | path join outputs.json)
   }
+  let values = if $name == "comment" {
+    let data = { status: ($values | get "steps.status.outputs.status"), scoping: $state.scoping, evidence: ($inputs.evidence? | default []) }
+    let rendered = $data | to json | ^jq (file-issue | get step.render.0.script) | from json
+    $values | merge { "steps.render.outputs.scoping": $rendered.scoping, "steps.render.outputs.evidence": $rendered.evidence }
+  } else { $values }
   let out = with-env $env_vars { ^sh -c (step-script $name $values) | complete }
   let bodies = ls $dir | where {|f| ($f.name | path basename) starts-with "body-" } | get name | sort | each {|f| open --raw $f }
   let result = {
@@ -194,8 +200,18 @@ def "test file creates each missing label and puts every label on the issue" [] 
 }
 
 
+def "test source checks collapse whitespace and reject missing quotes" [] {
+  let values = { each.source: body, inputs.body: "a  line\nand another", inputs.title: "Title" }
+  for case in [[quote matched]; ["line and" true] ["invented" false] ["  " false]] {
+    let r = run-step verify ($values | merge { "each.quote": $case.quote }) {} {} [] []
+    assert equal $r.exit 0 $r.stderr
+    assert equal ($r.outputs | from json | get matched) $case.matched
+  }
+}
+
 def main [] {
   let tests = [
+    { name: "source checks collapse whitespace and reject missing quotes", run: { test source checks collapse whitespace and reject missing quotes } }
     { name: "every tag question is a yes-no question", run: { test every tag question is a yes-no question } }
     { name: "the categories table holds the tag questions", run: { test the categories table holds the tag questions } }
     { name: "the state keys are the tag questions and unclassified", run: { test the state keys are the tag questions and unclassified } }

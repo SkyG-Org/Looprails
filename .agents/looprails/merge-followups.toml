@@ -8,7 +8,7 @@
 [metadata]
 name = "Merge Follow-ups"
 description = "Merges the open follow-up issues on the Looprails: Roadmap project into fewer, grouped issues: verifies each follow-up's findings against origin/main, groups the ones that still apply into what one pull request can do, files each group as a needs-scoping issue once a person agrees, closes the follow-ups it merged and those found obsolete, and writes a report."
-spec_version = "1.2.1"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -283,6 +283,12 @@ description = "Files each group through file-issue.toml, which rates its effort 
 needs = ["items"]
 for_each = "{{ steps.items.outputs.items }}"
 looprail = ".agents/looprails/file-issue.toml"
+input = {
+  title = "{{ each.title }}",
+  body = "{{ each.body }}",
+  type = "{{ each.type }}",
+  ask_on_duplicates = "{{ each.ask_on_duplicates }}"
+}
 state_update = {
   append = [
     { filed = "{{ outputs.number }}" },

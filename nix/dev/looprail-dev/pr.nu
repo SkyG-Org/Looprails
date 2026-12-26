@@ -37,8 +37,9 @@ export def body-for-base [body: string, issue: int, base: string] {
 # its first push, so the pull request shows in the issue's Development box.
 # Prints {"url"}.
 export def "main pr open" [
-  issue: int # the issue the pull request is for
+  --issue: int # the issue the pull request is for
   title: string # the pull request's title
+  --body: string = "" # description for a task without an issue
   --base: string = "main" # the branch the pull request merges into
   --empty # make an empty commit when the branch has none beyond the base
 ] {
@@ -54,19 +55,19 @@ export def "main pr open" [
     let start = if (branch-ticket $top) == null { $"Start ($title)" } else { "Start" }
     ^git -C $top commit --quiet --no-verify --allow-empty -m (commit-message $top $start --issue=$issue)
   }
-  if $base != "main" { link-branch $top $issue $branch $base }
+  if $issue != null and $base != "main" { link-branch $top $issue $branch $base }
   push-branch $top
   let existing = ^gh pr view $branch --json url,state,baseRefName,body | complete
   let url = if $existing.exit_code == 0 and ($existing.stdout | from json | get state) == "OPEN" {
     let pr = $existing.stdout | from json
     if $pr.baseRefName != $base {
-      ^gh pr edit $pr.url --base $base --body (body-for-base ($pr.body | default "") $issue $base) | ignore
+      ^gh pr edit $pr.url --base $base --body (if $issue == null { $pr.body | default "" } else { body-for-base ($pr.body | default "") $issue $base }) | ignore
       print --stderr $"Moved ($pr.url) from ($pr.baseRefName) to ($base)."
     }
     $pr.url
   } else {
-    let body = if $base == "main" { $"Closes #($issue)" } else { $"Part of #($issue)" }
-    ^gh pr create --draft --base $base --head $branch --title $title --body $body | str trim | lines | last
+    let description = if $issue == null { $body } else if $base == "main" { $"Closes #($issue)" } else { $"Part of #($issue)" }
+    ^gh pr create --draft --base $base --head $branch --title $title --body $description | str trim | lines | last
   }
   { url: $url } | to json --raw
 }

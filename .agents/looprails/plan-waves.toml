@@ -5,7 +5,7 @@
 [metadata]
 name = "Plan Waves"
 description = "Scopes a task, given as text or as a GitHub issue, into tasks and waves of tasks that can be worked on at the same time, prints the plan, returns the ordered wave objects and, when asked, files it as a parent issue, or under the open issue it was given, with a sub-issue per wave and per task."
-spec_version = "1.0.0"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -260,8 +260,14 @@ outputs = {
 kind = "looprail"
 description = "Files each issue of the plan through file-issue.toml, which looks for duplicates, rates its effort and priority and sets its fields, and appends each issue's number to the state's filed, in item order."
 needs = ["list"]
+when = "{{ inputs.create_issue }}"
 for_each = "{{ steps.list.outputs.items }}"
 looprail = ".agents/looprails/file-issue.toml"
+input = {
+  title = "{{ each.title }}",
+  body = "{{ each.body }}",
+  type = "{{ each.type }}"
+}
 state_update = { append = [{ filed = "{{ outputs.number }}" }] }
 
 [[step.issues]]

@@ -1,0 +1,418 @@
+# ===============
+# General Data
+# ===============
+#
+[metadata]
+name = "Single Task"
+description = "Implements a text task on a checksum branch, opens or resumes a draft pull request, reviews, syncs docs, merges and files remaining must-fix findings in one follow-up issue."
+spec_version = "1.3.3"
+
+[config]
+enable_nix = true
+
+[config.tmpdirs]
+TMPDIR = {}
+GOTMPDIR = {}
+
+[inputs.static]
+task = {
+  description = "The full task text. Its exact bytes determine the branch.",
+  schema = { type = "string", minLength = 1 }
+}
+worktrees_root = {
+  description = "The folder the worktrees live in, relative to the main checkout.",
+  schema = { type = "string", minLength = 1 },
+  default = ".worktrees"
+}
+base = {
+  description = "The branch to start from and merge into.",
+  schema = { type = "string", minLength = 1 },
+  default = "main"
+}
+
+[limits.agent.claude-agent-acp]
+max_parallel = 2
+
+[limits.agent.codex-acp]
+max_parallel = 2
+
+[limits.agent.grok]
+max_parallel = 2
+
+# ===============
+# Agent Setup
+# ===============
+#
+[agents.operator]
+lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["cmd", "acp"]
+model = "z-ai/glm-5.3-flash"
+
+[operator]
+agent = { name = "operator" }
+
+# ===============
+# Loop State
+# ===============
+#
+[state.must_fix]
+description = "The must_fix findings the code loop's last review left after the coder's rounds to fix them, each with a title, a body, its category, the files it concerns and its evidence."
+schema = {
+  type = "array",
+  items = {
+    type = "object",
+    required = ["title", "body"],
+    properties = {
+      title = { type = "string" },
+      body = { type = "string" },
+      category = { type = "string" },
+      files = { type = "array", items = { type = "string" } },
+      evidence = {
+        type = "array",
+        items = {
+          type = "object",
+          required = ["quote", "source"],
+          properties = {
+            quote = { type = "string" },
+            source = { type = "string" }
+          }
+        }
+      }
+    }
+  }
+}
+
+[state.optional_fix]
+description = "The findings the code loop's reviews sorted into optional_fix, each with a title, a body, its category, the files it concerns and its evidence; none is filed."
+schema = {
+  type = "array",
+  items = {
+    type = "object",
+    required = ["title", "body"],
+    properties = {
+      title = { type = "string" },
+      body = { type = "string" },
+      category = { type = "string" },
+      files = { type = "array", items = { type = "string" } },
+      evidence = {
+        type = "array",
+        items = {
+          type = "object",
+          required = ["quote", "source"],
+          properties = {
+            quote = { type = "string" },
+            source = { type = "string" }
+          }
+        }
+      }
+    }
+  }
+}
+
+[state.follow_up_issue]
+description = "The follow-up issue filed for the must_fix findings the last review left; empty when none was filed."
+schema = { type = "string" }
+
+[state.reuse]
+description = "The person's answer to whether the run continues the open pull request the task already has, reuse or new; empty when it has none."
+schema = { type = "string" }
+
+# ===============
+# Actual Loop
+# ===============
+#
+[[step.existing]]
+kind = "shell"
+description = "Finds the open pull request the task already has, into any branch."
+run = ["looprail-dev task pr {{ inputs.task }} > $LOOPRAIL_OUTPUTS"]
+outputs = {
+  found = {
+    description = "Whether the task has an open pull request.",
+    schema = { type = "boolean" }
+  },
+  url = {
+    description = "The pull request's URL; empty when there is none.",
+    schema = { type = "string" }
+  },
+  branch = {
+    description = "The pull request's branch; empty when there is none.",
+    schema = { type = "string" }
+  },
+  base = {
+    description = "The branch the pull request merges into; empty when there is none.",
+    schema = { type = "string" }
+  }
+}
+
+[[step.ask-reuse]]
+kind = "human"
+description = "Asks a person whether to continue on the open pull request the task already has, when it has one."
+needs = ["existing"]
+when = "{{ steps.existing.outputs.found }}"
+ask = """
+This task already has the open pull request {{ steps.existing.outputs.url }}, on {{ steps.existing.outputs.branch }} into {{ steps.existing.outputs.base }}.
+
+Answer reuse to continue on it: origin/{{ inputs.base }} is merged into its branch, and the coder resolves the conflicts, before the work starts, and the pull request is moved to {{ inputs.base }} when it goes into another branch.
+
+Answer new to close it, delete its branch on origin and here, with its worktree and what is uncommitted in it, and start afresh.
+
+Reply stop to end the run."""
+input = { kind = "choice", options = ["reuse", "new"] }
+state_update = { set = { reuse = "{{ outputs.answer }}" } }
+
+[[step.scrap]]
+kind = "shell"
+description = "Closes and removes the old branch only when the person chose to start over."
+needs = ["ask-reuse"]
+when = "{{ state.reuse == 'new' }}"
+run = [
+  '''
+set -e
+looprail-dev pr scrap {{ steps.existing.outputs.url }} --comment "Closed: a person chose to start this task afresh instead of continuing this pull request." >&2
+'''
+]
+
+[[step.task]]
+kind = "shell"
+description = "Derives the branch, worktree and title from the task."
+needs = ["scrap"]
+run = [
+  '''
+reuse=''
+if [ {{ state.reuse }} = reuse ]; then reuse={{ steps.existing.outputs.branch }}; fi
+looprail-dev task read {{ inputs.task }} {{ inputs.worktrees_root }} --base {{ inputs.base }} --reuse "$reuse" > "$LOOPRAIL_OUTPUTS"
+'''
+]
+outputs = {
+  title = {
+    description = "The first 72 characters of the first nonblank line.",
+    schema = { type = "string", minLength = 1 }
+  },
+  branch = {
+    description = "The branch of the change.",
+    schema = { type = "string", minLength = 1 }
+  },
+  worktree = {
+    description = "The worktree's folder, relative to the main checkout.",
+    schema = { type = "string", minLength = 1 }
+  },
+  task = {
+    description = "The task with context about earlier work.",
+    schema = { type = "string", minLength = 1 }
+  },
+  start = {
+    description = "The ref the worktree's branch starts from: origin/<the reused branch>, or else origin/<base>.",
+    schema = { type = "string", minLength = 1 }
+  }
+}
+
+[[step.setup]]
+kind = "shell"
+description = "Creates or resumes the task worktree."
+needs = ["task"]
+run = [
+  "looprail-dev worktree add {{ steps.task.outputs.branch }} {{ inputs.worktrees_root }} --base {{ steps.task.outputs.start }}"
+]
+
+[[step.pr]]
+kind = "shell"
+description = "Opens a draft with the task as its body or retargets the existing pull request."
+needs = ["setup"]
+cwd = "{{ steps.task.outputs.worktree }}"
+run = [
+  "looprail-dev pr open {{ steps.task.outputs.title }} --body={{ inputs.task }} --base {{ inputs.base }} --empty > $LOOPRAIL_OUTPUTS"
+]
+outputs = {
+  url = {
+    description = "The pull request's URL.",
+    schema = { type = "string", minLength = 1 }
+  }
+}
+
+[[step.catch-up]]
+kind = "looprail"
+description = "On a reused branch, merges origin/<base> in, has the coder resolve the conflicts and fix what the merge broke, and commits the merge, before the work starts; skipped on a new branch."
+needs = ["pr"]
+when = "{{ state.reuse == 'reuse' }}"
+looprail = ".agents/looprails/merge-main.toml"
+input = {
+  task = "{{ steps.task.outputs.task }}",
+  merge_main = "{{ steps.task.outputs.title }}",
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true,
+  resolve = true
+}
+
+[[step.code]]
+kind = "looprail"
+description = "The code loop implements the task, merges origin/main in, and reviews the change, keeping the must_fix findings left and the optional_fix ones."
+needs = ["catch-up"]
+looprail = ".agents/looprails/code-loop.toml"
+input = {
+  task = "{{ steps.task.outputs.task }}",
+  merge_main = "{{ steps.task.outputs.title }}",
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true,
+  base = "origin/{{ inputs.base }}"
+}
+state_update = {
+  append = [
+    { must_fix = "{{ outputs.must_fix }}" },
+    { optional_fix = "{{ outputs.optional_fix }}" },
+  ]
+}
+
+[[step.commit]]
+kind = "shell"
+description = "Commits what the code loop left uncommitted and pushes the branch to its open pull request, and keeps the commit, which holds the worktree the last review read its quotes' lines from."
+needs = ["code"]
+cwd = "{{ steps.task.outputs.worktree }}"
+run = [
+  "looprail-dev branch commit {{ steps.task.outputs.title }} --push && sha=$(git rev-parse --short HEAD) && printf '{\"sha\":\"%s\"}\n' \"$sha\" > \"$LOOPRAIL_OUTPUTS\""
+]
+outputs = {
+  sha = {
+    description = "The commit holding the worktree the code loop's last review read, before the docs sync and the merges with main move its lines.",
+    schema = { type = "string", minLength = 1 }
+  }
+}
+
+[[step.docs]]
+kind = "looprail"
+description = "Updates the docs the branch's change since it left main makes out of date."
+needs = ["commit"]
+looprail = ".agents/looprails/docs-sync.toml"
+input = {
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true
+}
+
+[[step.docs-commit]]
+kind = "shell"
+description = "Commits the doc changes and pushes the branch."
+needs = ["docs"]
+cwd = "{{ steps.task.outputs.worktree }}"
+run = ["looprail-dev branch commit 'Sync the docs' --push"]
+
+[[step.merge]]
+kind = "looprail"
+description = "Merges the latest base branch, resolves conflicts and failed checks, and publishes the finished merge."
+needs = ["docs-commit"]
+looprail = ".agents/looprails/merge-main.toml"
+input = {
+  task = "{{ steps.task.outputs.task }}",
+  merge_main = "{{ steps.task.outputs.title }}",
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true,
+  resolve = true
+}
+
+[[step.land]]
+kind = "shell"
+description = "Marks the pull request ready, merges it and removes the remote branch."
+needs = ["merge"]
+cwd = "{{ steps.task.outputs.worktree }}"
+run = ["looprail-dev pr merge {{ steps.pr.outputs.url }}"]
+on_fail = "merge"
+max_loops = 2
+
+[[step.findings]]
+kind = "script"
+description = "Lists the one follow-up issue to file, when the last review left must_fix findings, each once by its title, in a Must-fix section, urgent, with each finding's heading, category and evidence, the pull request whose review left it and the commit step's commit, the worktree the review read its quotes' lines from, and the label review-finding with one review:<category> label per category; the optional_fix findings are not filed."
+needs = ["land"]
+runtime = "jq"
+input = {
+  title = "{{ steps.task.outputs.title }}",
+  pr = "{{ steps.pr.outputs.url }}",
+  commit = "{{ steps.commit.outputs.sha }}",
+  must_fix = "{{ state.must_fix }}"
+}
+file = "findings.jq"
+outputs = {
+  needed = {
+    description = "Whether any must-fix findings remain.",
+    schema = { type = "boolean" }
+  },
+  title = { description = "The follow-up title.", schema = { type = "string" } },
+  body = {
+    description = "The deduplicated findings.",
+    schema = { type = "string" }
+  },
+  evidence = {
+    description = "The evidence for each finding.",
+    schema = {
+      type = "array",
+      items = {
+        type = "object",
+        required = ["heading", "evidence"],
+        properties = {
+          heading = { type = "string", minLength = 1 },
+          category = { type = "string" },
+          review = { type = "integer", minimum = 1 },
+          commit = { type = "string" },
+          evidence = {
+            type = "array",
+            items = {
+              type = "object",
+              required = ["quote", "source"],
+              properties = {
+                quote = { type = "string" },
+                source = { type = "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+  },
+  labels = {
+    description = "Labels for the finding categories.",
+    schema = { type = "array", items = { type = "string", minLength = 1 } }
+  }
+}
+
+[[step.followups]]
+kind = "looprail"
+description = "Files the one follow-up issue through file-issue.toml, without asking a person, and keeps its URL; skipped when the last review left no must_fix finding."
+needs = ["findings"]
+when = "{{ steps.findings.outputs.needed }}"
+looprail = ".agents/looprails/file-issue.toml"
+input = {
+  title = "{{ steps.findings.outputs.title }}",
+  body = "{{ steps.findings.outputs.body }}",
+  type = "follow-up",
+  urgent = true,
+  labels = "{{ steps.findings.outputs.labels }}",
+  evidence = "{{ steps.findings.outputs.evidence }}"
+}
+state_update = { set = { follow_up_issue = "{{ outputs.url }}" } }
+
+[[step.cleanup]]
+kind = "shell"
+description = "Removes the worktree and its branch once the branch is merged into origin/<base>, leaving the local main and the main checkout alone."
+needs = ["followups"]
+run = [
+  "looprail-dev worktree remove {{ steps.task.outputs.worktree }} --into origin/{{ inputs.base }}"
+]
+
+[outputs.pr]
+description = "The merged pull request's URL."
+from = "{{ steps.pr.outputs.url }}"
+
+[outputs.must_fix]
+description = "The must_fix findings the last review left, filed in the follow-up when there are any."
+from = "{{ state.must_fix }}"
+
+[outputs.optional_fix]
+description = "The optional_fix findings the reviews left, which no follow-up files."
+from = "{{ state.optional_fix }}"
+
+[outputs.follow_up_issue]
+description = "The follow-up issue filed for the must_fix findings the last review left, or empty when none was filed."
+from = "{{ state.follow_up_issue }}"

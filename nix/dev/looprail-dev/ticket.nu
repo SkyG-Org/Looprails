@@ -30,14 +30,10 @@ export def ticket-of [issue: record, root: string, base: string = "main", prefix
   let task = if $reusing {
     [(issue-text $issue) "## Earlier work" $"The branch ($branch) already holds work on this issue, from an earlier pull request. Its commits are part of the change: build on them and finish what is left."] | str join "\n\n"
   } else { issue-text $issue }
-  let merge_main = $issue.title
   let remote = $"origin/($base)"
-  let item = { task: $task, worktree: $worktree, merge_main: $merge_main, base: $remote, remote: $remote }
   {
     issue: $issue.number, title: $issue.title, branch: $branch, worktree: $worktree, task: $task
     start: (if $reusing { $"origin/($branch)" } else { $remote })
-    items: [$item]
-    catch_up: (if $reusing { [($item | reject base | insert resolve true)] } else { [] })
   }
 }
 
@@ -48,21 +44,9 @@ export def ticket-of [issue: record, root: string, base: string = "main", prefix
 # none, whatever its labels, and the slug is its title, lowercase, at most 40
 # characters. The worktree is ROOT/<the branch as one folder name>. The task
 # is the issue with its comments. Prints {"issue", "title", "branch",
-# "worktree", "task", "start", "items",
-# "catch_up"}: start is the ref the worktree's branch starts from,
-# "origin/<base>"; items holds one item with the task, the worktree,
-# merge_main, the title, which commit-message prefixes with the ticket
-# recorded on the branch, base, "origin/<base>", which code-loop.toml reduces to the
-# worktree's merge base with it, and remote, the same branch, which the merge
-# and the diffs take, for the looprail steps that run on it. --base is the
-# branch the change merges into, main by default, and --prefix replaces the
-# branch's type, as in ticket/<issue>/<slug>.
-#
-# --reuse names the branch of an earlier pull request to continue instead:
-# it is the branch, start is "origin/<that branch>", the task says the
-# branch's commits are part of the change, and catch_up holds the item with
-# resolve, for merge-main.toml to merge origin/<base> in and have the coder
-# finish the merge before the work starts. Without it, catch_up is empty.
+# "worktree", "task", "start"}. The worktree starts at origin/<base>
+# unless --reuse names an existing branch. In that case start points to
+# that remote branch and the task includes its earlier work.
 export def "main ticket read" [
   issue: int # the issue's number
   root: string = ".worktrees" # the folder the worktrees live in
