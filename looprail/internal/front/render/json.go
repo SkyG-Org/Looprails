@@ -3,7 +3,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"math"
 	"regexp"
 	"slices"
@@ -60,8 +60,8 @@ func ParseJSON(raw string) any {
 
 // JSON is v drawn as markup: a string as text, a value that fits inline as
 // one line, anything else as a tree.
-func JSON(v any, o JSONOpts) template.HTML {
-	return template.HTML(jsonHTML(plainJSON(v), o))
+func JSON(v any, o JSONOpts) htmlsafe.HTML {
+	return htmlsafe.HTML(jsonHTML(plainJSON(v), o))
 }
 
 // plainJSON is v as encoding/json reads it back: maps, slices, strings,

@@ -132,12 +132,9 @@ var dataForTheTests = map[string]string{
 // on the template, and every data- attribute the pages carry is read by a
 // script, a style or a browser test's script.
 func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
-	tmpl, err := assetFiles.ReadFile("assets/page.html.tmpl")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tmpl := templateText(t, "page.html.tmpl")
 	var scripts, styles strings.Builder
-	err = fs.WalkDir(assetFiles, "assets", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(assetFiles, "assets", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -155,7 +152,7 @@ func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
 	}
 	for _, m := range idLookup.FindAllStringSubmatch(scripts.String(), -1) {
 		id := m[1] + m[2]
-		if !strings.Contains(string(tmpl), `id="`+id+`"`) {
+		if !strings.Contains(tmpl, `id="`+id+`"`) {
 			t.Errorf("a script looks up #%s, which the template does not have", id)
 		}
 	}

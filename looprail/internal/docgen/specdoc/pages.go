@@ -1,9 +1,7 @@
 package specdoc
 
 import (
-	"embed"
 	"fmt"
-	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -12,17 +10,6 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/rules"
 	"github.com/SkyG-Org/Looprail/looprail/lrp"
 )
-
-//go:embed pages
-var embedded embed.FS
-
-var templates = func() fs.FS {
-	sub, err := fs.Sub(embedded, "pages")
-	if err != nil {
-		panic(err)
-	}
-	return sub
-}()
 
 // Page is one page of the spec. Name is what `looprail spec <name>` and the
 // MCP tool's page take, and Path where it is written, relative to Dir.
@@ -173,7 +160,7 @@ func Pages() ([]Page, error) {
 	if err != nil {
 		return nil, fmt.Errorf("spec: %w", err)
 	}
-	return m.build(templates, examples, set, false)
+	return m.build(generated{}, examples, set, false)
 }
 
 // One generates every page and returns the one named name.
@@ -207,15 +194,16 @@ func All() ([]byte, error) {
 
 // pages generates the pages and checks the spec's sources as it goes: the
 // LRPs, the since table, the templates, the examples and the links. A test
-// runs it on the sources the binary embeds (TestServedPagesAreTheCheckedOnes).
-func (m *model) pages(tmpl fs.FS, exs []example, set lrp.Set) ([]Page, error) {
-	return m.build(tmpl, exs, set, true)
+// runs it on the templates themselves, and holds Pages, which runs their
+// generated bodies, to it (TestServedPagesAreTheCheckedOnes).
+func (m *model) pages(src bodies, exs []example, set lrp.Set) ([]Page, error) {
+	return m.build(src, exs, set, true)
 }
 
 // build generates the pages, checking the spec's sources first with checks.
 // Pages, which looprail spec and the MCP tools serve, leaves the checks to
 // the tests, since the sources are fixed once the binary is built.
-func (m *model) build(tmpl fs.FS, exs []example, set lrp.Set, checks bool) ([]Page, error) {
+func (m *model) build(src bodies, exs []example, set lrp.Set, checks bool) ([]Page, error) {
 	if checks {
 		if err := set.Check(); err != nil {
 			return nil, fmt.Errorf("spec: %w", err)
@@ -230,7 +218,7 @@ func (m *model) build(tmpl fs.FS, exs []example, set lrp.Set, checks bool) ([]Pa
 	}
 	ds := defs(recordDefs(set))
 	if checks {
-		if err := checkTemplates(tmpl, ds); err != nil {
+		if err := checkTemplates(src.names(), ds); err != nil {
 			return nil, err
 		}
 	}
@@ -241,7 +229,7 @@ func (m *model) build(tmpl fs.FS, exs []example, set lrp.Set, checks bool) ([]Pa
 			index = i
 			continue
 		}
-		body, err := r.render(tmpl, d)
+		body, err := r.render(src, d)
 		if err != nil {
 			return nil, err
 		}
@@ -250,7 +238,7 @@ func (m *model) build(tmpl fs.FS, exs []example, set lrp.Set, checks bool) ([]Pa
 	}
 	out[index] = ds[index].Page
 	r.list = out
-	body, err := r.render(tmpl, ds[index])
+	body, err := r.render(src, ds[index])
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +269,7 @@ func templateName(d pageDef) string { return d.Name + ".md.tmpl" }
 
 // checkTemplates fails on a page with no template and on a template with
 // no page: a new kind needs its page.
-func checkTemplates(tmpl fs.FS, ds []pageDef) error {
+func checkTemplates(names []string, ds []pageDef) error {
 	want := map[string]bool{}
 	for _, d := range ds {
 		if d.group != nil || d.body != "" {
@@ -289,25 +277,22 @@ func checkTemplates(tmpl fs.FS, ds []pageDef) error {
 		}
 		name := templateName(d)
 		want[name] = true
-		if _, err := fs.Stat(tmpl, name); err != nil {
+		if !slices.Contains(names, name) {
 			if d.kind != "" {
 				return fmt.Errorf("spec: the kind %s has no page; add pages/%s to internal/docgen/specdoc", d.kind, name)
 			}
 			return fmt.Errorf("spec: the page %s has no template; add pages/%s to internal/docgen/specdoc", d.Name, name)
 		}
 	}
-	return fs.WalkDir(tmpl, ".", func(p string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			return err
-		}
+	for _, p := range names {
 		if !want[p] {
 			return fmt.Errorf("spec: pages/%s is the template of no page; remove it, or add its page to pages.go", p)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
-func (r *renderer) render(tmpl fs.FS, d pageDef) (string, error) {
+func (r *renderer) render(src bodies, d pageDef) (string, error) {
 	var b strings.Builder
 	b.WriteString("# " + d.Title + "\n\n")
 	if d.group != nil {
@@ -325,11 +310,7 @@ func (r *renderer) render(tmpl fs.FS, d pageDef) (string, error) {
 	if d.kind != "" {
 		b.WriteString(r.kindHeader(d.kind))
 	}
-	text, err := fs.ReadFile(tmpl, templateName(d))
-	if err != nil {
-		return "", err
-	}
-	body, err := r.execute(templateName(d), string(text))
+	body, err := src.body(templateName(d), pageFuncs{r}, r.data)
 	if err != nil {
 		return "", err
 	}

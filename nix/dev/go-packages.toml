@@ -159,8 +159,13 @@ structure-vocabulary = [
 "looprail/internal/front/render/assets/" = [
   "looprail/internal/front/linemap",
   "looprail/internal/front/parity",
+  "looprail/internal/tmplgen",
   "looprail/sitegen/sitetest"
 ]
+"looprail/internal/front/linemap/" = ["looprail/internal/tmplgen"]
+"looprail/internal/front/render/" = ["looprail/internal/tmplgen"]
+"looprail/internal/front/web/simple/" = ["looprail/internal/tmplgen"]
+"looprail/internal/docgen/specdoc/" = ["looprail/internal/tmplgen"]
 "looprail/internal/front/ts/" = [
   "looprail/internal/front/linemap",
   "looprail/internal/front/parity",

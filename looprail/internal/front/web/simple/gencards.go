@@ -2,7 +2,7 @@ package simple
 
 import (
 	"encoding/json"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +20,7 @@ import (
 // the places around it, with the step's own name.
 type Card struct {
 	Class, Name, Way, Href string
-	Shape                  template.HTML
+	Shape                  htmlsafe.HTML
 	Clock                  *Clock
 	Round                  string
 	Ask                    *Asking

@@ -26,9 +26,11 @@ var (
 // step may take.
 func TestPageIDsAreReserved(t *testing.T) {
 	a := pageAssets()
+	page := templateText(t, "page.html.tmpl")
 	sources := map[string]string{
-		"page.html.tmpl":     a.Template,
-		"selector.html.tmpl": a.Selector,
+		"page.html.tmpl":     page,
+		"selector.html.tmpl": templateText(t, "selector.html.tmpl"),
+		"sprite.svg":         a.Sprite,
 		"the live page":      scripts.ReplaceAllString(livePage(t), ""),
 		"the page's scripts": a.JS + "\n" + a.ThemeJS + "\n" + a.StateJS + "\n" + a.LiveJS + "\n" + a.JSONJS + "\n" + a.SimpleJS,
 	}
@@ -55,7 +57,7 @@ func TestPageIDsAreReserved(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"lrpick", "theme-open", "theme-dialog", "thm-title", "runbar", "requests"} {
-		if !strings.Contains(a.Template+a.JS+a.ThemeJS, `id="`+id+`"`) && !strings.Contains(a.JS, `.id = '`+id+`';`) {
+		if !strings.Contains(page+a.JS+a.ThemeJS, `id="`+id+`"`) && !strings.Contains(a.JS, `.id = '`+id+`';`) {
 			t.Errorf("the test finds no id %q on the page", id)
 		}
 	}

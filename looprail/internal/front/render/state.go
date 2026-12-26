@@ -2,7 +2,7 @@ package render
 
 import (
 	"encoding/json"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/design"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
@@ -52,10 +52,10 @@ func stateOf(f *spec.File, base string) *stateData {
 
 // StateJSON is the state data as the page carries it, in a script element:
 // json.Marshal escapes every <, so it holds no </script>.
-func (s *stateData) StateJSON() (template.JS, error) {
+func (s *stateData) StateJSON() (htmlsafe.JS, error) {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return "", err
 	}
-	return template.JS(b), nil
+	return htmlsafe.JS(b), nil
 }

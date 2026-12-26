@@ -19,6 +19,7 @@
 // masked here, as Hidden, so that none is anywhere in the written page.
 //
 // HTML and Folder write the one file: assets/page.html.tmpl, the shell,
+// rendered by renderPage, which tmplgen writes from it,
 // with the shared tokens and the page's own sheet in one style, the icon
 // sprite, the definition document in one JSON block, and one script of the
 // shared modules and the page's TypeScript, ../ts/linemap/, compiled by go

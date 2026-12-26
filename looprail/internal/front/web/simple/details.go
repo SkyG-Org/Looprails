@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"slices"
 	"strings"
 
@@ -58,7 +58,7 @@ type Details struct {
 // mask for a secret's.
 type InputChip struct {
 	Name, Title string
-	Value       template.HTML
+	Value       htmlsafe.HTML
 }
 
 // Group is one table of the card: its heading, what it says when it has
@@ -76,12 +76,12 @@ type Row struct {
 	Name string
 	// Value is the value as render.Value draws it: its line, or a chip
 	// that opens the whole value in the viewer, a secret's masked.
-	Value template.HTML
+	Value htmlsafe.HTML
 	// AtDefault says the input holds its default, which the person left as
 	// it was. Default is the input's default, as render.Value draws it,
 	// when the person gave a value that differs from it.
 	AtDefault bool
-	Default   template.HTML
+	Default   htmlsafe.HTML
 	// Note is how a state entry changed.
 	Note string
 }
@@ -252,7 +252,7 @@ func valueRow(name string, v any, schema map[string]any) Row {
 
 // valueOf is v as render.Value draws it, labelled label, for the Steps
 // panel.
-func valueOf(label string, v any) template.HTML {
+func valueOf(label string, v any) htmlsafe.HTML {
 	return render.Value(v, render.ValueOpts{Label: label})
 }
 

@@ -3,8 +3,8 @@ package simple
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"html"
-	"html/template"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -102,7 +102,7 @@ func TestThePageHoldsNoLooprailsWords(t *testing.T) {
 		files = append(files, ts...)
 	}
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || name == "ts_gen.go" {
+		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") {
 			continue
 		}
 		b, err := os.ReadFile(name)
@@ -608,7 +608,7 @@ func running(inputs map[string]map[string]any) *events.Run {
 var tag = regexp.MustCompile(`<[^>]*>`)
 
 // shown is the text markup shows.
-func shown(markup template.HTML) string {
+func shown(markup htmlsafe.HTML) string {
 	return html.UnescapeString(tag.ReplaceAllString(string(markup), ""))
 }
 
@@ -732,7 +732,7 @@ func TestTheRunDetailsCard(t *testing.T) {
 					t.Errorf("the card or the header holds %s", ban)
 				}
 			}
-			if strings.Contains(shown(template.HTML(u.Parts["inputs"])), "ghp_0123") {
+			if strings.Contains(shown(htmlsafe.HTML(u.Parts["inputs"])), "ghp_0123") {
 				t.Error("the header shows a secret")
 			}
 		})

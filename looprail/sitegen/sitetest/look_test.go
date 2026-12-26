@@ -83,7 +83,7 @@ func TestEveryPageSharesRendersLook(t *testing.T) {
 		}
 	}
 	icons := map[string]string{}
-	for _, m := range iconSymbol.FindAllStringSubmatch(renderAsset(t, "page.html.tmpl"), -1) {
+	for _, m := range iconSymbol.FindAllStringSubmatch(renderAsset(t, "sprite.svg"), -1) {
 		icons[m[1]] = markup(m[0])
 	}
 	favicon := renderAsset(t, "favicon.svg")
