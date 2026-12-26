@@ -2,7 +2,7 @@ package simple
 
 import (
 	"cmp"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"net/url"
 	"strconv"
 	"strings"
@@ -203,7 +203,7 @@ func plainParts(s string) []TextPart { return []TextPart{{Text: s}} }
 // whole question.
 type AskRow struct {
 	Kind, Class string
-	Icon        template.HTML
+	Icon        htmlsafe.HTML
 	Head        string
 	Waited      *Clock
 	Who, Href   string
@@ -492,8 +492,8 @@ func (d *genDraw) stepHref(key string) string {
 }
 
 // icon is the page's icon name, one of the 12 of its sprite.
-func icon(name string, px int) template.HTML {
-	return template.HTML(`<svg class="gn-ic" width="` + strconv.Itoa(px) + `" height="` + strconv.Itoa(px) + `" aria-hidden="true"><use href="#icon-` + template.HTMLEscapeString(name) + `"/></svg>`)
+func icon(name string, px int) htmlsafe.HTML {
+	return htmlsafe.HTML(`<svg class="gn-ic" width="` + strconv.Itoa(px) + `" height="` + strconv.Itoa(px) + `" aria-hidden="true"><use href="#icon-` + htmlsafe.HTMLEscapeString(name) + `"/></svg>`)
 }
 
 // liveKey is what the view is apart from its activity.

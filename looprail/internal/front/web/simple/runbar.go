@@ -3,7 +3,7 @@ package simple
 import (
 	"cmp"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +43,7 @@ type Meter struct {
 	Key, Name          string
 	Used, Max, Waiting int
 	Full, Idle         bool
-	Fill               template.CSS
+	Fill               htmlsafe.CSS
 }
 
 // Piece is one value of a total and its word, as 39.70M in.
@@ -110,7 +110,7 @@ func meters(ls map[string]events.Limit) []Meter {
 		}
 		m := Meter{Key: key, Name: strings.TrimPrefix(key, "agent."), Used: l.InUse, Max: l.Max, Waiting: waiting}
 		m.Full, m.Idle = m.Used >= m.Max || waiting > 0, m.Used == 0 && waiting == 0
-		m.Fill = template.CSS(fmt.Sprintf("width:%d%%", min(100, (m.Used*100+m.Max/2)/m.Max)))
+		m.Fill = htmlsafe.CSS(fmt.Sprintf("width:%d%%", min(100, (m.Used*100+m.Max/2)/m.Max)))
 		out = append(out, m)
 	}
 	slices.SortFunc(out, func(a, b Meter) int {

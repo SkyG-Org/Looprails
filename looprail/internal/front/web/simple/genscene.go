@@ -3,7 +3,7 @@ package simple
 import (
 	"encoding/json"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,7 +23,7 @@ import (
 // past MaxLanes, fold into a line of names each.
 type SceneView struct {
 	One    bool
-	Cols   template.CSS
+	Cols   htmlsafe.CSS
 	Places []PlaceView
 	Arcs   []SceneArc
 	Lanes  []LaneRow
@@ -42,14 +42,14 @@ type SceneView struct {
 // and the live fact it shows.
 type PlaceView struct {
 	Label, Href, State, Words string
-	Icon                      template.HTML
+	Icon                      htmlsafe.HTML
 	Show, ShowLabel           string
 }
 
 // SceneArc is a loop between places: a gate's way back, from the column it
 // sends the run back to, with how often it did and its round.
 type SceneArc struct {
-	Style template.CSS
+	Style htmlsafe.CSS
 	Label string
 }
 
@@ -70,7 +70,7 @@ type LaneRow struct {
 type LaneMeter struct {
 	Used, Max int
 	Noun      string
-	Fill      template.CSS
+	Fill      htmlsafe.CSS
 	Full      bool
 }
 
@@ -307,7 +307,7 @@ func (sd *sceneDraw) draw() *SceneView {
 		sv.key = "empty"
 		return sv
 	}
-	sv.Cols = template.CSS(fmt.Sprintf("grid-template-columns:repeat(%d,minmax(0,1fr))", len(s.Places)))
+	sv.Cols = htmlsafe.CSS(fmt.Sprintf("grid-template-columns:repeat(%d,minmax(0,1fr))", len(s.Places)))
 	lanes := sd.lanes()
 	slices.SortStableFunc(lanes, func(a, c lane) int { return laneRank(a) - laneRank(c) })
 	var keys []string
@@ -424,7 +424,7 @@ func (sd *sceneDraw) row(ln lane) LaneRow {
 		}
 		if n := len(ln.pieces); n > 0 {
 			_, many := sd.noun()
-			r.Meter = &LaneMeter{Used: passed, Max: n, Noun: many, Fill: template.CSS(fmt.Sprintf("width:%d%%", passed*100/n)), Full: passed == n}
+			r.Meter = &LaneMeter{Used: passed, Max: n, Noun: many, Fill: htmlsafe.CSS(fmt.Sprintf("width:%d%%", passed*100/n)), Full: passed == n}
 		}
 	}
 	flat := sd.flat()
@@ -715,7 +715,7 @@ func (sd *sceneDraw) arcs() []SceneArc {
 				label += " of at most " + strconv.Itoa(most)
 			}
 		}
-		out = append(out, SceneArc{Style: template.CSS(fmt.Sprintf("grid-column:%d / %d", to+1, from+2)), Label: label})
+		out = append(out, SceneArc{Style: htmlsafe.CSS(fmt.Sprintf("grid-column:%d / %d", to+1, from+2)), Label: label})
 	}
 	return out
 }

@@ -2,7 +2,7 @@ package render
 
 import (
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -45,8 +45,8 @@ const (
 )
 
 // Value is v drawn as the value component.
-func Value(v any, o ValueOpts) template.HTML {
-	return template.HTML(valueHTML(plainJSON(v), o))
+func Value(v any, o ValueOpts) htmlsafe.HTML {
+	return htmlsafe.HTML(valueHTML(plainJSON(v), o))
 }
 
 func valueHTML(v any, o ValueOpts) string {

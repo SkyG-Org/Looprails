@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<title>{{ .Title }} | {{ upper .Title }}</title>
+<style>{{ .Style }} p { color: {{ "red" }}; }</style>
+<script>var title = {{ .Title }}; var n = {{ len .Items }}; var s = "{{ .Title }}";</script>
+<script>{{ .Script }}</script>
+<a href="{{ .Link }}" title="{{ .Title }}">{{ .Link }}</a>
+<a href="/search?q={{ .Title }}&n={{ len .Items }}">search</a>
+<a href="{{ .Address }}">safe</a>
+<div data-x={{ .Title }}>{{ .Safe }}</div>
+<p title="{{ .Safe }}">{{ .Note }}</p>
+{{- if .Note }}<p>note: {{ .Note }}</p>{{ end }}
+{{- if .Mark }}<p>mark: {{ .Mark }}</p>{{ else }}<p>no mark</p>{{ end }}
+{{- with .Owner }}
+<p>owner {{ .Name }}{{ with .Child }}, child {{ .Name }}{{ else }}, no child{{ end }}</p>
+{{- else }}
+<p>no owner</p>
+{{- end }}
+<ul>
+{{- range $i, $item := .Items }}
+<li class="{{ if eq $i 0 }}first{{ else if eq $i 1 }}second{{ else }}rest{{ end }}">{{ template "row" $item }}{{ if and $item.Tags (gt $item.N 1) }} many{{ end }}{{ if or (not $item.Tags) (lt $item.N 0) }} none{{ end }}</li>
+{{- else }}
+<li>no items</li>
+{{- end }}
+</ul>
+<dl>{{ range $k, $v := .Counts }}<dt>{{ $k }}</dt><dd>{{ $v }}</dd>{{ else }}<dt>none</dt>{{ end }}</dl>
+{{- $first := "" }}{{ range .Items }}{{ if not $first }}{{ $first = .Name }}{{ end }}{{ end }}
+<p>first {{ $first }}, {{ join ", " "a" "<b>" .Title }}, {{ print "x" 1 }}{{ printf "%d-%s" 2 .Title }}</p>
+<p>{{ index .Items 0 | printf "%v" }} {{ (index .Items 0).Label }} {{ if ne .Title "t" }}not t{{ end }}</p>
+<p>{{ check .Fail }} {{ boom .Boom }} {{ .Owner.Child.Name }}</p>
+{{- define "row" }}<span title="{{ .Label }}">{{ .Loud }} {{ .Label }}{{ range .Tags }} #{{ . }}{{ end }}</span>{{ end }}

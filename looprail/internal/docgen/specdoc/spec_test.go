@@ -282,7 +282,7 @@ func TestOutputIsDeterministic(t *testing.T) {
 }
 
 // changed copies the page templates, with edit applied to one.
-func changed(t *testing.T, name string, edit func(string) string) fstest.MapFS {
+func changed(t *testing.T, name string, edit func(string) string) parsed {
 	t.Helper()
 	out := fstest.MapFS{}
 	err := fs.WalkDir(templates, ".", func(p string, e fs.DirEntry, err error) error {
@@ -309,7 +309,7 @@ func changed(t *testing.T, name string, edit func(string) string) fstest.MapFS {
 	} else {
 		out[name] = &fstest.MapFile{Data: []byte(text)}
 	}
-	return out
+	return parsed{out}
 }
 
 func TestPagesShowEverythingOnce(t *testing.T) {
