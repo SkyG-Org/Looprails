@@ -1034,12 +1034,14 @@ def rule-line [id: string, words: string = "The rule."] {
   $"\trule_($id | str replace --all '-' '_') = rules.New\(rules.File, \"($id)\", \"($words)\", \"%s\"\)\n"
 }
 
-def format-repo [] {
+def format-repo [
+  schema: string = "{\"$id\": \"https://old.example/looprail-1.schema.json\", \"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
+] {
   let top = repo
   let files = {
     "looprail/internal/spec/version.go": "package spec\n\nconst Version = \"0.1.0\"\n"
     "looprail/internal/spec/since.go": "package spec\n\n// The table.\nvar SinceTable = map[int][]string{1: {\"metadata\"}}\n"
-    "looprail/looprail.schema.json": "{\"$id\": \"https://old.example/looprail-1.schema.json\", \"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
+    "looprail/looprail.schema.json": $schema
     "looprail/internal/spec/rules.go": $"package spec\n\nvar \(\n(rule-line name-required 'The name is missing.')\truleSchemaTable = rules.New\(rules.Types, schema.RuleTable, \"A schema is not a table.\", \"%s\"\)\n\)\n"
     "looprail/internal/spec/tmpl/rules.go": $"package tmpl\n\nvar \(\n(rule-line when-form)\)\n"
     "looprail/internal/spec/schema/load.go": "package schema\n\nconst (\n\tRuleTable = \"schema-table\"\n)\n"
@@ -1156,6 +1158,50 @@ def "test the lrp check reads the rule ids of the rules.New calls, so a rule may
   edit $top $rules (rule-line name-required 'The name is missing.') ""
   ^git -C $top add -A
   assert str contains (lrp-problems $top $top true | str join "\n") $"  ($rules): rule name-required removed" "the staged index drops an id too"
+  rm --recursive --force $top $r.origin
+}
+
+def "test the lrp check exempts only the two tmpdir blank wrappers" [] {
+  let size = { pattern: '^[0-9]+B$', type: string }
+  let action = { enum: [evict fail], type: string }
+  let blank_size = { anyOf: [{ const: "" } { pattern: $size.pattern }], type: string }
+  let blank_action = { anyOf: [{ const: "" } { enum: $action.enum }], type: string }
+  let original = {
+    '$defs': { tmpdir: { properties: { max_size: $size, on_full: $action, other: $action } } }
+    properties: { max_size: $size }
+  }
+  let r = format-repo ($original | to json)
+  let top = $r.top
+  let schema = "looprail/looprail.schema.json"
+  let path = $top | path join $schema
+  let write = {|shape| $shape | to json | save --force $path }
+  let problems = {|| lrp-problems $top $top false | str join "\n" }
+  let changed = $"These files changed the looprail file format:\n  ($schema)"
+  let accepted = $original
+    | update $.'$defs'.tmpdir.properties.max_size $blank_size
+    | update $.'$defs'.tmpdir.properties.on_full $blank_action
+  do $write $accepted
+  assert equal (do $problems) "" "the existing tmpdir pattern and enum can each also accept blank"
+
+  for c in [
+    { path: $.properties.max_size, to: $blank_size, why: "the same name outside the tmpdir definition" }
+    { path: $.'$defs'.tmpdir.properties.other, to: $blank_action, why: "a different property in the tmpdir definition" }
+    { path: $.'$defs'.tmpdir.properties.max_size.anyOf.1.pattern, to: '^.*$', why: "a changed pattern" }
+    { path: $.'$defs'.tmpdir.properties.on_full.anyOf.1.enum, to: [evict fail stop], why: "a changed enum" }
+    { path: $.'$defs'.tmpdir.properties.on_full.anyOf.0.const, to: stop, why: "a nonempty alternative" }
+    { path: $.'$defs'.tmpdir.properties.on_full.anyOf, to: ($blank_action.anyOf | append { const: stop }), why: "a third alternative" }
+    { path: $.'$defs'.tmpdir.properties.on_full.type, to: integer, why: "a changed property type" }
+  ] {
+    do $write ($accepted | update $c.path $c.to)
+    assert str contains (do $problems) $changed $c.why
+  }
+
+  do $write $accepted
+  ^git -C $top commit -q -a -m blank
+  ^git -C $top push -q origin feature/x:refs/heads/main
+  ^git -C $top fetch -q origin
+  do $write ($accepted | update $.'$defs'.tmpdir.properties.on_full $action)
+  assert str contains (do $problems) $changed "removing the existing blank alternative"
   rm --recursive --force $top $r.origin
 }
 
@@ -2065,6 +2111,7 @@ def main [] {
     { name: "the lrp check needs a new LRP and a bump for a format change", run: { test the lrp check needs a new LRP and a bump for a format change } }
     { name: "the lrp check takes a new id of the schema for no format change", run: { test the lrp check takes a new id of the schema for no format change } }
     { name: "the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move", run: { test the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move } }
+    { name: "the lrp check exempts only the two tmpdir blank wrappers", run: { test the lrp check exempts only the two tmpdir blank wrappers } }
     { name: "the lrp check takes a draft LRP that the change implements", run: { test the lrp check takes a draft LRP that the change implements } }
     { name: "the lrp check freezes the test data of a released migrator", run: { test the lrp check freezes the test data of a released migrator } }
     { name: "the lrp check fails a version bump with no LRP and points to the rule", run: { test the lrp check fails a version bump with no LRP and points to the rule } }
