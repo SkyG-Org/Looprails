@@ -643,6 +643,12 @@ addEventListener('load', () => {
 
   const rows = {
     H1: () => {
+      const files = new Set(d.folder?.entries.filter((e) => e.key && d.files[e.key]).map((e) => e.key));
+      if (files.size > 1) {
+        const pick = $('.lm-head h1 button[aria-haspopup="dialog"]');
+        return pick ? is('the picker name', pick.textContent, root.name) : 'the folder has no switcher';
+      }
+      if ($('#lm-picker') || $('.lm-head h1 button')) return 'a switcher shows without a choice of files';
       const a = $('.lm-head h1 a');
       if (!a) return 'the h1 holds no link';
       return is('the name', a.textContent, root ? root.name : none) || is('its link', a.getAttribute('href'), '#map');

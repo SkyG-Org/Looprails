@@ -342,9 +342,114 @@ namespace looprail.linemap.app {
     settle(was !== place.page + '|' + place.file + '|' + place.at.join('/'));
   }
 
+  function switchFile(file: string): void {
+    if (file === place.file) return;
+    place = { ...address.start(data.doc()), file, page: place.page, layers: place.layers };
+    render(true);
+    write(true);
+    settle(true);
+  }
+
+  function picker(): void {
+    const d = data.doc();
+    const files = data.keys(d);
+    const dialog = document.querySelector<HTMLDialogElement>('#lm-picker')!;
+    if (files.length < 2) {
+      dialog.remove();
+      return;
+    }
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.id = 'lm-name';
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-controls', dialog.id);
+    trigger.setAttribute('aria-expanded', 'false');
+    document.getElementById('lm-name')!.replaceWith(trigger);
+
+    const search = dialog.querySelector('input')!;
+    const results = document.getElementById('lm-results')!;
+    const empty = dialog.querySelector('p')!;
+    const close = (): void => {
+      dialog.close();
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.focus({ preventScroll: true });
+    };
+    const rows = files.map((file) => {
+      const f = d.files[file];
+      const row = document.createElement('button');
+      row.type = 'button';
+      const label = document.createElement('span');
+      label.textContent = f.name;
+      if (f.description) {
+        const description = document.createElement('small');
+        description.textContent = f.description;
+        label.append(description);
+      }
+      row.append(label);
+      row.addEventListener('click', () => {
+        close();
+        switchFile(file);
+      });
+      results.append(row);
+      return { row, file, text: (f.name + ' ' + (f.description || '')).toLowerCase() };
+    });
+    const filter = (): void => {
+      const query = search.value.trim().toLowerCase();
+      for (const { row, text } of rows) row.hidden = !text.includes(query);
+      empty.hidden = rows.some(({ row }) => !row.hidden);
+      results.scrollTop = 0;
+    };
+    const position = (): void => {
+      const rect = trigger.getBoundingClientRect();
+      dialog.style.setProperty('--left', rect.left + 'px');
+      dialog.style.setProperty('--top', rect.bottom + 8 + 'px');
+    };
+    trigger.addEventListener('click', () => {
+      search.value = '';
+      filter();
+      for (const { row, file } of rows) row.setAttribute('aria-current', String(file === place.file));
+      position();
+      dialog.showModal();
+      results.scrollTop = 0;
+      trigger.setAttribute('aria-expanded', 'true');
+      if (matchMedia('(width > 900px)').matches) search.focus();
+    });
+    window.addEventListener('resize', () => {
+      if (dialog.open) position();
+    });
+    window.addEventListener('popstate', () => {
+      if (dialog.open) close();
+    });
+    search.addEventListener('input', filter);
+    dialog.querySelector('button')!.addEventListener('click', close);
+    dialog.addEventListener('cancel', close);
+    dialog.addEventListener('click', (e) => {
+      if (e.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
+    });
+    dialog.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      } else if (e.key === 'Enter' && e.target === search) {
+        rows.find(({ row }) => !row.hidden)?.row.click();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const visible = rows.filter(({ row }) => !row.hidden);
+        const i = visible.findIndex(({ row }) => row === e.target);
+        const next = e.key === 'ArrowDown' ? i + 1 : i < 0 ? visible.length - 1 : i - 1;
+        (visible[next]?.row || search).focus();
+      }
+    });
+  }
+
   function start(): void {
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     looprail.linemap.syntax.hide(data.doc().hidden);
+    picker();
     place = address.read(location.hash, data.doc());
     render();
     settle(true);

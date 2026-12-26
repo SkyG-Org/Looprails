@@ -2,6 +2,7 @@ package linemap
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"net/url"
 	"os"
@@ -313,6 +314,31 @@ func TestTheColoursFollowTheTheme(t *testing.T) {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
 			browse(t, size, checked(t, page, "theme.js", nil, ""), browsertest.ReducedMotion)
+		})
+	}
+}
+
+func TestLooprailPicker(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"noinput.toml", "nooutput.toml"} {
+		write(name, read(t, filepath.Join(pkgDir, "testdata", "ends", name)))
+	}
+	long := read(t, filepath.Join(pkgDir, "testdata", "shell", "long.toml"))
+	for i := range 12 {
+		name := fmt.Sprintf("long-%02d", i)
+		write(name+".toml", strings.Replace(long, "A looprail", name+" looprail", 1))
+	}
+	page := folderPage(t, dir)
+	for _, size := range []string{"390,844", "1280,900"} {
+		t.Run(size, func(t *testing.T) {
+			t.Parallel()
+			browse(t, size, checked(t, page, "picker.js", nil, "#map&file=noinput.toml&sel=make&card=1"))
 		})
 	}
 }
