@@ -2,8 +2,8 @@ package simple
 
 import (
 	"encoding/json"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"html"
-	"html/template"
 	"regexp"
 	"strings"
 	"sync"
@@ -26,17 +26,17 @@ import (
 var prosed = lrinfo.MD{Prefix: "q-", Demote: 2, Breaks: true, NewTab: true, ShowHTML: true}
 
 // md renders the Markdown s as HTML. The page's template calls it on the
-// prose it shows whole; template.HTML is safe here only because the text
+// prose it shows whole; htmlsafe.HTML is safe here only because the text
 // reaches it through prosed, which escapes or drops all raw HTML.
-func md(s string) template.HTML {
+func md(s string) htmlsafe.HTML {
 	h, _ := prosed.HTML(s)
-	return template.HTML(h)
+	return htmlsafe.HTML(h)
 }
 
 // mdInline renders the Markdown s as inline HTML, with no paragraph or
 // other block, for prose inside a line.
-func mdInline(s string) template.HTML {
-	return template.HTML(prosed.Inline(s))
+func mdInline(s string) htmlsafe.HTML {
+	return htmlsafe.HTML(prosed.Inline(s))
 }
 
 // parser reads Markdown for plainLines, as prosed does.

@@ -3,7 +3,7 @@ package simple
 import (
 	"cmp"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +23,7 @@ import (
 // its typical gap, ask while it waits for an answer.
 type AgentCard struct {
 	Class    string
-	Icon     template.HTML
+	Icon     htmlsafe.HTML
 	Name     []TextPart
 	Op       bool
 	Meta     string
@@ -71,15 +71,15 @@ type QuoteView struct {
 // for each thought or message and each file edit, and where the round
 // before ended.
 type Beat struct {
-	Fill   template.CSS
+	Fill   htmlsafe.CSS
 	Ticks  []Tick
-	Before template.CSS
+	Before htmlsafe.CSS
 	Label  string
 }
 
 // Tick is one mark of the heartbeat.
 type Tick struct {
-	Style template.CSS
+	Style htmlsafe.CSS
 	File  bool
 }
 
@@ -87,7 +87,7 @@ type Tick struct {
 // clock, tool calls, and its newest line with its age.
 type AgentRow struct {
 	Class string
-	Icon  template.HTML
+	Icon  htmlsafe.HTML
 	Name  []TextPart
 	Word  string
 	Clock *Clock
@@ -108,7 +108,7 @@ func (d *genDraw) agentName(n *progress.Node) ([]TextPart, bool) {
 }
 
 // agentIcon is the icon of an agent step, or an agent gate.
-func agentIcon(n *progress.Node, px int) template.HTML {
+func agentIcon(n *progress.Node, px int) htmlsafe.HTML {
 	if n.D.Kind == spec.KindAgentGate {
 		return icon("agent-gate", px)
 	}
@@ -236,10 +236,10 @@ func (d *genDraw) beat(n *progress.Node, a *gen.Activity) *Beat {
 	}
 	el := d.b.now.Sub(started)
 	width := max(el, a.Before, time.Minute)
-	pct := func(t time.Duration) template.CSS {
-		return template.CSS(fmt.Sprintf("left:%.1f%%", 100*float64(max(t, 0))/float64(width)))
+	pct := func(t time.Duration) htmlsafe.CSS {
+		return htmlsafe.CSS(fmt.Sprintf("left:%.1f%%", 100*float64(max(t, 0))/float64(width)))
 	}
-	bt := &Beat{Fill: template.CSS(fmt.Sprintf("width:%.1f%%", 100*float64(el)/float64(width))),
+	bt := &Beat{Fill: htmlsafe.CSS(fmt.Sprintf("width:%.1f%%", 100*float64(el)/float64(width))),
 		Label: plural(a.Notes, "note", "notes") + " and " + plural(len(a.Edits), "file edit", "file edits") + " so far"}
 	for _, q := range a.Quotes {
 		bt.Ticks = append(bt.Ticks, Tick{Style: pct(q.At.Sub(started))})
@@ -311,7 +311,7 @@ type PanelRow struct {
 	Op      bool
 	Agent   bool
 	Silence bool
-	Icon    template.HTML
+	Icon    htmlsafe.HTML
 }
 
 // chips are the chip row's chips, each drawn only when it holds

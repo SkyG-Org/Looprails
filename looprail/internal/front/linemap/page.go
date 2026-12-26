@@ -3,13 +3,13 @@ package linemap
 import (
 	"bytes"
 	"encoding/json"
-	html "html/template"
 	"path"
 	"strings"
 	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 )
 
@@ -24,11 +24,12 @@ import (
 // test binary (tsbuild.Fresh).
 //
 //go:generate tsc -p ../ts/linemap
-//go:generate go run ../ts/stamp -shared common ../ts/linemap assets/linemap.css assets/page.html.tmpl
+//go:generate go run ../ts/stamp -shared common ../ts/linemap assets/linemap.css
 var _ = run_go_generate_in_looprail_first
 
-// packed is the page's template, its style and its compiled scripts, in
-// builtDir, as one pack (builtPack), read on first use. The shared modules
+// packed is the page's style and its compiled scripts, in builtDir, as one
+// pack (builtPack), read on first use. Its template is Go: tmplgen writes
+// renderPage, in tmpl_gen.go, from assets/page.html.tmpl. The shared modules
 // it compiles into builtDir/common are not in it: the page carries
 // render's copy of them (render.SharedScript), compiled from the same
 // sources.
@@ -57,13 +58,12 @@ func asset(name string) string {
 	return string(b)
 }
 
-// shell is what every page carries, joined and parsed once. In a test
+// shell is what every page carries, joined once. In a test
 // binary it first holds the compiled scripts to their sources, and the
 // pack to the files it packs, so no test draws a stale page.
 type shell struct {
-	tmpl *html.Template
-	css  html.CSS
-	js   html.JS
+	css htmlsafe.CSS
+	js  htmlsafe.JS
 }
 
 var loadShell = sync.OnceValue(func() *shell {
@@ -85,9 +85,8 @@ var loadShell = sync.OnceValue(func() *shell {
 		js = append(js, asset(path.Join(builtDir, name)))
 	}
 	return &shell{
-		tmpl: html.Must(html.New("page.html.tmpl").Parse(asset("assets/page.html.tmpl"))),
-		css:  html.CSS(strings.Join(css, "\n")),
-		js:   html.JS(strings.Join(js, "\n")),
+		css: htmlsafe.CSS(strings.Join(css, "\n")),
+		js:  htmlsafe.JS(strings.Join(js, "\n")),
 	}
 })
 
@@ -96,31 +95,40 @@ var loadShell = sync.OnceValue(func() *shell {
 // its block.
 type pageData struct {
 	Title     string
-	Favicon   html.URL
-	ThemeHead html.JS
-	CSS       html.CSS
-	Sprite    html.HTML
-	Document  html.JS
-	JS        html.JS
+	Favicon   htmlsafe.URL
+	ThemeHead htmlsafe.JS
+	CSS       htmlsafe.CSS
+	Sprite    htmlsafe.HTML
+	Document  htmlsafe.JS
+	JS        htmlsafe.JS
 }
 
 // draw writes the page of d, titled title until its script names the
 // looprail shown.
 func draw(title string, d *Definition) ([]byte, error) {
-	doc, err := json.Marshal(d)
+	data, err := dataOf(title, d)
 	if err != nil {
 		return nil, err
 	}
-	s := loadShell()
 	var b bytes.Buffer
-	err = s.tmpl.Execute(&b, pageData{
+	err = renderPage(&b, data)
+	return b.Bytes(), err
+}
+
+// dataOf is what the page of d draws.
+func dataOf(title string, d *Definition) (pageData, error) {
+	doc, err := json.Marshal(d)
+	if err != nil {
+		return pageData{}, err
+	}
+	s := loadShell()
+	return pageData{
 		Title:     title,
-		Favicon:   html.URL(render.Favicon),
+		Favicon:   htmlsafe.URL(render.Favicon),
 		ThemeHead: render.ThemeHead(),
 		CSS:       s.css,
 		Sprite:    render.Sprite(),
-		Document:  html.JS(doc),
+		Document:  htmlsafe.JS(doc),
 		JS:        s.js,
-	})
-	return b.Bytes(), err
+	}, nil
 }

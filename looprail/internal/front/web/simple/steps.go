@@ -2,7 +2,7 @@ package simple
 
 import (
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,13 +41,13 @@ type StepDetail struct {
 	// Name is the stop's name, Kind its kind, State its state and Words
 	// that state in words; Where is the way down to it.
 	Name, Kind, State, Words, Where string
-	Shape                           template.HTML
+	Shape                           htmlsafe.HTML
 	Description                     string
 	// Close is the address that unpins it and closes the panel.
 	Close string
 	// Ran is the value an item ran with, as render.Value draws it, and
 	// RanCut says its event holds it cut short, so it cannot be drawn.
-	Ran    template.HTML
+	Ran    htmlsafe.HTML
 	RanCut bool
 	// Config is what the design says of the step.
 	Config []Fact
@@ -71,7 +71,7 @@ type StepDetail struct {
 	// outputs.
 	Output     string
 	Prose      bool
-	OutputTree template.HTML
+	OutputTree htmlsafe.HTML
 	Outputs    []Fact
 	// Log names the output.log the page's script reads on Show log; NoLog
 	// says there is none to read.
@@ -111,7 +111,7 @@ type Line struct {
 type Fact struct {
 	Name, Value, At string
 	// Tree is the value as render.Value draws it, in place of Value.
-	Tree template.HTML
+	Tree htmlsafe.HTML
 }
 
 // LogRef names the output.log of a step, or of its item, as the content
@@ -124,7 +124,7 @@ type LogRef struct {
 // else what it does and what it needs.
 type StepRow struct {
 	Name, State, Words, Sub, Description, Needs string
-	Shape                                       template.HTML
+	Shape                                       htmlsafe.HTML
 }
 
 // ItemList is the items of a for_each step: the first mostItems rows, the

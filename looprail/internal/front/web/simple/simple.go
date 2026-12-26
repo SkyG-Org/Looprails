@@ -88,7 +88,7 @@ package simple
 
 import (
 	"bytes"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"path"
 	"regexp"
 	"strings"
@@ -109,12 +109,13 @@ import (
 // which pageScript holds them to in a test binary (tsbuild.Fresh).
 //
 //go:generate tsc -p ../../ts/simple
-//go:generate go run ../../ts/stamp -shared common ../../ts/simple assets/page.css assets/page.html.tmpl
+//go:generate go run ../../ts/stamp -shared common ../../ts/simple assets/page.css
 var _ = run_go_generate_in_looprail_first
 
-// assets are the page's template, styles and compiled scripts, in
-// builtDir, which the package embeds as one pack (builtPack) and reads on
-// first use. The shared modules it compiles into builtDir/common are not
+// assets are the page's styles and compiled scripts, in builtDir, which
+// the package embeds as one pack (builtPack) and reads on first use. Its
+// template is Go: tmplgen writes renderPage and a renderPart_<name> for
+// each of Parts, in tmpl_gen.go, from assets/page.html.tmpl. The shared modules it compiles into builtDir/common are not
 // in the pack: the page carries render's copy of them (render.SharedScript),
 // which the same sources compile to.
 var assets = packfs.Open(builtPack)
@@ -165,32 +166,56 @@ func pageScript() string {
 	return strings.Join(parts, "\n")
 }
 
-// pageCSS, pageJS and tmpl are read and parsed on first use, so a command
-// that draws no page never pays for them.
+// pageCSS and pageJS are read on first use, so a command that draws no
+// page never pays for them.
 var (
-	pageCSS = sync.OnceValue(func() template.CSS { return template.CSS(read("page.css")) })
-	pageJS  = sync.OnceValue(func() template.JS { return template.JS(pageScript()) })
-	tmpl    = sync.OnceValue(func() *template.Template {
-		return template.Must(template.New("page.html.tmpl").Funcs(template.FuncMap{"plain": plain, "md": md, "mdInline": mdInline, "tag": lineTag, "fold": foldOf, "selector": render.ViewSelector, "icon": icon, "pill": func(st string) [2]string { return pillOf[st] }}).Parse(read("page.html.tmpl")))
-	})
+	pageCSS = sync.OnceValue(func() htmlsafe.CSS { return htmlsafe.CSS(read("page.css")) })
+	pageJS  = sync.OnceValue(func() htmlsafe.JS { return htmlsafe.JS(pageScript()) })
 )
+
+// funcs are the functions the page's template calls, by the same names.
+type funcs struct{}
+
+func (funcs) plain(s string) string                  { return plain(s) }
+func (funcs) md(s string) htmlsafe.HTML              { return md(s) }
+func (funcs) tag(kind string) string                 { return lineTag(kind) }
+func (funcs) icon(name string, px int) htmlsafe.HTML { return icon(name, px) }
+func (funcs) pill(st string) [2]string               { return pillOf[st] }
+func (funcs) fold(name string, open bool, hidden ...bool) fold {
+	return foldOf(name, open, hidden...)
+}
+func (funcs) selector(s render.Selector) (htmlsafe.HTML, error) { return render.ViewSelector(s) }
+
+// parts are the renderers of Parts, by name.
+var parts = map[string]func(*bytes.Buffer, funcs, doc) error{
+	"head": renderPart_head, "ident": renderPart_ident, "state": renderPart_state, "slots": renderPart_slots,
+	"runclock": renderPart_runclock, "inputs": renderPart_inputs, "now": renderPart_now, "op": renderPart_op,
+	"views": renderPart_views, "time": renderPart_time, "gen": renderPart_gen, "genlive": renderPart_genlive,
+	"genrest": renderPart_genrest, "stack": renderPart_stack, "detail": renderPart_detail, "details": renderPart_details,
+	"end": renderPart_end,
+}
 
 // doc is what the page's template draws.
 type doc struct {
 	View
-	Tokens, CSS   template.CSS
-	JSONCSS       template.CSS
-	HeaderCSS     template.CSS
-	LiveCSS       template.CSS
-	JS, ThemeHead template.JS
-	Sprite        template.HTML
+	Tokens, CSS   htmlsafe.CSS
+	JSONCSS       htmlsafe.CSS
+	HeaderCSS     htmlsafe.CSS
+	LiveCSS       htmlsafe.CSS
+	JS, ThemeHead htmlsafe.JS
+	Sprite        htmlsafe.HTML
 }
 
 // Page renders the whole page of v.
 func Page(v View) ([]byte, error) {
 	var b bytes.Buffer
-	err := tmpl().Execute(&b, doc{View: v, Tokens: render.Tokens(), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), LiveCSS: render.SimpleStyle(), CSS: pageCSS(), JS: pageJS(), ThemeHead: render.ThemeHead(), Sprite: render.Sprite()})
+	err := renderPage(&b, funcs{}, pageDoc(v))
 	return b.Bytes(), err
+}
+
+// pageDoc is what the whole page of v draws.
+func pageDoc(v View) doc {
+	return doc{View: v, Tokens: render.Tokens(), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), LiveCSS: render.SimpleStyle(), CSS: pageCSS(), JS: pageJS(), ThemeHead: render.ThemeHead(), Sprite: render.Sprite()}
 }
 
 // Selector is the selector of the run's views, the views part, which the
@@ -241,7 +266,7 @@ func UpdateOf(v View) (Update, error) {
 	d := doc{View: v}
 	for _, name := range Parts {
 		var b bytes.Buffer
-		if err := tmpl().ExecuteTemplate(&b, name, d); err != nil {
+		if err := parts[name](&b, funcs{}, d); err != nil {
 			return Update{}, err
 		}
 		u.Parts[name] = untimed(b.String())

@@ -2,7 +2,7 @@ package render
 
 import (
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -73,23 +73,23 @@ type doc struct {
 	// Operator control, the inputs and the status bar from the Simple
 	// page's changes. Any other page has none, and no switch.
 	SimpleURL string
-	CSS       template.CSS
-	JS        template.JS
+	CSS       htmlsafe.CSS
+	JS        htmlsafe.JS
 	Title     string
 	Folder    *folder
 	Views     []*view
 	// Live is set on the page looprail run --web serves, which adds LiveCSS
 	// and LiveJS to follow the run and answer what it asks.
 	Live    bool
-	LiveCSS template.CSS
-	LiveJS  template.JS
+	LiveCSS htmlsafe.CSS
+	LiveJS  htmlsafe.JS
 	// ThemeJS applies a page's saved theme before it paints.
-	ThemeJS template.JS
+	ThemeJS htmlsafe.JS
 	// StateCSS and StateJS draw the [state] of the looprails a page
 	// looprail render wrote shows, as the live page draws a run's. They are
 	// set only when one of its looprails, or one they run, declares state.
-	StateCSS template.CSS
-	StateJS  template.JS
+	StateCSS htmlsafe.CSS
+	StateJS  htmlsafe.JS
 }
 
 type folder struct {
@@ -142,7 +142,7 @@ type input struct {
 	Name string
 	// Type is the input's type in a line, and its default as render.Value
 	// draws it.
-	Type        template.HTML
+	Type        htmlsafe.HTML
 	Required    bool
 	Description string
 	// Source says, for a looprail step's looprail, where the block takes the
@@ -208,14 +208,14 @@ type brief struct {
 
 type read struct {
 	Ref         string
-	Type        template.HTML
+	Type        htmlsafe.HTML
 	Description string
 	ID          string
 }
 
 type write struct {
 	Name        string
-	Type        template.HTML
+	Type        htmlsafe.HTML
 	Description string
 	UsedBy      []link
 }
@@ -279,7 +279,7 @@ func newDoc(f *spec.File) *doc {
 }
 
 func pageDoc(title string) *doc {
-	return &doc{CSS: template.CSS(pageAssets().CSS), JS: template.JS(pageAssets().JS), ThemeJS: template.JS(pageAssets().ThemeJS), Title: title}
+	return &doc{CSS: htmlsafe.CSS(pageAssets().CSS), JS: htmlsafe.JS(pageAssets().JS), ThemeJS: htmlsafe.JS(pageAssets().ThemeJS), Title: title}
 }
 
 // liveTitle is the live page's title until the run's design names its
@@ -289,7 +289,7 @@ const liveTitle = "run"
 func newLiveDoc() *doc {
 	out := pageDoc(liveTitle)
 	out.Live = true
-	out.LiveCSS, out.LiveJS = template.CSS(pageAssets().LiveCSS), template.JS(pageAssets().LiveJS)
+	out.LiveCSS, out.LiveJS = htmlsafe.CSS(pageAssets().LiveCSS), htmlsafe.JS(pageAssets().LiveJS)
 	return out
 }
 
@@ -779,8 +779,8 @@ var statusFields = map[string]struct {
 
 // typeOf is the type the page shows for a declaration: its schema in a line,
 // and its default, as Value draws it.
-func typeOf(d spec.Declaration) template.HTML {
-	line := template.HTML(template.HTMLEscapeString(d.Schema.Describe()))
+func typeOf(d spec.Declaration) htmlsafe.HTML {
+	line := htmlsafe.HTML(htmlsafe.HTMLEscapeString(d.Schema.Describe()))
 	if d.Default != nil {
 		line += ", default " + Value(d.Default, ValueOpts{Label: "the default"})
 	}
@@ -788,9 +788,9 @@ func typeOf(d spec.Declaration) template.HTML {
 }
 
 // describe is the line a schema table shows as.
-func describe(table map[string]any) template.HTML {
+func describe(table map[string]any) htmlsafe.HTML {
 	s, _ := schema.Parse(table)
-	return template.HTML(template.HTMLEscapeString(s.Describe()))
+	return htmlsafe.HTML(htmlsafe.HTMLEscapeString(s.Describe()))
 }
 
 // reads counts a looprail step as reading the inputs it passes on, since its

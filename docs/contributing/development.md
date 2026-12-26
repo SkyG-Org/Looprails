@@ -63,6 +63,7 @@ A Go package's doc comment, its `// Package <name>` line or a command's `// Comm
 - Test helpers several packages share have packages of their own: waits in `internal/waitfor`, git in `internal/gittest`, pseudo-terminals, on Linux only, in `internal/ptytest`, headless Chromium in `internal/front/render/browsertest`, and the fakes in `internal/agent/acptest`, `internal/systemone/systemonetest` and `internal/telemetry/telemetrytest`.
 - A fresh clone runs `go generate ./...` in `looprail/` before a plain `go build`, which fails until then with `undefined: run_go_generate_in_looprail_first`. [The pages' TypeScript](../../looprail/internal/front/ts/README.md) says how the build works.
 - `go generate` also writes the packs the binary embeds in place of text files, which `internal/packfs` serves: the pages' scripts and styles, and the LRPs and guides of `looprail/lrp`. Run it again after changing one of those files, as `looprail-dev` does before every command that compiles Go. A test that reads a stale pack fails, saying to.
+- `go generate` also writes, through `internal/tmplgen`, the Go renderers of the binary's templates, `tmpl_gen.go`, which the binary calls in place of `text/template` and `html/template`. Run it again after changing a template. A test that finds a stale renderer fails, saying to. [Size and startup](checks.md#size-and-startup) says why.
 
 ### Commands
 
@@ -223,7 +224,7 @@ The spec and the reference are no files. `looprail spec` serves the spec's pages
 - The command line's index and the page per command take each command's summary, details, arguments, flags and exit codes from its node of the registry in `internal/cli`, as `looprail help --json` prints it, through the templates `cli.md.tmpl` and `command.md.tmpl`.
 - `lrinfo` holds the one Markdown renderer, which the site's pages and the Spec page render through, and `sitegen/guide` the rules of the Spec page's links and raw HTML, as their doc comments say.
 
-The spec's pages are built from the templates of `internal/docgen/specdoc/pages/`, keyed by the paths below:
+The spec's pages are built from the templates of `internal/docgen/specdoc/pages/`, which `go generate` writes as Go renderers, keyed by the paths below:
 
 - `README.md` is the index, from `pages/index.md.tmpl`.
 - Each subject has a page, from `pages/<name>.md.tmpl`.
