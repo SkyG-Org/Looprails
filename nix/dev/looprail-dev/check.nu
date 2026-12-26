@@ -282,6 +282,7 @@ export const looprail_titles = [
   ["planned-next-simple.toml" "Planned Next (Simple)"]
   ["release.toml" "Release"]
   ["review.toml" "Review"]
+  ["task-single.toml" "Single Task"]
   ["ticket-batch.toml" "Ticket Batch"]
   ["ticket-single.toml" "Single Ticket"]
   ["ticket-single-waves.toml" "Single Ticket in Waves"]
@@ -363,68 +364,28 @@ def format-part [file: string, text] {
   $text | since-tables
 }
 
-# Whether FILE's text BEFORE, at the merge-base, and AFTER, in the checkout,
-# differ in what the lrp check compares. In the schema, a string field that
-# newly lets "" through beside its enum or pattern, the anyOf the field
-# table's Blank writes, is no change: the field table marks Blank only an
-# optional string the loader reads as unset when empty, so the schema then
-# admits only files the loader already accepts.
+# Only these two schema properties catch up with the loader in
+# internal/spec/tmpdirs.go, which already reads their empty strings as unset.
+# Replace a property with its merge-base shape only if the sole change is
+# wrapping its existing constraint with the empty-string alternative.
 def format-changed [file: string, before, after] {
   if $file != $schema_file or $before == null or $after == null {
     return ((format-part $file $before) != (format-part $file $after))
   }
   let old = $before | from json | schema-shape
-  let new = $after | from json | schema-shape | unblank $old
-  ($old | sorted-keys | to json --raw) != ($new | sorted-keys | to json --raw)
-}
-
-# The value of KEY in OLD, or null when OLD is no record or lacks it.
-def field-of [old, key: string] {
-  if not ($old | describe | str starts-with "record") { return null }
-  $old | transpose key value | where key == $key | get value.0?
-}
-
-# Whether the record R is the anyOf the field table's Blank writes: a string
-# whose anyOf is "" then a schema of only an enum or a pattern, which no other
-# key of R also sets.
-def blank-wrap [r: record] {
-  let any = field-of $r anyOf
-  if ($r | get --optional type) != "string" or ($any | describe | str replace --regex '<.*' '') not-in [list table] { return false }
-  if ($any | length) != 2 or ($any | first) != { const: "" } { return false }
-  let sub = $any | last
-  if not ($sub | describe | str starts-with "record") or ($sub | is-empty) { return false }
-  let keys = $sub | columns
-  ($keys | all {|k| $k in [enum pattern] }) and ($keys | all {|k| $k not-in ($r | columns) })
-}
-
-# The schema shape NEW with each Blank anyOf that OLD, the merge-base's shape,
-# lacks at the same place put back as the enum or pattern it wraps.
-def unblank [old] {
-  let new = $in
-  let kind = $new | describe | str replace --regex '<.*' ''
-  if $kind == "record" {
-    mut r = $new
-    if (blank-wrap $r) and (field-of $old anyOf) != (field-of $r anyOf) {
-      $r = $r | reject anyOf | merge ($r.anyOf | last)
+  mut new = $after | from json | schema-shape
+  for field in [{ name: max_size, keyword: pattern } { name: on_full, keyword: enum }] {
+    let path = ['$defs' tmpdir properties $field.name] | into cell-path
+    let original = $old | get --optional $path
+    if not ($original | describe | str starts-with "record") { continue }
+    let constraint = $original | get --optional $field.keyword
+    if ($original | get --optional type) != "string" or $constraint == null or "anyOf" in ($original | columns) { continue }
+    let wrapped = $original | reject $field.keyword | insert anyOf [{ const: "" } { $field.keyword: $constraint }]
+    if ($new | get --optional $path) == $wrapped {
+      $new = $new | update $path $original
     }
-    $r | transpose key value
-      | reduce --fold {} {|e, acc| $acc | insert $e.key ($e.value | unblank (field-of $old $e.key)) }
-  } else if $kind in [list table] {
-    let was = if ($old | describe | str replace --regex '<.*' '') in [list table] { $old } else { [] }
-    $new | enumerate | each {|e| $e.item | unblank ($was | get --optional $e.index) }
-  } else { $new }
-}
-
-# V with the keys of each record sorted, so two schemas compare by content.
-def sorted-keys [] {
-  let v = $in
-  let kind = $v | describe | str replace --regex '<.*' ''
-  if $kind == "record" {
-    $v | transpose key value | sort-by key
-      | reduce --fold {} {|e, acc| $acc | insert $e.key ($e.value | sorted-keys) }
-  } else if $kind in [list table] {
-    $v | each {|x| $x | sorted-keys }
-  } else { $v }
+  }
+  ($old | to json --raw) != ($new | to json --raw)
 }
 
 # The top-level var declarations of since.go's TEXT, SinceTable and
@@ -649,11 +610,17 @@ def python-files [root: path] {
   | sort
 }
 
-# A temp directory whose caches stay out of the checkout. Checks only read it.
-def python-work [name: string] {
+# Runs BODY with a temp directory whose caches stay out of the checkout, and
+# removes the directory after, whether BODY fails or not. A failure of BODY is
+# raised again.
+export def with-python-work [name: string, body: closure] {
   let work = ^mktemp -d -t $"looprail-python-($name).XXXXXX" | str trim
-  mkdir ($work | path join pycache) ($work | path join ruff) ($work | path join ty) ($work | path join xdg)
-  $work
+  try {
+    mkdir ($work | path join pycache) ($work | path join ruff) ($work | path join ty) ($work | path join xdg)
+    do $body $work
+  } finally {
+    rm --recursive --force $work
+  }
 }
 
 def python-env [work: path] {
@@ -691,38 +658,41 @@ export def python-archive-problems [kind: string, root: path, version: string] {
 def python-lint [c: record] {
   cd ($c.root | path join python)
   let files = python-files $c.root
-  let work = python-work lint
   let bin = python-tool ruff
-  with-env (python-env $work) {
-    logged $c $bin check --no-cache --config pyproject.toml ...$files | ignore
+  with-python-work lint {|work|
+    with-env (python-env $work) {
+      logged $c $bin check --no-cache --config pyproject.toml ...$files | ignore
+    }
   }
 }
 
 def python-format [c: record] {
   cd ($c.root | path join python)
   let files = python-files $c.root
-  let work = python-work format
   let bin = python-tool ruff
-  with-env (python-env $work) {
-    logged $c $bin format --check --no-cache --config pyproject.toml ...$files | ignore
+  with-python-work format {|work|
+    with-env (python-env $work) {
+      logged $c $bin format --check --no-cache --config pyproject.toml ...$files | ignore
+    }
   }
 }
 
 # ty checks the package with its own settings inside python/, and the files
 # outside it with the same Python version and warnings as errors.
 def python-types [c: record] {
-  let work = python-work types
   let bin = python-tool ty
   let package = $c.root | path join python | path expand
   let others = python-files $c.root | where {|p| not ($p | path expand | str starts-with $"($package)/") }
-  cd $package
-  with-env (python-env $work) {
-    logged $c $bin check | ignore
-  }
-  if ($others | is-not-empty) {
-    cd $c.root
+  with-python-work types {|work|
+    cd $package
     with-env (python-env $work) {
-      logged $c $bin check --python-version 3.11 --error-on-warning ...$others | ignore
+      logged $c $bin check | ignore
+    }
+    if ($others | is-not-empty) {
+      cd $c.root
+      with-env (python-env $work) {
+        logged $c $bin check --python-version 3.11 --error-on-warning ...$others | ignore
+      }
     }
   }
 }
@@ -730,52 +700,49 @@ def python-types [c: record] {
 def python-unit [c: record] {
   let py311 = python-tool python3.11
   let py = python-tool python3
-  let work = python-work unit
   let src = $c.root | path join python src | path expand
   let tests = $c.root | path join python tests | path expand
-  let back = $env.PWD
-  cd $work
-  try {
+  with-python-work unit {|work|
+    cd $work
     with-env (python-env $work | merge { PYTHONPATH: $src }) {
       for bin in [$py311 $py] {
         logged $c $bin -P -m unittest discover -s $tests -t $tests | ignore
       }
     }
-  } catch {|e|
-    cd $back
-    error make --unspanned { msg: $e.msg }
   }
-  cd $back
 }
 
 # Builds the wheels and sdist from a stamped copy, then checks them, with the
 # same python-archive.py build the Nix package runs. The fixture is a release
 # of its own day, so a dev stamp left in the copy fails the check. The CLI of
 # each target of release-targets.json is built from the checkout, stamped
-# with that day's CLI version, so the platform wheels are checked too, and the
+# with that day's CLI version and compressed as looprail-release compresses
+# it, so the platform wheels are checked too, and the
 # host's is installed and runs a looprail through cli_path().
 def python-dist [c: record] {
   let py = python-tool python3
   let version = "2026.12.17"
   let cli_version = $"($version)+c0ffee0"
-  let work = python-work dist
-  let src = $work | path join src
-  let cli = $work | path join cli
-  mkdir $src $cli
-  ^cp -a $"($c.root | path join python)/." $src
-  ^cp -a ($c.root | path join LICENSE) ($src | path join LICENSE)
   let targets = open ($c.root | path join nix/packages/release-targets.json)
-  go-generate-in $c
-  cd ($c.root | path join looprail)
-  for t in $targets {
-    let out = $cli | path join $"looprail-($t.os)-($t.arch)"
-    with-env { GOOS: $t.os, GOARCH: $t.arch, CGO_ENABLED: "0" } {
-      logged $c go build -trimpath $"-ldflags=-s -w -X main.version=($cli_version)" -o $out ./cmd/looprail | ignore
+  with-python-work dist {|work|
+    let src = $work | path join src
+    let cli = $work | path join cli
+    mkdir $src $cli
+    ^cp -a $"($c.root | path join python)/." $src
+    ^cp -a ($c.root | path join LICENSE) ($src | path join LICENSE)
+    go-generate-in $c
+    cd ($c.root | path join looprail)
+    for t in $targets {
+      let out = $cli | path join $"looprail-($t.os)-($t.arch)"
+      with-env { GOOS: $t.os, GOARCH: $t.arch, CGO_ENABLED: "0" } {
+        logged $c go build -trimpath $"-ldflags=-s -w -X main.version=($cli_version)" -o $out ./cmd/looprail | ignore
+      }
+      logged $c gzip -9 -n $out | ignore
     }
-  }
-  let flags = $targets | each {|t| [--target $"($t.os)/($t.arch)"] } | flatten
-  with-env (python-env $work | merge { HOME: $work }) {
-    logged $c $py -P $python_archive_script build $src $version $version --cli $cli --cli-version $cli_version ...$flags | ignore
+    let flags = $targets | each {|t| [--target $"($t.os)/($t.arch)"] } | flatten
+    with-env (python-env $work | merge { HOME: $work }) {
+      logged $c $py -P $python_archive_script build $src $version $version --cli $cli --cli-version $cli_version ...$flags | ignore
+    }
   }
 }
 

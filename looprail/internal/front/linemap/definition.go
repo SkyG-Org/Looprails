@@ -137,8 +137,12 @@ type LLMDef struct {
 	Config   map[string]any `json:"config,omitempty"`
 }
 
+// OperatorDef is the file's [operator]: the agent it names, its brief, and
+// its own lines of the source, which hold every key the file sets.
 type OperatorDef struct {
-	Agent string `json:"agent"`
+	Agent      string    `json:"agent"`
+	Brief      *BriefDef `json:"brief,omitempty"`
+	SourceSpan *Span     `json:"source_span,omitempty"`
 }
 
 // TableDef is a table the page shows as its source.
@@ -917,7 +921,10 @@ func (b *fileBuilder) agents() {
 		if op.Agent != nil {
 			operator = op.Agent.Name
 		}
-		b.fd.Operator = &OperatorDef{Agent: operator}
+		b.fd.Operator = &OperatorDef{Agent: operator, SourceSpan: b.src.span("operator")}
+		if op.Brief != "" || op.BriefText != "" {
+			b.fd.Operator.Brief = &BriefDef{Path: op.Brief, Text: op.BriefText}
+		}
 	}
 	for _, name := range sortedNames(found) {
 		a := found[name]

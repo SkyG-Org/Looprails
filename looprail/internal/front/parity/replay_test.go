@@ -32,7 +32,7 @@ import (
 
 // factNames are the facts the replay reads off an element and its pane,
 // as parity.toml names them.
-var factNames = []string{"run", "steps", "counts", "items", "requests", "asks", "migrate", "choices", "trail"}
+var factNames = []string{"run", "steps", "counts", "items", "children", "requests", "asks", "migrate", "choices", "trail"}
 
 // The recorded runs are the folders of testdata that hold an events.jsonl;
 // the page's side of the replay is the live prelude of front/render's
@@ -423,18 +423,46 @@ func screenFacts(t *testing.T, dir string, els []element) shown {
 	// leaves wherever the keys are, as a form's field takes q.
 	tm.Send(tea.KeyMsg{Type: tea.KeyCtrlC})
 	final := tm.FinalModel(t, teatest.WithFinalTimeout(10*time.Second))
+	kids := childPaths(t, dir)
 	out := shown{}
 	for _, e := range els {
 		view, _ := tui.Draws(final, e.Pane, tuiWidth, tuiHeight)
-		rows := strings.Split(plain(view), "\n")
+		sc := screen{rows: strings.Split(plain(view), "\n"), kids: kids}
 		if out[e.Pane] == nil {
 			out[e.Pane] = map[string][]string{}
 		}
 		for _, f := range e.Facts {
-			out[e.Pane][f] = screenReaders[f](rows)
+			out[e.Pane][f] = screenReaders[f](sc)
 		}
 	}
 	return out
+}
+
+// childPaths are the paths of the design of the run in dir that are steps
+// of a looprail step's child run, as review/check, or none before the
+// design came.
+func childPaths(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	for _, raw := range fileLines(t, filepath.Join(dir, rundir.EventsFile)) {
+		if l, err := events.Decode(raw); err == nil {
+			if d, ok := l.Value.(*events.Design); ok {
+				for _, s := range d.Steps {
+					if strings.Contains(s.Step, "/") {
+						out = append(out, s.Step)
+					}
+				}
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// screen is what a pane drew, one string a row, and the paths of the
+// steps of child runs, which tell a child step's row from an item's.
+type screen struct {
+	rows, kids []string
 }
 
 var escapes = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
@@ -447,6 +475,14 @@ type screenRow struct {
 	word, text string
 	depth      int
 	notes      []string
+}
+
+// childOf says the row r, under the step row top, is the row of a step of
+// one of top's child runs: a path of kids under top ends in its name.
+func (r screenRow) childOf(top screenRow, kids []string) bool {
+	return slices.ContainsFunc(kids, func(p string) bool {
+		return strings.HasPrefix(p, top.text+"/") && p[strings.LastIndex(p, "/")+1:] == r.text
+	})
 }
 
 // The steps pane draws each row as its mark, the words of its state in 11
@@ -476,20 +512,27 @@ func stepRows(rows []string) []screenRow {
 
 // steps are the rows that are steps: those with a state at the depth of
 // their path. An item's row sits under its step, and a fold has no state.
-func screenSteps(rows []string) (steps []screenRow, items map[int][]screenRow) {
-	items = map[int][]screenRow{}
-	for _, r := range stepRows(rows) {
+// The rows of the steps of a looprail step's child runs sit under it too,
+// and are its children, not its items.
+func screenSteps(sc screen) (steps []screenRow, items, children map[int][]screenRow) {
+	items, children = map[int][]screenRow{}, map[int][]screenRow{}
+	for _, r := range stepRows(sc.rows) {
 		if r.depth == 0 || len(steps) > 0 && r.depth <= steps[len(steps)-1].depth {
 			if r.word != "" {
 				steps = append(steps, r)
 			}
 			continue
 		}
-		if len(steps) > 0 {
-			items[len(steps)-1] = append(items[len(steps)-1], r)
+		if len(steps) == 0 {
+			continue
+		}
+		if i := len(steps) - 1; r.word != "" && r.childOf(steps[i], sc.kids) {
+			children[i] = append(children[i], r)
+		} else {
+			items[i] = append(items[i], r)
 		}
 	}
-	return steps, items
+	return steps, items, children
 }
 
 var (
@@ -523,25 +566,25 @@ var (
 
 // screenReaders read each fact off the rows of a pane, in the words the
 // page's reader, live-parity.js, says it in.
-var screenReaders = map[string]func(rows []string) []string{
-	"run": func(rows []string) []string {
-		for _, r := range rows {
+var screenReaders = map[string]func(sc screen) []string{
+	"run": func(sc screen) []string {
+		for _, r := range sc.rows {
 			if m := pillShape.FindStringSubmatch(r); m != nil {
 				return []string{m[1]}
 			}
 		}
 		return nil
 	},
-	"steps": func(rows []string) []string {
-		steps, _ := screenSteps(rows)
+	"steps": func(sc screen) []string {
+		steps, _, _ := screenSteps(sc)
 		var out []string
 		for _, s := range steps {
 			out = append(out, s.text+" "+s.word)
 		}
 		return out
 	},
-	"counts": func(rows []string) []string {
-		steps, _ := screenSteps(rows)
+	"counts": func(sc screen) []string {
+		steps, _, _ := screenSteps(sc)
 		var out []string
 		for _, s := range steps {
 			for _, n := range s.notes {
@@ -554,8 +597,8 @@ var screenReaders = map[string]func(rows []string) []string{
 		}
 		return out
 	},
-	"items": func(rows []string) []string {
-		steps, items := screenSteps(rows)
+	"items": func(sc screen) []string {
+		steps, items, _ := screenSteps(sc)
 		var out []string
 		for i, s := range steps {
 			for _, it := range items[i] {
@@ -574,7 +617,20 @@ var screenReaders = map[string]func(rows []string) []string{
 		}
 		return out
 	},
-	"requests": func(rows []string) []string {
+	// The children of each step: the rows of the steps of its child runs,
+	// by their name, and the words of their state.
+	"children": func(sc screen) []string {
+		steps, _, children := screenSteps(sc)
+		var out []string
+		for i, s := range steps {
+			for _, c := range children[i] {
+				out = append(out, s.text+" "+c.text+" "+c.word)
+			}
+		}
+		return out
+	},
+	"requests": func(sc screen) []string {
+		rows := sc.rows
 		var out []string
 		for _, r := range rows {
 			m := titleShape.FindStringSubmatch(r)
@@ -603,7 +659,8 @@ var screenReaders = map[string]func(rows []string) []string{
 	// The typed question the box shows is its kind, from the line above
 	// its control, the ids of the options under that line, in the order
 	// they show, and proposal when the operator's proposal shows.
-	"asks": func(rows []string) []string {
+	"asks": func(sc screen) []string {
+		rows := sc.rows
 		var words []string
 		proposal := false
 		for i, r := range rows {
@@ -636,7 +693,8 @@ var screenReaders = map[string]func(rows []string) []string{
 	// and what runs it, each place left by hand under a file, its lines
 	// joined, with where it is and its guide step, and each choice of its
 	// last line, sorted: the page draws show the diff on each file.
-	"migrate": func(rows []string) []string {
+	"migrate": func(sc screen) []string {
+		rows := sc.rows
 		var files, places, choices []string
 		file, under, place := "", false, ""
 		for _, r := range rows {
@@ -670,7 +728,8 @@ var screenReaders = map[string]func(rows []string) []string{
 	},
 	// The choices are the rows of the failure's choice list, numbered from
 	// 1 in turn: a row that breaks the count starts the list again.
-	"choices": func(rows []string) []string {
+	"choices": func(sc screen) []string {
+		rows := sc.rows
 		var out []string
 		for _, r := range rows {
 			m := choiceShape.FindStringSubmatch(strings.TrimRight(r, " "))
@@ -686,7 +745,8 @@ var screenReaders = map[string]func(rows []string) []string{
 	},
 	// The trail's episodes are its runs of steps: the run's own records,
 	// and those of no run of a step, as a question's, are none.
-	"trail": func(rows []string) []string {
+	"trail": func(sc screen) []string {
+		rows := sc.rows
 		var out []string
 		for _, r := range rows {
 			m := episode.FindStringSubmatch(strings.TrimSpace(r))

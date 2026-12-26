@@ -11,12 +11,92 @@ export def go-generate [top: path] {
   ^go generate ./...
 }
 
-# The checkout's own temp folder: on disk under the user's cache folder rather
-# than in the /tmp tmpfs, and short enough for Chromium's socket path, one per
-# checkout.
-export def scratch-dir [top: path] {
-  let cache = $env.XDG_CACHE_HOME? | default ($env.HOME | path join .cache)
-  $cache | path join lrt ($top | hash md5 | str substring 0..7)
+def user-id [] { ^id -u | str trim | into int }
+
+# The name of the scratch folder of the checkout at TOP: 8 characters of the
+# hash of its path.
+def scratch-name [top: path] { $top | hash md5 | str substring 0..7 }
+
+# The folder under the user's cache folder that holds the scratch folders.
+def cache-scratch-root [] {
+  $env.XDG_CACHE_HOME? | default ($env.HOME | path join .cache) | path join lrt
+}
+
+# The folder under TMP that holds UID's scratch folders.
+def tmp-scratch-root [tmp: path, uid: int] { $tmp | path join $"lrt-($uid)" }
+
+# The mode of DIR, such as 700, when it is a folder, not a symlink to one, that
+# UID owns, or null.
+def owned-dir-mode [dir: path, uid: int] {
+  let found = ^stat --format=%u:%F:%a $dir | complete
+  if $found.exit_code != 0 { return null }
+  let fields = $found.stdout | str trim | split row ":"
+  if ($fields | length) == 3 and $fields.0 == ($uid | into string) and $fields.1 == directory { $fields.2 }
+}
+
+# The checkout's own temp folder, one per checkout, short enough for
+# Chromium's socket path.
+#
+# When TMP is not a tmpfs it is TMP/lrt-<uid>/<hash>, and TMP/lrt-<uid> is made
+# with mode 0700 when it is missing. When TMP is a tmpfs, which fills up, or its
+# type cannot be read, or TMP/lrt-<uid> is a symlink or another user's, it is
+# lrt/<hash> under $XDG_CACHE_HOME or ~/.cache. The scratch folder itself is not
+# made. The flags are for the tests: --fs-type stands for what
+# `stat --file-system` prints for TMP, and --uid for the caller's id.
+export def scratch-dir [
+  top: path
+  --tmp: path = "/tmp" # the folder whose lrt-<uid> holds the scratch folders when it is on disk
+  --fs-type: string # TMP's file system type; left out, stat reads it
+  --uid: int # the user's numeric id; left out, the caller's
+] {
+  let uid = $uid | default (user-id)
+  let type = $fs_type | default {
+    let found = ^stat --file-system --format=%T $tmp | complete
+    if $found.exit_code == 0 { $found.stdout | str trim } else { "" }
+  }
+  let name = scratch-name $top
+  if $type not-in ["" tmpfs] {
+    let root = tmp-scratch-root $tmp $uid
+    ^mkdir -m 0700 $root | complete | ignore
+    let mode = owned-dir-mode $root $uid
+    if $mode != null {
+      if $mode != "700" { ^chmod 0700 $root }
+      return ($root | path join $name)
+    }
+  }
+  cache-scratch-root | path join $name
+}
+
+# The path of the checkout at DIR as `git rev-parse --show-toplevel` gives it,
+# the path use-scratch-dir hashes, or DIR when git cannot read it. Read it
+# before the checkout is removed.
+export def checkout-top [dir: path] {
+  let top = ^git -C $dir rev-parse --show-toplevel | complete
+  if $top.exit_code == 0 { $top.stdout | str trim } else { $dir }
+}
+
+# Removes the scratch folder of the checkout at TOP from both places
+# scratch-dir can put it, TMP/lrt-<uid> and the cache folder. A folder that is
+# not there is no error, and TMP/lrt-<uid> is only looked in when it is UID's
+# own folder. The flags are scratch-dir's.
+export def remove-scratch-dirs [
+  top: path
+  --tmp: path = "/tmp"
+  --uid: int
+] {
+  let uid = $uid | default (user-id)
+  let name = scratch-name $top
+  let root = tmp-scratch-root $tmp $uid
+  let tmp_dir = if (owned-dir-mode $root $uid) != null { [($root | path join $name)] } else { [] }
+  for dir in ($tmp_dir ++ [(cache-scratch-root | path join $name)]) {
+    if not ($dir | path exists) { continue }
+    # Go leaves some of its folders read-only, which rm cannot empty.
+    ^chmod -R u+w $dir | complete | ignore
+    let removed = ^rm -rf $dir | complete
+    if $removed.exit_code != 0 {
+      print --stderr $"The scratch folder ($dir) could not be removed: ($removed.stderr | str trim)"
+    }
+  }
 }
 
 # Makes the scratch folder of the checkout the command runs in, when it is not
@@ -24,12 +104,16 @@ export def scratch-dir [top: path] {
 # their temp files there. Inside a looprail run, which sets
 # LOOPRAIL_CURRENT_RUN_DIR for its steps, the run owns the temp folders: it
 # leaves TMPDIR and GOTMPDIR as they are and makes no scratch folder. Outside a
-# checkout it does nothing.
-export def --env use-scratch-dir [] {
+# checkout it does nothing. The flags are scratch-dir's, for the tests.
+export def --env use-scratch-dir [
+  --tmp: path = "/tmp"
+  --fs-type: string
+  --uid: int
+] {
   if ($env.LOOPRAIL_CURRENT_RUN_DIR? | is-not-empty) { return }
   let top = ^git rev-parse --show-toplevel | complete
   if $top.exit_code != 0 { return }
-  let dir = scratch-dir ($top.stdout | str trim)
+  let dir = scratch-dir ($top.stdout | str trim) --tmp $tmp --fs-type $fs_type --uid $uid
   mkdir $dir
   $env.TMPDIR = $dir
   $env.GOTMPDIR = $dir

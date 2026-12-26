@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,25 @@ func TestTheQueueKeepsUnderItsSize(t *testing.T) {
 	got := queueLines(t)
 	if strings.HasPrefix(got[0], `{"n":0,`) || !strings.Contains(got[len(got)-1], `"event":"command"`) {
 		t.Fatalf("the oldest line was kept, or the new one lost")
+	}
+}
+
+func TestAQueuePastItsReadCapIsReplaced(t *testing.T) {
+	c := telemetrytest.On(t)
+	writeQueue(t, []string{commandLine(1, time.Now())})
+	if err := os.Truncate(filepath.Join(telemetryDir(t), "queue.jsonl"), telemetry.MaxQueueRead+1); err != nil {
+		t.Fatal(err)
+	}
+	telemetry.Record(telemetry.MCPEvent{Client: "after"})
+	telemetry.Start()
+	telemetry.WaitForTest()
+
+	var clients []any
+	for _, it := range c.Items() {
+		clients = append(clients, it.Payload.Data["client"])
+	}
+	if !reflect.DeepEqual(clients, []any{"after"}) {
+		t.Fatalf("sent the events of clients %v, want only the one recorded after the queue broke", clients)
 	}
 }
 

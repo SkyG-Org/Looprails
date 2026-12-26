@@ -68,7 +68,7 @@ method = "POST"
 kind = "mcp"
 description = "Looks it up."
 needs = ["post"]
-command = ["tool-server", "--stdio"]
+server = "finder"
 tool = "search"
 
 [[step.nest]]
@@ -97,10 +97,10 @@ def main(input):
 kind = "script-gate"
 description = "Judges."
 needs = ["tally"]
-runtime = "starlark"
+runtime = "python"
 script = """
-def main(input):
-    return True
+import json, sys
+json.dump(True, sys.stdout)
 """
 
 [outputs.done]
@@ -121,3 +121,13 @@ model = "small"
 format = "system-one"
 endpoint = "http://localhost:8080/v1/systemone"
 auth_env = "LOCAL_KEY"
+
+[harnesses.local-agent]
+command = ["local-agent", "--acp"]
+
+[runtimes.python]
+command = ["python3", "-I"]
+
+[mcp-servers.finder]
+url = "https://finder.example.com/mcp"
+headers = { X-Finder = "{{ env.FINDER_TOKEN }}" }

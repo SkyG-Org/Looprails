@@ -113,7 +113,7 @@ func TestInlineBriefLoads(t *testing.T) {
 		if review.Brief != "" || review.InlineBrief == nil || *review.InlineBrief != want || review.BriefText != want {
 			t.Errorf("%s: review's brief %q, inline %v", format, review.BriefText, review.InlineBrief)
 		}
-		got, err := review.BriefT.Plain(inputValues{"issue": int64(7), "notes": "first\nsecond"})
+		got, err := review.BriefT.Plain(InputValues{"issue": int64(7), "notes": "first\nsecond"})
 		if err != nil || got != "Review the change for issue 7.\nNotes:\nfirst\nsecond\n" {
 			t.Errorf("%s: rendered %q, %v", format, got, err)
 		}

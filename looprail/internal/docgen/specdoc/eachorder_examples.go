@@ -1,6 +1,8 @@
 package specdoc
 
 const (
+	// exChange is a looprail of one shell step, which a looprail step runs.
+	exChange = "[metadata]\nspec_version = \"1.0.0\"\nname = \"change\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"
 	exTop131 = "\n[metadata]\nspec_version = \"1.3.1\"\nname = \"x\"\n"
 	// exPlanned is a step plan whose output parts lists items, each with an
 	// integer id, the ids it needs, and a name, and the head of a step b

@@ -680,3 +680,93 @@ func TestLRP0049ExamplesLoad(t *testing.T) {
 		t.Errorf("failures %v, want both to load", got)
 	}
 }
+
+// LRP-0052's files load: the list of zero or one batch it replaces, the
+// conditional call with the step that reads its report, and the JSON step
+// that runs each approved ticket.
+func TestLRP0052ExamplesLoad(t *testing.T) {
+	files := lrpBlocks(t, 52)
+	var jsonStep string
+	for _, p := range embeddedLRPs(t).Proposals() {
+		if m := regexp.MustCompile("(?s)```json\n(.*?)```").FindStringSubmatch(p.Body); p.Number == 52 && m != nil {
+			jsonStep = m[1]
+		}
+	}
+	if len(files) != 2 || jsonStep == "" {
+		t.Fatalf("LRP-0052 has %d TOML examples and JSON %q, want the list, the call and the JSON step", len(files), jsonStep)
+	}
+	head := "\n[metadata]\nspec_version = \"" + spec.Version + "\"\nname = \"x\"\n" +
+		"\n[inputs.static]\napproved = { description = \"Whether the batch is approved.\", schema = { type = \"boolean\" } }\ntickets = { description = \"The tickets.\", schema = { type = \"array\" } }\n"
+	batch := map[string]string{"batch.toml": "[metadata]\nspec_version = \"1.0.0\"\nname = \"batch\"\n\n[inputs.static]\ntickets = { description = \"The tickets.\", schema = { type = \"array\" } }\n" +
+		"\n[[step.run]]\nkind = \"shell\"\ndescription = \"Runs the tickets.\"\nrun = [\"echo report=done >> $LOOPRAIL_OUTPUTS\"]\n\n[step.run.outputs]\nreport = { description = \"The report.\", schema = { type = \"string\" } }\n" +
+		"\n[outputs.report]\ndescription = \"The batch's report.\"\nfrom = \"{{ steps.run.outputs.report }}\"\n"}
+	asJSON := `{
+  "metadata": { "name": "x", "spec_version": "` + spec.Version + `" },
+  "state": { "tickets": { "description": "The tickets.", "schema": { "type": "array", "items": { "type": "object", "required": ["issue", "approved"], "properties": { "issue": { "type": "integer" }, "approved": { "type": "boolean" } } } } } },
+  "step": { "ticket": ` + jsonStep + ` }
+}
+`
+	ticket := map[string]string{"ticket.toml": "[metadata]\nspec_version = \"1.0.0\"\nname = \"ticket\"\n\n[inputs.static]\nissue = { description = \"The issue.\", schema = { type = \"integer\" } }\n" +
+		"\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"}
+	got, err := checkExamples([]example{
+		{Name: "list", TOML: head + files[0], Files: batch},
+		{Name: "call", TOML: head + files[1], Files: batch},
+		{Name: "json", TOML: "\n" + asJSON, JSON: true, Files: ticket},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("failures %v, want every file to load", got)
+	}
+}
+
+// LRP-0051's calls load: the direct call, the one-item loop it replaces and
+// the call once per ticket in JSON, which receives each ticket's number.
+func TestLRP0051ExamplesLoad(t *testing.T) {
+	var files []string
+	var jsonStep string
+	for _, p := range embeddedLRPs(t).Proposals() {
+		if p.Number != 51 {
+			continue
+		}
+		for _, m := range tomlBlockRe.FindAllStringSubmatch(p.Body, -1) {
+			files = append(files, m[1])
+		}
+		if m := regexp.MustCompile("(?s)```json\n(.*?)```").FindStringSubmatch(p.Body); m != nil {
+			jsonStep = m[1]
+		}
+	}
+	if len(files) != 2 || jsonStep == "" {
+		t.Fatalf("LRP-0051 has %d TOML examples and JSON %q, want the call, the loop it replaces and the JSON step", len(files), jsonStep)
+	}
+	head := "\n[metadata]\nspec_version = \"" + spec.Version + "\"\nname = \"x\"\n\n[inputs.static]\nissue = { description = \"The issue.\", schema = { type = \"integer\" } }\n\n"
+	planWaves := map[string]string{".agents/looprails/plan-waves.toml": "[metadata]\nspec_version = \"1.0.0\"\nname = \"plan-waves\"\n\n[inputs.static]\n" +
+		"issue = { description = \"The issue.\", schema = { type = \"integer\" } }\n" +
+		"parent = { description = \"The parent.\", schema = { type = \"integer\" }, default = 0 }\n" +
+		"create_issue = { description = \"Files issues.\", schema = { type = \"boolean\" }, default = false }\n" +
+		"\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"}
+	ticket := map[string]string{"ticket.toml": "[metadata]\nspec_version = \"1.0.0\"\nname = \"ticket\"\n\n[inputs.static]\n" +
+		"issue = { description = \"The issue.\", schema = { type = \"integer\" } }\n" +
+		"base = { description = \"The base.\", schema = { type = \"string\" }, default = \"main\" }\n" +
+		"close = { description = \"Closes it.\", schema = { type = \"boolean\" }, default = true }\n" +
+		"\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"}
+	asJSON := `{
+  "metadata": { "name": "x", "spec_version": "` + spec.Version + `" },
+  "inputs": { "static": { "base": { "description": "The base.", "schema": { "type": "string" } } } },
+  "state": { "tickets": { "description": "The tickets.", "schema": { "type": "array", "items": { "type": "object", "properties": { "number": { "type": "integer" } } } } } },
+  "step": { "land": ` + jsonStep + ` }
+}
+`
+	got, err := checkExamples([]example{
+		{Name: "call", TOML: head + files[0], Files: planWaves},
+		{Name: "loop", TOML: head + files[1], Files: planWaves},
+		{Name: "json", TOML: "\n" + asJSON, JSON: true, Files: ticket},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("failures %v, want none", got)
+	}
+}

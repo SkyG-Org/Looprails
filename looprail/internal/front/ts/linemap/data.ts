@@ -49,7 +49,7 @@ namespace looprail.linemap.data {
     outputs?: { name: string; description?: string; from: string; source_span?: Span }[];
     limits?: { key: string; max_parallel: number; steps: string[] }[];
     agents?: AgentDef[];
-    operator?: { agent: string };
+    operator?: { agent: string; brief?: { path: string; text: string }; source_span?: Span };
     tables?: { name: string; source_span: Span }[];
     steps: StepDef[];
   }
@@ -171,6 +171,39 @@ namespace looprail.linemap.data {
   // isStop says name is a stop of f: one of its steps, or a terminus.
   export function isStop(f: FileDef, name: string): boolean {
     return termini.includes(name) || !!step(f, name);
+  }
+
+  // shownAsFields are the tables of tables[] the Setup page shows by
+  // fields of their own, not as their lines: the header and the overview
+  // show [metadata], and the Config and Temp folders blocks [config].
+  const shownAsFields = ['metadata', 'config'];
+
+  // otherTables are the tables of f the Setup page shows as their own
+  // lines, one block each, in file order.
+  export function otherTables(f: FileDef): { name: string; source_span: Span }[] {
+    return (f.tables || []).filter((t) => !shownAsFields.includes(t.name));
+  }
+
+  // blocks are the names of the blocks of f's Setup page a link can go
+  // to, the block= of the address: its tables, and env for "Environment
+  // and secrets", which every Setup page has.
+  export function blocks(f: FileDef): string[] {
+    const out: string[] = [];
+    if (f.tmpdirs?.length) out.push('config.tmpdirs');
+    if (f.config?.length) out.push('config');
+    out.push('env');
+    if (f.inputs?.length) out.push('inputs');
+    if (f.limits?.length) out.push('limits');
+    if (f.agents?.length) out.push('agents');
+    if (f.operator) out.push('operator');
+    if (f.outputs?.length) out.push('outputs');
+    for (const t of otherTables(f)) out.push(t.name);
+    return out;
+  }
+
+  // keyOf is the key of files that holds f, or ''.
+  export function keyOf(d: Definition, f: FileDef): string {
+    return Object.keys(d.files).find((k) => d.files[k] === f) || '';
   }
 
   // isState says name is a [state] key of f.

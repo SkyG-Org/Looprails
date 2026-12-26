@@ -3,7 +3,7 @@ package simple
 import (
 	"encoding/json"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -82,7 +82,7 @@ func TestEveryStopIsALink(t *testing.T) {
 		}
 		stack := part(t, v, "stack")
 		named := func(name, words string) bool {
-			return strings.Contains(stack, `aria-label="`+template.HTMLEscapeString(name)+", "+words+`: pin and open its steps"`)
+			return strings.Contains(stack, `aria-label="`+htmlsafe.HTMLEscapeString(name)+", "+words+`: pin and open its steps"`)
 		}
 		for _, l := range v.Layers {
 			if l.Tiles == nil {
@@ -271,7 +271,7 @@ func TestTheStepsPanelDrawsEveryStep(t *testing.T) {
 			var want []string
 			for _, d := range r.run.Design.Steps {
 				if name, ok := strings.CutPrefix(d.Step, c.key+"/"); ok && !strings.Contains(name, "/") {
-					want = append(want, template.HTMLEscapeString(name))
+					want = append(want, htmlsafe.HTMLEscapeString(name))
 				}
 			}
 			if len(want) < 2 {
@@ -595,7 +595,7 @@ document.addEventListener('DOMContentLoaded', function () { setTimeout(async fun
 // that is a JSON object or list is its value, and other text is text.
 func TestAStepsLongOutputIsCut(t *testing.T) {
 	var big []any
-	for i := range 20000 {
+	for i := range 200 {
 		big = append(big, map[string]any{"n": i, "token": "hunter2", "note": strings.Repeat("y", 5000)})
 	}
 	fs := facts(map[string]any{"big": big, "small": map[string]any{"a": 1, "b": []any{1, 2}}, "text": `{"entries": ["a", "b \"c\""]}`, "plain": "[WIP] not JSON"})

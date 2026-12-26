@@ -1,0 +1,14 @@
+{
+  "metadata": {"spec_version": "1.3.0", "name": "Card in JSON", "description": "An agent step of a JSON looprail, whose lifetime and llm rows are JSON."},
+  "step": {
+    "note": {
+      "kind": "agent",
+      "description": "Writes a note.",
+      "brief_text": "Write a note.",
+      "agent": {"name": "writer"}
+    }
+  },
+  "agents": {
+    "writer": {"lifetime": "step", "llm": [{"provider": "claude", "model": "opus"}, {"provider": "codex"}]}
+  }
+}

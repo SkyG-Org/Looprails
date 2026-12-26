@@ -1,5 +1,5 @@
 [metadata]
-spec_version = "1.2.1"
+spec_version = "1.3.3"
 name = "triage"
 description = "Lists the TODO and FIXME comments of a folder, has an agent sort them into worth fixing and not, lets a person pick the ones to fix, and fixes each pick with a looprail of its own."
 
@@ -92,3 +92,8 @@ description = "Fixes one picked comment."
 needs = ["pick"]
 for_each = "{{ steps.pick.outputs.answer }}"
 looprail = "docs/examples/triage/fix.toml"
+input = {
+  file = "{{ each.file }}",
+  line = "{{ each.line }}",
+  text = "{{ each.text }}"
+}

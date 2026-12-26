@@ -1,7 +1,7 @@
 package render
 
 import (
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"path"
 	"regexp"
 	"strings"
@@ -19,7 +19,7 @@ var rootBlocks = regexp.MustCompile(`(?s):root \{.*?\n\}`)
 
 // Tokens are the colours of the pages: theme.css whole, the kind shapes of
 // shapes.css, and the state and end colours of live.css.
-func Tokens() template.CSS {
+func Tokens() htmlsafe.CSS {
 	read := func(name string) string {
 		b, err := assetFiles.ReadFile("assets/css/" + name)
 		if err != nil {
@@ -29,27 +29,24 @@ func Tokens() template.CSS {
 	}
 	parts := []string{read("theme.css"), read("shapes.css")}
 	parts = append(parts, rootBlocks.FindAllString(read("live.css"), -1)...)
-	return template.CSS(strings.Join(parts, "\n"))
+	return htmlsafe.CSS(strings.Join(parts, "\n"))
 }
-
-// sprite is the page's sprite of kind icons, as its template holds it.
-var sprite = regexp.MustCompile(`(?s)<svg class="sprite".*?</svg>`)
 
 // Sprite is the sprite of kind icons the pages draw a kind's icon from, by
 // #icon-<kind>.
-func Sprite() template.HTML {
-	return template.HTML(sprite.FindString(pageAssets().Template))
+func Sprite() htmlsafe.HTML {
+	return htmlsafe.HTML(pageAssets().Sprite)
 }
 
 // ThemeHead is the script that applies a saved theme before a page paints.
-func ThemeHead() template.JS { return template.JS(pageAssets().ThemeJS) }
+func ThemeHead() htmlsafe.JS { return htmlsafe.JS(pageAssets().ThemeJS) }
 
 // RunIcon is the run icon name, as front/icons names them, as a data URL.
 func RunIcon(name string) string { return runIcons()[name] }
 
 // JSONStyle is json.css, which draws the values render.JSON and
 // looprail.json draw, for a page that carries no other style of these.
-func JSONStyle() template.CSS { return template.CSS(pageAssets().JSONCSS) }
+func JSONStyle() htmlsafe.CSS { return htmlsafe.CSS(pageAssets().JSONCSS) }
 
 // JSONScript is the scripts looprail.json needs, which wire the trees
 // render.JSON draws and draw them on a page of its own, such as the MCP
@@ -66,7 +63,7 @@ var headerStyles = []string{"live.css", "live-control.css", "live-retitle.css", 
 // draws it, for the Simple page: the run bar, the identity line and its
 // chips, the controls, the title field, the selector of the views, the
 // inputs and the status bar.
-func HeaderStyle() template.CSS {
+func HeaderStyle() htmlsafe.CSS {
 	parts := make([]string, len(headerStyles))
 	for i, name := range headerStyles {
 		b, err := assetFiles.ReadFile("assets/css/" + name)
@@ -75,7 +72,7 @@ func HeaderStyle() template.CSS {
 		}
 		parts[i] = string(b)
 	}
-	return template.CSS(strings.Join(parts, "\n"))
+	return htmlsafe.CSS(strings.Join(parts, "\n"))
 }
 
 // SharedScript is the shared module name of ../ts/common/ as this page
@@ -106,4 +103,4 @@ func SimpleScript() string { return pageAssets().SimpleJS }
 // SimpleStyle is the style of what SimpleScript draws on the Simple page:
 // the modal shell, the requests and their modals, the Outputs modal and
 // the Ask Operator view.
-func SimpleStyle() template.CSS { return template.CSS(pageAssets().SimpleCSS) }
+func SimpleStyle() htmlsafe.CSS { return htmlsafe.CSS(pageAssets().SimpleCSS) }

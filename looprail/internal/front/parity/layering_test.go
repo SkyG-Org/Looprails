@@ -364,6 +364,7 @@ var importRules = []importRule{
 	{"procpty", "imports nothing of looprail", "feature", ofLooprail},
 	{"packfs", "imports nothing of looprail", "feature", ofLooprail},
 	{"memo", "imports nothing of looprail", "feature", ofLooprail},
+	{"htmlsafe", "imports nothing of looprail", "feature", ofLooprail},
 }
 
 // ruleViolations is each package of the module a rule's package reaches

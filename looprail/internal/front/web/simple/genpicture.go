@@ -2,7 +2,7 @@ package simple
 
 import (
 	"cmp"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,7 +23,7 @@ import (
 // one row, when the picture is a fact on the live agent step.
 type Picture struct {
 	Shape        string
-	Icon         template.HTML
+	Icon         htmlsafe.HTML
 	State, Words string
 	Href         string
 	Caption      []TextPart
@@ -69,7 +69,7 @@ type BigPart struct {
 // step, its state (run, ask, done or todo) and its clock while live.
 type FlowPlace struct {
 	Label        []TextPart
-	Icon         template.HTML
+	Icon         htmlsafe.HTML
 	State, Words string
 	Clock        *Clock
 	Href         string
@@ -117,14 +117,14 @@ type RoundView struct {
 	Class string
 	Quote string
 	Href  string
-	Icon  template.HTML
+	Icon  htmlsafe.HTML
 }
 
 // ForkView is a gate and what follows it either way: Took is pass or fail
 // once it settled.
 type ForkView struct {
 	Gate               string
-	Icon               template.HTML
+	Icon               htmlsafe.HTML
 	PassHead, FailHead string
 	Pass, Fail         []TextPart
 	Took               string

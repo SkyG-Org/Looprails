@@ -26,10 +26,37 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-btn { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer }
 .lm-btn:hover { border-color: var(--edge) }
 
-/* The pages under the header, and the trail of the looprails dived through */
-.lm-trail { padding: .5rem 1.25rem; border-bottom: 1px solid var(--line) }
+/* The pages under the header */
 .lm-main { padding: 1rem 1.25rem; min-width: 0 }
 .lm-page { min-width: 0 }
+.ic.chev { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none }
+
+/* T1, T2: the bar over every page once dived in, with Back and the trail
+   of the looprails dived through. The trail wraps, one crumb per level;
+   it never scrolls sideways, and no name in it is clipped. */
+.lm-trail { display: flex; align-items: flex-start; gap: .3rem .6rem; margin: .8rem 1.25rem 0; padding: .3rem .5rem; background: color-mix(in srgb, var(--k-looprail) 8%, var(--panel)); border: 1px solid color-mix(in srgb, var(--k-looprail) 45%, var(--line)); border-left: 4px solid var(--k-looprail); border-radius: 4px }
+.lm-trail .lm-back { flex: none; display: inline-flex; align-items: center; gap: .2rem; min-width: 40px; min-height: 40px; padding: 0 .7rem 0 .5rem; color: var(--fg); border-color: var(--line); font-weight: 600 }
+.lm-trail .trail { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; font-size: .88rem; line-height: 1.3 }
+.lm-trail .crumb { display: inline-flex; align-items: center; min-height: 40px; min-width: 0; max-width: 100% }
+.lm-trail .trail a, .lm-trail .trail b { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: center; min-height: 40px; min-width: 40px; padding: 0 .3rem; border-radius: 3px; overflow-wrap: anywhere }
+.lm-trail .trail a { color: var(--accent); text-decoration: none }
+.lm-trail .trail a:hover { text-decoration: underline }
+.lm-trail .trail a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.lm-trail .trail b { color: var(--fg); font-weight: 750 }
+.lm-trail .tr-s { font: 600 .78rem var(--mono); color: var(--muted); margin-right: .4rem }
+.lm-trail .tr-s::after { content: " ·" }
+.lm-trail .tr-f { font-family: var(--mono) }
+.lm-trail .sep { color: var(--muted); padding: 0 .15rem }
+
+/* T3: the head of a child's Line map; State and Setup's heads */
+.lm-mhead { margin-bottom: .6rem }
+.lm-child p { margin: 0 }
+.lm-child .lm-child-t { display: flex; gap: .45rem; align-items: flex-start; font-size: .92rem; line-height: 1.4 }
+.lm-child .lm-child-t svg { flex: none; margin-top: -1px }
+.lm-child .lm-child-p { margin-top: .15rem; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere }
+.lm-child code.hl { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; white-space: pre-wrap }
+.lm-phead h2 { margin: 0; font-size: 1.1rem }
+.lm-phead p { margin: .15rem 0 .8rem; color: var(--muted); font-size: .9rem }
 
 /* B1, B3: the bar over the map, which sticks under the header where the
    header sticks, and the glance strip in it */
@@ -88,7 +115,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 /* L14: the spotlight. The picked stop and the tracks into and out of it
    stay full; its neighbours dim to 80 %, the other stops to 40 %, the
    other tracks to 30 %. A stop with the keyboard focus is full, so its
-   ring shows. Nothing fades in: the dimming is at once. */
+   ring keeps its contrast: opacity would dim the ring with the stop.
+   Only Tab focuses a stop that is not picked; the arrow keys move the
+   spotlight with the focus. Nothing fades in: the dimming is at once. */
 .lm-map .st.sel .si { border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 26%, transparent) }
 .lm-map .st.each.sel:not(.fan) .si { box-shadow: 4px -4px 0 -2px var(--card), 4px -4px 0 0 var(--accent), 0 0 0 5px color-mix(in srgb, var(--accent) 26%, transparent) }
 .lm-map .st.sel .nm { color: var(--accent) }
@@ -97,6 +126,14 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map.has-sel .st.stop:focus-visible { opacity: 1 }
 .lm-map.has-sel .e:not(.lit) { opacity: .3 }
 .lm-map.has-sel :is(.jn, .gate):not(.lit) { opacity: .4 }
+/* SP3, B5: the marks of a state key, which "Steps on the map" sets: the
+   steps that touch it ringed, every other stop at 40 %, the tracks at
+   32 %. A stop with the keyboard's focus stays full. */
+.lm-map .st.hl .si { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent) }
+.lm-map.has-state .st.stop.dim { opacity: .4 }
+.lm-map.has-state .st.stop.dim:focus-visible { opacity: 1 }
+.lm-map.has-state :is(.e, .jn, .gate) { opacity: .32 }
+.lm-map .sc.on { color: var(--on-accent); background: var(--accent); border-color: var(--accent) }
 .lm-map .st.stop, .lm-map .spot { scroll-margin: 9rem 1rem 1.5rem }
 
 /* P1-P8: the spotlight card, at its stop. A control of it is 40 px
@@ -129,7 +166,109 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map.hmap .spot { position: absolute; z-index: 5; width: 420px; max-width: calc(100% - 8px) }
 .lm-map.hmap .spot::before { content: ""; position: absolute; top: -7px; left: calc(var(--tab) - 7px); width: 12px; height: 12px; transform: rotate(45deg); background: var(--card); border: 1px solid var(--accent); border-right: 0; border-bottom: 0 }
 .lm-map .spl { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 2 3 }
-.lm-map.vmap .spot { z-index: 2; margin: 0 0 .6rem 14px }
+.lm-map.vmap .spot { z-index: 2; margin: 0 var(--pr, 0px) .6rem 14px }
+
+/* L13: the nested chip under a looprail step, which dives into the
+   looprail it runs: 40 px high at least in the window on the wide map,
+   44 px on the narrow one */
+.lm-map .nest { all: unset; box-sizing: border-box; position: relative; z-index: 1; display: inline-flex; align-items: center; gap: .45rem; min-height: var(--tap); max-width: 100%; padding: .2rem .55rem; border-radius: 8px; cursor: pointer; color: var(--k-looprail); background: color-mix(in srgb, var(--k-looprail) 9%, var(--card)); border: 1.5px dashed color-mix(in srgb, var(--k-looprail) 60%, transparent); font: 600 11px/1.25 var(--sans); text-align: left }
+.lm-map .nest > .ic { width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none }
+.lm-map .nest .nf { display: grid; min-width: 0 }
+.lm-map .nest .nf code { font: 650 11px/1.3 var(--mono); color: var(--fg); overflow-wrap: anywhere }
+.lm-map .nest .nf span { color: var(--muted); font-weight: 500 }
+.lm-map .nest .nv { display: inline-flex; align-items: center; gap: .1rem; margin-left: auto; padding: .25rem .2rem .25rem .5rem; border-left: 1px solid color-mix(in srgb, var(--k-looprail) 35%, transparent); font-weight: 700; white-space: nowrap }
+.lm-map button.nest:hover { border-style: solid; background: color-mix(in srgb, var(--k-looprail) 16%, var(--card)) }
+.lm-map button.nest:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lm-map .nest.static { cursor: default; border-style: dotted }
+.lm-map.has-sel .sw:not(:has(.sel)) > .nest, .lm-map.has-sel .vw:not(.spotted) .vnest { opacity: .4 }
+
+/* B2: the Show chips over the strip, each a toggle of a layer */
+.lm-layers { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem }
+.lm-layers .cap { margin-right: .2rem; font: 700 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted) }
+.lm-layers .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; padding: 0 .8rem; border-radius: 20px; border-color: var(--line); font-size: .8rem; font-weight: 600 }
+.lm-layers .chip[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); border-color: var(--accent) }
+
+/* C1-C5: the Conditions layer. A zone round a stage of steps at once or
+   a fan, its captions, the skip track, a when in words and the way
+   back's label */
+.lm-map .zone { fill: color-mix(in srgb, var(--edge) 8%, transparent); stroke: color-mix(in srgb, var(--edge) 28%, transparent); stroke-width: 1 }
+.lm-map.hmap .zc { position: absolute; top: 0; z-index: 1; text-align: center; font: 700 10px/13px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge); pointer-events: none; overflow-wrap: anywhere }
+.lm-map .e.skip { fill: none; stroke-width: 2; stroke-dasharray: 5 6; stroke: color-mix(in srgb, var(--edge) 70%, transparent) }
+.lm-map text.sk { fill: var(--muted); font: 600 10px var(--sans) }
+.lm-map .st .wn { font: 600 10.5px/1.3 var(--sans); color: var(--edge) }
+.lm-map .lpl { position: absolute; z-index: 1; transform: translate(-50%, -50%); padding: 0 .55rem; border-radius: 10px; white-space: nowrap; font: 650 10.5px/18px var(--mono); color: var(--fail); background: var(--panel); border: 1px solid color-mix(in srgb, var(--fail) 55%, transparent); pointer-events: none }
+.lm-map .lpn { color: var(--fail); font: 650 .74rem var(--mono) }
+.lm-map .lpn code { font-size: 1em }
+.lm-map.vmap .vzone { margin: .3rem 0 .3rem -1px; background: color-mix(in srgb, var(--edge) 8%, transparent); border: 1px solid color-mix(in srgb, var(--edge) 28%, transparent); border-radius: 10px }
+.lm-map.vmap .vzone > .cap { margin: 0; padding: .4rem var(--pr, 0px) .1rem var(--gw); font: 700 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-map.vmap .vzone > .cap:last-child { padding-bottom: .45rem }
+
+/* X1-X3: the Facts layer. The step's number on a badge at the disc's top
+   left, the short facts, and on the narrow map the description, clamped
+   to two lines */
+.lm-map .st .no { position: absolute; top: -7px; left: -7px; min-width: 17px; height: 17px; box-sizing: border-box; padding: 0 3px; border-radius: 9px; text-align: center; font: 700 9.5px/17px var(--mono); color: var(--panel); background: var(--edge); box-shadow: 0 0 0 2px var(--panel) }
+.lm-map .st.sel .no { color: var(--on-accent); background: var(--accent) }
+.lm-map .st .tg { font: 10.5px/1.35 var(--sans); color: var(--muted) }
+.lm-map.hmap .st .tg { text-wrap: balance }
+.lm-map.vmap .st .tg { font-size: 11.5px }
+.lm-map.vmap .st .vd { color: var(--muted); font-size: .84rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+
+/* S1-S8: the State layer. On the wide map the ledger under the line, a
+   button per key holding its marks, the line that joins them and the
+   guide down from each stage; on the narrow map chips under the name */
+.lm-lname { font: 600 10.5px/22px var(--mono) }
+.lm-map .rn { position: absolute; transform: translateX(-50%); padding: 0 4px; font: 600 9px/12px var(--mono); color: var(--muted); background: var(--panel) }
+.lm-map .lc { position: absolute; left: 4px; padding-right: 6px; white-space: nowrap; background: var(--panel); font: 700 .68rem/12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-map .lc code { font-size: 1em; letter-spacing: 0; text-transform: none }
+.lm-map .srow { all: unset; box-sizing: border-box; position: absolute; left: 0; height: 22px; border-radius: 11px; cursor: pointer }
+.lm-map .srow:hover { background: color-mix(in srgb, var(--accent) 8%, transparent) }
+.lm-map .srow.on { background: color-mix(in srgb, var(--accent) 15%, transparent) }
+.lm-map .srow:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.lm-map .srow .skn { position: absolute; left: 4px; top: 0; white-space: nowrap; color: var(--fg) }
+.lm-map .srow:is(.on, .mine) .skn { color: var(--accent) }
+.lm-map.has-state .srow:not(.on) { opacity: .5 }
+.lm-map .sln { fill: none; stroke: color-mix(in srgb, var(--accent) 42%, transparent); stroke-width: 2 }
+.lm-map .sln.on { stroke: var(--accent); stroke-width: 3 }
+.lm-map .gd { fill: none; stroke: color-mix(in srgb, var(--edge) 32%, transparent); stroke-width: 1; stroke-dasharray: 2 4 }
+.lm-map .gd.on { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: none }
+.lm-map .sm { display: inline-grid; place-items: center; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; font: 800 12px/1 var(--mono); color: var(--accent); background: var(--card); border: 1.5px solid var(--accent) }
+.lm-map .srow .sm { position: absolute; top: 2px; transform: translateX(-50%) }
+.lm-map .sm i { font-style: normal }
+.lm-map .sm .ic { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5 }
+.lm-map .sm.w { color: var(--on-accent); background: var(--accent) }
+.lm-map .sm.im { color: var(--muted); border: 1.5px dashed var(--muted) }
+.lm-map .sm.o { border-radius: 4px; color: var(--edge); border-color: var(--edge) }
+.lm-map .vt .chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px }
+
+/* F1-F5: the Lifetimes layer. Bars in the ledger on the wide map, rails
+   down the right edge and their key under the map on the narrow one, each
+   in the colour of what it shows, --c */
+.lm-map .ll { position: absolute; left: 4px; z-index: 1; padding-right: 6px; white-space: nowrap; color: var(--fg); background: var(--panel) }
+.lm-map .lf { position: absolute; box-sizing: border-box; height: 22px; padding: 0 .7rem; border-radius: 11px; font: 500 11px/20px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg); background: color-mix(in srgb, var(--c) 20%, var(--card)); border: 1px solid color-mix(in srgb, var(--c) 60%, var(--line)) }
+.lm-map .lf code { font-size: .92em; font-weight: 600 }
+.lm-map .lf .lw { position: absolute; top: 0; transform: translateX(-50%); font-weight: 650 }
+.lm-map .lfn { position: absolute; font: 500 11px/22px var(--sans); color: var(--muted); white-space: nowrap }
+.lm-map .rail { fill: none; stroke-width: 4; stroke-linecap: round }
+.lm-map text.rno { fill: var(--muted); font: 700 9px var(--mono); text-anchor: middle }
+.lm-map.vmap .rcap { margin: 0; text-align: right; font: 700 .62rem/1.25 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--edge) }
+.lm-map .lkey { margin-top: .8rem; padding-top: .6rem; border-top: 1px solid var(--line) }
+.lm-map .lkey > .cap { margin: 0; font: 700 .68rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-map .lkey ol { margin: .3rem 0 0; padding: 0; list-style: none; counter-reset: lk; display: grid; gap: .3rem }
+.lm-map .lkey li { counter-increment: lk; position: relative; padding: .1rem 0 .1rem 2.1rem; font-size: .82rem; line-height: 1.4 }
+.lm-map .lkey li::before { content: counter(lk); position: absolute; left: 0; top: .1rem; width: 1.5rem; text-align: center; font: 700 .72rem/1.35rem var(--mono); color: var(--fg); border-radius: 3px; background: color-mix(in srgb, var(--c) 30%, var(--card)); border-left: 4px solid var(--c) }
+.lm-map .lkey li code { font-size: .9em }
+.lm-map .lkey li span { display: block; color: var(--muted) }
+
+/* B4 with the layers: under the spotlight the picked stop's zone, skip
+   track, guide, way back's label, state rows and chips and what lives at
+   it stay full, and the rest of each layer's marks dims */
+.lm-map.has-sel :is(.zone, .zc, .sk, .gd, .rn):not(.on) { opacity: .3 }
+.lm-map.has-sel .e.skip.on { opacity: 1 }
+.lm-map.has-sel .vzone:not(.on) > .cap { opacity: .4 }
+.lm-map.has-sel :is(.lpl, .lpn):not(.lit) { opacity: .4 }
+.lm-map.has-sel :is(.srow, .sln):not(.mine) { opacity: .4 }
+.lm-map.has-sel .vt .sc:not(.mine) { opacity: .4 }
+.lm-map.has-sel :is(.lf, .ll, .lfn, .rail, .rno):not(.lit) { opacity: .4 }
 
 /* 7.11: the syntax colours, inside an element of class hl. Each kind of
    token has a variable of its own, --syn-*; text of no kind stays the
@@ -217,13 +356,76 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-insp .runhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem }
 
 /* V1-V5: the lines of the file, with their numbers in a gutter that stays
-   in place while a long line scrolls */
-.lm-insp .srcf { margin: .8rem 0 0; min-width: 0 }
-.lm-insp .srcf figcaption { margin-bottom: .25rem; font: .74rem var(--mono); color: var(--muted) }
-.lm-insp .src { display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code); border-radius: 4px; max-height: 30rem; overflow: auto }
-.lm-insp .src pre { margin: 0; padding: .55rem .6rem; background: none; border-radius: 0; max-height: none; overflow: visible; font-size: .78rem; line-height: 1.55 }
-.lm-insp .src .gut { position: sticky; left: 0; z-index: 1; text-align: right; color: color-mix(in srgb, var(--muted) 70%, transparent); background: var(--code); border-right: 1px solid var(--line); user-select: none }
+   in place while a long line scrolls, on the full card and on the State
+   and Setup pages */
+:is(.lm-insp, .lm-pg) .srcf { margin: .8rem 0 0; min-width: 0 }
+:is(.lm-insp, .lm-pg) .srcf figcaption { margin-bottom: .25rem; font: .74rem var(--mono); color: var(--muted) }
+:is(.lm-insp, .lm-pg) .src { display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--code); border-radius: 4px; max-height: 30rem; overflow: auto }
+:is(.lm-insp, .lm-pg) .src pre { margin: 0; padding: .55rem .6rem; background: none; border-radius: 0; max-height: none; overflow: visible; font-size: .78rem; line-height: 1.55 }
+:is(.lm-insp, .lm-pg) .src .gut { position: sticky; left: 0; z-index: 1; text-align: right; color: color-mix(in srgb, var(--muted) 70%, transparent); background: var(--code); border-right: 1px solid var(--line); user-select: none }
 .lm-scrim { display: none }
+
+/* SP1-SP9, U1-U17: the State and Setup pages. A block is a card of the
+   page; the blocks sit side by side where they fit, a wide one across the
+   page. Long lines scroll inside their own block, and each control that
+   stands alone on its line is 40 px high at least. */
+.lm-pg { font-size: .88rem; overflow-wrap: anywhere }
+.lm-pg p { margin: 0 }
+.lm-pg code { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; white-space: pre-wrap }
+.lm-pg .groups { display: grid; gap: 0 1.6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); align-items: start }
+.lm-pg .group { min-width: 0; margin-bottom: 1.1rem; scroll-margin-top: 5rem }
+.lm-pg .group.wide { grid-column: 1 / -1 }
+.lm-pg .group > h3 { margin: 0 0 .45rem; font: 700 .72rem var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--edge) }
+.lm-pg .group > h3 code { font-size: .95em; letter-spacing: 0; text-transform: none }
+.lm-pg .group > h3:focus { outline: none }
+.lm-pg .group > h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lm-pg h4 { margin: .6rem 0 .3rem; font: 650 .8rem var(--sans); color: var(--muted) }
+.lm-pg .list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem }
+.lm-pg .list > li { min-width: 0; padding: .5rem .65rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px }
+.lm-pg .inhead { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem }
+.lm-pg .inname { font-weight: 650 }
+.lm-pg .type, .lm-pg .note { font-size: .8rem; color: var(--muted) }
+.lm-pg .type .hl { font-family: var(--mono) }
+.lm-pg .idesc { margin-top: .2rem }
+.lm-pg .used { margin-top: .25rem; font-size: .8rem; color: var(--muted) }
+.lm-pg .from { margin: .3rem 0 .5rem; font-size: .82rem; color: var(--muted) }
+.lm-pg a { color: var(--accent); text-decoration: none }
+.lm-pg a:hover { text-decoration: underline }
+.lm-pg a.sl code { font-weight: 600 }
+.lm-pg dl { margin: .35rem 0 0; display: grid; gap: .2rem }
+.lm-pg dl > div { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
+.lm-pg dt { font: .74rem var(--mono); color: var(--muted); overflow-wrap: anywhere }
+.lm-pg dd { margin: 0; min-width: 0 }
+.lm-pg pre { margin: .3rem 0 0; padding: .45rem .6rem; background: var(--code); border-radius: 4px; font: .8rem/1.55 var(--mono); white-space: pre; overflow: auto; max-height: 22rem; overflow-wrap: normal }
+.lm-pg pre.brieftext { white-space: pre-wrap; overflow-wrap: anywhere }
+.lm-pg pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.lm-pg details.sch { margin-top: .35rem }
+.lm-pg details.sch summary { display: inline-flex; align-items: center; min-width: 40px; min-height: 40px; cursor: pointer; font: 600 .72rem var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--edge) }
+.lm-pg details.sch summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lm-state .skey { scroll-margin: 6rem 0 }
+.lm-state .skey.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent) }
+.lm-state .chip { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; margin-left: auto; padding: 0 .8rem; border-radius: 20px; color: var(--accent); font-size: .8rem; font-weight: 600 }
+.lm-setup .stable { overflow-x: auto }
+.lm-setup table.limits { width: 100%; border-collapse: collapse; font-size: .84rem }
+.lm-setup table.limits :is(th, td) { padding: .3rem .8rem .3rem 0; text-align: left; vertical-align: baseline; border-bottom: 1px solid var(--line) }
+.lm-setup table.limits th { font: 600 .74rem var(--sans); color: var(--muted) }
+.lm-setup .slots { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 12rem; margin-right: .4rem; vertical-align: -1px }
+.lm-setup .slots i { width: 9px; height: 13px; border: 1px solid var(--edge); border-radius: 2px; background: transparent }
+.lm-setup .slots i.on { background: var(--kf, var(--edge)); border-color: color-mix(in srgb, var(--kf, var(--edge)) 60%, var(--ink)) }
+.lm-setup .lnum { font: 600 .84rem var(--mono) }
+.lm-setup .life { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem }
+.lm-setup .life li { display: grid; gap: .1rem; min-width: 0; padding: .35rem .6rem; background: var(--card); border: 1px solid var(--line); border-radius: 4px }
+.lm-setup .llm { list-style: none; margin: .2rem 0 0; padding: 0; display: grid; gap: .2rem }
+.lm-setup .llm h4 { margin: .3rem 0 0 }
+.lm-setup .eg + .eg { margin-top: .5rem }
+.lm-setup .env.found { border-style: dashed }
+.lm-setup .below { margin-top: .5rem }
+.lm-setup a.dive { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 .3rem; min-height: 40px; padding: .2rem .7rem; color: var(--k-looprail); background: color-mix(in srgb, var(--k-looprail) 8%, var(--card)); border: 1.5px dashed color-mix(in srgb, var(--k-looprail) 60%, transparent); border-radius: 8px; font-weight: 600 }
+.lm-setup a.dive code { color: var(--fg) }
+.lm-setup .chooser .list > li:has(> a.fl) { padding: 0 .65rem }
+.lm-setup .chooser a.fl { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6rem; min-height: 40px }
+.lm-setup .chooser a.fl span { color: var(--muted) }
+.lm-setup .chooser a.fl[aria-current] code { font-weight: 700 }
 
 /* The wide map: stops at their places along the line, over the tracks */
 .lm-map.hmap { margin: 0 auto }
@@ -232,7 +434,10 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-map.hmap .sw.nestw { width: 184px; margin-left: -92px }
 .lm-map.hmap .sw.fanw { width: 164px; margin-left: -82px }
 .lm-map.hmap .st.stop { display: flex; flex-direction: column; align-items: center; width: 100%; text-align: center }
-.lm-map.hmap .sw.up .st.stop { flex-direction: column-reverse }
+.lm-map.hmap .sw.up, .lm-map.hmap .sw.up .st.stop { flex-direction: column-reverse }
+.lm-map.hmap .sw.nestw { gap: 4px }
+.lm-map.hmap .nest { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .4rem; width: 100%; padding: .3rem .5rem }
+.lm-map.hmap .nest .nv { grid-column: 1 / -1; justify-content: center; margin: 0; padding: .2rem 0 0; border-left: 0; border-top: 1px solid color-mix(in srgb, var(--k-looprail) 35%, transparent) }
 .lm-map.hmap .st .sl-t { display: flex; flex-direction: column; align-items: center; max-width: 100%; padding: 5px 0 0 }
 .lm-map.hmap .sw.up .st .sl-t { padding: 0 0 5px }
 .lm-map.hmap .st .nm { overflow-wrap: anywhere }
@@ -241,13 +446,15 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 /* The narrow map: one row per stop, the whole row a button */
 .lm-map.vmap { max-width: 44rem }
 .lm-map.vmap .vw { position: relative }
-.lm-map.vmap .st.vrow { position: relative; z-index: 1; display: grid; grid-template-columns: var(--gw) minmax(0, 1fr); width: 100%; min-height: 44px; padding: .6rem 0; text-align: left }
+.lm-map.vmap .st.vrow { position: relative; z-index: 1; display: grid; grid-template-columns: var(--gw) minmax(0, 1fr); width: 100%; min-height: 44px; padding: .6rem var(--pr, 0px) .6rem 0; text-align: left }
 .lm-map.vmap .vr { display: block; line-height: 0 }
 .lm-map.vmap .vt { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 3px }
 .lm-map.vmap .vh { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem }
 .lm-map.vmap .st .nm { font-size: 15px; overflow-wrap: anywhere }
 .lm-map.vmap .vw.fanrow .st.vrow { min-height: 132px; align-items: center }
 .lm-map.vmap .st.fan .si { height: 40px; border-radius: 20px }
+.lm-map.vmap .vnest { position: relative; z-index: 1; padding: 0 var(--pr, 0px) .5rem var(--gw); margin-top: -.25rem }
+.lm-map.vmap .vnest .nest { width: 100%; min-height: 44px }
 
 /* G1-G5: the key to the map, folded under it */
 .lm-legend { margin-top: .8rem; padding-top: .5rem; border-top: 1px solid var(--line); font-size: .78rem; color: var(--muted) }
@@ -289,7 +496,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   .lm-head .theme-open { order: 2 }
   .lm-menu { order: 3; flex-basis: 100% }
   .lm-lead { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-  .lm-main, .lm-trail, .lm-foot { padding-left: .9rem; padding-right: .9rem }
+  .lm-main, .lm-foot { padding-left: .9rem; padding-right: .9rem }
+  .lm-trail { margin: .6rem .9rem 0 }
   .lm-bar { margin: 0 -.9rem .7rem; padding: .4rem .9rem }
   .lm-legend .lg > .cap { width: 100% }
   .lm-insp.sheet { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; max-height: 78dvh; margin: 0; overflow: auto; overscroll-behavior: contain; background: var(--bg); border-top: 1px solid var(--line); border-radius: 10px 10px 0 0; box-shadow: 0 -8px 24px color-mix(in srgb, var(--ink) 18%, transparent) }
@@ -297,7 +505,10 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
   .lm-insp.sheet .sheet-x { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: .5rem; width: calc(100% + 1.8rem); min-height: 44px; margin: 0 -.9rem .5rem; padding: 0 1rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; background: var(--bg); font-weight: 600 }
   .lm-scrim:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 29; background: color-mix(in srgb, var(--ink) 35%, transparent) }
   .lm-insp .seg { margin-left: 0 }
-  .lm-insp dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
+  .lm-insp dl > div, .lm-pg dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
+  /* A step or table link of State and Setup often stands alone on its line here: a tap target 40 px high. */
+  .lm-pg a.sl, .lm-pg a.bl { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: .3em; max-width: 100%; min-height: 40px; vertical-align: middle }
+  .lm-pg a.sl code, .lm-pg a.bl code { min-width: 0 }
 }
 
 @media (prefers-reduced-motion: reduce) {

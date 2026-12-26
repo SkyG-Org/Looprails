@@ -36,7 +36,11 @@ namespace looprail.liveOutline {
     const live = looprail.live;
     if (!live) return;
     live.onPaint((paths: Set<string>, whole: boolean) => {
-      const entries = whole ? all('.tree li[data-path]') : Array.from(paths).flatMap((p) => all('.tree li' + byPath(p)));
+      // The entries under a looprail step's take its state when it was
+      // skipped, so they are painted with it.
+      const entries = whole
+        ? all('.tree li[data-path]')
+        : Array.from(paths).flatMap((p) => all('.tree li' + byPath(p)).flatMap((li) => [li, ...Array.from(li.querySelectorAll<HTMLElement>('li[data-path]'))]));
       entries.forEach((li) => paintEntry(live, li, li.dataset.path ?? ''));
     });
   }

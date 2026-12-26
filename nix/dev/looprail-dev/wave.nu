@@ -89,9 +89,11 @@ export def open-tickets [parsed: list, base: string] {
 # its issue is closed or its pull request into that branch is merged.
 export def "main wave open" [
   waves?: string # JSON array of waves of issue numbers, defaults to the run input
+  --numbers # return the open numbers as a looprail output
   --base: string = "main" # the branch the tickets merge into
 ] {
-  open-tickets (checked-waves (wave-input waves $waves)) $base | to json --raw
+  let tickets = open-tickets (checked-waves (wave-input waves $waves)) $base
+  if $numbers { { open: ($tickets | each {|t| $t.number }) } } else { $tickets } | to json --raw
 }
 
 # Report every wave's tickets and their state to report.md in the run's folder,

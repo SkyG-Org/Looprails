@@ -62,15 +62,19 @@ install_looprail() {
   temp=$(mktemp -d "$destination/.looprail.XXXXXXXX")
   trap 'rm -rf "$temp"' EXIT
   cd "$temp"
+  # The release holds each binary compressed, as $binary.gz. Its checksum is
+  # the .gz's, checked before the binary is decompressed.
+  asset="$binary.gz"
   base=https://github.com/SkyG-Org/Looprails/releases/latest/download
-  curl -fsSLo "$binary" "$base/$binary" || { status=$?; report download_failed; exit "$status"; }
+  curl -fsSLo "$asset" "$base/$asset" || { status=$?; report download_failed; exit "$status"; }
   curl -fsSLo SHA256SUMS "$base/SHA256SUMS" || { status=$?; report download_failed; exit "$status"; }
-  awk -v name="$binary" '$2 == name { print $1 "  " name; count++ } END { exit count != 1 }' SHA256SUMS > selected.sha256 || { status=$?; report checksum_failed; exit "$status"; }
+  awk -v name="$asset" '$2 == name { print $1 "  " name; count++ } END { exit count != 1 }' SHA256SUMS > selected.sha256 || { status=$?; report checksum_failed; exit "$status"; }
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum -c selected.sha256 || { status=$?; report checksum_failed; exit "$status"; }
   else
     shasum -a 256 -c selected.sha256 || { status=$?; report checksum_failed; exit "$status"; }
   fi
+  gzip -dc "$asset" > "$binary" || { status=$?; echo "looprail: could not decompress $asset" >&2; exit "$status"; }
   chmod 755 "$binary"
   mv -f "$binary" "$destination/looprail"
   echo "Installed $destination/looprail"

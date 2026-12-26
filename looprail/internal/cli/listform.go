@@ -19,6 +19,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/schema"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 // runModes are the ways the run form starts a run, each with the flags it
@@ -432,7 +433,7 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 	lw := len("unattended")
 	for _, fl := range f.fields {
 		if fl.kind == fieldInput {
-			lw = max(lw, len([]rune(fl.in.Name)))
+			lw = max(lw, len([]rune(text.Clean(fl.in.Name))))
 		}
 	}
 	lw = min(lw, 24)
@@ -469,10 +470,10 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 		pad := strings.Repeat(" ", lw+4)
 		switch {
 		case errText != "":
-			out = append(out, pad+v.mark(ui.Failure, ui.Fail)+v.out.Paint(ui.Failure, " "+fl.in.Name+" "+errText))
+			out = append(out, pad+v.mark(ui.Failure, ui.Fail)+v.out.Paint(ui.Failure, " "+text.Clean(fl.in.Name+" "+errText)))
 		case on:
 			if hint := f.hint(fl); hint != "" {
-				for _, l := range wordWrap(hint, width-lw-4) {
+				for _, l := range wordWrap(text.Clean(hint), width-lw-4) {
 					out = append(out, pad+v.out.Faint(l))
 				}
 			}
@@ -482,7 +483,7 @@ func (f *runForm) lines(v listView, width int) ([]string, int) {
 		return out, focus
 	}
 	out = append(out, "")
-	for i, l := range wordWrap(f.launch().command(), width-2) {
+	for i, l := range wordWrap(text.Clean(f.launch().command()), width-2) {
 		lead := "  "
 		if i == 0 {
 			lead = v.out.Paint(ui.Success, "$ ")
@@ -506,7 +507,7 @@ func (f *runForm) label(fl formField) string {
 	case fieldStart:
 		return ""
 	}
-	return fl.in.Name
+	return text.Clean(fl.in.Name)
 }
 
 func (f *runForm) value(v listView, fl formField, on bool) string {
@@ -541,7 +542,7 @@ func (f *runForm) value(v listView, fl formField, on bool) string {
 		}
 		return v.strong(ui.Success, "[ Start run ]") + v.out.Faint("  ctrl+s starts from any field")
 	}
-	text := f.draft.Text.Inputs[fl.in.Name]
+	typed := f.draft.Text.Inputs[fl.in.Name]
 	req := ""
 	if fl.in.Default == nil {
 		req = " " + v.out.Paint(ui.Attention, "required")
@@ -550,15 +551,15 @@ func (f *runForm) value(v listView, fl formField, on bool) string {
 		var parts []string
 		chosen := false
 		for _, val := range fl.values {
-			parts = append(parts, choiceText(v, val, val == text))
-			chosen = chosen || val == text
+			parts = append(parts, choiceText(v, text.Clean(val), val == typed))
+			chosen = chosen || val == typed
 		}
 		if !chosen {
 			parts = append([]string{v.out.Paint(ui.Attention, "(choose)")}, parts...)
 		}
 		return strings.Join(parts, "  ") + req
 	}
-	shown := text
+	shown := text.Clean(typed)
 	if r := []rune(shown); len(r) > 40 {
 		shown = "…" + string(r[len(r)-39:])
 	}

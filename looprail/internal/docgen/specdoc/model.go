@@ -2,7 +2,10 @@
 // serves, and its JSON Schema from the schema structs in spec, the descriptions in
 // fields.go and the examples in examples.go. Every field must be described
 // and every example must load as it says, or the generation fails. The
-// pages' templates are in pages/, and the site's Spec page shows the pages.
+// pages' templates are in pages/, which go generate writes as Go, pageBodies
+// in tmpl_gen.go (internal/tmplgen), so the binary carries no template; the
+// tests run them as text/template does and hold pageBodies to them. The
+// site's Spec page shows the pages.
 //
 // It puts each LRP and migration guide of lrp into the pages. Beside two
 // LRPs with one number, an unknown status or type, an implemented LRP with

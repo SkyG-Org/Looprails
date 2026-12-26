@@ -4,11 +4,12 @@ Each row is one element the page draws: what it shows, where the looprail file s
 
 `TestEachRowIsDrawn` in `page_test.go` has a sub-test per row id, run at 390 px and at 1440 px on the pages of every fixture of `testdata/`; the checks are in `testdata/checks/rows.js`, and each takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
-Beside the rows, `map_test.go` holds four things.
+Beside the rows, `map_test.go` holds five things.
 
-- `TestEveryLooprailFileDraws` draws every looprail file of `.agents/looprails/` and `docs/examples/` and every fixture at both widths (`testdata/checks/any.js`).
-- `TestTheKeyboardWalksTheLine` walks the line of each of them with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends.
-- `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked too. The web check runs each of the two walks on its own, so that each stays within its timeout.
+- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width and motion mode that the two walks below make, so running this test alone does not run them. They check the line before the walk, and after it dive into every looprail step, at any depth, and back out.
+- `TestEveryLooprailStepRunsAFileOfTheDocument` holds every looprail step of them to a file of the document, so the chip's "file not found" form is never drawn for a file `spec` accepted.
+- `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
+- `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked and dived in too. The web check runs each of the two walks on its own, so that each stays within its timeout.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.
 
 `TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.js`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `theme.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.
@@ -33,17 +34,72 @@ Columns:
 
 ## Show bar
 
+The Show chips turn on any number of layers at once, kept as `layers` in the address, so Back, Forward and a reload come back to them. Toggling one keeps the spotlight, its card, the stop in view and the focus on the chip. With every layer on, with a stop picked or not, nothing is wider than a phone's window.
+
 On the spotlight strip, ← is disabled on the first stop and → on the last. A press on ←, → or ✕ keeps the focus on the same button, or moves it to ✕ once that button is disabled.
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| B1 | The bar over the map that holds the strip; it sticks under the header where the header is sticky, else at the top of the window | none | none | none | `map.ts: draw()` writes `#lm-bar`; `app.ts: stick()` sets `--stick` | `--panel` at 93 %, `--line` |
+| B1 | The bar over the map that holds the Show chips and the strip; it sticks under the header where the header is sticky, else at the top of the window | none | none | none | `map.ts: draw()` writes `#lm-bar`; `app.ts: stick()` sets `--stick` | `--panel` at 93 %, `--line` |
+| B2 | "Show" and four chips, Conditions, State, Lifetimes and Facts, each a toggle with `aria-pressed`, 40 by 40 px at least. A layer's marks show only while it is on | none | none | none | `app.ts: drawLayers()` → `#lm-layers .chip[data-layer]`, `setLayer()`; the one list of layers, `address.ts: shows`; `map.ts: draw()` | `--accent`, `--on-accent`, `--line` |
 | B3 | The glance strip: "N steps in M stages · up to K at once · G gates · W ways back · O ways on · A asks of a person · C nested looprails", zero counts left out. K counts the largest stage and what a `for_each` runs at once only when the file gives that number | counts over `[step.*]`: `kind`, `on_fail`, `for_each`, `needs`; `[limits.*].max_parallel`; `maxItems` | `len(File.Steps)`, `spec.IsGate(Step.Kind)`, `Step.OnFail`, `Step.Ahead`, `Step.Kind` | `steps[].gate`, `.on_fail`, `.kind`, `.for_each.max_items`, `.limit_keys`, `limits[]`, and the stages of `layout.ts` | `words.ts: glance()`; `spotlight.ts: drawStrip()` writes `#lm-strip`, `aria-live="polite"` | `--muted`; dashed `--line` border |
 | B4 | The spotlight strip, in place of the glance while a stop is picked: "Spotlight", the stop's shape, its name, "step n of m" (or "where the line starts", "where the line ends"), then ← → ✕, each 40 by 40 px | the picked `[step.<id>]`, its place in the file | `Step.Name`, index in `File.Steps` | `steps[].name`, `.number`; the line's order of `layout.ts: of()` | `spotlight.ts: drawStrip()` writes `#lm-strip.lm-now.k-<kind>`, `.pk-n`, `.pk-i`, `.pk-w`, `.pk-b button[data-role=prev\|next\|clear]` | `--k-<kind>`, `--accent`, `--card` |
+| B5 | The "Marked" strip, in place of the glance while a state key's steps are marked: "Marked", "the steps that set, append or read `state.<key>`", and ✕, named "Clear the marks", 40 by 40 px. The other stops dim to 40 %; Escape, ✕ and a pick clear the marks | `[state.<key>]` | `StateValue.Name` | `state[].name`, `.set_by`, `.appended_by`, `.read_by`, `.file_read_by`; `touch` in the address | `spotlight.ts: drawStrip()` writes `#lm-strip.lm-marked`; `spotlight.ts: mark()`, `touched()` → `.st.hl`, `.st.dim`, `.lm-map.has-state`; `app.ts: setTouch()` | `--accent` |
+
+## Layers
+
+The Show chips (B2) turn each layer on and off. Under the spotlight a layer's marks follow the stops' rule, and the rest dim. The picked stop's marks stay full: its stage's zone, skip track and guide, the label of a way back that starts or ends at it, the rows and chips of the state keys it touches, and what lives at it. None of them has a transition.
+
+### Conditions
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| C1 | A zone round a stage of two or more steps. Above, "N at once", "when `<words>` · N at once" when they share one `when`, or "one of N" when `one_of` says only one runs. Below, "all N join" when one step needs them all, " · or all skipped" with a shared `when`. A caption wraps inside the zone | the stage's steps' `when`, a later step's `needs` | `Step.When`, `Step.WhenExpr`, `Step.Needs` | `steps[].when`, `.one_of`, `.needs` | `layout.ts: groups()`; `map-wide.ts: draw()` → `rect.zone[data-g]`, `span.zc[data-g]`; `map-narrow.ts: draw()` → `div.vzone[data-g] > p.cap` | `--edge` at 8 % fill, 28 % stroke |
+| C2 | A zone round a stage of one step that fans out: "for each item", with " · up to `<limit>` at once" only when a limit caps it, above, and "all join" below | `for_each`, `[limits.*]` | as L10 | `steps[].for_each`, `.limit_keys`, `limits[]` | as C1, `layout.ts: limit()` | as C1 |
+| C3 | "when `<words>`" under the name of a step with a `when` that no zone holds: the expression without `{{ }}`, without `steps.<x>.outputs.`, `inputs.` and `state.`, `==` as `=`, `!=` as `≠`, `&&` as "and", `\|\|` as "or"; its title is the `when` as written | `[step.<id>].when` | `Step.When` | `steps[].when` | `words.ts: whenWords()`; `marks.ts: label()` → `span.wn` | `--edge` |
+| C4 | The skip track: a thin dashed track from the fork dot to the join dot past a stage that shares one `when`, forks from one step and joins at one of the next stage. Down the middle when no lane takes it, else under the stage (wide) or down the gutter's right edge (narrow). "or skip" when wide | a whole stage sharing one `when` | `Step.When`, `Step.Needs` | `steps[].when`, `.needs`; `groups()[].skip` | `layout.ts: groups()`; `marks.ts: skipTrack()` → `path.e.skip[data-g]`, `text.sk` | `--edge` at 70 %, `--muted` |
+| C5 | The way back's label: "on_fail · max_loops N" on its arrow (wide); "on_fail: back to `<step>` · max_loops N", or "on to" when it sends a rejection ahead, under the name (narrow). "max_loops" is left out when the step does not set it | `on_fail`, `max_loops` | `Step.OnFail`, `Step.MaxLoops`, `Step.Ahead` | `steps[].on_fail` | `marks.ts: wayBackLabel()` → `span.lpl[data-a][data-b]`, `span.lpn` | `--fail` |
+
+### State
+
+On the wide map the State layer is a ledger under the line, and under the spotlight card. Its left edge moves the line right when the longest name, measured in the ledger's font, does not end 40 px before the first stage (`map-wide.ts: room()`).
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | Wide: the ledger headed "State · `[state.*]`", one row per key, `state.<key>` at its left: a button with `aria-pressed` that marks the key's steps on the map in place and dims the rest, as B5, and pressed again clears them | `[state.<key>]` | `File.State` | `state[]` | `map-wide.ts: ledger()` → `span.cap.lc`, `button.srow[data-state]`, `.skn`; `map.ts: listen()`; `app.ts: setTouch()` | `--fg`, `--accent` when `.on` or `.mine` |
+| S2 | `=` on a filled disc under a step that sets the key | `[step.<id>.state_update].set` | `Step.Updates` | `state[].set_by` | `marks.ts: stateMark()` → `span.sm.w[data-how="set"]` | `--accent`, `--on-accent` |
+| S3 | `+` on a filled disc under a step that appends to it | `[[step.<id>.state_update.append]]` | `Step.Updates` | `state[].appended_by` | as S2, `[data-how="append"]` | as S2 |
+| S4 | An eye under a step a template of which reads it | `{{ state.<key> }}` in a templated key or the brief | the parsed templates | `state[].read_by` | as S2 → `span.sm.r` | `--accent` outline |
+| S5 | A dashed eye under a step whose command reads the whole state file (wide); the chip `$LOOPRAIL_STATE`, dashed (narrow) | `$LOOPRAIL_STATE` in `run` | none: a reading of the command's text in Go | `state[].file_read_by`; `steps[].reads_state_file` | as S2 → `span.sm.im`; `marks.ts: stateChips()` → `span.sc.imp` | `--muted`, dashed |
+| S6 | `→` in a rounded square under the outputs terminus: an output is taken from the key | `[outputs.<name>].from = "{{ state.<key> }}"` | `Output.From` | `state[].outputs` | as S2 → `span.sm.o` | `--edge` |
+| S7 | The thin line joining a row's marks, the tick over each stage of steps (their numbers with Facts on) and the dotted guide down from it | none | none | none | `map-wide.ts: ledger()` → `path.sln[data-state]`, `span.rn[data-g]`, `path.gd[data-g]` | `--accent` at 42 %; `--edge` at 32 % |
+| S8 | Narrow: chips under the stop's name, `= key`, `+ key`, eye `key`, then the dashed `$LOOPRAIL_STATE` | as S2-S5 | as S2-S5 | `steps[].state_update[]`, `.reads[]`, `.reads_state_file` | `marks.ts: label()`, `stateChips()` → `span.chips > .sc[data-state]` | `--accent` |
+
+### Lifetimes
+
+What lives across the stops (`layout.ts: lives()`): the temp folders, each named agent a step uses or the run's operator is, and each output read at two or more later stages. Each is drawn in the colour of what it is, and its sentence is fixed per `lifetime`, or "lifetime `<value>`" for a value the page does not know.
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| F1 | The temp folders: their names, and one bar along the whole line (wide), or one rail the length of the line (narrow), "a temp folder of the run's own, made before the first step and removed when the run ends" | `[config.tmpdirs.<NAME>]` | `Config.Tmpdirs` | `tmpdirs[]` | `layout.ts: lives()`; `map-wide.ts: ledger()` → `span.ll`, `div.lf`; `map-narrow.ts: rails()` → `path.rail`, `text.rno` | `--edge` |
+| F2 | An agent with `lifetime = "run"` that a step uses or the operator is: one bar or rail along the whole line, "one session for the whole run", "; the run's operator" when it is | `[agents.<name>].lifetime`, `[operator]` | `NamedAgent.Lifetime` | `agents[].lifetime`, `.steps`, `.operator` | as F1 | `--f-agent` |
+| F3 | An agent with another `lifetime`: a short bar under each stop that uses it (wide), a short rail beside it (narrow), "a new session for each step that runs it", "a new session for each for_each item" | `[agents.<name>].lifetime`, `[step.<id>].agent` | `NamedAgent.Lifetime`, `Step.Agent.Name` | `agents[].lifetime`, `steps[].agent` | as F1 → `div.lf`, `span.lfn` | `--f-agent` |
+| F4 | An output read at two or more later stages: a bar from the stop that makes it to the last that reads it, "made" at the one and the keys it is read in at each reader (wide), or a rail as long (narrow) | `[step.<id>.outputs.<name>]`, `{{ steps.<id>.outputs.<name> }}` | `Step.Out`, the parsed templates | `steps[].outputs[].read_by`, `steps[].reads[]` | as F1 → `div.lf.chain > span.lw` | `--f-<kind>` of the step that makes it |
+| F5 | Narrow: "Lives for" over the rails, at most 5 of them, numbered, the right edge reserving 14 px and 9 px per rail. Under the map, the key to them: one numbered line for each, past the fifth too, with where the file says it and how long it lives | as F1-F4 | as F1-F4 | as F1-F4 | `map-narrow.ts: draw()`, `lifeKey()` → `p.cap.rcap`, `div.lkey > ol > li` | as F1-F4 |
+
+### Facts
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| X1 | A badge at the disc's top left with the step's place in the file; none on a terminus | order of `[step.*]` | index in `File.Steps` | `steps[].number` | `marks.ts: stop()` → `.si > span.no` | `--edge`; `--accent` when picked |
+| X2 | Short facts under the name, joined by " · ": `until <condition>`, `timeout`, `accept_exit`, `input.kind`, the agent, the decision model, `method`, `tool`, `runtime`, `cwd`, `brief <file>`, `for_each · at most N items`; else `gives <outputs>`. A terminus: its first three names, or none | those keys | `Step.Until`, `.Timeout`, `.AcceptExit`, `.Input.Kind`, `.Agent.Name`, `.Cwd`, `.Brief`, `.ForEach`, `.Out` | `steps[].until`, `.timeout`, `.keys[]`, `.agent`, `.brief.path`, `.for_each`, `.outputs[]`; `inputs[]`, `outputs[]` | `words.ts: facts()`; `marks.ts: label()` → `span.tg` | `--muted` |
+| X3 | Narrow only: the description, clamped to two lines; for a terminus what it is | `[step.<id>].description` | `Step.Description` | `steps[].description` | `words.ts: describe()`; `marks.ts: label()` → `span.vd` | `--muted` |
 
 ## The line
 
 A stop is one `<button>`, words included, with `aria-pressed`: pressing it puts it in the spotlight, `sel` in the address, and pressing the picked stop ends the spotlight. On a stop the arrow keys move the focus along the line's order (`layout.ts: of()`), Home and End to the termini, and the spotlight moves with it; Escape ends it. The wide map draws when its box is at least 0.85 of its natural width, or 1000 px or wider (`map.ts: wideFits()`); the narrow map otherwise. The tracks' SVG is `aria-hidden`.
+
+Under the spotlight a stop with the keyboard focus stays full, not dimmed, because opacity would dim its `--accent` ring with it and take away the ring's contrast. Only Tab puts the focus on a stop that is not picked, since the arrow keys move the spotlight with the focus.
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -59,12 +115,83 @@ A stop is one `<button>`, words included, with `aria-pressed`: pressing it puts 
 | L10 | Fan-out: the disc becomes a capsule and thin 2 px tracks part at a fork dot and meet at a join dot, one per slot. They count the smaller of the step's lowest `max_parallel` and `maxItems`, at most 8 and at least 2, or 3 when the file gives neither, which no text states | `[step.<id>].for_each` on a step that is not a `looprail` step; `[limits.*].max_parallel`; `maxItems` of what `for_each` names | `Step.ForEach`, `Step.ForEachRef`; `Step.LimitKey()`, `File.AgentLimitKey()`, `Step.DecisionLimitKeys()`; `Declaration.Schema` | `steps[].for_each.max_items`, `.limit_keys`, `limits[]` | `layout.ts: fanCount()`, `limit()`, `eachAtOnce()`; `marks.ts: fan()`, `fanDots()` | `--edge` |
 | L11 | Stacked ring: `for_each` over a `looprail` step; a second ring offset up and right, no fan | `for_each` and `looprail` on one step | `Step.ForEach`, `Step.Looprail` | `steps[].for_each`, `.runs` | `marks.ts: stop()`, class `each` | `--card`, `--edge` |
 | L12 | Way back: a 2.6 px dashed arrow from a step to its `on_fail` target, with an arrowhead; over or under the line on a wide map, overlapping ones 20 px apart; down the left edge on a narrow one. When `on_fail` sends a gate's rejection ahead, the same arrow points forward | `[step.<id>].on_fail`, `max_loops` | `Step.OnFail`, `Step.MaxLoops`, `Step.Ahead` | `steps[].on_fail.step`, `.ahead` | `marks.ts: wayBack()`; the arrowhead from `looprail.kit.defs` | `--fail`; the shared `drift` animation of `shapes.css`, still under reduced motion |
-| L14 | Hover and focus turn the disc's ring and the tracks that touch the stop `--accent`. A picked stop has an `--accent` ring and name; other stops dim to 40 %, its neighbours (one track or one `on_fail` away) to 80 %, the tracks that miss it to 30 %; a focused stop stays full | none | none | none | `linemap.css`; `map.ts: near()`, on `pointerover` and `focusin`; `spotlight.ts: mark()`, `neighbours()` | `--accent` |
+| L13 | Nested chip under a `looprail` stop: the looprail icon, the base name of the file it runs, "N steps", " · for each item" with a `for_each`, and "Dive in ›", named "Dive in: `<child name>`, `<file>`, N steps". Where it sits and how big it is are under the table | `[step.<id>].looprail`, `for_each` | `Step.Looprail`, `Step.Child`, `len(Step.Child.Steps)` | `steps[].runs.file`, `.runs.path`, `.for_each`; `files[k].name`, `.steps.length` | `marks.ts: nestChip()`, `nests()`; `map-wide.ts: columns()`, `draw()` → `.sw.nestw > button.nest[data-nest]`; `map-narrow.ts: draw()` → `.vnest`; `app.ts: dive()` | `kit.icon("looprail")`, `--k-looprail` tint, dashed border |
+| L14 | Hover and focus turn the disc's ring and the tracks that touch the stop `--accent`. A picked stop has an `--accent` ring and name; other stops dim to 40 %, its neighbours (one track or one `on_fail` away) to 80 %, the tracks that miss it to 30 %; a stop with the keyboard focus stays full | none | none | none | `linemap.css`; `map.ts: near()`, on `pointerover` and `focusin`; `spotlight.ts: mark()`, `neighbours()` | `--accent` |
 | L15 | The demo's "signal" arrow. **Not shipped**: the file does not say who sends a signal, so no arrow, row or key entry is drawn | none | none | none | none | none |
+
+The nested chip (L13):
+
+- On the wide map it sits under the stop in its stage, which widens to 188 px, and is at least 40 px high in the window.
+- On the narrow map it sits under the stop's row, full width, and is 44 px high.
+- It covers no other stop. Where it shares its stage with another lane, the lanes sit 168 px apart.
+- A file the document does not hold draws as a static "file not found" chip. That never happens for a file `spec` accepted.
+
+## Trail bar
+
+The bar shows only when dived in, over every page.
+
+- Diving into a looprail step (L13) adds its name to `at` in the address. The Line map, State and Setup then draw the looprail it runs, by the same code.
+- The header still names the root (H5), and State and Setup name the child in their heads.
+- A dive, Back and a crumb each end the spotlight, the marks and the State page's key. Each adds one entry to the history and jumps to the top with no animation.
+- After a dive or Back the focus is on Back, or, back at the root, on the chip dived from.
+- The browser's Back, Forward and a reload come back to the dive.
+- A pick in another looprail, from a link, dives there first (`app.ts: select()`).
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| T1 | Back, "‹ Back", 40 by 40 px at least, named "Back to `<file>`" (the root's name one level down): it goes up one level | none | none | none | `trail.ts: drawBar()` → `#lm-trail button.lm-back[data-at]`; `app.ts: dive()` | `--line`, `--fg`; the bar `--k-looprail` |
+| T2 | The trail: the root's name, then "step · file" for each level, each a link to its level at least 40 px high, the last bold and marked `aria-current="location"`. It wraps, one crumb per level, and never scrolls sideways; the root's name is never clipped | each level's `[step.<id>].looprail` | `Step.Name`, `Step.Looprail` | `steps[].name`, `steps[].runs.path` along the `at` path | `trail.ts: trail()` → `nav.trail`, `.crumb`, `.tr-s`, `.tr-f`, `.sep` | `--muted`, `--fg`, `--accent` on focus |
+| T3 | The head of the child's Line map: "`<step>` runs `<child name>` once", or "once for each item of `<for_each>` (at most N), all at once", then the child's path, its step count and its input count | parent's `[step.<id>].for_each`, child's `[metadata].name` | `Step.ForEach`, `Step.Child.Name`, `len(Child.Steps)`, `len(Child.Static)` | parent `steps[].for_each.text`, `.max_items`; child `files[k].name`, `.path`, `.steps.length`, `.inputs[]` of `group: "static"` | `trail.ts: childHead()`, written into `#lm-mhead` by `map.ts: draw()`; `syntax.ts: text()`, `path()` | `kit.mini("looprail", 22)`, `--muted` |
+
+## State page
+
+One card per `[state.*]` key of the looprail shown, the child's once dived in (`state-page.ts: draw()`). A step is a link to the Line map with that step in the spotlight, as one entry of the history. `#state=<key>` opens the page at a key; a state chip of the spotlight card (P7) and a key of the full card (K8) go there.
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| SP1 | The heading "State" and one sentence naming the looprail shown, or "`<name>` keeps no state." | `[state.*]` | `File.State` | `state[]`, `files[k].name` | `state-page.ts: draw()`, `head()` → `.lm-phead[data-head="state"]` | `--fg`, `--muted` |
+| SP2 | A key's card: `state.<key>`, its schema in words and its default | `[state.<key>].schema`, `.default` | `StateValue.Name`, `Declaration.Written`, `Declaration.Schema` | `state[].name`, `.schema`, `.default` | `state-page.ts: key()` → `li.skey[data-state] .inname`; `card.ts: typeOf()`, `words.ts: schemaWords()` | `--mono`; `--syn-key`, `--syn-type`, `--syn-number` |
+| SP3 | "Steps on the map", 40 px high: the Line map, as one entry of the history, with the steps that set, append or read the key marked and the rest dimmed (B5) | none | none | `state[].set_by`, `.appended_by`, `.read_by`, `.file_read_by` | `state-page.ts: key()` → `button.chip[data-touch]`; `app.ts: setTouch()`; `spotlight.ts: mark()` | `--accent` |
+| SP4 | The key's description | `[state.<key>].description` | `Declaration.Description` | `state[].description` | `state-page.ts: key()` → `p.idesc` | `--fg` |
+| SP5 | "written by": each step that sets it, then each that appends to it, as links, or "no step" | `state_update` of a step | `Step.Updates` | `state[].set_by`, `.appended_by` | `state-page.ts: rows()` → `[data-row="written"]` | step links `--accent` |
+| SP6 | "read by": the steps whose templates read it, "in a template", then the steps whose command reads the whole state file, or "no step" | `{{ state.<key> }}`; `$LOOPRAIL_STATE` in `run` | the parsed templates | `state[].read_by`, `.file_read_by` | `state-page.ts: rows()` → `[data-row="read"]` | as SP5 |
+| SP7 | "output": each `[outputs.*]` taken from it, a link to the outputs terminus | `[outputs.<name>].from` | `Output.From` | `state[].outputs` | `state-page.ts: rows()` → `[data-row="output"]` | as SP5 |
+| SP8 | The key's lines of the file, folded under "TOML" (or "JSON"), whose summary is 40 px high | `[state.<key>]` | none | `state[].source_span`, `files[k].source` | `state-page.ts: key()` → `details.sch`; `source.ts: block()` | as V1-V3 |
+| SP9 | The key the address names is ringed `--accent` and comes into view in the middle of the window, at once | none | none | `state` in the address | `state-page.ts: draw()` → `li.skey.on`; `app.ts: settle()` | `--accent` |
+
+## Setup page
+
+What the looprail shown sets up around its steps, the child's once dived in (`setup-page.ts: draw()`): one block per table, each left out when the file has none, and "Environment and secrets", always drawn. No value the masking hid is on the page.
+
+- A step is a link to the Line map with that step in the spotlight.
+- A table is a link to its block: `block=<table>` in the address, the block in view and the focus on its heading (`app.ts: setBlock()`). A table of another looprail of the dive goes to that looprail's Setup page.
+- On a folder's page a chooser of its looprails, each 40 px high, comes first, with the one shown `aria-current="page"`.
+
+| # | Visual | In the file | Go today | Definition field | New | Theme |
+| --- | --- | --- | --- | --- | --- | --- |
+| U1 | The heading "Setup", "What `<name>`, `<file>`, sets up around its steps.", and the blocks in their order: Temp folders, Config, Environment and secrets, Inputs, Values that travel, Limits, Named agents, Operator, Outputs, then each other table. On a folder's page the chooser comes first | none | `File.Path` | `files[k].path`, `.name`; `folder.entries` | `setup-page.ts: draw()`, `head()`, `group()`, `chooser()` → `.groups > .group[data-block]`, `.chooser a.fl` | `--fg`, `--edge` headings |
+| U2 | "Temp folders · [config.tmpdirs]": each name, "environment variable of every step" | `[config.tmpdirs.<NAME>]` | `Config.Tmpdirs` | `tmpdirs[]` | `setup-page.ts: tmpdirs()` | `--muted` |
+| U3 | "Config · [config]": every other key and its value, as written | `[config]` | `Config.EnableNix` and any later field | `config[]` | `setup-page.ts: config()`; `card.ts: valueOf()` | `--syn-*` |
+| U4 | "Inputs · [inputs.*]": each name, its schema in words or what it is derived from, its default, its description and "Read by" | `[inputs.static.<name>]`, `[inputs.derived.<name>]` | `File.Static`, `File.Derived` | `inputs[]` | `setup-page.ts: inputs()` | as SP2 |
+| U5 | "Values that travel": each output that steps of two or more later stages read, who makes it and who reads it, in which keys | `[step.<id>.outputs.<name>]`, `{{ steps.<id>.outputs.<name> }}` | `Step.Out`, the parsed templates | `steps[].outputs[].read_by`, `steps[].reads[]` | `layout.ts: lives()`; `setup-page.ts: travel()` → `ol.life` | step links |
+| U6 | "Limits · [limits.*]", across the page: each key, `max_parallel` as a row of slots, at most 16 drawn, with the number beside them, or "nothing caps it". The slots this file can take at once are filled, in the fill of the kind of its first step. Then the steps that count against it | `[limits.*].max_parallel` | `File.Limits`, the key functions of `limits.go` | `limits[]` | `setup-page.ts: limits()`, `filled()` → `table.limits`, `span.slots > i.on` | `--f-<kind>` via `--kf`, `--edge` |
+| U7 | "Named agents · [agents.*]": each name, its lifetime, the looprail it is defined in when another, each `llm` row's keys, "Used by" and "The run's operator" | `[agents.<name>]`, `[[agents.<name>.llm]]` | `File.NamedAgents`, `LLM` | `agents[]` | `setup-page.ts: agents()` | `--syn-*` |
+| U8 | "Operator · [operator]": `agent = …`, then its own lines, which hold every key the file sets, and its brief | `[operator]` | `File.Operator` | `operator.agent`, `.brief`, `.source_span` | `setup-page.ts: operator()`; `source.ts: block()` | `--syn-*` |
+| U9 | "Outputs · [outputs.*]": each name, where it is taken from, and its description | `[outputs.<name>]` | `File.Outputs` | `outputs[]` | `setup-page.ts: outputs()` | `--syn-*` |
+| U10 | One block for each other table, titled `[<table>]`, holding its own lines of the masked source, so a server header reads `"‹hidden›"` | `[harnesses.*]`, `[decision-models.*]`, `[decision-providers.*]`, `[mcp-servers.*]`, `[runtimes.*]`, and any later table | `File.Harnesses`, `.DecisionModels`, `.DecisionProviders`, `.MCPServers`, `.Runtimes` | `tables[]` but `metadata` and `config` | `data.ts: otherTables()`; `setup-page.ts: otherTables()`; `source.ts: block()` | as V1-V3 |
+| U11 | "Environment and secrets", across the page, after Config and before Inputs: its sentence, its groups in order, and with no row "`<name>` sets no environment variable, sends no request header and reads none from the environment." A table link goes to its block | `env` of a step, `headers`, `until.api.headers`, `[mcp-servers.*]`, `[decision-providers.*].auth_env`, `[config.tmpdirs]`, `{{ env.* }}` | `Step.Env`, `Step.Headers`, `WaitAPI.Headers`, `MCPServer`, `DecisionProvider.AuthEnv`, `Config.Tmpdirs`, `Step.EnvRefs` | `files[k].env[]`, `hidden` | `setup-page.ts: environment()` → `.group.wide[data-block="env"]`, `.eg[data-group]`, `a.bl[data-block]`; `app.ts: setBlock()` | `--fg`, `--muted` |
+| U12 | "Set for a step": one row per step and variable, its value `‹hidden›`, where (the step and `env`) and used by | `[step.<id>].env` | `Step.Env` | `env[]` of `group: "set"` | `setup-page.ts: envRow()` → `li.env[data-group="set"]` | `t-hid`; links `--accent` |
+| U13 | "Sent with a request": one row per header and client secret, its value `‹hidden›` with "takes `env.X`", or the template when it is only placeholders | `headers`, `until.api.headers`, `[mcp-servers.<name>].headers`, `.auth.client.secret` | `Step.Headers`, `WaitAPI.Headers`, `MCPServer.Headers`, `MCPClient.Secret` | `env[]` of `group: "request"` | `setup-page.ts: envRow()`; `syntax.ts: text()`, `hidden()` | `t-hid`; `--syn-placeholder`, `--syn-ref` |
+| U14 | "Taken from looprail's environment": one row per variable, "set outside the file", every place that names it, and used by; no value | `{{ env.<NAME> }}`; `[decision-providers.<name>].auth_env` | `Step.EnvRefs`, `MCPServer.EnvRefs`, `DecisionProvider.AuthEnv` | `env[]` of `group: "environment"` | `setup-page.ts: envRow()` | `--mono`; links `--accent` |
+| U15 | "Provided by looprail": each temp folder, a link to Temp folders, and each `LOOPRAIL_` variable a command reads, dashed and "found in the command's text"; "looprail sets it when the run starts"; no value | `[config.tmpdirs.<NAME>]`; `$LOOPRAIL_*` in `run`, `until.command` | `Config.Tmpdirs`; `spec.ReservedEnvPrefix` | `env[]` of `group: "provided"` | `setup-page.ts: envRow()`, `found()` | `--muted` |
+| U16 | "Read in a command (a reading of the text, not a declaration)": one row per other variable a command reads, with a dashed outline and "found in the command's text"; no value | `$NAME`, `${NAME}` in `run`, `until.command` | none: the scan of `scan.go` | `env[]` of `group: "command"` | `setup-page.ts: envRow()` → `li.env.found` | dashed `--line`; `--muted` |
+| U17 | One line, 40 px high, per `looprail` step whose looprail has rows: "`<step>` runs `<file>`: N names", which dives in and opens that looprail's Setup page at this block | `[step.<id>].looprail` | `Step.Child` | `env_below[]` | `setup-page.ts: environment()` → `a.dive[data-below]`; `app.ts: dive()` | `--k-looprail`, `--accent` |
 
 ## Spotlight card
 
-The card of the stop in the spotlight (`app.ts: select()`). It moves with the spotlight: another stop, the strip's ← and →, the arrow keys on a stop, or a step link of the card. It ends, and the focus goes back to its stop, with the same stop pressed again, Escape, a tap on the empty map, the strip's ✕ or the card's ✕ (`map.ts: listen()`). Escape first closes the full card, when `card=1`, and puts the focus on "Full card". Back, Forward and a reload come back to the pick, as `sel` in the address.
+The card of the stop in the spotlight (`app.ts: select()`). It moves with the spotlight: another stop, the strip's ← and →, the arrow keys on a stop, or a step link of the card. A step link that had the focus puts it on the stop it names. A click on a step link with Ctrl, Meta, Shift or Alt follows its address instead, so it opens in a new tab or window.
+
+The spotlight ends, and the focus goes back to its stop, with the same stop pressed again, Escape, a tap on the empty map, the strip's ✕ or the card's ✕ (`map.ts: listen()`). Escape first closes the full card, when `card=1`, and puts the focus on "Full card". Back, Forward and a reload come back to the pick, as `sel` in the address.
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -86,6 +213,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 - "Full card" and "TOML" on the spotlight card open it. Close, the scrim and Escape close the sheet and leave the spotlight on, with the focus on "Full card".
 - The Card / TOML switch writes `view=toml` in the address, with `card=1` for a stop's card and alone for the overview, so Back, Forward and a reload come back to it.
 - Every value is coloured by `syntax.ts`, each kind of token by its own `--syn-*` variable (7.11).
+- An `api` step's Configuration (K5) shows `method` and `url`, then `headers` and `body`, then the attempt keys `timeout`, `retries` and `retry_delay` (7.1).
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -93,7 +221,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 | K2 | Crumbs: the root's name › each step dived through › this stop, the last `aria-current="location"` | each level's `[step.<id>].looprail` | `Step.Name`, `Step.Looprail` | `files[root].name`, the `at` path | `card.ts: crumbs()` → `nav.crumbs` | `--muted` |
 | K3 | Head: name, kind pill, `for_each` pill with `#icon-foreach`, and the Card / TOML switch, each button 40 px and `aria-pressed` | `kind`, `for_each` | `Step.Kind`, `Step.ForEach` | `steps[].kind`, `.for_each` | `card.ts: head()`, `views()` → `.chead`, `h2.name`, `.pill.foreach`, `.vseg button[data-view]` | `kit.icon(kind)`, `#icon-foreach`, `--k-<kind>`, `--accent` |
 | K4 | Section "Order": step n of m and its stage, needs, unlocks, at once with, fan-out ("one `<agent or run>` for each item, up to `<limit>` at once"), limit | `needs`, `for_each`, `[limits.*]` | `Step.Needs`, `Step.ForEach`, `Step.LimitKey()`, `File.Limits` | `steps[].number`, `.needs`, `.for_each`, `.limit_keys`, `limits[]` | `card.ts: order()` | `--muted` notes |
-| K5 | Section "Configuration": the rows of P6, the agent's lifetime and llm rows, then `method`, `url`, `run`, `input`, `ask` and every other key of the step, each by its role; `env` and `headers` as rows of name and value, a masked value `‹hidden›` with "takes `<reference>`" | every key of `[step.<id>]` but `description`, `needs`, `outputs`, `state_update` | the matching `Step` fields; `File.NamedAgents` | `steps[].keys[]` with its `role`, `agents[]`, `env[]` | `card.ts: configuration()`, `pairs()` | every `--syn-*`; `t-hid` for a masked value; `--code` blocks |
+| K5 | Section "Configuration": the rows of P6, the agent's lifetime and llm rows in the file's format, then `method`, `url`, `run`, `input`, `ask` and every other key of the step, each by its role; `env` and `headers` as rows of name and value, a masked value `‹hidden›` with "takes `<reference>`" | every key of `[step.<id>]` but `description`, `needs`, `outputs`, `state_update` | the matching `Step` fields; `File.NamedAgents` | `steps[].keys[]` with its `role`, `agents[]`, `env[]` | `card.ts: configuration()`, `pairs()` | every `--syn-*`; `t-hid` for a masked value; `--code` blocks |
 | K6 | Section "Reads": each input, step output, state key, `each` and `env` the step's templates read, with its schema in words, the keys it is read in and its description; `$LOOPRAIL_STATE` when its command reads the state file | `{{ … }}` in the step's keys and brief | parsed templates | `steps[].reads[]`, `.reads_state_file` | `card.ts: reads()`; `words.ts: schemaWords()` → `span.type .hl` | `--accent` refs; schema words `--syn-key`, `--syn-type`, `--syn-number` |
 | K7 | Section "Writes": each output with its schema in words, those its kind or its looprail gives marked so, and "Used by" | `[step.<id>.outputs.*]`; kind outputs | `Step.Outputs`, `spec.KindOutputs` | `steps[].outputs[]` (`own`, `read_by`), `outputs[].from` | `card.ts: writes()` | as K6 |
 | K8 | Section "State": set, append and reads rows; each key a button to the State page at it | `state_update`, `{{ state.* }}`, `$LOOPRAIL_STATE` | `Step.Updates` | `steps[].state_update[]`, `.reads[]`, `.reads_state_file` | `card.ts: state()`, `skey()` → `button.sk[data-state]`; `app.ts: setState()` | `--accent` |
@@ -119,7 +247,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 | G1 | "Key to the map", folded under the map | none | none | none | `legend.ts: draw()` writes `#lm-legend details` | `--muted`, `--edge` |
 | G2 | "Kinds": the shape of `inputs` and of each kind this looprail uses | `kind` | `Step.Kind` | `steps[].kind` | `legend.ts: draw()` | `kit.mini(kind, 20)` |
 | G3 | "Tracks": needs, one slot of a for_each, the way past when `when` is false, on_fail | none | none | none | `legend.ts: draw()` | as L4, L10, L12 |
-| G4 | "Marks": fork, join, gate, dashed ring, the number badge | none | none | none | `legend.ts: draw()` | as L6–L9 |
+| G4 | "Marks": fork, join, gate, dashed ring, the number badge (X1) | none | none | none | `legend.ts: draw()` | as L6–L9 |
 | G5 | "State": sets, appends, a template reads, reads the whole state file, becomes an output | none | none | none | `legend.ts: draw()` | `--accent`, `--on-accent`, `--muted`, `--edge` |
 
 ## Footer

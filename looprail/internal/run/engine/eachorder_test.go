@@ -550,3 +550,140 @@ func TestOrderedItemsRun(t *testing.T) {
 		})
 	}
 }
+
+// A looprail step's when (LRP-0052) skips its ordered items as any step's
+// does: a skipped item counts as done, a step with every item skipped is
+// skipped, and a false when hides no broken list.
+func TestALooprailStepsWhenSkipsOrderedItems(t *testing.T) {
+	none := []any{}
+	allFalse := "when = \"{{ each.id == 0 }}\"\n"
+	for _, c := range []struct {
+		name, body string
+		list       []any
+		code       int
+		check      func(t *testing.T, o *orderedRun)
+	}{{
+		name: "a skipped item lets the items that need it run",
+		body: "when = \"{{ each.id != 101 }}\"\n",
+		check: func(t *testing.T, o *orderedRun) {
+			s := o.step("work")
+			if s.Status != Passed || s.Items[0].Status != Skipped || !reflect.DeepEqual(o.calls, map[int64]int{102: 1, 103: 1, 104: 1, 105: 1}) {
+				t.Errorf("work %s, items %+v after %v units, want 101 skipped and every other run", s.Status, s.Items, o.calls)
+			}
+			if _, ok := s.Entries[0].(map[string]any)["done"]; ok {
+				t.Errorf("the skipped item's entry %v has an output", s.Entries[0])
+			}
+		},
+	}, {
+		name: "every item skipped skips the step",
+		body: allFalse,
+		check: func(t *testing.T, o *orderedRun) {
+			if s := o.step("work"); s.Status != Skipped || len(o.calls) != 0 {
+				t.Errorf("work %s after %v units, want skipped with none run", s.Status, o.calls)
+			}
+			if s := o.step("after"); s.Status != Passed {
+				t.Errorf("after %s, want it run as work was skipped", s.Status)
+			}
+		},
+	}, {
+		name: "an empty list skips the step",
+		body: "when = \"{{ each.id != 101 }}\"\n",
+		list: none,
+		check: func(t *testing.T, o *orderedRun) {
+			if s := o.step("work"); s.Status != Skipped || len(o.calls) != 0 {
+				t.Errorf("work %s after %v units, want skipped", s.Status, o.calls)
+			}
+		},
+	}} {
+		t.Run(c.name, func(t *testing.T) {
+			o := newOrderedRun(t, orderedFile(t, spec.KindLooprail, c.body, "", false))
+			if c.list != nil {
+				o.list = c.list
+			}
+			if code := o.run(nil); code != c.code {
+				t.Fatalf("exit %d, want %d: %+v", code, c.code, o.step("work"))
+			}
+			c.check(t, o)
+		})
+	}
+	for name, c := range map[string]struct {
+		list []any
+		err  string
+	}{
+		"a duplicate key":     {[]any{orderItem(int64(101), none), orderItem(int64(101), none)}, "for_each: items 0 and 1 have the same key 101"},
+		"an unknown need":     {[]any{orderItem(int64(101), []any{int64(999)})}, "for_each: item 0 (101) needs 999, which no item has"},
+		"a cycle":             {[]any{orderItem(int64(101), []any{int64(102)}), orderItem(int64(102), []any{int64(101)})}, "for_each: items 0 (101) and 1 (102) need each other in a cycle"},
+		"a skipped self need": {[]any{orderItem(int64(101), []any{int64(101)})}, "for_each: item 0 (101) needs itself"},
+	} {
+		t.Run("a false when hides no "+name, func(t *testing.T) {
+			o := newOrderedRun(t, orderedFile(t, spec.KindLooprail, allFalse, "", false))
+			o.list = c.list
+			if code := o.run(nil); code != 1 {
+				t.Fatalf("exit %d, want 1: %+v", code, o.step("work"))
+			}
+			if s := o.step("work"); s.Status != Failed || !strings.HasSuffix(s.Error, c.err) || len(o.calls) != 0 {
+				t.Errorf("work %s with %q after %v units, want failed with %q and none run", s.Status, s.Error, o.calls, c.err)
+			}
+		})
+	}
+}
+
+// A run of a looprail step's ordered items A → B → C, B skipped by its
+// when, stopped while C runs, continues with A kept and B still skipped,
+// and C runs without waiting for B. Only A and C put their outputs into
+// the state, in item order.
+func TestAContinuedLooprailStepKeepsItsSkippedItems(t *testing.T) {
+	body := "when = \"{{ each.id != 102 }}\"\nstate_update = { append = [{ errors = \"{{ outputs.found }}\" }] }\n"
+	f := orderedFile(t, spec.KindLooprail, body, "", false)
+	list := []any{orderItem(int64(101), []any{}), orderItem(int64(102), []any{int64(101)}), orderItem(int64(103), []any{int64(102)})}
+	found := func(_ context.Context, id int64, _ int) *Result {
+		return &Result{Outputs: map[string]any{"found": files(fmt.Sprint(id))}}
+	}
+	first := newOrderedRun(t, f)
+	first.list, first.item = list, found
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first.ctx = ctx
+	first.hold(103)
+	passed, once := make(chan struct{}), sync.Once{}
+	first.onEvent = func(ev Event) {
+		if ev.Step == "work" && ev.Item != nil && *ev.Item == 0 && ev.Status == Passed {
+			once.Do(func() { close(passed) })
+		}
+	}
+	code := first.run(func() {
+		first.next()
+		first.next()
+		select {
+		case <-passed:
+		case <-time.After(10 * time.Second):
+			t.Error("101 never passed")
+		}
+		cancel()
+	})
+	if code != 1 {
+		t.Fatalf("the first run: exit %d, want it stopped", code)
+	}
+	if !reflect.DeepEqual(first.calls, map[int64]int{101: 1, 103: 1}) {
+		t.Errorf("the first run ran %v, want 101 and 103 and never 102", first.calls)
+	}
+	again := newOrderedRun(t, f)
+	again.list, again.item, again.resume = list, found, &first.saved.last
+	if code := again.run(nil); code != 0 {
+		t.Fatalf("the continued run: exit %d: %+v", code, again.step("work"))
+	}
+	if !reflect.DeepEqual(again.calls, map[int64]int{103: 1}) {
+		t.Errorf("the continued run ran %v, want only 103", again.calls)
+	}
+	s := again.step("work")
+	var statuses []string
+	for _, it := range s.Items {
+		statuses = append(statuses, it.Status)
+	}
+	if s.Status != Passed || !slices.Equal(statuses, []string{Passed, Skipped, Passed}) {
+		t.Errorf("work %s with items %v, want passed with 101 kept, 102 skipped and 103 passed", s.Status, statuses)
+	}
+	if got := again.seen.last()["errors"]; !reflect.DeepEqual(got, files("101", "103")) {
+		t.Errorf("errors %v, want 101's and 103's, in order", got)
+	}
+}

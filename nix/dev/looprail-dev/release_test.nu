@@ -50,22 +50,20 @@ def "test both version forms are semver with no leading zeros, and dev sorts bel
   assert equal $none.python "2026.1.2.dev0+dirty"
 }
 
-def "test a python release is the next post of the commit day" [] {
+def "test the python version of a release tag is the commit day" [] {
   let top = repo
   with-env { GIT_AUTHOR_DATE: "2026-01-02T03:04:05Z", GIT_COMMITTER_DATE: "2026-01-02T03:04:05Z" } {
     ^git -C $top commit --allow-empty -q -m dated
   }
   let day = commit-date $top HEAD
   assert equal $day "2026.1.2"
-  assert equal (python-release-version "2026.1.2" $day []) "2026.1.2"
-  assert equal (python-release-version "2026.1.2.post1" $day ["python-v2026.1.2"]) "2026.1.2.post1"
-  assert equal (python-release-version "2026.1.2.post2" $day ["2026.1.2" "python-v2026.1.2.post1"]) "2026.1.2.post2"
-  assert equal (python-release-version "2026.1.20" "2026.1.20" ["python-v2026.1.2" "python-v2026.1.2.post1"]) "2026.1.20"
-  assert error { python-release-version "2026.1.2.post5" $day ["2026.1.2"] }
-  assert error { python-release-version "2026.1.3" $day [] }
-  assert error { python-release-version "2026.1.2.post1" $day [] }
-  assert error { python-release-version "2026.1.20" $day [] }
-  assert error { python-release-version "2026.01.02" $day [] }
+  assert equal (python-version-of-tag "looprail-2026.1.2" $day) "2026.1.2"
+  assert error { python-version-of-tag "looprail-2026.1.2" "2026.1.3" }
+  assert error { python-version-of-tag "looprail-2026.1.20" $day }
+  assert error { python-version-of-tag "python-v2026.1.2" $day }
+  assert error { python-version-of-tag "looprail-2026.01.02" $day }
+  assert error { python-version-of-tag "looprail-2026.1.2.post1" $day }
+  assert error { python-version-of-tag "2026.1.2" $day }
   rm --recursive --force $top
 }
 
@@ -112,6 +110,12 @@ def "test check finds the last release, what changed since it, and stops on a re
   assert equal (release-of $top "" "").previous none
   assert equal (release-of $top HEAD looprail-1).changed false
   assert error { release-of $top nope "" }
+  ^git -C $top tag looprail-2
+  mkdir ($top | path join python)
+  "package\n" | save ($top | path join python README.md)
+  ^git -C $top add python
+  ^git -C $top commit -q -m python
+  assert equal (release-of $top "" looprail-2).changed true "a change only under python/ is released"
   "dirty\n" | save --force ($top | path join file.txt)
   assert error { release-ready $top }
   ^git -C $top checkout -q -- file.txt
@@ -146,15 +150,20 @@ def "test release docs commits and pushes main only when the docs changed" [] {
   rm --recursive --force $top $origin
 }
 
-def "test publishing needs every binary and SHA256SUMS, and the body opens with the favicon" [] {
+def "test publishing needs every compressed binary and SHA256SUMS, and the body opens with the favicon" [] {
   let dir = ^mktemp -d -t looprail-release-dist.XXXXXX | str trim
   let targets = [{ os: linux, arch: amd64 } { os: darwin, arch: arm64 }]
-  "bin\n" | save ($dir | path join looprail-linux-amd64)
+  "bin\n" | save ($dir | path join looprail-linux-amd64.gz)
   assert error { release-files $dir $targets }
   "bin\n" | save ($dir | path join looprail-darwin-arm64)
+  assert error { release-files $dir $targets } "a raw binary stands in for its .gz"
+  "bin\n" | save ($dir | path join looprail-darwin-arm64.gz)
   assert error { release-files $dir $targets }
   "sums\n" | save ($dir | path join SHA256SUMS)
-  assert equal (release-files $dir $targets | each {|f| $f | path basename }) [looprail-linux-amd64 looprail-darwin-arm64 SHA256SUMS]
+  assert equal (release-files $dir $targets | each {|f| $f | path basename }) [looprail-linux-amd64.gz looprail-darwin-arm64.gz SHA256SUMS]
+  "#!/bin/sh\necho '2026.12.2+abc (linux/amd64)'\n" | save --force ($dir | path join looprail)
+  ^gzip -9 -n ($dir | path join looprail)
+  assert equal (asset-version ($dir | path join looprail.gz)) "2026.12.2+abc" "the build reads the version of the decompressed binary"
   rm --recursive --force $dir
   let targets_file = $looprail_dev | path join .. .. packages release-targets.json
   assert ((host-target) in (open $targets_file)) "this machine's target is not a release target"
@@ -167,11 +176,11 @@ def "test publishing needs every binary and SHA256SUMS, and the body opens with 
 def main [] {
   let tests = [
     { name: "both version forms are semver with no leading zeros, and dev sorts below stable", run: { test both version forms are semver with no leading zeros, and dev sorts below stable } }
-    { name: "a python release is the next post of the commit day", run: { test a python release is the next post of the commit day } }
+    { name: "the python version of a release tag is the commit day", run: { test the python version of a release tag is the commit day } }
     { name: "only a stable version of HEAD is a release version", run: { test only a stable version of HEAD is a release version } }
     { name: "check finds the last release, what changed since it, and stops on a released date or red checks", run: { test check finds the last release, what changed since it, and stops on a released date or red checks } }
     { name: "release docs commits and pushes main only when the docs changed", run: { test release docs commits and pushes main only when the docs changed } }
-    { name: "publishing needs every binary and SHA256SUMS, and the body opens with the favicon", run: { test publishing needs every binary and SHA256SUMS, and the body opens with the favicon } }
+    { name: "publishing needs every compressed binary and SHA256SUMS, and the body opens with the favicon", run: { test publishing needs every compressed binary and SHA256SUMS, and the body opens with the favicon } }
   ]
   let failed = $tests | each {|t|
     try { do $t.run; print $"ok  ($t.name)"; null } catch {|e| print --stderr $"FAIL ($t.name): ($e.msg)"; $t.name }

@@ -1,6 +1,6 @@
 # A branch's pull request, from opening it to its merge.
 use cli.nu [no-command]
-use shared.nu [root git-locked work-branch push-branch commit-message branch-ticket drop-branch-config]
+use shared.nu [root git-locked work-branch push-branch commit-message branch-ticket drop-branch-config checkout-top remove-scratch-dirs]
 use worktree.nu [worktrees]
 
 # Commands that open, merge or scrap the pull request of the branch.
@@ -37,8 +37,9 @@ export def body-for-base [body: string, issue: int, base: string] {
 # its first push, so the pull request shows in the issue's Development box.
 # Prints {"url"}.
 export def "main pr open" [
-  issue: int # the issue the pull request is for
+  --issue: int # the issue the pull request is for
   title: string # the pull request's title
+  --body: string = "" # description for a task without an issue
   --base: string = "main" # the branch the pull request merges into
   --empty # make an empty commit when the branch has none beyond the base
 ] {
@@ -54,19 +55,19 @@ export def "main pr open" [
     let start = if (branch-ticket $top) == null { $"Start ($title)" } else { "Start" }
     ^git -C $top commit --quiet --no-verify --allow-empty -m (commit-message $top $start --issue=$issue)
   }
-  if $base != "main" { link-branch $top $issue $branch $base }
+  if $issue != null and $base != "main" { link-branch $top $issue $branch $base }
   push-branch $top
   let existing = ^gh pr view $branch --json url,state,baseRefName,body | complete
   let url = if $existing.exit_code == 0 and ($existing.stdout | from json | get state) == "OPEN" {
     let pr = $existing.stdout | from json
     if $pr.baseRefName != $base {
-      ^gh pr edit $pr.url --base $base --body (body-for-base ($pr.body | default "") $issue $base) | ignore
+      ^gh pr edit $pr.url --base $base --body (if $issue == null { $pr.body | default "" } else { body-for-base ($pr.body | default "") $issue $base }) | ignore
       print --stderr $"Moved ($pr.url) from ($pr.baseRefName) to ($base)."
     }
     $pr.url
   } else {
-    let body = if $base == "main" { $"Closes #($issue)" } else { $"Part of #($issue)" }
-    ^gh pr create --draft --base $base --head $branch --title $title --body $body | str trim | lines | last
+    let description = if $issue == null { $body } else if $base == "main" { $"Closes #($issue)" } else { $"Part of #($issue)" }
+    ^gh pr create --draft --base $base --head $branch --title $title --body $description | str trim | lines | last
   }
   { url: $url } | to json --raw
 }
@@ -185,9 +186,10 @@ export def issue-to-close [close: int, close_if: string] {
 #
 # Closes the pull request with --comment when it is open, deletes its branch
 # on origin by its full ref, removes every worktree of this repo on that
-# branch, with what is uncommitted in it, and deletes the local branch and its
-# settings, the recorded ticket with them. Refuses, touching nothing, a branch
-# from a fork, main, and a branch the main checkout is on.
+# branch, with what is uncommitted in it and its scratch folder, and deletes
+# the local branch and its settings, the recorded ticket with them. Refuses,
+# touching nothing, a branch from a fork, main, and a branch the main checkout
+# is on.
 export def "main pr scrap" [
   url: string # the pull request's URL
   --comment: string = "" # the comment to close it with
@@ -212,7 +214,9 @@ export def "main pr scrap" [
     print --stderr $"Deleted ($branch) on origin."
   }
   for w in $found {
+    let scratch = checkout-top $w.path
     git-locked -C $top worktree remove --force $w.path | ignore
+    remove-scratch-dirs $scratch
     print --stderr $"Removed the worktree ($w.path)."
   }
   if (^git -C $top rev-parse --verify --quiet $ref | complete).exit_code == 0 {

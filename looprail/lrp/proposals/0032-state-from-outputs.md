@@ -40,8 +40,9 @@ A step of any kind may set `state_update`, a table that holds `set`, `append` or
 - A `looprail` step that fails applies the updates of the outputs that have a value. An output taken from the child's state always has one.
 - Any other failed step, and a skipped one, has no outputs and changes nothing.
 - A step applies its updates each time it runs: again after `on_fail` or a person's `retry` runs it again, and once, for the last attempt, when `retries` runs it more than once ([LRP-0026](#lrp-0026-step-timeouts-and-retries)).
+- Kept items are the exception. An item a person's `retry` kept, on a for_each step with `each_key` and `each_needs`, does not apply its outputs again, nor does one a continued run kept. The state already holds them from the attempt it passed in, or gets them once if that attempt ended before applying them. A visit `on_fail` sends the run back for runs every item again, so each applies its outputs again.
 - A for_each step applies them per item, in item order, once every item has ended ([LRP-0020](#lrp-0020-for-each)). So `append` leaves the entries of every item in item order.
-- A value that fails the state's check changes nothing and fails the step, naming the update, the state and the rule it broke. A gate it happens to then failed rather than rejected.
+- A value that fails the state's check changes nothing and fails the step, naming the update, the state and the rule it broke. A gate it happens to then fails rather than rejects.
 
 ### Gates and the other kinds
 

@@ -39,6 +39,7 @@ var (
 	ForEach      = Group{"for-each", "`for_each`"}
 	Shell        = Group{"shell", "shell quoting"}
 	Looprails    = Group{"looprail-steps", "looprail steps"}
+	CallInputs   = Group{"looprail-inputs", "a looprail step's `input`"}
 	Overrides    = Group{"overrides", "overrides"}
 	Limits       = Group{"limits", "limits"}
 	Briefs       = Group{"briefs", "briefs"}
@@ -51,7 +52,7 @@ var (
 // Groups is the order of the rule pages. A group whose page would run past
 // the spec's page budget is split in two, such as State, StateNames and
 // StateTypes.
-var Groups = []Group{File, Metadata, Inputs, Types, Steps, Questions, HumanInput, Wait, MCPServers, Scripts, Agents, LLMRows, Decisions, DecisionLLMs, Loops, Templates, References, When, ForEach, Shell, Looprails, Overrides, Limits, Briefs, Operator, State, StateNames, StateTypes}
+var Groups = []Group{File, Metadata, Inputs, Types, Steps, Questions, HumanInput, Wait, MCPServers, Scripts, Agents, LLMRows, Decisions, DecisionLLMs, Loops, Templates, References, When, ForEach, Shell, Looprails, CallInputs, Overrides, Limits, Briefs, Operator, State, StateNames, StateTypes}
 
 type Rule struct {
 	ID    string

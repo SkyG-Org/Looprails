@@ -18,6 +18,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
+	"github.com/SkyG-Org/Looprail/looprail/internal/text"
 )
 
 const (
@@ -322,50 +323,58 @@ func (res Listing) JSON() []byte {
 	return append(b, '\n')
 }
 
-// WriteText writes the listing as looprail list prints it.
+// WriteText writes the listing as looprail list prints it, with the control
+// characters of what each file gives dropped.
 func (res Listing) WriteText(w io.Writer) {
 	if len(res.Looprails) == 0 {
 		fmt.Fprintln(w, "no looprails found")
 		return
 	}
+	c := text.Clean
 	for _, l := range res.Looprails {
 		if l.Errors != nil {
-			fmt.Fprintf(w, "%s (%s) is not valid:\n", l.File, l.Scope)
-			for _, line := range errorLines(l.Errors) {
+			fmt.Fprintf(w, "%s (%s) is not valid:\n", c(l.File), l.Scope)
+			for _, line := range ErrorLines(l.Errors) {
 				fmt.Fprintf(w, "  %s\n", line)
 			}
 			continue
 		}
-		fmt.Fprintf(w, "%s (%s) %s\n", l.Name, l.Scope, l.File)
+		fmt.Fprintf(w, "%s (%s) %s\n", c(l.Name), l.Scope, c(l.File))
 		if l.Description != "" {
-			fmt.Fprintf(w, "  %s\n", l.Description)
+			fmt.Fprintf(w, "  %s\n", c(l.Description))
 		}
 		for _, in := range l.decls {
-			fmt.Fprintf(w, "  input %s: %s\n", in.Name, DescribeInput(in))
+			fmt.Fprintf(w, "  input %s: %s\n", c(in.Name), c(DescribeInput(in)))
 			if in.Description != "" {
-				fmt.Fprintf(w, "    %s\n", in.Description)
+				fmt.Fprintf(w, "    %s\n", c(in.Description))
 			}
 		}
 		for _, s := range l.Steps {
-			fmt.Fprintf(w, "  step %s (%s)\n", s.Name, s.Kind)
+			fmt.Fprintf(w, "  step %s (%s)\n", c(s.Name), c(s.Kind))
 			if s.Description != "" {
-				fmt.Fprintf(w, "    %s\n", s.Description)
+				fmt.Fprintf(w, "    %s\n", c(s.Description))
 			}
 		}
 	}
-	for _, c := range res.Clashes {
-		fmt.Fprintf(w, "clash: %s is the name of %s\n", c.Name, strings.Join(c.Files, " and "))
+	for _, cl := range res.Clashes {
+		files := make([]string, len(cl.Files))
+		for i, f := range cl.Files {
+			files[i] = c(f)
+		}
+		fmt.Fprintf(w, "clash: %s is the name of %s\n", c(cl.Name), strings.Join(files, " and "))
 	}
 }
 
-func errorLines(errs []LoadError) []string {
+// ErrorLines are the lines of errs as list shows them, each with its control
+// characters dropped.
+func ErrorLines(errs []LoadError) []string {
 	var lines []string
 	for _, e := range errs {
-		text := e.Message
+		msg := e.Message
 		if e.Field != "" {
-			text = e.Field + ": " + text
+			msg = e.Field + ": " + msg
 		}
-		lines = append(lines, strings.Split(text, "\n")...)
+		lines = append(lines, strings.Split(text.CleanLines(msg), "\n")...)
 	}
 	return lines
 }

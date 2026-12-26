@@ -326,12 +326,13 @@
         data[key] = value;
         send(name, data);
     }
-    // download is the file a release link names, as events lists it.
+    // download is the file a release link names, as events lists it: a
+    // binary's <os>-<arch>, without the .gz the release compresses it in.
     function download(href) {
         if (href === repo + "/releases") return "releases";
         if (href.indexOf(downloads) !== 0) return "";
         var file = href.slice(downloads.length);
-        return file === "SHA256SUMS" ? "checksums" : file.replace(/^looprail-/, "");
+        return file === "SHA256SUMS" ? "checksums" : file.replace(/^looprail-/, "").replace(/\.gz$/, "");
     }
 
     send();

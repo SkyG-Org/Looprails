@@ -87,9 +87,9 @@ namespace looprail.linemap.card {
 
   // valueOf is a value of the document, coloured as the file's format
   // writes it.
-  const valueOf = (f: FileDef, v: unknown): string => code(f.format === 'json' ? syntax.json(JSON.stringify(v)) : syntax.toml(tomlOf(v)));
+  export const valueOf = (f: FileDef, v: unknown): string => code(f.format === 'json' ? syntax.json(JSON.stringify(v)) : syntax.toml(tomlOf(v)));
 
-  const note = (html: string): string => ' <span class="note">' + html + '</span>';
+  const note = marks.note;
 
   // sec is a section of the card, or nothing when it has no body.
   const sec = (title: string, body: string, cls = ''): string =>
@@ -102,22 +102,15 @@ namespace looprail.linemap.card {
   }
 
   // typeOf is a schema in words, coloured, or nothing.
-  function typeOf(schema: unknown): string {
+  export function typeOf(schema: unknown): string {
     const w = schema === undefined ? '' : words.schemaWords(schema);
     return w ? ' <span class="type">' + syntax.words(w) + '</span>' : '';
   }
 
-  // link is the stop id of the looprail at the end of at, as a link that
-  // puts it in the spotlight.
-  function link(at: string[], id: string): string {
-    const key = marks.key(at, id);
-    return '<a class="sl" href="' + esc(app().addressOf(key)) + '" data-key="' + esc(key) + '" data-role="go"><code>' + esc(id) + '</code></a>';
-  }
-
-  // links are the stops of names that f has as links, and the rest as
-  // code.
-  const links = (f: FileDef, at: string[], names: string[]): string =>
-    names.map((n) => (data.isStop(f, n) ? link(at, n) : '<code>' + esc(n) + '</code>')).join(', ');
+  // link and links are step links as marks.ts draws them, which the sheet
+  // follows by their role, go.
+  const link = (at: string[], id: string): string => marks.stepLink(at, id, id, 'go');
+  const links = (f: FileDef, at: string[], names: string[]): string => marks.stepLinks(f, at, names, 'go');
 
   // skey is a state key as a button that opens the State page at it.
   const skey = (k: string): string =>
@@ -181,8 +174,10 @@ namespace looprail.linemap.card {
   }
 
   // first are the keys the Configuration section shows before the rest,
-  // in its order; remarks shows those of known.
+  // in its order, and apiFirst those of an api step: method and url, then
+  // headers and body, then the attempt keys. remarks shows those of known.
   const first = ['method', 'url', 'run', 'input', 'ask'];
+  const apiFirst = ['method', 'url', 'headers', 'body', 'timeout', 'retries', 'retry_delay'];
   const known = ['accept_exit', 'cwd'];
 
   // masked says text holds the placeholder of a masked value.
@@ -217,27 +212,42 @@ namespace looprail.linemap.card {
   }
 
   // K5: configuration is the keys the step sets: the remarks, the agent
-  // with its lifetime and llm rows, then run, input, ask and every other
-  // key, each by the role Go gave it: a command as shell, a template with
-  // its placeholders, a path, and the rest as TOML (or JSON) as written.
-  // env and headers are rows of name and value.
+  // with its lifetime and llm rows in the file's format, then run, input,
+  // ask (an api step's keys, its timeout too, in apiFirst's order) and
+  // every other key, each by the role Go gave it: a command as shell, a
+  // template with its placeholders, a path, and the rest as TOML (or JSON)
+  // as written. env and headers are rows of name and value.
   function configuration(f: FileDef, s: StepDef, hidden: string): string {
     const rows: Row[] = [];
+    // An api step's timeout row sits with the other attempt keys.
+    const api = s.kind === 'api';
+    let timeout: Row | undefined;
     for (const r of remarks(s, hidden)) {
+      if (api && r[0] === 'timeout') {
+        timeout = r;
+        continue;
+      }
       rows.push(r);
       const a = r[0] === 'agent' ? f.agents?.find((x) => x.name === s.agent) : undefined;
       if (a) {
-        rows.push(['lifetime', code(syntax.toml(JSON.stringify(a.lifetime)))]);
-        if (a.llm.length) rows.push(['llm', a.llm.map((l) => code(syntax.toml(tomlOf(l)))).join(note('then') + ' ')]);
+        rows.push(['lifetime', valueOf(f, a.lifetime)]);
+        if (a.llm.length) rows.push(['llm', a.llm.map((l) => valueOf(f, l)).join(note('then') + ' ')]);
       }
     }
     const names: string[] = [];
     for (const k of s.keys) if (!names.includes(k.key) && !known.includes(k.key)) names.push(k.key);
-    names.sort((a, b) => (first.includes(a) ? first.indexOf(a) : first.length) - (first.includes(b) ? first.indexOf(b) : first.length));
+    if (timeout && !names.includes('timeout')) names.push('timeout');
+    const order = api ? apiFirst : first;
+    const at = (k: string): number => (order.includes(k) ? order.indexOf(k) : order.length);
+    names.sort((a, b) => at(a) - at(b));
     const asSource = (t: string): string => syntax.source(t, f.format);
     for (const name of names) {
       const ks = s.keys.filter((k) => k.key === name);
       const k = ks[0];
+      if (!k) {
+        if (name === 'timeout' && timeout) rows.push(timeout);
+        continue;
+      }
       if ((name === 'env' || name === 'headers') && k.role === 'toml') {
         const p = pairs(f, s, name, hidden);
         if (p) {
@@ -302,7 +312,7 @@ namespace looprail.linemap.card {
       s.outputs
         .map((o) => {
           const taken = (f.outputs || []).filter((x) => x.from.includes('steps.' + s.name + '.outputs.' + o.name)).map((x) => '<code>outputs.' + esc(x.name) + '</code>');
-          const used = [...o.read_by.map((n) => (data.isStop(f, n) ? link(at, n) : '<code>' + esc(n) + '</code>')), ...taken];
+          const used = [...(o.read_by.length ? [links(f, at, o.read_by)] : []), ...taken];
           return (
             '<li><code class="ref">' +
             esc(o.name) +

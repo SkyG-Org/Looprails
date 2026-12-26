@@ -57,7 +57,7 @@ func TestDefinitionShape(t *testing.T) {
 	})
 	coder := AgentDef{Name: "coder", Lifetime: "step", LLM: []LLMDef{{Provider: "claude", Model: "opus"}}, Steps: []string{"code"}, Operator: true}
 	check("agents", a.Agents, []AgentDef{coder})
-	check("operator", a.Operator, &OperatorDef{Agent: "coder"})
+	check("operator", a.Operator, &OperatorDef{Agent: "coder", SourceSpan: &Span{119, 120}})
 	check("env_below", a.EnvBelow, []EnvBelow{{Step: "each", File: "b.toml", Names: 1}})
 	bf := d.Files["b.toml"]
 	coder.Steps, coder.Operator, coder.DefinedIn = []string{"review"}, false, "a.toml"
@@ -184,10 +184,12 @@ func TestEnvRows(t *testing.T) {
 		{Group: groupSet, Name: "GOFLAGS", Value: hidden, At: []EnvAt{{Step: "fix", Key: "env"}}, UsedBy: []string{"fix"}},
 		{Group: groupRequest, Name: "Accept", Value: "{{ inputs.accept }}", Takes: []string{"inputs.accept"}, At: []EnvAt{{Step: "notify", Key: "headers"}}, UsedBy: []string{"notify"}},
 		{Group: groupRequest, Name: "Authorization", Value: hidden, Takes: []string{"env.HOOK_TOKEN"}, At: []EnvAt{{Step: "notify", Key: "headers"}}, UsedBy: []string{"notify"}},
+		{Group: groupRequest, Name: "X-Hook", Value: hidden, Takes: []string{"env.HOOK_TOKEN"}, At: []EnvAt{{Step: "poll", Key: "until.api.headers"}}, UsedBy: []string{"poll"}},
 		{Group: groupRequest, Name: "X-Token", Value: "{{ env.WAIT_TOKEN }}", Takes: []string{"env.WAIT_TOKEN"}, At: []EnvAt{{Step: "poll", Key: "until.api.headers"}}, UsedBy: []string{"poll"}},
 		{Group: groupRequest, Name: "X-Team", Value: hidden, At: []EnvAt{{Table: "mcp-servers.tracker", Key: "headers"}}, UsedBy: []string{"served"}},
 		{Group: groupRequest, Name: "auth.client.secret", Value: "{{ env.TRACKER_SECRET }}", Takes: []string{"env.TRACKER_SECRET"}, At: []EnvAt{{Table: "mcp-servers.tracker", Key: "auth.client.secret"}}, UsedBy: []string{"served"}},
-		{Group: groupEnvironment, Name: "HOOK_TOKEN", At: []EnvAt{{Step: "notify", Key: "headers"}}, UsedBy: []string{"notify"}},
+		// One row for a variable two steps reference, with both.
+		{Group: groupEnvironment, Name: "HOOK_TOKEN", At: []EnvAt{{Step: "notify", Key: "headers"}, {Step: "poll", Key: "until.api.headers"}}, UsedBy: []string{"notify", "poll"}},
 		{Group: groupEnvironment, Name: "WAIT_TOKEN", At: []EnvAt{{Step: "poll", Key: "until.api.headers"}}, UsedBy: []string{"poll"}},
 		{Group: groupEnvironment, Name: "TRACKER_SECRET", At: []EnvAt{{Table: "mcp-servers.tracker", Key: "auth.client.secret"}}, UsedBy: []string{"served"}},
 		{Group: groupEnvironment, Name: "LOCAL_KEY", At: []EnvAt{{Table: "decision-providers.local", Key: "auth_env"}}, UsedBy: []string{"decide"}},

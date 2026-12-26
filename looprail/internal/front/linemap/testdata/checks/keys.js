@@ -1,18 +1,20 @@
 // The checks TestTheKeyboardWalksTheLine and
 // TestTheWalkHoldsStillUnderReducedMotion run on the page of any looprail
-// file: the stops are in
+// file, in the one load that runs the checks of any.js first, which sees
+// the page's errors and runs these as its window.afterAny: the stops are in
 // reading order, so Tab reaches them so; the arrow keys walk the line, Home
 // and End go to the termini; pressing a stop picks it and pressing it again
 // ends the pick; a pick moves with the focus; Escape ends it and leaves the
 // focus on its stop, but does nothing while the Theme dialog is open.
 // Another stop, the strip's ← and → move the spotlight; the strip's ✕, the
-// card's ✕ and a tap on the empty map end it. A redraw keeps the focus on
-// the stop it was on, and a focused stop is not dimmed. Under reduced motion nothing
-// animates, with a stop picked too, and a file with an on_fail draws its
-// way back, so its drift is among what holds still.
+// card's ✕ and a tap on the empty map end it; a step link of the card
+// moves it and the focus, and one clicked with Ctrl is left to the browser.
+// A redraw keeps the focus on the stop it was on, and a focused stop is
+// not dimmed. Under reduced motion nothing animates, with a stop picked
+// too, and a file with an on_fail draws its way back, so its drift is
+// among what holds still. Enter on a nested chip
+// dives and puts the focus on Back, and Enter on Back comes back.
 (() => {
-  const errors = [];
-  addEventListener('error', (e) => errors.push('error: ' + e.message));
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
   const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -157,6 +159,36 @@
     $('#lm-page-map .spot .sp-d').click();
     await tick();
     want('the pick after a tap on the card', sel(), order[0]);
+    // A step link of the card: a click with Ctrl is left to the browser,
+    // which opens its address; a plain one moves the spotlight and, from
+    // the keyboard, puts the focus on the stop it names. The stop is one
+    // whose needs name a step, so its card has a link.
+    const data = looprail.linemap.data;
+    const f = looprail.linemap.app.shown();
+    const from = order.find((id) => (data.step(f, id)?.needs || []).some((n) => data.step(f, n)));
+    if (from) {
+      stopOf(from).click();
+      await tick();
+      const link = $('#lm-page-map .spot a.sl[data-key]');
+      want('a step link on the card of ' + from, !!link, true);
+      const to = link.dataset.key;
+      let left = null;
+      const keep = (e) => {
+        left = !e.defaultPrevented;
+        e.preventDefault();
+      };
+      window.addEventListener('click', keep, { once: true });
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+      await tick();
+      want('a Ctrl click on a step link left to the browser', left, true);
+      want('the pick after a Ctrl click on a step link', sel(), from);
+      link.focus();
+      link.click();
+      await tick();
+      want('the pick after a step link', sel(), to);
+      want('the focus after a step link', document.activeElement?.dataset?.key, to);
+      want('the focus after a step link is on a stop', document.activeElement.matches('.st.stop'), true);
+    }
     // A redraw with no new pick keeps the focus on a neighbour stop, though
     // the strip's → and the card's link carry its key too; and a stop with
     // the keyboard focus is not dimmed, so its ring shows.
@@ -170,24 +202,37 @@
     strip('clear').click();
     await tick();
 
+    // Enter on a nested chip dives, at the top at once, and puts the focus
+    // on Back; Enter on Back comes back, with the focus on the chip. A
+    // button takes Enter as a click.
+    const chip = $('#lm-page-map .lm-map button.nest[data-nest]');
+    if (chip) {
+      const nest = chip.dataset.nest;
+      chip.focus();
+      chip.click();
+      await tick();
+      const back = $('#lm-trail button.lm-back');
+      want('Back after Enter on a nested chip', !!back, true);
+      want('the focus after Enter on a nested chip', document.activeElement === back, true);
+      want('the scroll after a dive', scrollY, 0);
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) still();
+      back.click();
+      await tick();
+      want('the focus after Enter on Back', document.activeElement?.dataset?.nest, nest);
+    }
+
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const d = JSON.parse(document.getElementById('looprail-definition').textContent);
       if (d.files[d.root].steps.some((s) => s.on_fail) && !$('#lm-page-map .lm-map .e.fail')) throw new Error('the page draws no way back to hold still');
       still();
     }
-    if (errors.length) throw new Error(errors.join('; '));
   };
 
-  addEventListener('load', () =>
-    setTimeout(() => {
-      run().then(
-        () => {
-          document.body.dataset.test = 'passed';
-        },
-        (e) => {
-          document.body.dataset.failure = String(e.message || e);
-        },
-      );
-    }, 30),
-  );
+  // any.js leaves its stop picked; pressing it again ends the pick.
+  window.afterAny = async () => {
+    stops()[0].click();
+    await tick();
+    want('the pick after pressing the stop any.js picked', sel(), null);
+    await run();
+  };
 })();

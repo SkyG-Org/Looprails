@@ -99,17 +99,45 @@ func looprails(t *testing.T) []drawn {
 	return all
 }
 
-// Every looprail of looprails draws at both widths with no script error,
-// both termini and one stop per step, and nothing wider than the window,
-// with no stop picked and with one.
+// Every looprail of looprails renders a page whose definition document
+// shows a looprail. This test loads no page in a browser, so run alone it
+// does not check how a page draws. Those checks, testdata/checks/any.js,
+// run first in the one load of each page at each width and motion mode
+// that TestTheKeyboardWalksTheLine and
+// TestTheWalkHoldsStillUnderReducedMotion make: no script error, both
+// termini, one stop per step and nothing wider than the window, with no
+// stop picked and with one, and after the walk the same in every looprail
+// step dived into, at any depth, and the line left back after Back.
 func TestEveryLooprailFileDraws(t *testing.T) {
 	for _, p := range looprails(t) {
-		for _, size := range widths {
-			t.Run(p.name+"@"+size, func(t *testing.T) {
-				t.Parallel()
-				browse(t, size, checked(t, p.page, "any.js", nil, ""))
-			})
+		d := pageDocument(t, p.page)
+		if d.Files[d.Root] == nil {
+			t.Errorf("%s: the page shows no looprail", p.name)
 		}
+	}
+}
+
+// Every looprail step of every looprail of looprails, at any depth, runs a
+// file of its page's definition document, so the nested chip never draws
+// its "file not found" form for a file spec accepted.
+func TestEveryLooprailStepRunsAFileOfTheDocument(t *testing.T) {
+	seen := 0
+	for _, p := range looprails(t) {
+		d := pageDocument(t, p.page)
+		for key, f := range d.Files {
+			for _, s := range f.Steps {
+				if s.Kind != "looprail" && s.Runs == nil {
+					continue
+				}
+				seen++
+				if s.Runs == nil || d.Files[s.Runs.File] == nil {
+					t.Errorf("%s: %s: step %s runs %+v, no file of the document", p.name, key, s.Name, s.Runs)
+				}
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no looprail has a looprail step")
 	}
 }
 
@@ -138,13 +166,14 @@ func TestALooprailWithNoStepDraws(t *testing.T) {
 }
 
 // The keyboard walks the line of every looprail of looprails at both
-// widths, as section 8 of the design says.
+// widths, as section 8 of the design says, once the checks of any.js that
+// TestEveryLooprailFileDraws names pass in the same load.
 func TestTheKeyboardWalksTheLine(t *testing.T) {
 	for _, p := range looprails(t) {
 		for _, size := range widths {
 			t.Run(p.name+"@"+size, func(t *testing.T) {
 				t.Parallel()
-				browse(t, size, checked(t, p.page, "keys.js", nil, ""))
+				browse(t, size, checked(t, p.page, "any.js+keys.js", nil, ""))
 			})
 		}
 	}
@@ -167,7 +196,7 @@ func TestTheWalkHoldsStillUnderReducedMotion(t *testing.T) {
 		for _, size := range widths {
 			t.Run(p.name+"@"+size, func(t *testing.T) {
 				t.Parallel()
-				browse(t, size, checked(t, p.page, "keys.js", nil, ""), browsertest.ReducedMotion)
+				browse(t, size, checked(t, p.page, "any.js+keys.js", nil, ""), browsertest.ReducedMotion)
 			})
 		}
 	}

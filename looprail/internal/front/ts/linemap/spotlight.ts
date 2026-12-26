@@ -31,22 +31,58 @@ namespace looprail.linemap.spotlight {
     return out;
   }
 
-  // L14: mark sets the spotlight on the drawn map: the picked stop .sel,
-  // its neighbours .nb, the tracks and dots that touch it .lit, and the
-  // state chips of the keys it touches .mine. The style dims every other
-  // stop to 40 %, a neighbour to 80 %, and every other track to 30 %.
-  export function mark(map: HTMLElement, f: FileDef, id: string | null): void {
+  // touched are the steps of f that set, append to or read the state key
+  // k, in a template or as the whole state file.
+  export function touched(f: FileDef, k: string): Set<string> {
+    const st = f.state?.find((x) => x.name === k);
+    return new Set(st ? [...st.set_by, ...st.appended_by, ...st.read_by, ...st.file_read_by] : []);
+  }
+
+  // mine are the state keys of f the stop id touches: those it sets,
+  // appends to or reads, in a template or as the whole state file, and
+  // for outputs those an output is taken from.
+  export function mine(f: FileDef, id: string): Set<string> {
+    return new Set((f.state || []).filter((k) => touched(f, k.name).has(id) || (id === 'outputs' && k.outputs.length > 0)).map((k) => k.name));
+  }
+
+  // L14, SP3, S1, B2: mark sets the spotlight on the drawn map: the picked
+  // stop .sel, its neighbours .nb, the tracks and dots that touch it .lit,
+  // the state chips and ledger rows of the keys it touches .mine, its
+  // stage's zone, skip track and guide .on, the label of a way back that
+  // touches it and what lives at it .lit. The style dims every other stop
+  // to 40 %, a neighbour to 80 %, every other track to 30 %, and every
+  // other mark of a layer. With no stop picked, the marks of the state key
+  // touch do the same for the steps that touch it: each .hl, every other
+  // stop .dim, the key's ledger row pressed and .on, and the map
+  // .has-state.
+  export function mark(map: HTMLElement, f: FileDef, id: string | null, touch: string | null = null): void {
     const near = id ? neighbours(f, id) : new Set<string>();
-    const s = id ? data.step(f, id) : undefined;
-    const keys = new Set([...(s?.state_update.map((u) => u.name) || []), ...(s?.reads.filter((r) => r.scope === 'state').map((r) => r.name) || [])]);
+    const keys = id ? mine(f, id) : new Set<string>();
+    const marked = !id && touch ? touched(f, touch) : null;
+    const stage = id ? String(layout.of(f).nodes.get(id)?.stage ?? '') : '';
+    const lives = layout.lives(f);
     map.classList.toggle('has-sel', !!id);
+    map.classList.toggle('has-state', !!marked);
     for (const el of map.querySelectorAll<HTMLElement>('.st.stop[data-step]')) {
       el.classList.toggle('sel', !!id && el.dataset.step === id);
       el.classList.toggle('nb', near.has(el.dataset.step!));
+      el.classList.toggle('hl', !!marked && marked.has(el.dataset.step!));
+      el.classList.toggle('dim', !!marked && !marked.has(el.dataset.step!));
     }
     for (const el of map.querySelectorAll<SVGElement>('.e[data-a]')) el.classList.toggle('lit', !!id && (el.dataset.a === id || el.dataset.b === id));
     for (const el of map.querySelectorAll<SVGElement>('.jn, .gate')) el.classList.toggle('lit', !!id && (el.dataset.step === id || el.dataset.fan === id));
-    for (const el of map.querySelectorAll<HTMLElement>('.sc[data-state]')) el.classList.toggle('mine', keys.has(el.dataset.state!));
+    for (const el of map.querySelectorAll<HTMLElement>('.lpl[data-a], .lpn[data-a]')) el.classList.toggle('lit', !!id && (el.dataset.a === id || el.dataset.b === id));
+    for (const el of map.querySelectorAll<Element>('[data-g]')) el.classList.toggle('on', !!stage && el.getAttribute('data-g') === stage);
+    for (const el of map.querySelectorAll<Element>('[data-life]')) {
+      const l = lives[Number(el.getAttribute('data-life'))];
+      el.classList.toggle('lit', !!id && !!l && (l.whole || l.steps.includes(id)));
+    }
+    for (const el of map.querySelectorAll<Element>('.sc[data-state], .srow[data-state], .sln[data-state]')) {
+      const k = el.getAttribute('data-state')!;
+      el.classList.toggle('mine', keys.has(k));
+      el.classList.toggle('on', !!marked && k === touch);
+      if (el.matches('.srow')) el.setAttribute('aria-pressed', String(!!marked && k === touch));
+    }
   }
 
   // where says where the stop id sits: its place among the steps, or the
@@ -57,13 +93,26 @@ namespace looprail.linemap.spotlight {
     return id === 'inputs' ? 'where the line starts' : 'where the line ends';
   }
 
-  // B3, B4: drawStrip writes the strip over the map: the glance at the
+  // B3-B5: drawStrip writes the strip over the map: the glance at the
   // line, or with a stop in the spotlight "Spotlight", its shape, its name
   // and where it sits, then the stop before, the stop after and the end of
-  // the spotlight. A press on one of those buttons keeps the focus on it,
-  // or on ✕ once it is disabled.
-  export function drawStrip(el: HTMLElement, f: FileDef, at: string[], id: string | null): void {
+  // the spotlight; or, with the steps of the state key touch marked,
+  // "Marked", what is marked, and ✕, which clears the marks. A press on
+  // one of those buttons keeps the focus on it, or on ✕ once it is
+  // disabled.
+  export function drawStrip(el: HTMLElement, f: FileDef, at: string[], id: string | null, touch: string | null = null): void {
     const had = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.role : undefined;
+    if (!id && touch) {
+      el.className = 'lm-strip lm-now lm-marked';
+      looprail.markup.put(
+        el,
+        '<p class="pk-n"><span class="cap">Marked</span><span>the steps that set, append or read <code>state.' +
+          esc(touch) +
+          '</code></span></p><div class="pk-b"><button class="lm-btn" type="button" data-role="clear" data-clear aria-label="Clear the marks" title="Clear the marks (Esc)">✕</button></div>',
+      );
+      if (had) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
+      return;
+    }
     if (!id) {
       el.className = 'lm-strip lm-glance';
       looprail.markup.put(el, '<p class="gl">' + words.glance(f).map(esc).join('<span class="sep"> · </span>') + '</p>');
@@ -102,24 +151,12 @@ namespace looprail.linemap.spotlight {
     if (had && !el.contains(document.activeElement)) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
   }
 
-  // description is what a stop says of itself: a step's description, or
-  // what a terminus is.
-  function description(f: FileDef, id: string): string {
-    const s = data.step(f, id);
-    if (s) return s.description || '';
-    return id === 'inputs' ? 'What ' + f.name + ' takes in.' : 'What a run gives back.';
-  }
-
   // links are the steps of names as links that put each in the spotlight,
   // or "nothing".
   function links(f: FileDef, at: string[], names: string[]): string {
     if (!names.length) return 'nothing';
     return names
-      .map((n) => {
-        if (!data.step(f, n)) return '<code>' + esc(n) + '</code>';
-        const key = marks.key(at, n);
-        return '<a class="sl" href="' + esc(looprail.linemap.app.addressOf(key)) + '" data-key="' + esc(key) + '"><code>' + esc(n) + '</code></a>';
-      })
+      .map((n) => (data.step(f, n) ? marks.stepLink(at, n) : '<code>' + esc(n) + '</code>'))
       .join(', ');
   }
 
@@ -149,7 +186,7 @@ namespace looprail.linemap.spotlight {
       '><button class="lm-btn sp-x" type="button" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button>' +
       (named ? '<p class="sp-h k-' + esc(kind) + '"><span class="pk-i">' + marks.picture(f, id, 22) + '</span><b class="nm">' + esc(id) + '</b>' + marks.pill(kind) + '</p>' : '') +
       '<p class="sp-d">' +
-      esc(description(f, id)) +
+      esc(words.describe(f, id)) +
       '</p>' +
       (rows.length ? '<dl class="sp-f">' + rows.map((r) => '<div><dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd></div>').join('') + '</dl>' : '') +
       (chips ? '<p class="chips">' + chips + '</p>' : '') +

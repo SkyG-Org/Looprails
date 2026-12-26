@@ -1,8 +1,10 @@
 // The pieces both maps draw: a stop and its words, a track with its
 // corners rounded, the fork and join dots, the gate bar, the thin tracks of
-// a fan and the way back of an on_fail. Each returns markup as a string;
-// every name it writes goes through looprail.escape.esc, and the rest is
-// numbers, the markup looprail.kit draws for a kind, and its own words.
+// a fan, the way back of an on_fail and the chip under a looprail step,
+// and the marks of the layers: the skip track, the way back's label and
+// the state marks and chips. Each returns markup as a string; every name
+// it writes goes through looprail.escape.esc, and the rest is numbers, the
+// markup looprail.kit draws for a kind, and its own words.
 namespace looprail.linemap.marks {
   type FileDef = looprail.linemap.data.FileDef;
   type StepDef = looprail.linemap.data.StepDef;
@@ -24,6 +26,42 @@ namespace looprail.linemap.marks {
   // key is how the address names the stop id of the looprail at the end of
   // at: the steps dived through, then its name, joined by /.
   export const key = (at: string[], id: string): string => [...at, id].join('/');
+
+  // note is a few words beside a value, muted.
+  export const note = (html: string): string => ' <span class="note">' + html + '</span>';
+
+  // stepLink is the stop id of the looprail at the end of at, as a link
+  // that puts it in the spotlight on the Line map; text is what it reads,
+  // and role, when given, its data-role.
+  export function stepLink(at: string[], id: string, text = id, role = ''): string {
+    const k = key(at, id);
+    return (
+      '<a class="sl" href="' +
+      esc(looprail.linemap.app.addressOf(k)) +
+      '" data-key="' +
+      esc(k) +
+      '"' +
+      (role ? ' data-role="' + esc(role) + '"' : '') +
+      '><code>' +
+      esc(text) +
+      '</code></a>'
+    );
+  }
+
+  // stepLinks are the names that f has as stops as links, and the rest as
+  // code, joined by commas.
+  export const stepLinks = (f: FileDef, at: string[], names: string[], role = ''): string =>
+    names.map((n) => (data.isStop(f, n) ? stepLink(at, n, n, role) : '<code>' + esc(n) + '</code>')).join(', ');
+
+  // followStep follows a plain click on a step link inside t: the Line map
+  // with that step in the spotlight. It says whether it did.
+  export function followStep(e: MouseEvent, t: Element): boolean {
+    const el = t.closest<HTMLElement>('a.sl[data-key]');
+    if (!el || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+    e.preventDefault();
+    looprail.linemap.app.select(el.dataset.key!);
+    return true;
+  }
 
   // kindOf is the kind a stop draws as: its step's kind, or the terminus.
   export function kindOf(f: FileDef, id: string): string {
@@ -68,13 +106,38 @@ namespace looprail.linemap.marks {
     return '<span class="pill k-' + esc(kind) + '">' + kit.icon(kind) + '<span>' + esc(kind) + '</span></span>';
   }
 
-  // label is the words of a stop: its name, then on the wide map the kind
-  // word under it, on the narrow map the kind's pill beside it.
-  export function label(f: FileDef, id: string, narrow: boolean): string {
+  // Shown says which layers the line shows.
+  export interface Shown {
+    cond: boolean;
+    state: boolean;
+    life: boolean;
+    facts: boolean;
+  }
+
+  // shownOf is which of the layers ids names the line shows.
+  export const shownOf = (ids: string[]): Shown => ({ cond: ids.includes('cond'), state: ids.includes('state'), life: ids.includes('life'), facts: ids.includes('facts') });
+
+  // C3, X2, X3, C5, S8: label is the words of a stop: its name, then on the
+  // wide map the kind word under it, on the narrow map the kind's pill
+  // beside it. With Facts on, the narrow map adds the description,
+  // clamped to two lines, and both maps the short facts of words.ts. With
+  // Conditions on, a step alone in its stage adds its when in words, and
+  // on the narrow map a step with an on_fail its way back in words. With
+  // State on, the narrow map adds the step's state chips.
+  export function label(f: FileDef, id: string, narrow: boolean, shown: Shown): string {
+    const words = looprail.linemap.words;
     const k = kindOf(f, id);
+    const s = data.step(f, id);
     const name = '<b class="nm">' + esc(id) + '</b>';
-    if (narrow) return '<span class="vh">' + name + pill(k) + '</span>';
-    return name + '<span class="kd">' + (id === 'outputs' ? '[outputs.*]' : esc(k)) + '</span>';
+    const facts = shown.facts ? words.facts(f, id) : [];
+    const tags = facts.length ? '<span class="tg">' + facts.map(esc).join(' · ') + '</span>' : '';
+    const alone = !!s && !looprail.linemap.layout.groups(f).some((g) => !g.fan && g.steps.includes(id));
+    const when = shown.cond && s?.when !== undefined && alone ? '<span class="wn" title="when = ' + esc(s.when) + '">when ' + esc(words.whenWords(s.when)) + '</span>' : '';
+    if (!narrow) return name + '<span class="kd">' + (id === 'outputs' ? '[outputs.*]' : esc(k)) + '</span>' + when + tags;
+    const desc = shown.facts && words.describe(f, id) ? '<span class="vd">' + esc(words.describe(f, id)) + '</span>' : '';
+    const back = shown.cond && s?.on_fail ? wayBackLabel(s, null) : '';
+    const chips = shown.state && s ? stateChips(s, 'span') : '';
+    return '<span class="vh">' + name + pill(k) + '</span>' + desc + tags + when + back + (chips ? '<span class="chips">' + chips + '</span>' : '');
   }
 
   // classes are a stop's classes: its kind, a terminus, a when (the dashed
@@ -85,7 +148,7 @@ namespace looprail.linemap.marks {
     if (!s) return c + ' term';
     if (s.when !== undefined) c += ' cond';
     if (s.for_each) c += ' each';
-    if (s.runs || s.kind === 'looprail') c += ' nst';
+    if (nests(s)) c += ' nst';
     return c;
   }
 
@@ -96,14 +159,18 @@ namespace looprail.linemap.marks {
     // disc is the style of the disc: its size or its place in the gutter.
     disc: string;
     picked: boolean;
+    shown: Shown;
   }
 
-  // L1, L2, L3, L9, L11: stop is one stop as one button, words included:
-  // the 42 px disc with the kind's picture, a capsule when it fans, and its
-  // words. Pressing it picks it.
+  // L1, L2, L3, L9, L11, X1: stop is one stop as one button, words
+  // included: the 42 px disc with the kind's picture, a capsule when it
+  // fans, with Facts on the step's place in the file on a badge at its top
+  // left, and its words. Pressing it picks it.
   export function stop(f: FileDef, at: string[], id: string, o: StopLook): string {
-    const disc = '<span class="si"' + (o.disc ? ' style="' + o.disc + '"' : '') + '>' + picture(f, id, 28) + '</span>';
-    const words = o.narrow ? '<span class="vt">' + label(f, id, true) + '</span>' : '<span class="sl-t">' + label(f, id, false) + '</span>';
+    const s = data.step(f, id);
+    const badge = o.shown.facts && s ? '<span class="no" title="step ' + s.number + ' of the file">' + s.number + '</span>' : '';
+    const disc = '<span class="si"' + (o.disc ? ' style="' + o.disc + '"' : '') + '>' + picture(f, id, 28) + badge + '</span>';
+    const words = o.narrow ? '<span class="vt">' + label(f, id, true, o.shown) + '</span>' : '<span class="sl-t">' + label(f, id, false, o.shown) + '</span>';
     return (
       '<button class="st stop' +
       (o.narrow ? ' vrow ' : ' ') +
@@ -124,7 +191,48 @@ namespace looprail.linemap.marks {
     );
   }
 
-  // P7: stateChips are the state keys s touches, one chip each: =
+  // nests says s runs a looprail, so its stop carries the nested chip.
+  export const nests = (s: StepDef | undefined): boolean => !!s && (!!s.runs || s.kind === 'looprail');
+
+  // chev is the chevron of "Dive in".
+  const chev = '<svg class="ic chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+
+  // L13: nestChip is the chip under the stop of s, a looprail step of the
+  // looprail at the end of at: the looprail icon, the base name of the
+  // file it runs, its step count, "for each item" for a for_each, and
+  // "Dive in", which dives into it. A file the document does not hold,
+  // which spec never lets through, draws the same words with "file not
+  // found", as no button.
+  export function nestChip(at: string[], s: StepDef): string {
+    const words = looprail.linemap.words;
+    const path = s.runs?.path || '';
+    const c = s.runs ? data.doc().files[s.runs.file] : undefined;
+    const size = c ? words.many(c.steps.length, 'step', 'steps') : 'file not found';
+    const what = '<span class="nf"><code>' + esc(words.base(path)) + '</code><span>' + size + (s.for_each ? ' · for each item' : '') + '</span></span>';
+    if (!c) return '<span class="nest static" title="' + esc(path) + '">' + kit.icon('looprail') + what + '</span>';
+    return (
+      '<button class="nest" type="button" data-nest="' +
+      esc(key(at, s.name)) +
+      '" title="Dive in: ' +
+      esc(c.name) +
+      ', ' +
+      esc(path) +
+      '" aria-label="Dive in: ' +
+      esc(c.name) +
+      ', ' +
+      esc(words.base(path)) +
+      ', ' +
+      size +
+      '">' +
+      kit.icon('looprail') +
+      what +
+      '<span class="nv">Dive in' +
+      chev +
+      '</span></button>'
+    );
+  }
+
+  // P7, S8: stateChips are the state keys s touches, one chip each: =
   // it sets the key, + it appends to it, the eye a template of it reads
   // it; then a dashed eye when its command reads the whole state file. As
   // buttons, each chip of a key opens the State page at it; the dashed eye
@@ -215,5 +323,58 @@ namespace looprail.linemap.marks {
       roundedPath(pts, r) +
       '"/>'
     );
+  }
+
+  // C5: wayBackLabel is the words of s's on_fail with Conditions on:
+  // "on_fail · max_loops N" on its arrow, centred on the point at, on the
+  // wide map; "on_fail: back to <step> · max_loops N", or "on to" when it
+  // sends a rejection ahead, under its name for at null, on the narrow
+  // map. "max_loops" is left out when the step does not set it.
+  export function wayBackLabel(s: StepDef, at: [number, number] | null): string {
+    const o = s.on_fail!;
+    const loops = o.max_loops === undefined ? '' : ' · max_loops ' + o.max_loops;
+    const ends = ' data-a="' + esc(s.name) + '" data-b="' + esc(o.step) + '"';
+    if (!at) return '<span class="lpn"' + ends + '>on_fail: ' + (o.ahead ? 'on to ' : 'back to ') + '<code>' + esc(o.step) + '</code>' + loops + '</span>';
+    return '<span class="lpl"' + ends + ' style="left:' + f1(at[0]) + 'px;top:' + f1(at[1]) + 'px">on_fail' + loops + '</span>';
+  }
+
+  // C4: skipTrack is the thin dashed track past the stage g, through pts,
+  // the way the line goes when the when its steps share is false; with a
+  // label point, "or skip" at it, as the wide map writes it.
+  export function skipTrack(g: number, pts: [number, number][], label: [number, number] | null): string {
+    return (
+      '<path class="e skip" data-g="' +
+      g +
+      '" d="' +
+      roundedPath(pts, 12) +
+      '"/>' +
+      (label ? '<text class="sk" data-g="' + g + '" x="' + f1(label[0]) + '" y="' + f1(label[1]) + '">or skip</text>' : '')
+    );
+  }
+
+  // Mark is one mark of a state key's row of the ledger: how the stop
+  // touches it, where, and what it says.
+  export interface Mark {
+    how: 'set' | 'append' | 'read' | 'file' | 'output';
+    x: number;
+    title: string;
+  }
+
+  // glyphs are the marks of the five relations of a step and a state key:
+  // = sets, + appends, the eye a template reads, the dashed eye the
+  // command reads the whole state file, → an output is taken from it.
+  const glyphs: Record<Mark['how'], [string, string]> = {
+    set: ['w', '<i>=</i>'],
+    append: ['w', '<i>+</i>'],
+    read: ['r', eye],
+    file: ['im', eye],
+    output: ['o', '<i>→</i>'],
+  };
+
+  // S2-S6: stateMark is one mark of a state key's row of the ledger, at
+  // m.x.
+  export function stateMark(m: Mark): string {
+    const [cls, glyph] = glyphs[m.how];
+    return '<span class="sm ' + cls + '" data-how="' + m.how + '" style="left:' + f1(m.x) + 'px" title="' + esc(m.title) + '">' + glyph + '</span>';
   }
 }

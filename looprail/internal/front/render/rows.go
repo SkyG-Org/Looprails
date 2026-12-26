@@ -2,7 +2,7 @@ package render
 
 import (
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"maps"
 	"slices"
 	"strconv"
@@ -26,7 +26,7 @@ type row struct {
 	Items []string
 	Links []link
 	// JSON is a value of the file as render.JSON draws it, for styleJSON.
-	JSON template.HTML
+	JSON htmlsafe.HTML
 	Note string
 }
 

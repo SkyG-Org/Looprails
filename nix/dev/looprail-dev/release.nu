@@ -8,7 +8,7 @@ use shared.nu [root git-locked commit-message refuse-staged-executables]
 export def --wrapped "main release" [...words: string] { no-command release $words }
 
 # What looprail is built or documented from. A change anywhere else needs no release.
-export const release_paths = [looprail README.md docs assets site flake.nix flake.lock nix/packages]
+export const release_paths = [looprail python README.md docs assets site flake.nix flake.lock nix/packages]
 
 # The workflow whose run on main's commit must have passed before a release.
 const checks_workflow = "main-checks.yml"
@@ -90,6 +90,9 @@ def release-targets [top: path] { open ($top | path join nix packages release-ta
 
 export def binary-name [target: record] { $"looprail-($target.os)-($target.arch)" }
 
+# The release asset of TARGET: its binary, compressed with gzip.
+export def asset-name [target: record] { $"(binary-name $target).gz" }
+
 # The tag of the release of DATE, YYYY.M.D.
 export def release-tag [date: string] { $"($tag_prefix)($date)" }
 
@@ -103,26 +106,16 @@ export def last-release [releases: list] {
   $found | sort-by createdAt | last | get tagName
 }
 
-# The next public Python version of DAY, given TAGS already released.
-# TAGS are python-v names or bare versions. The first release of a day is
-# DAY. The next is DAY.postN, one higher than the highest post of that day,
-# and a bare DAY counts as zero. A version of another day, or a skipped
-# post, fails. 2026.1.2 is not a prefix of 2026.1.20.
-# DAY comes from commit-date, so the next version is always well formed, and
-# VERSION must equal it: no pattern of the version is repeated here.
-export def python-release-version [version: string, day: string, tags: list<string>] {
-  let numbers = $tags | each {|tag|
-    let bare = $tag | str replace --regex '^python-v' ''
-    if $bare == $day { return 0 }
-    let prefix = $"($day).post"
-    if not ($bare | str starts-with $prefix) { return null }
-    let n = $bare | str replace $prefix ''
-    if ($n =~ '^[1-9][0-9]*$') and ($bare == $"($prefix)($n)") { return ($n | into int) }
-    null
-  } | where {|n| $n != null }
-  let next = if ($numbers | is-empty) { $day } else { $"($day).post(($numbers | math max) + 1)" }
-  if $version != $next {
-    error make --unspanned { msg: $"($version) is not the next Python release of ($day), which is ($next)." }
+# The Python package's version of the looprail release TAG, whose commit's
+# UTC date is DAY: TAG without looprail-, which must be DAY. There is one
+# release a day, so the date alone is the version. DAY comes from
+# commit-date, so a TAG of another form, such as looprail-2026.01.02 or
+# looprail-2026.1.2.post1, fails too: no pattern of the version is repeated
+# here.
+export def python-version-of-tag [tag: string, day: string] {
+  let version = if ($tag | str starts-with $tag_prefix) { $tag | str substring ($tag_prefix | str length).. } else { "" }
+  if $version != $day {
+    error make --unspanned { msg: $"($tag) is not the release tag of ($day), which is (release-tag $day)." }
   }
   $version
 }
@@ -241,10 +234,10 @@ export def "main release docs" [] {
   print --stderr $"Pushed main at (^git -C $top rev-parse --short HEAD | str trim)."
 }
 
-# The binaries and SHA256SUMS in DIR, the release package's output, in the
-# targets' order. Fails on one that is missing.
+# The compressed binaries and SHA256SUMS in DIR, the release package's
+# output, in the targets' order. Fails on one that is missing.
 export def release-files [dir: path, targets: list] {
-  let files = $targets | each {|t| $dir | path join (binary-name $t) } | append ($dir | path join SHA256SUMS)
+  let files = $targets | each {|t| $dir | path join (asset-name $t) } | append ($dir | path join SHA256SUMS)
   let missing = $files | where {|f| not ($f | path exists) }
   if ($missing | is-not-empty) {
     error make --unspanned { msg: $"The release package lacks ($missing | each {|f| $f | path basename } | str join ', ')." }
@@ -252,20 +245,39 @@ export def release-files [dir: path, targets: list] {
   $files
 }
 
+# The version the binary compressed in ASSET prints, decompressed to a
+# temporary file that is removed after.
+export def asset-version [asset: path] {
+  let temp = ^mktemp -d -t looprail-release-binary.XXXXXX | str trim
+  let binary = $temp | path join looprail
+  let result = try {
+    ^gzip -dc $asset | save --raw $binary
+    ^chmod 755 $binary
+    ^$binary version | complete
+  } catch {|e|
+    { exit_code: 1, stderr: $e.msg }
+  }
+  rm --recursive --force $temp
+  if $result.exit_code != 0 {
+    error make --unspanned { msg: $"($asset | path basename) does not run: ($result.stderr | str trim)" }
+  }
+  binary-version $result.stdout
+}
+
 # Build the release package at HEAD and read its version.
 #
 # Fails unless the checkout is a clean main, the version a binary of it
 # prints is a stable release version of HEAD, and no release of its date
 # exists. Prints {"version", "date", "tag", "title", "commit", "dir", "sums"}:
-# dir is the package's output, which holds the binaries and SHA256SUMS.
+# dir is the package's output, which holds the compressed binaries and
+# SHA256SUMS.
 export def "main release build" [] {
   let top = root
   release-ready $top
   let commit = ^git -C $top rev-parse HEAD | str trim
   let dir = ^nix build --no-link --print-out-paths $"($top)#looprail-release" | lines | last
   let files = release-files $dir (release-targets $top)
-  let binary = $dir | path join (binary-name (host-target))
-  let version = binary-version (^$binary version)
+  let version = asset-version ($dir | path join (asset-name (host-target)))
   let date = release-version-of $version $commit
   let tags = ^gh release list --exclude-drafts --limit 100 --json tagName | from json | get tagName
   date-free $tags [$date]
@@ -282,12 +294,15 @@ export def release-body [repo: string, commit: string, date: string, notes: stri
   $"<h2>($icon) (release-title $date)</h2>\n\n($notes)"
 }
 
-# Publish the GitHub release of VERSION on HEAD, with the binaries in DIR.
+# Publish the GitHub release of VERSION on HEAD, with the compressed
+# binaries in DIR.
 #
 # Fails unless HEAD is VERSION's commit. Creates the release with the tag
 # looprail-<YYYY.M.D> on HEAD and the title Looprails <YYYY.M.D>, marked
-# latest, with the binaries and SHA256SUMS attached and NOTES under the
-# favicon and the name. Prints {"url", "tag"}.
+# latest, with the compressed binaries and SHA256SUMS attached and NOTES
+# under the favicon and the name. Prints {"url", "tag"}. It publishes with
+# the person's gh, so the release starts pages.yml, which deploys the site,
+# and python-release.yml, which attaches the Python package to this release.
 export def "main release publish" [
   version: string # the version, from release build
   dir: path # the release package's output, from release build

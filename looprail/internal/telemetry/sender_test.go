@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -403,5 +404,122 @@ func TestStartDoesNothingWhenOff(t *testing.T) {
 	telemetry.WaitForTest()
 	if c.Conns() != 0 || len(queueLines(t)) != 1 {
 		t.Fatalf("telemetry off sent the queue")
+	}
+}
+
+// otherFile writes a file outside the telemetry folder, and returns a check
+// that its bytes and times are as they were.
+func otherFile(t *testing.T, lines ...string) (path string, unchanged func()) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "other")
+	data := []byte(strings.Join(lines, "\n") + "\n")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	return path, func() {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(data) {
+			t.Errorf("the other file holds %q, want %q", got, data)
+		}
+		if fi, err := os.Stat(path); err != nil || !fi.ModTime().Equal(old) {
+			t.Errorf("the other file's time is %v (%v), want %v", fi.ModTime(), err, old)
+		}
+	}
+}
+
+func TestAQueueThatIsNotAFileIsReplacedAndLeftAlone(t *testing.T) {
+	for _, kind := range []string{"symlink", "hard link", "fifo", "folder"} {
+		t.Run(kind, func(t *testing.T) {
+			c := telemetrytest.On(t)
+			telemetry.Record(telemetry.MCPEvent{Client: "first"})
+			dir := telemetryDir(t)
+			queue := filepath.Join(dir, "queue.jsonl")
+			first, err := os.ReadFile(queue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, unchanged := otherFile(t, "a line of the other file", strings.TrimSpace(string(first)))
+			if err := os.Remove(queue); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "symlink":
+				err = os.Symlink(other, queue)
+			case "hard link":
+				err = os.Link(other, queue)
+			case "fifo":
+				err = syscall.Mkfifo(queue, 0o600)
+			case "folder":
+				err = os.MkdirAll(filepath.Join(queue, "inside"), 0o700)
+			}
+			if err != nil {
+				t.Skipf("cannot make a %s: %v", kind, err)
+			}
+
+			telemetry.Record(telemetry.MCPEvent{Client: "second"})
+			telemetry.Start()
+			telemetry.WaitForTest()
+
+			unchanged()
+			var clients []any
+			for _, it := range c.Items() {
+				clients = append(clients, it.Payload.Data["client"])
+			}
+			if !reflect.DeepEqual(clients, []any{"second"}) {
+				t.Fatalf("sent the events of clients %v, want only the one recorded after the %s", clients, kind)
+			}
+		})
+	}
+}
+
+func TestFilesThatAreNotQueueFilesAreRemovedUnread(t *testing.T) {
+	c := telemetrytest.On(t)
+	dir := telemetryDir(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other, unchanged := otherFile(t, commandLine(1, time.Now()))
+	symlinks := []string{"lock", "queue.jsonl", fmt.Sprintf("queue.%d.sending", os.Getpid()), "queue.999.sending"}
+	for _, name := range symlinks {
+		if err := os.Symlink(other, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(other, filepath.Join(dir, "queue.998.sending")); err != nil {
+		t.Skipf("cannot make a hard link: %v", err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "queue.997.sending"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "queue.996.sending", "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	big := filepath.Join(dir, "queue.995.sending")
+	if err := os.WriteFile(big, []byte(commandLine(2, time.Now())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, telemetry.MaxQueueRead+1); err != nil {
+		t.Fatal(err)
+	}
+	telemetry.Start()
+	telemetry.WaitForTest()
+
+	unchanged()
+	if n := len(c.Batches()); n != 0 {
+		t.Fatalf("the collector got %d batches, want none", n)
+	}
+	if files := filesIn(t, dir); !reflect.DeepEqual(files, []string{"lock"}) {
+		t.Fatalf("files = %v, want only a new lock", files)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "lock")); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("the lock is %v (%v), want a regular file", fi, err)
 	}
 }

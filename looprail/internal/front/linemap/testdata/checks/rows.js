@@ -19,6 +19,16 @@ addEventListener('load', () => {
     return r.width >= 40 && r.height >= 40 ? '' : (el.textContent.trim() || el.getAttribute('aria-label')) + ' is ' + Math.round(r.width) + ' by ' + Math.round(r.height);
   };
   const shown = (el) => !!el && el.getClientRects().length > 0;
+  // tallLinks says which step or table link shown inside el is less than
+  // 40 px high on a phone, where each may stand alone on its line.
+  const tallLinks = (el) => {
+    if (innerWidth >= 900) return '';
+    for (const a of el.querySelectorAll('a.sl, a.bl')) {
+      const h = a.getBoundingClientRect().height;
+      if (shown(a) && h < 40) return 'the link ' + a.textContent.trim() + ' is ' + Math.round(h) + ' px high';
+    }
+    return '';
+  };
   const tick = () => new Promise((r) => setTimeout(r, 30));
   const foot = (path) => {
     const t = $('.lm-foot').textContent.replace(/\s+/g, ' ');
@@ -229,6 +239,26 @@ addEventListener('load', () => {
     }
     return '';
   };
+  // The nested looprails: the chip of a looprail step, the words it
+  // draws, and a dive.
+  const base = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+  const many = (n, one, more) => n + ' ' + (n === 1 ? one : more);
+  const chipOf = (id) => {
+    const b = stopOf(id);
+    return b ? b.parentElement.querySelector(':scope > .nest, :scope > .vnest > .nest') : null;
+  };
+  const meets = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  const at = () => {
+    const m = /[#&]at=([^&]*)/.exec(location.hash);
+    return m ? m[1].split('/').map(decodeURIComponent).join('/') : '';
+  };
+  const lineOf = (f) => same('the stops', order(), ['inputs', ...f.steps.map((s) => s.name), 'outputs']);
+  const fits = (when) => (document.documentElement.scrollWidth > innerWidth ? when + ', the page is ' + document.documentElement.scrollWidth + ' px wide' : '');
+  const home = async () => {
+    if (location.hash === '#map') return;
+    location.hash = '#map';
+    await tick();
+  };
   const legendGroup = (name) => $('#lm-legend .lg[data-group="' + name + '"]');
   const items = (name) => [...legendGroup(name).querySelectorAll('.lgi')].map((el) => el.textContent.trim());
   const opened = (fn) => {
@@ -291,14 +321,19 @@ addEventListener('load', () => {
   const refName = (r) => (r.scope === 'steps' ? ['steps', r.step, r.field || 'outputs', r.name].filter(Boolean).join('.') : r.name ? r.scope + '.' + r.name : r.scope);
   const confKeys = (s) => {
     const out = [];
+    const api = s.kind === 'api';
     for (const k of remarkKeys(s)) {
+      if (api && k === 'timeout') continue;
       out.push(k);
       const a = k === 'agent' && (root.agents || []).find((x) => x.name === s.agent);
       if (a) out.push('lifetime', ...(a.llm.length ? ['llm'] : []));
     }
-    const first = ['method', 'url', 'run', 'input', 'ask'];
+    // 7.1: an api step shows method and url, then headers and body, then
+    // the attempt keys.
+    const first = api ? ['method', 'url', 'headers', 'body', 'timeout', 'retries', 'retry_delay'] : ['method', 'url', 'run', 'input', 'ask'];
     const rest = [];
     for (const k of s.keys) if (!rest.includes(k.key) && k.key !== 'accept_exit' && k.key !== 'cwd') rest.push(k.key);
+    if (api && s.timeout && !rest.includes('timeout')) rest.push('timeout');
     const at = (k) => (first.includes(k) ? first.indexOf(k) : first.length);
     return out.concat(rest.sort((a, b) => at(a) - at(b)));
   };
@@ -361,6 +396,251 @@ addEventListener('load', () => {
     return cardFound[row] || '';
   };
 
+  // The State and Setup pages, from the document.
+  const touch = () => {
+    const m = /[#&]touch=([^&]*)/.exec(location.hash);
+    return m ? decodeURIComponent(m[1]) : null;
+  };
+  const block = () => {
+    const m = /[#&]block=([^&]*)/.exec(location.hash);
+    return m ? decodeURIComponent(m[1]) : null;
+  };
+  // onPage runs fn on page, which it shows unless it shows already.
+  const onPage = async (page, fn) => {
+    if (location.hash !== '#' + page) {
+      location.hash = '#' + page;
+      await tick();
+    }
+    return fn();
+  };
+  // follows shows the page of hash, clicks the step link pick() finds
+  // there, and fails unless it opens the Line map with that step in the
+  // spotlight.
+  const follows = async (hash, pick) => {
+    if (location.hash !== hash) {
+      location.hash = hash;
+      await tick();
+    }
+    try {
+      const a = pick();
+      if (!a) return 'no step link to follow';
+      const key = a.dataset.key;
+      a.click();
+      await tick();
+      if (!location.hash.startsWith('#map') || sel() !== key) return 'a step link writes ' + location.hash + ', want the Line map with ' + key + ' picked';
+      return shown($('#lm-page-map')) && $$('#lm-page-map .spot').length === 1 ? '' : 'a step link shows no spotlight card';
+    } finally {
+      if (sel()) $('#lm-strip [data-role="clear"]').click();
+      await home();
+    }
+  };
+  const skeys = () => $$('#lm-page-state li.skey');
+  const groups = () => $$('#lm-page-setup .groups > .group');
+  const group = (name) => groups().find((g) => g.dataset.block === name);
+  const groupTitles = () => groups().map((g) => g.querySelector('h3').textContent);
+  const otherTables = (f) => (f.tables || []).filter((t) => t.name !== 'metadata' && t.name !== 'config');
+  // lives are the outputs of the root that steps of two or more later
+  // stages read.
+  const lives = (f) => {
+    const out = [];
+    for (const s of f.steps) {
+      for (const o of s.outputs) {
+        const later = new Set(o.read_by.filter((n) => byName.has(n)).map((n) => stageOf(n)).filter((g) => g > stageOf(s.name)));
+        if (later.size >= 2) out.push({ step: s.name, output: o.name, readers: o.read_by });
+      }
+    }
+    return out;
+  };
+  const setupTitles = (f) => {
+    const t = [];
+    if (f.tmpdirs && f.tmpdirs.length) t.push('Temp folders · [config.tmpdirs]');
+    if (f.config && f.config.length) t.push('Config · [config]');
+    t.push('Environment and secrets');
+    if (f.inputs && f.inputs.length) t.push('Inputs · [inputs.*]');
+    if (lives(f).length) t.push('Values that travel');
+    if (f.limits && f.limits.length) t.push('Limits · [limits.*]');
+    if (f.agents && f.agents.length) t.push('Named agents · [agents.*]');
+    if (f.operator) t.push('Operator · [operator]');
+    if (f.outputs && f.outputs.length) t.push('Outputs · [outputs.*]');
+    for (const x of otherTables(f)) t.push('[' + x.name + ']');
+    return t;
+  };
+  // filledOf is how many slots of the limit l the root's steps can take
+  // at once.
+  const filledOf = (l) => {
+    const most = Math.max(0, ...l.steps.map((n) => {
+      const s = byName.get(n);
+      if (!s) return 0;
+      if (!s.for_each || s.runs || s.kind === 'looprail') return 1;
+      const f = fileFan(s);
+      return f === null ? l.max_parallel : f;
+    }));
+    return Math.min(l.max_parallel, most);
+  };
+  const envOrder = [
+    ['set', 'Set for a step'],
+    ['request', 'Sent with a request'],
+    ['environment', "Taken from looprail's environment"],
+    ['provided', 'Provided by looprail'],
+    ['command', 'Read in a command (a reading of the text, not a declaration)'],
+  ];
+  // envGroup fails unless the rows of group g on the Setup page are the
+  // root's env rows of g, in order, each with its name, and fn finds each
+  // right.
+  const envGroup = (g, fn) => {
+    const want = root ? (root.env || []).filter((e) => e.group === g) : [];
+    const lis = $$('#lm-page-setup .eg[data-group="' + g + '"] li.env');
+    const bad = is('the rows of ' + g, lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((e) => e.name).join());
+    if (bad) return bad;
+    for (const [i, e] of want.entries()) {
+      const b = fn(lis[i], e);
+      if (b) return b;
+    }
+    return '';
+  };
+  // marked fails unless the Line map marks the steps that touch the state
+  // key k and dims the rest.
+  const marked = (k) => {
+    const touched = new Set([...k.set_by, ...k.appended_by, ...k.read_by, ...k.file_read_by]);
+    if (!map().classList.contains('has-state')) return 'the map is not marked for state.' + k.name;
+    for (const b of stops()) {
+      const on = touched.has(b.dataset.step);
+      if (b.classList.contains('hl') !== on || b.classList.contains('dim') === on) return b.dataset.step + (on ? ' is not marked' : ' is not dimmed');
+      if (!on && b !== document.activeElement && !(parseFloat(css(b, 'opacity')) < 1)) return b.dataset.step + ' is marked dimmed, but full';
+    }
+    return '';
+  };
+
+  // The layers, from the document.
+  const allLayers = ['cond', 'state', 'life', 'facts'];
+  const op = (el) => parseFloat(css(el, 'opacity'));
+  const inMap = (sel) => $$(sel.split(',').map((x) => '#lm-page-map .lm-map ' + x.trim()).join(', '));
+  const whenWords = (w) =>
+    w
+      .replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, '')
+      .replace(/\bsteps\.[\w-]+\.outputs\./g, '')
+      .replace(/\b(inputs|state)\./g, '')
+      .replace(/!=/g, '≠')
+      .replace(/==/g, '=')
+      .replace(/&&/g, 'and')
+      .replace(/\|\|/g, 'or');
+  // zonesOf are the zones the Conditions layer should draw round the
+  // stages of the root: each stage of two or more steps, and each stage
+  // of one step that fans out.
+  const zonesOf = () => {
+    const out = [];
+    for (let g = 1; g <= stages(); g++) {
+      const real = steps.filter((s) => stageOf(s.name) === g);
+      const names = real.map((s) => s.name);
+      if (real.length === 1 && fanOf(real[0])) {
+        const lim = limitOf(real[0]);
+        out.push({ g, names, fan: true, top: 'for each item' + (lim === null ? '' : ' · up to ' + lim + ' at once'), bottom: 'all join', skip: null });
+        continue;
+      }
+      if (real.length < 2) continue;
+      const n = real.length;
+      const oneOf = real.every((s) => names.every((o) => o === s.name || (s.one_of || []).includes(o)));
+      const same = real[0].when !== undefined && real.every((s) => s.when === real[0].when);
+      const joiner = steps.find((s) => names.every((x) => s.needs.includes(x)));
+      const fork = real.every((s) => s.needs.length === 1 && s.needs[0] === real[0].needs[0]) ? real[0].needs[0] : null;
+      out.push({
+        g,
+        names,
+        fan: false,
+        top: oneOf ? 'one of ' + n : (same ? 'when ' + whenWords(real[0].when) + ' · ' : '') + n + ' at once',
+        bottom: !oneOf && joiner ? 'all ' + n + ' join' + (same ? ' · or all skipped' : '') : '',
+        skip: same && fork && byName.has(fork) && joiner && stageOf(joiner.name) === g + 1 ? [fork, joiner.name] : null,
+      });
+    }
+    return out;
+  };
+  const zoned = (id) => zonesOf().some((z) => !z.fan && z.names.includes(id));
+  // livesOf is what the Lifetimes layer should show living across the
+  // root's stops.
+  const sessions = { run: 'one session for the whole run', step: 'a new session for each step that runs it', item: 'a new session for each for_each item' };
+  const livesOf = () => {
+    const out = [];
+    if (!steps.length) return out;
+    if ((root.tmpdirs || []).length) out.push({ name: root.tmpdirs.join(' · '), whole: true, spots: false, steps: [], colour: '--edge', text: root.tmpdirs.length === 1 ? 'a temp folder' : root.tmpdirs.length + ' temp folders' });
+    for (const a of root.agents || []) {
+      const users = steps.filter((s) => s.agent === a.name).map((s) => s.name);
+      const text = sessions[a.lifetime] || 'lifetime ' + a.lifetime;
+      if (a.lifetime === 'run' && (users.length || a.operator)) out.push({ name: a.name, whole: true, spots: false, steps: users, colour: '--f-agent', text });
+      else if (users.length) out.push({ name: a.name, whole: false, spots: true, steps: users, colour: '--f-agent', text });
+    }
+    for (const l of lives(root)) out.push({ name: l.step + '.' + l.output, whole: false, spots: false, steps: [l.step, ...l.readers.filter((n) => byName.has(n))], colour: '--f-' + byName.get(l.step).kind, text: '' });
+    return out;
+  };
+  const few = (names) => names.slice(0, 3).join(', ') + (names.length > 3 ? ', …' : '');
+  const tomlField = (text, name) => (new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"').exec(text) || [])[1] || '';
+  // factsOf are the short facts of the stop id of the root.
+  const factsOf = (id) => {
+    if (id === 'inputs') return (root.inputs || []).length ? [few(root.inputs.map((x) => x.name))] : ['takes no input'];
+    if (id === 'outputs') return (root.outputs || []).length ? [few(root.outputs.map((x) => x.name))] : ['gives nothing back'];
+    const s = byName.get(id);
+    const key = (k) => (s.keys.find((x) => x.key === k) || {}).text || '';
+    const out = [];
+    if (s.until) out.push('until ' + s.until.condition);
+    if (s.timeout) out.push('timeout ' + s.timeout);
+    const exit = key('accept_exit').replace(/^accept_exit\s*=\s*/, '').replace(/^\[\s*|\s*\]$/g, '');
+    if (exit) out.push('accept_exit ' + exit);
+    if (tomlField(key('input'), 'kind')) out.push(tomlField(key('input'), 'kind'));
+    if (s.agent) out.push(s.agent);
+    if (tomlField(key('decision-model'), 'name')) out.push(tomlField(key('decision-model'), 'name'));
+    for (const k of ['method', 'tool', 'runtime']) if (key(k)) out.push(key(k));
+    if (key('cwd')) out.push('cwd ' + key('cwd'));
+    if (s.brief) out.push('brief ' + base(s.brief.path));
+    if (s.for_each) out.push('for_each' + (s.for_each.max_items === undefined ? '' : ' · at most ' + s.for_each.max_items + (s.for_each.max_items === 1 ? ' item' : ' items')));
+    if (!out.length && s.outputs.length) out.push('gives ' + few(s.outputs.map((o) => o.name)));
+    return out;
+  };
+  // markers are the marks each layer draws on the line, and has says
+  // whether the root gives the layer anything to draw, on the map shown.
+  const markers = { cond: '.zone, .vzone, .wn, .lpl, .lpn, .e.skip', state: '.srow, .sm, .vt .chips .sc', life: '.lf, .rail, .lkey', facts: '.st .no, .st .tg, .st .vd' };
+  const touchesState = (s) => s.state_update.length || s.reads.some((r) => r.scope === 'state') || s.reads_state_file;
+  const has = {
+    cond: () => zonesOf().length > 0 || steps.some((s) => (s.when !== undefined && !zoned(s.name)) || (s.on_fail && (byName.has(s.on_fail.step) || s.on_fail.step === s.name))),
+    state: () => (wide() ? (root.state || []).length > 0 : steps.some(touchesState)),
+    life: () => livesOf().length > 0,
+    facts: () => true,
+  };
+  // keysOf are the state keys of the root the stop id touches.
+  const keysOf = (id) =>
+    new Set((root.state || []).filter((k) => [...k.set_by, ...k.appended_by, ...k.read_by, ...k.file_read_by].includes(id) || (id === 'outputs' && k.outputs.length)).map((k) => k.name));
+  // rowMarks are the marks of the ledger row of the state key k, by how.
+  const rowMarks = (k) => {
+    const row = inMap('button.srow').find((b) => b.dataset.state === k.name);
+    return row ? [...row.querySelectorAll('.sm')] : null;
+  };
+  const near = (a, b, pad) => Math.abs(a - b) <= pad;
+  const xOf = (id) => {
+    const r = discOf(id);
+    return (r.left + r.right) / 2;
+  };
+  const yOf = (id) => {
+    const r = discOf(id);
+    return (r.top + r.bottom) / 2;
+  };
+  // markIs fails unless the marks of how in the row of each state key are
+  // one for each step of list(k), under its stop, with glyph.
+  const markIs = (how, list, glyph) => {
+    for (const k of root.state || []) {
+      const ms = rowMarks(k);
+      if (!ms) return 'state.' + k.name + ' has no row';
+      const got = ms.filter((m) => m.dataset.how === how);
+      const want = list(k);
+      if (got.length !== want.length) return 'state.' + k.name + ' has ' + got.length + ' ' + how + ' marks, want ' + want.length;
+      for (const m of got) {
+        if (glyph && m.textContent !== glyph) return 'a ' + how + ' mark of state.' + k.name + ' reads ' + JSON.stringify(m.textContent);
+        if (!glyph && !m.querySelector('svg')) return 'a ' + how + ' mark of state.' + k.name + ' has no eye';
+        const r = m.getBoundingClientRect();
+        const x = (r.left + r.right) / 2;
+        if (!want.some((n) => near(x, xOf(n), 45))) return 'a ' + how + ' mark of state.' + k.name + ' sits under no stop of ' + want.join(', ');
+      }
+    }
+    return '';
+  };
+
   const rows = {
     H1: () => {
       const a = $('.lm-head h1 a');
@@ -397,8 +677,13 @@ addEventListener('load', () => {
       b.click();
       const dlg = $('dialog#theme-dialog.thm');
       const open = !!dlg && dlg.open && !!dlg.querySelector('select[data-thm="style"]');
-      if (dlg) dlg.close();
-      return open ? '' : 'the Theme button opens no Theme dialog';
+      if (!open) return 'the Theme button opens no Theme dialog';
+      // Done closes it as a reader does, and gives the focus back at once.
+      // dlg.close() alone leaves that to the close event, which a tab not
+      // shown gets late, and its focus would land in a later check.
+      dlg.querySelector('.thm-foot [data-thm-close]').click();
+      if (dlg.open) return 'Done leaves the Theme dialog open';
+      return document.activeElement === b ? '' : 'Done gives the focus to ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 60));
     },
     B1: () => {
       const bar = $('#lm-bar');
@@ -536,6 +821,43 @@ addEventListener('load', () => {
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches && css(p, 'animation-name') !== 'drift') return p.dataset.a + "'s way back does not drift";
       }
       return '';
+    },
+    L13: () => {
+      if (!root) return '';
+      const nested = steps.filter((s) => s.runs || s.kind === 'looprail');
+      const chips = $$('#lm-page-map .lm-map .nest');
+      if (chips.length !== nested.length) return 'the map has ' + chips.length + ' nested chips, want ' + nested.length;
+      for (const s of nested) {
+        const b = stopOf(s.name);
+        const chip = chipOf(s.name);
+        if (!chip) return s.name + ' has no nested chip under it';
+        const c = s.runs && d.files[s.runs.file];
+        if (!c) return s.name + ' runs no file of the document';
+        const size = many(c.steps.length, 'step', 'steps');
+        if (chip.tagName !== 'BUTTON' || chip.dataset.nest !== s.name) return s.name + "'s chip is a " + chip.tagName + ' that dives into ' + chip.dataset.nest;
+        const words =
+          is(s.name + "'s chip's name", chip.getAttribute('aria-label'), 'Dive in: ' + c.name + ', ' + base(s.runs.path) + ', ' + size) ||
+          is(s.name + "'s chip", chip.textContent, base(s.runs.path) + size + (s.for_each ? ' · for each item' : '') + 'Dive in');
+        if (words) return words;
+        if (!chip.querySelector(':scope > svg.ic use[href="#icon-looprail"]')) return s.name + "'s chip has no looprail icon";
+        if (css(chip, 'border-top-style') !== 'dashed') return s.name + "'s chip is not dashed";
+        const r = chip.getBoundingClientRect();
+        const min = wide() ? 40 : 44;
+        if (r.height < min - 0.5 || r.width < 40) return s.name + "'s chip is " + Math.round(r.width) + ' by ' + Math.round(r.height) + ', want ' + min + ' high';
+        const disc = discOf(s.name);
+        if (wide()) {
+          if (b.closest('.sw.up') ? r.bottom > disc.top + 0.5 : r.top < disc.bottom - 0.5) return s.name + "'s chip is not on the outer side of its stop";
+        } else {
+          const row = b.getBoundingClientRect();
+          if (r.top < Math.max(disc.bottom, b.querySelector('.vt').getBoundingClientRect().bottom) - 0.5) return s.name + "'s chip is not under its row";
+          if (Math.abs(r.right - row.right) > 1 || r.left > row.left + parseFloat(css(map(), '--gw')) + 1) return s.name + "'s chip is not the row's full width";
+        }
+        for (const o of stops()) {
+          if (o === b) continue;
+          for (const el of o.querySelectorAll('.si, .nm, .kd')) if (meets(el.getBoundingClientRect(), r)) return s.name + "'s chip covers " + o.dataset.step;
+        }
+      }
+      return fits('with the nested chips');
     },
     L14: () => {
       if (!root) return '';
@@ -799,6 +1121,1063 @@ addEventListener('load', () => {
         foot(child.path)
       );
     },
+    // T1-T3 run after H5, which dives, and each starts from the root's
+    // Line map.
+    T1: async () => {
+      await home();
+      const bar = $('#lm-trail');
+      if (shown(bar)) return 'the trail bar shows at the root';
+      if (!dive) return '';
+      const child = d.files[dive.runs.file];
+      const pad = document.body.style.minHeight;
+      document.body.style.minHeight = '4000px';
+      try {
+        const start = history.length;
+        scrollTo(0, 1500);
+        chipOf(dive.name).focus();
+        chipOf(dive.name).click();
+        await tick();
+        if (at() !== dive.name) return 'Dive in writes ' + location.hash;
+        if (history.length !== start + 1) return 'a dive made ' + (history.length - start) + ' history entries';
+        if (scrollY !== 0) return 'a dive left the page at ' + scrollY;
+        const line = lineOf(child);
+        if (line) return 'dived in, ' + line;
+        const back = $('#lm-trail button.lm-back');
+        if (!shown(bar) || !back) return 'dived in, the bar shows no Back';
+        const bad = is('Back', back.textContent, 'Back') || is("Back's name", back.getAttribute('aria-label'), 'Back to ' + root.name) || big(back) || fits('dived in');
+        if (bad) return bad;
+        if (document.activeElement !== back) return 'a dive leaves the focus on ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 60));
+        for (const page of ['state', 'setup']) {
+          $('nav.lm-menu a[data-page="' + page + '"]').click();
+          await tick();
+          if (!shown(bar) || at() !== dive.name) return 'on ' + page + ', dived in, the bar is gone: ' + location.hash;
+          const head = $('#lm-page-' + page + ' .lm-phead');
+          if (!head || !head.textContent.includes(child.name)) return 'the ' + page + " page's head does not name " + child.name;
+          const wide = fits('on ' + page + ' dived in');
+          if (wide) return wide;
+        }
+        $('nav.lm-menu a[data-page="map"]').click();
+        await tick();
+        const deeper = child.steps.find((s) => s.runs && d.files[s.runs.file]);
+        if (deeper) {
+          chipOf(deeper.name).click();
+          await tick();
+          if (at() !== dive.name + '/' + deeper.name) return 'Dive in, one level down, writes ' + location.hash;
+          const up = is("Back's name two levels down", $('#lm-trail button.lm-back').getAttribute('aria-label'), 'Back to ' + base(dive.runs.path));
+          if (up) return up;
+          $('#lm-trail button.lm-back').click();
+          await tick();
+          if (at() !== dive.name) return 'Back from two levels down writes ' + location.hash;
+          if (document.activeElement !== $('#lm-trail button.lm-back')) return 'Back, one level down, leaves the focus off Back';
+        }
+        $('#lm-trail button.lm-back').click();
+        await tick();
+        if (at() || shown(bar)) return 'Back writes ' + location.hash + (shown(bar) ? ', and the bar still shows' : '');
+        const again = lineOf(root);
+        if (again) return 'after Back, ' + again;
+        if (document.activeElement !== chipOf(dive.name)) return 'Back leaves the focus off the chip dived from';
+        chipOf(dive.name).click();
+        await tick();
+        history.back();
+        await tick();
+        if (at() || lineOf(root)) return "the browser's Back writes " + location.hash;
+        history.forward();
+        await tick();
+        if (at() !== dive.name || lineOf(child)) return "the browser's Forward writes " + location.hash;
+        return '';
+      } finally {
+        document.body.style.minHeight = pad;
+        await home();
+      }
+    },
+    T2: async () => {
+      await home();
+      const path = [];
+      const files = [root];
+      for (let f = root; f && path.length < 3; ) {
+        const s = f.steps.find((x) => x.runs && d.files[x.runs.file]);
+        if (!s) break;
+        chipOf(s.name).click();
+        await tick();
+        path.push(s);
+        f = d.files[s.runs.file];
+        files.push(f);
+      }
+      if (!path.length) return '';
+      try {
+        const nav = $('#lm-trail nav.trail');
+        if (!nav || nav.getAttribute('aria-label') !== 'The looprails you dived through') return 'dived in, there is no trail';
+        const crumbs = [...nav.children];
+        if (crumbs.length !== path.length + 1) return 'the trail has ' + crumbs.length + ' crumbs, ' + path.length + ' levels down';
+        const first = crumbs[0];
+        const top = is('the first crumb', first.tagName + ' ' + first.textContent + ' ' + first.dataset.at, 'A ' + root.name + ' ');
+        if (top) return top;
+        if (first.scrollWidth > first.clientWidth + 1) return "the root's name is clipped";
+        for (const [i, s] of path.entries()) {
+          const last = i === path.length - 1;
+          const link = crumbs[i + 1].querySelector(last ? ':scope > b[aria-current="location"]' : ':scope > a[data-at]');
+          if (!link) return 'crumb ' + (i + 1) + ' is no ' + (last ? 'bold current crumb' : 'link');
+          const bad =
+            is('the separator', crumbs[i + 1].querySelector(':scope > .sep[aria-hidden="true"]')?.textContent, '›') ||
+            is('the step of crumb ' + (i + 1), link.querySelector('.tr-s')?.textContent, s.name) ||
+            is('the file of crumb ' + (i + 1), link.querySelector('.tr-f')?.textContent, base(s.runs.path)) ||
+            (last ? '' : is('where crumb ' + (i + 1) + ' goes', link.dataset.at, path.slice(0, i + 1).map((x) => x.name).join('/'))) ||
+            big(link);
+          if (bad) return bad;
+        }
+        if (nav.querySelectorAll('[aria-current="location"]').length !== 1) return 'the trail marks more than one crumb current';
+        if (css(nav, 'flex-wrap') !== 'wrap' || nav.scrollWidth > nav.clientWidth + 1) return 'the trail scrolls sideways';
+        const wide = big(first) || fits(path.length + ' levels down');
+        if (wide) return wide;
+        if (path.length > 1) {
+          crumbs[1].querySelector('a').click();
+          await tick();
+          if (at() !== path[0].name || lineOf(files[1])) return 'the second crumb writes ' + location.hash;
+        }
+        $('#lm-trail nav.trail a.crumb').click();
+        await tick();
+        if (at() || lineOf(root)) return 'the first crumb writes ' + location.hash;
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    T3: async () => {
+      await home();
+      const head = $('#lm-mhead');
+      if (shown(head)) return 'the root shows the head of a child';
+      if (!dive) return '';
+      location.hash = '#map&at=' + encodeURIComponent(dive.name);
+      await tick();
+      try {
+        const child = d.files[dive.runs.file];
+        if (!shown(head)) return 'dived in, the Line map has no head';
+        const fe = dive.for_each;
+        const often = fe ? 'once for each item of ' + fe.text + (fe.max_items !== undefined ? ' (at most ' + fe.max_items + ')' : '') + ', all at once' : 'once';
+        const inputs = (child.inputs || []).filter((i) => i.group === 'static').length;
+        const bad =
+          is('the head', head.querySelector('.lm-child-t')?.textContent, dive.name + ' runs ' + child.name + ' ' + often) ||
+          is("the head's path", head.querySelector('.lm-child-p')?.textContent, child.path + ' · ' + many(child.steps.length, 'step', 'steps') + ' · ' + many(inputs, 'input', 'inputs'));
+        if (bad) return bad;
+        if (!head.querySelector('.lm-child-t > svg')) return 'the head has no looprail shape';
+        if (!head.querySelector('.lm-child-p code .hl')) return "the head's path does not go through syntax.ts";
+        return fits('with the head of a child');
+      } finally {
+        await home();
+      }
+    },
+
+    // B5, SP1-SP9 and U1-U17 run after T3. The checks that only read a
+    // page run one after another on it, and those that click come after
+    // them, each back to the root's Line map: the browser stops writing
+    // the address after a few hundred writes in a short time.
+    B5: async () => {
+      await home();
+      const k = root && (root.state || [])[0];
+      if (!k) return '';
+      try {
+        location.hash = '#map&touch=' + encodeURIComponent(k.name);
+        await tick();
+        const strip = $('#lm-strip');
+        const t = strip.textContent.replace(/\s+/g, ' ');
+        if (!strip.classList.contains('lm-marked') || !t.includes('Marked') || !t.includes('the steps that set, append or read state.' + k.name)) return 'the strip reads ' + JSON.stringify(t);
+        if (strip.getAttribute('aria-live') !== 'polite') return 'the strip is not aria-live';
+        const x = strip.querySelector('[data-role="clear"]');
+        const bad = is('the strip\'s ✕', x && x.getAttribute('aria-label'), 'Clear the marks') || big(x) || marked(k);
+        if (bad) return bad;
+        if (css(strip, 'border-top-color') !== accent()) return 'the strip is not ringed in --accent';
+        stops()[0].focus();
+        stops()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await tick();
+        if (touch() || map().classList.contains('has-state')) return 'Escape leaves the marks: ' + location.hash;
+        location.hash = '#map&touch=' + encodeURIComponent(k.name);
+        await tick();
+        $('#lm-strip [data-role="clear"]').click();
+        await tick();
+        if (touch() || $$('#lm-page-map .st.stop.dim').length) return '✕ leaves the marks: ' + location.hash;
+        location.hash = '#map&touch=' + encodeURIComponent(k.name);
+        await tick();
+        stopOf('inputs').click();
+        await tick();
+        if (touch() || sel() !== 'inputs') return 'a pick leaves the marks: ' + location.hash;
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    SP1: () =>
+      onPage('state', () => {
+        const head = $('#lm-page-state .lm-phead');
+        if (!root) return head ? 'a folder with no looprail has a State head' : '';
+        const want = (root.state || []).length ? 'The [state.*] keys ' + root.name + ' keeps across its steps, and the steps that touch each.' : root.name + ' keeps no state.';
+        return (
+          is('the heading', head && head.querySelector('h2').textContent, 'State') ||
+          is('the sentence', head.querySelector('p').textContent, want) ||
+          is('the keys', skeys().map((li) => li.dataset.state).join(), (root.state || []).map((k) => k.name).join()) ||
+          is('the title', document.title, root.name + ': State - looprail') ||
+          fits('on State')
+        );
+      }),
+    SP2: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const li = skeys()[i];
+          const bad = is('the name', li.querySelector('.inhead .inname').textContent, 'state.' + k.name);
+          if (bad) return bad;
+          if (k.schema && typeof k.schema === 'object' && k.schema.type) {
+            const w = li.querySelector('.inhead .type .hl .t-type');
+            if (!w) return k.name + ' shows no type word';
+            if (css(w, 'color') !== probe('var(--syn-type)')) return 'the type word of ' + k.name + ' is ' + css(w, 'color');
+          }
+          const tok = tokensRight(li.querySelector('.inhead'));
+          if (tok) return tok;
+        }
+        return '';
+      }),
+    SP4: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const p = skeys()[i].querySelector(':scope > .idesc');
+          const bad = k.description ? is('the description of ' + k.name, p && p.textContent, k.description) : p ? k.name + ' shows a description' : '';
+          if (bad) return bad;
+        }
+        return '';
+      }),
+    SP6: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const dd = skeys()[i].querySelector('[data-row="read"] dd');
+          const want = [...k.read_by, ...k.file_read_by];
+          if (!want.length) {
+            if (dd.textContent.trim() !== 'no step') return k.name + ' read by ' + dd.textContent;
+            continue;
+          }
+          const bad = is('the readers of ' + k.name, [...dd.querySelectorAll('a.sl')].map((a) => a.dataset.key).join(), want.join());
+          if (bad) return bad;
+          if (k.read_by.length && !dd.textContent.includes('in a template')) return k.name + ' does not say "in a template"';
+          if (k.file_read_by.length && !dd.textContent.includes('read the whole state file')) return k.name + ' does not say "read the whole state file"';
+        }
+        return '';
+      }),
+    SP8: () =>
+      onPage('state', () => {
+        for (const [i, k] of (root ? root.state || [] : []).entries()) {
+          const det = skeys()[i].querySelector(':scope > details.sch');
+          if (!det || det.open) return k.name + ' has no folded ' + label();
+          const bad = is('the fold', det.querySelector('summary').textContent, label()) || big(det.querySelector('summary'));
+          if (bad) return bad;
+          det.open = true;
+          try {
+            const figs = [...det.querySelectorAll('figure.srcf')];
+            if (!k.source_span) {
+              if (figs.length) return k.name + ' with no lines shows lines';
+              continue;
+            }
+            const code = figs[0] && figs[0].querySelector('pre.code');
+            const b = is('the lines of ' + k.name, code && code.textContent, sourceLines(k.source_span).join('\n')) || tokensRight(det) || fits('with ' + k.name + "'s lines open");
+            if (b) return b;
+          } finally {
+            det.open = false;
+          }
+        }
+        return '';
+      }),
+    SP7: async () => {
+      const ks = root ? root.state || [] : [];
+      const bad = await onPage('state', () => {
+        for (const [i, k] of ks.entries()) {
+          const dd = skeys()[i].querySelector('[data-row="output"] dd');
+          if (!k.outputs.length) {
+            if (dd) return k.name + ' shows an output';
+            continue;
+          }
+          const links = [...dd.querySelectorAll('a.sl')];
+          const b = is('the outputs of ' + k.name, links.map((a) => a.textContent).join(), k.outputs.map((o) => 'outputs.' + o).join());
+          if (b) return b;
+          if (links.some((a) => a.dataset.key !== 'outputs')) return 'an output of ' + k.name + ' does not go to the outputs terminus';
+        }
+        return '';
+      });
+      return bad;
+    },
+    SP5: async () => {
+      const ks = root ? root.state || [] : [];
+      const bad = await onPage('state', () => {
+        for (const [i, k] of ks.entries()) {
+          const dd = skeys()[i].querySelector('[data-row="written"] dd');
+          const want = [...k.set_by, ...k.appended_by];
+          if (!want.length) {
+            if (dd.textContent.trim() !== 'no step') return k.name + ' written by ' + dd.textContent;
+            continue;
+          }
+          const got = [...dd.querySelectorAll('a.sl')].map((a) => a.dataset.key);
+          const b = tallLinks(skeys()[i]) || is('the writers of ' + k.name, got.join(), want.join()) || is('how they write', [...dd.querySelectorAll('.note')].map((n) => n.textContent).join(), [...k.set_by.map(() => 'set'), ...k.appended_by.map(() => 'append')].join());
+          if (b) return b;
+        }
+        return '';
+      });
+      if (bad) return bad;
+      const k = ks.find((x) => x.set_by.length || x.appended_by.length);
+      return k ? follows('#state', () => skeys().find((li) => li.dataset.state === k.name).querySelector('[data-row="written"] a.sl')) : '';
+    },
+    SP3: async () => {
+      const ks = root ? root.state || [] : [];
+      if (!ks.length) return '';
+      const k = ks[ks.length - 1];
+      try {
+        location.hash = '#state';
+        await tick();
+        for (const li of skeys()) {
+          const b = li.querySelector('button[data-touch]');
+          const bad = !b ? li.dataset.state + ' has no "Steps on the map"' : is('the chip', b.textContent, 'Steps on the map') || big(b);
+          if (bad) return bad;
+        }
+        scrollTo(0, 0);
+        skeys().find((li) => li.dataset.state === k.name).querySelector('button[data-touch]').click();
+        await tick();
+        if (!location.hash.startsWith('#map') || touch() !== k.name) return '"Steps on the map" writes ' + location.hash;
+        if (!shown($('#lm-page-map')) || shown($('#lm-page-state'))) return '"Steps on the map" does not show the Line map';
+        return marked(k);
+      } finally {
+        await home();
+      }
+    },
+    SP9: async () => {
+      const ks = root ? root.state || [] : [];
+      if (!ks.length) return '';
+      const k = ks[ks.length - 1];
+      try {
+        location.hash = '#state=' + encodeURIComponent(k.name);
+        await tick();
+        const on = $$('#lm-page-state li.skey.on');
+        if (on.length !== 1 || on[0].dataset.state !== k.name) return 'the key ringed is ' + on.map((li) => li.dataset.state).join();
+        if (css(on[0], 'border-top-color') !== accent()) return 'the key is not ringed in --accent';
+        const r = on[0].getBoundingClientRect();
+        if (r.bottom < 0 || r.top > innerHeight) return 'the key is out of view, at ' + Math.round(r.top);
+        if (css(document.documentElement, 'scroll-behavior') === 'smooth') return 'the page scrolls smoothly';
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    U1: () =>
+      onPage('setup', () => {
+        const pg = $('#lm-page-setup .lm-pg');
+        const choose = $$('#lm-page-setup .chooser a.fl');
+        if (d.folder) {
+          const keys = d.folder.entries.filter((e) => e.key && d.files[e.key]).map((e) => e.key);
+          const bad = is('the chooser', choose.map((a) => a.dataset.file).join(), keys.join());
+          if (bad) return bad;
+          for (const a of choose) if (a.getBoundingClientRect().height < 40) return 'a chooser link is ' + Math.round(a.getBoundingClientRect().height) + ' px high';
+          if (choose.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.dataset.file).join() !== firstKey) return 'the chooser does not mark the looprail shown';
+        } else if (choose.length) return 'a page of one file has a chooser';
+        if (!root) return '';
+        const head = pg.querySelector('.lm-phead');
+        return (
+          is('the heading', head.querySelector('h2').textContent, 'Setup') ||
+          is('the sentence', head.querySelector('p').textContent, 'What ' + root.name + ', ' + base(root.path) + ', sets up around its steps.') ||
+          is('the blocks', groupTitles().join(' | '), setupTitles(root).join(' | ')) ||
+          tallLinks(pg) ||
+          fits('on Setup')
+        );
+      }),
+    U2: () =>
+      onPage('setup', () => {
+        const g = group('config.tmpdirs');
+        const want = root ? root.tmpdirs || [] : [];
+        if (!want.length) return g ? 'a Temp folders block shows' : '';
+        const lis = [...g.querySelectorAll('.list > li')];
+        return is('the temp folders', lis.map((li) => li.querySelector('.inname').textContent).join(), want.join()) || (lis.every((li) => li.querySelector('.type').textContent === 'environment variable of every step') ? '' : 'a temp folder does not say it is a variable of every step');
+      }),
+    U3: () =>
+      onPage('setup', () => {
+        const g = group('config');
+        const want = root ? root.config || [] : [];
+        if (!want.length) return g ? 'a Config block shows' : '';
+        const bad = is('the config keys', [...g.querySelectorAll('dl > div > dt')].map((x) => x.textContent).join(), want.map((c) => c.key).join());
+        if (bad) return bad;
+        return [...g.querySelectorAll('dl > div > dd')].every((x) => x.querySelector('.hl')) ? tokensRight(g) : 'a config value is not coloured';
+      }),
+    U4: () =>
+      onPage('setup', () => {
+        const g = group('inputs');
+        const want = root ? root.inputs || [] : [];
+        if (!want.length) return g ? 'an Inputs block shows' : '';
+        const lis = [...g.querySelectorAll('.list > li')];
+        const bad = is('the inputs', lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((i) => i.name).join());
+        if (bad) return bad;
+        for (const [i, x] of want.entries()) {
+          const li = lis[i];
+          if (x.group === 'derived' && x.value !== undefined && !li.querySelector('.inhead').textContent.includes('derived from ' + x.value)) return x.name + ' does not say what it is derived from';
+          if (x.group !== 'derived' && x.schema && x.schema.type && !li.querySelector('.inhead .type .hl .t-type')) return x.name + ' shows no type word';
+          const used = li.querySelector('.used');
+          const b = x.read_by.length ? is('the readers of ' + x.name, [...used.querySelectorAll('a.sl')].map((a) => a.dataset.key).join(), x.read_by.join()) : is('the readers of ' + x.name, used.textContent, "Read by no step's template.");
+          if (b) return b;
+        }
+        return tokensRight(g);
+      }),
+    U6: () =>
+      onPage('setup', () => {
+        const g = group('limits');
+        const want = root ? root.limits || [] : [];
+        if (!want.length) return g ? 'a Limits block shows' : '';
+        const rows = [...g.querySelectorAll('tbody tr')];
+        const bad = is('the limits', rows.map((tr) => tr.querySelector('td code').textContent).join(), want.map((l) => l.key).join());
+        if (bad) return bad;
+        for (const [i, l] of want.entries()) {
+          const tr = rows[i];
+          const slots = [...tr.querySelectorAll('.slots i')];
+          if (l.max_parallel > 0) {
+            const b = is('the slots of ' + l.key, slots.length, Math.min(16, l.max_parallel)) || is('the number of ' + l.key, tr.querySelector('.lnum') && tr.querySelector('.lnum').textContent, String(l.max_parallel));
+            if (b) return b;
+            const on = slots.filter((s) => s.classList.contains('on'));
+            const c = is('the filled slots of ' + l.key, on.length, filledOf(l));
+            if (c) return c;
+            const kind = (byName.get(l.steps[0]) || {}).kind;
+            const paint = kind ? probe('var(--f-' + kind + ', var(--edge))', 'background-color') : probe('var(--edge)', 'background-color');
+            if (on.length && css(on[0], 'background-color') !== paint) return 'a slot of ' + l.key + ' is ' + css(on[0], 'background-color') + ', not the fill of ' + (kind || '--edge');
+          } else if (slots.length) return l.key + ', which nothing caps, draws slots';
+          const d3 = is('the steps of ' + l.key, [...tr.querySelectorAll('td:last-child a.sl')].map((a) => a.dataset.key).join(), l.steps.join());
+          if (d3) return d3;
+        }
+        return css(g, 'grid-column-end') === '-1' ? fits('on Setup') : 'the Limits block is not wide';
+      }),
+    U7: () =>
+      onPage('setup', () => {
+        const g = group('agents');
+        const want = root ? root.agents || [] : [];
+        if (!want.length) return g ? 'a Named agents block shows' : '';
+        const lis = [...g.querySelectorAll(':scope > .list > li')];
+        const bad = is('the agents', lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((a) => a.name).join());
+        if (bad) return bad;
+        for (const [i, a] of want.entries()) {
+          const li = lis[i];
+          if (!li.querySelector('.inhead').textContent.includes('lifetime ' + a.lifetime)) return a.name + ' does not say its lifetime';
+          const llm = [...li.querySelectorAll('ol.llm > li')];
+          if (llm.length !== a.llm.length) return a.name + ' shows ' + llm.length + ' llm rows, want ' + a.llm.length;
+          for (const [j, l] of a.llm.entries()) {
+            const b = is('the keys of llm ' + j + ' of ' + a.name, [...llm[j].querySelectorAll('dt')].map((x) => x.textContent).join(), Object.keys(l).join());
+            if (b) return b;
+          }
+          const used = li.querySelector('.used');
+          if (a.operator !== used.textContent.includes("The run's operator")) return a.name + (a.operator ? ' is not marked as the operator' : ' is marked as the operator');
+          const c = a.steps.length ? is('the users of ' + a.name, [...used.querySelectorAll('a.sl')].map((x) => x.dataset.key).join(), a.steps.join()) : used.textContent.includes('Used by no step.') ? '' : a.name + ': ' + used.textContent;
+          if (c) return c;
+        }
+        return tokensRight(g);
+      }),
+    U8: () =>
+      onPage('setup', () => {
+        const g = group('operator');
+        const op = root && root.operator;
+        if (!op) return g ? 'an Operator block shows' : '';
+        if (!g) return 'no Operator block';
+        if (op.agent && g.querySelector('.inhead .inname').textContent !== 'agent = ' + JSON.stringify(op.agent)) return 'the operator reads ' + g.querySelector('.inhead').textContent;
+        if (op.source_span) {
+          const code = g.querySelector('figure.srcf pre.code');
+          const bad = is("the operator's lines", code && code.textContent, sourceLines(op.source_span).join('\n'));
+          if (bad) return bad;
+        }
+        if (op.brief && op.brief.text && g.querySelector('pre.brieftext').textContent !== op.brief.text) return "the operator's brief is not as written";
+        return tokensRight(g);
+      }),
+    U9: () =>
+      onPage('setup', () => {
+        const g = group('outputs');
+        const want = root ? root.outputs || [] : [];
+        if (!want.length) return g ? 'an Outputs block shows' : '';
+        const lis = [...g.querySelectorAll('.list > li')];
+        const bad = is('the outputs', lis.map((li) => li.querySelector('.inname').textContent).join(), want.map((o) => o.name).join());
+        if (bad) return bad;
+        for (const [i, o] of want.entries()) if (lis[i].querySelector('.type code.hl').textContent !== o.from) return o.name + ' is not from ' + o.from;
+        return tokensRight(g);
+      }),
+    U10: () =>
+      onPage('setup', () => {
+        for (const t of root ? otherTables(root) : []) {
+          const g = group(t.name);
+          if (!g) return 'no block for [' + t.name + ']';
+          const code = g.querySelector('figure.srcf pre.code');
+          const lines = sourceLines(t.source_span).join('\n');
+          const bad = is('the title of [' + t.name + ']', g.querySelector('h3').textContent, '[' + t.name + ']') || is('the lines of [' + t.name + ']', code && code.textContent, lines);
+          if (bad) return bad;
+          const hid = [...code.querySelectorAll('.t-hid')];
+          if (hid.length !== lines.split(d.hidden).length - 1 || !hid.every(hidSpan)) return '[' + t.name + '] has ' + hid.length + ' masked values';
+          const tok = tokensRight(g);
+          if (tok) return tok;
+        }
+        return '';
+      }),
+    U13: () =>
+      onPage('setup', () =>
+        envGroup('request', (li, e) => {
+          const v = li.querySelector('[data-row="value"] dd');
+          if (!v) return e.name + ' shows no value';
+          if (e.value.includes(d.hidden)) {
+            const want = d.hidden + (e.takes && e.takes.length ? ' · takes ' + e.takes.join(', ') : '');
+            if (!hidSpan(v.firstElementChild)) return e.name + "'s value is no placeholder";
+            return is(e.name + "'s value", v.textContent, want);
+          }
+          if (!v.querySelector('code .hl')) return e.name + "'s template is not coloured";
+          return is(e.name + "'s value", v.textContent, e.value) || tokensRight(v);
+        }),
+      ),
+    U14: () => onPage('setup', () => envGroup('environment', (li, e) => (li.querySelector('[data-row="value"]') ? e.name + ' shows a value' : is(e.name + "'s note", li.querySelector('.inhead .type').textContent, 'set outside the file')))),
+    U15: () =>
+      onPage('setup', () =>
+        envGroup('provided', (li, e) => {
+          if (li.querySelector('[data-row="value"]')) return e.name + ' shows a value';
+          const scanned = e.at.some((a) => a.step);
+          const t = li.querySelector('.inhead .type').textContent;
+          if (!t.startsWith('looprail sets it when the run starts')) return e.name + "'s note reads " + t;
+          if (scanned !== li.classList.contains('found') || scanned !== t.includes("found in the command's text")) return e.name + (scanned ? ' is not marked as found in a command' : ' is marked as found in a command');
+          if (e.at.some((a) => a.table === 'config.tmpdirs') && !li.querySelector('a.bl[data-block="config.tmpdirs"]')) return e.name + ' does not link to the Temp folders';
+          return '';
+        }),
+      ),
+    U16: () =>
+      onPage('setup', () => {
+        const g = $('#lm-page-setup .eg[data-group="command"]');
+        if (g && g.querySelector('h4').textContent !== 'Read in a command (a reading of the text, not a declaration)') return 'the heading reads ' + g.querySelector('h4').textContent;
+        return envGroup('command', (li, e) => {
+          if (li.querySelector('[data-row="value"]')) return e.name + ' shows a value';
+          if (!li.classList.contains('found') || css(li, 'border-top-style') !== 'dashed') return e.name + ' has no dashed outline';
+          return is(e.name + "'s note", li.querySelector('.inhead .type').textContent, "found in the command's text");
+        });
+      }),
+    U5: async () => {
+      const want = root ? lives(root) : [];
+      const bad = await onPage('setup', () => {
+        const g = groups().find((x) => x.querySelector('h3').textContent === 'Values that travel');
+        if (!want.length) return g ? 'a "Values that travel" block shows' : '';
+        if (!g) return 'no "Values that travel" block';
+        const lis = [...g.querySelectorAll('ol.life > li')];
+        const b = is('the values that travel', lis.map((li) => li.querySelector('b code').textContent).join(), want.map((l) => 'steps.' + l.step + '.outputs.' + l.output).join());
+        if (b) return b;
+        for (const [i, l] of want.entries()) {
+          const got = [...lis[i].querySelectorAll('a.sl')].map((a) => a.dataset.key);
+          const c = is('the steps of ' + l.output, got.join(), [l.step, ...l.readers].join());
+          if (c) return c;
+          if (!lis[i].textContent.includes(l.step + ' makes it')) return l.output + ' does not say who makes it';
+        }
+        return '';
+      });
+      return bad;
+    },
+    U12: async () => {
+      const bad = await onPage('setup', () =>
+        envGroup('set', (li, e) => {
+          const v = li.querySelector('[data-row="value"] dd');
+          return v && v.children.length === 1 && hidSpan(v.firstElementChild) && v.textContent === d.hidden ? '' : e.name + "'s value reads " + (v && v.textContent);
+        }),
+      );
+      if (bad) return bad;
+      const e = root && (root.env || []).find((x) => x.at.some((a) => a.step && byName.has(a.step)));
+      return e ? follows('#setup', () => $$('#lm-page-setup li.env').find((li) => li.dataset.name === e.name && li.dataset.group === e.group).querySelector('[data-row="where"] a.sl')) : '';
+    },
+    U11: async () => {
+      if (!root) return '';
+      const bad = await onPage('setup', () => {
+        const g = group('env');
+        if (!g) return 'no "Environment and secrets" block';
+        const rows = root.env || [];
+        const want = rows.length
+          ? 'The variables and request secrets ' + base(root.path) + ' sets, sends and reads. Values are hidden; a value that is only {{ … }} is shown, because it names where the value comes from. Anything written elsewhere in the file is shown as written.'
+          : root.name + ' sets no environment variable, sends no request header and reads none from the environment.';
+        const b =
+          is('the heading', g.querySelector('h3').textContent, 'Environment and secrets') ||
+          is('the sentence', g.querySelector(':scope > p.from').textContent, want) ||
+          is('the groups', [...g.querySelectorAll('.eg')].map((x) => x.dataset.group + ':' + x.querySelector('h4').textContent).join(), envOrder.filter(([k]) => rows.some((e) => e.group === k)).map(([k, h]) => k + ':' + h).join()) ||
+          (rows.length || !('env' in root) ? '' : 'env is in the document with no row') ||
+          (css(g, 'grid-column-end') === '-1' ? '' : 'the block is not wide') ||
+          fits('on Setup');
+        if (b) return b;
+        const titles = groupTitles();
+        const at = titles.indexOf('Environment and secrets');
+        if (titles.slice(0, at).some((x) => !x.startsWith('Temp folders') && !x.startsWith('Config'))) return 'the block comes after ' + titles.slice(0, at).join(', ');
+        for (const li of g.querySelectorAll('li.env')) {
+          const e = rows.filter((x) => x.group === li.dataset.group)[[...g.querySelectorAll('li.env[data-group="' + li.dataset.group + '"]')].indexOf(li)];
+          if (!e || e.name !== li.dataset.name) return 'the row ' + li.dataset.name + ' is not in env';
+          const where = li.querySelector('[data-row="where"] dd');
+          if (where.querySelectorAll('a, code').length < e.at.length) return li.dataset.name + ' names ' + where.textContent + ' for ' + e.at.length + ' places';
+          const used = li.querySelector('[data-row="used by"] dd');
+          const c = is('the users of ' + e.name, used ? [...used.querySelectorAll('a.sl')].map((a) => a.dataset.key).join() : '', e.used_by.filter((n) => byName.has(n)).join()) || tallLinks(li);
+          if (c) return c;
+        }
+        return '';
+      });
+      if (bad) return bad;
+      // A table link stays on Setup, at its block, with the focus on the
+      // block's heading, and the address keeps it.
+      const tlink = await onPage('setup', () => {
+        const a = $('#lm-page-setup .env a.bl[data-block]');
+        return a ? a.dataset.block + '|' + (a.dataset.to || '') : '';
+      });
+      if (!tlink) return '';
+      const [name, to] = tlink.split('|');
+      try {
+        $$('#lm-page-setup .env a.bl[data-block]').find((a) => a.dataset.block === name).click();
+        await tick();
+        if (!location.hash.startsWith('#setup') || block() !== name) return 'a table link writes ' + location.hash;
+        if (to && at() !== to) return 'a table link of another looprail writes ' + location.hash;
+        const g = group(name);
+        if (!g || document.activeElement !== g.querySelector('h3')) return 'a table link leaves the focus on ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 60));
+        const r = g.getBoundingClientRect();
+        if (r.top < -1 || r.top > innerHeight) return 'a table link leaves its block at ' + Math.round(r.top);
+        const there = location.hash;
+        location.hash = '#map';
+        await tick();
+        location.hash = there;
+        await tick();
+        const g2 = group(name);
+        if (!g2 || block() !== name || g2.getBoundingClientRect().top > innerHeight) return 'the address ' + there + ' does not come back to its block';
+        return '';
+      } finally {
+        await home();
+      }
+    },
+    U17: async () => {
+      if (!root) return '';
+      const want = (root.env_below || []).filter((b) => b.names > 0 && byName.has(b.step) && byName.get(b.step).runs);
+      const bad = await onPage('setup', () => {
+        const got = $$('#lm-page-setup [data-block="env"] a.dive[data-below]');
+        const b = is('the nested lines', got.map((a) => a.textContent).join(' | '), want.map((b) => b.step + ' runs ' + base(byName.get(b.step).runs.path) + ': ' + many(b.names, 'name', 'names')).join(' | '));
+        if (b) return b;
+        for (const a of got) if (a.getBoundingClientRect().height < 40) return 'a nested line is ' + Math.round(a.getBoundingClientRect().height) + ' px high';
+        return '';
+      });
+      if (bad || !want.length) return bad;
+      const b = want[0];
+      const child = d.files[byName.get(b.step).runs.file];
+      try {
+        await onPage('setup', () => '');
+        $$('#lm-page-setup [data-block="env"] a.dive[data-below]').find((a) => a.dataset.below === b.step).click();
+        await tick();
+        if (!location.hash.startsWith('#setup') || at() !== b.step || block() !== 'env') return 'a nested line writes ' + location.hash;
+        const rows = $$('#lm-page-setup [data-block="env"] li.env').map((li) => li.dataset.group + ':' + li.dataset.name);
+        const c = is("the child's rows", rows.join(), envOrder.flatMap(([k]) => (child.env || []).filter((e) => e.group === k).map((e) => k + ':' + e.name)).join()) || is('the rows the line counts', rows.length, b.names);
+        if (c) return c;
+        if (!$('#lm-page-setup .lm-phead').textContent.includes(child.name)) return "dived in, Setup does not show the child's";
+        return fits('on Setup dived in');
+      } finally {
+        await home();
+      }
+    },
+
+    B2: async () => (await chipWalk()) || layerRow('B2'),
+    C1: () => layerRow('C1'),
+    C2: () => layerRow('C2'),
+    C3: () => layerRow('C3'),
+    C4: () => layerRow('C4'),
+    C5: () => layerRow('C5'),
+    S1: () => layerRow('S1'),
+    S2: () => layerRow('S2'),
+    S3: () => layerRow('S3'),
+    S4: () => layerRow('S4'),
+    S5: () => layerRow('S5'),
+    S6: () => layerRow('S6'),
+    S7: () => layerRow('S7'),
+    S8: () => layerRow('S8'),
+    F1: () => layerRow('F1'),
+    F2: () => layerRow('F2'),
+    F3: () => layerRow('F3'),
+    F4: () => layerRow('F4'),
+    F5: () => layerRow('F5'),
+    X1: () => layerRow('X1'),
+    X2: () => layerRow('X2'),
+    X3: () => layerRow('X3'),
+  };
+
+  // chipWalk checks the Show chips (B2).
+  const chipWalk = async () => {
+    await home();
+    const bar = $('#lm-layers');
+    if (!root) return bar ? 'a page with no file draws the Show chips' : '';
+    if (!bar || !$('#lm-bar').contains(bar) || !(bar.compareDocumentPosition($('#lm-strip')) & Node.DOCUMENT_POSITION_FOLLOWING)) return 'the Show chips are not in the bar over the strip';
+    const chips = () => $$('#lm-layers button.chip[data-layer]');
+    const chip = (l) => chips().find((b) => b.dataset.layer === l);
+    const bad =
+      is('the caption', bar.querySelector('.cap')?.textContent, 'Show') ||
+      is('the chips', chips().map((b) => b.textContent).join(', '), 'Conditions, State, Lifetimes, Facts') ||
+      is('their layers', chips().map((b) => b.dataset.layer).join(), allLayers.join()) ||
+      (chips().every((b) => b.getAttribute('aria-pressed') === 'false') ? '' : 'a chip is pressed with no layer on') ||
+      (innerWidth < 900 ? chips().map(big).find(Boolean) || '' : '');
+    if (bad) return bad;
+    try {
+      // Every set of layers, one chip at a time: each layer's marks show
+      // only while it is on, and then when the file gives it something
+      // to draw. A chip keeps the focus.
+      for (let i = 1; i < 16; i++) {
+        const flip = allLayers[Math.log2((i ^ (i >> 1)) ^ ((i - 1) ^ ((i - 1) >> 1)))];
+        chip(flip).focus();
+        chip(flip).click();
+        const ids = allLayers.filter((_, j) => (i ^ (i >> 1)) & (1 << j));
+        const when = 'with ' + (ids.join('+') || 'no layer') + ': ';
+        if (document.activeElement?.dataset?.layer !== flip) return when + 'the focus left the chip ' + flip;
+        const on = chips().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.layer);
+        if (on.join() !== ids.join()) return when + 'the chips pressed are ' + on.join();
+        if ((/[#&]layers=([^&]*)/.exec(location.hash) || [, ''])[1] !== ids.join('+')) return when + 'the address is ' + location.hash;
+        for (const l of allLayers) {
+          const n = inMap(markers[l]).length;
+          if (!ids.includes(l) && n) return when + n + ' marks of ' + l + ' show with it off';
+          if (ids.includes(l) && !n && has[l]()) return when + 'no mark of ' + l + ' shows with it on';
+        }
+      }
+      // With no layer on, a chip keeps the spotlight and its card, on and
+      // off, and pressed takes --accent.
+      for (const l of allLayers) if (chip(l).getAttribute('aria-pressed') === 'true') chip(l).click();
+      const id = order()[1] || order()[0];
+      stopOf(id).click();
+      const kept = (when) => (sel() === id && $$('#lm-page-map .spot').length === 1 ? '' : 'toggling a layer ' + when + ' ends the spotlight: ' + location.hash);
+      chip('cond').click();
+      const on = kept('on') || (location.hash.includes('layers=cond') ? '' : 'Conditions writes ' + location.hash);
+      if (on) return on;
+      if (css(chip('cond'), 'background-color') !== probe('var(--accent)', 'background-color')) return 'a chip pressed is not --accent';
+      chip('cond').click();
+      return kept('off') || (location.hash.includes('layers=') ? 'Conditions pressed again writes ' + location.hash : '');
+    } finally {
+      if (sel()) $('#lm-strip [data-role="clear"]').click();
+      await home();
+    }
+  };
+
+  // The checks of the rows of the layers, which layerRow runs in one pass
+  // with every layer on, since each layer's marks stand on their own:
+  // layerChecks once, then layerSpot with each stop picked in turn, as
+  // each does, so the address is written a few times only.
+  const zoneCaps = (g) => (wide() ? [...inMap('.zc.top'), ...inMap('.zc.bot')].filter((el) => +el.dataset.g === g) : [...inMap('.vzone > p.cap')].filter((el) => +el.parentElement.dataset.g === g));
+  const lifeIs = (which) => {
+    const ls = livesOf();
+    const firstX = Math.min(...steps.map((s) => xOf(s.name)));
+    const lastX = Math.max(...steps.map((s) => xOf(s.name)));
+    for (const [i, l] of ls.entries()) {
+      if (!which(l)) continue;
+      const of = (sel) => inMap(sel).filter((x) => +x.dataset.life === i);
+      const want = l.spots ? l.steps.length : 1;
+      if (wide()) {
+        const name = of('.ll');
+        const bars = of('.lf');
+        if (name.length !== 1 || name[0].textContent !== l.name) return 'the row of ' + l.name + ' is named ' + (name[0] && name[0].textContent);
+        if (bars.length !== want) return l.name + ' has ' + bars.length + ' bars, want ' + want;
+        for (const b of bars) if (!b.getAttribute('style').includes('--c:var(' + l.colour)) return l.name + "'s bar is not in " + l.colour;
+        const r = bars.map((b) => b.getBoundingClientRect());
+        if (l.whole && !(r[0].left < firstX && r[0].right > lastX)) return l.name + "'s bar does not run along the line";
+        if (l.spots) for (const n of l.steps) if (!r.some((q) => q.left < xOf(n) && q.right > xOf(n))) return l.name + ' has no bar under ' + n;
+        if (!l.whole && !l.spots && !(r[0].left < xOf(l.steps[0]) && r[0].right > Math.max(...l.steps.map(xOf)))) return l.name + "'s bar does not run from " + l.steps[0] + ' to its last reader';
+        if (l.text && !(l.whole ? bars[0] : of('.lfn')[0] || bars[0]).textContent.includes(l.text)) return l.name + ' does not say ' + JSON.stringify(l.text);
+      } else if (i < 5) {
+        const rails = of('path.rail');
+        if (rails.length !== want) return l.name + ' has ' + rails.length + ' rails, want ' + want;
+        if (!rails[0].getAttribute('style').includes('var(' + l.colour)) return l.name + "'s rail is not in " + l.colour;
+        const ys = rails.map((p) => p.getBoundingClientRect());
+        for (const n of l.whole ? steps.map((s) => s.name) : l.steps) if (!ys.some((q) => q.top <= yOf(n) + 1 && q.bottom >= yOf(n) - 1)) return l.name + "'s rail does not reach " + n;
+      }
+    }
+    return '';
+  };
+  // lifeLit fails unless, with id picked, the bars and rails of what
+  // which picks and lives at id stay full, and the others dim.
+  const lifeLit = (which) => (id) => {
+    const ls = livesOf();
+    for (const el of inMap('.lf, .ll, .rail')) {
+      const l = ls[+el.dataset.life];
+      if (!which(l)) continue;
+      if ((l.whole || l.steps.includes(id)) !== (op(el) === 1)) return 'a mark of ' + l.name + ' is at ' + op(el);
+    }
+    return '';
+  };
+  const lifeKinds = { F1: (l) => l.colour === '--edge', F2: (l) => l.colour === '--f-agent' && l.whole, F3: (l) => l.spots, F4: (l) => !l.whole && !l.spots && l.colour !== '--f-agent' };
+  const layerChecks = {
+    B2: () => fits('with every layer on'),
+    C1: () => {
+      const got = (wide() ? inMap('rect.zone') : inMap('.vzone')).map((el) => +el.dataset.g);
+      const bad = same('the zones', got, zonesOf().map((z) => z.g));
+      if (bad) return bad;
+      for (const z of zonesOf().filter((x) => !x.fan)) {
+        const caps = zoneCaps(z.g);
+        const w = is('the captions of stage ' + z.g, caps.map((el) => el.textContent).join(' | '), [z.top, z.bottom].filter(Boolean).join(' | '));
+        if (w) return w;
+        if (wide()) {
+          const r = inMap('rect.zone').find((el) => +el.dataset.g === z.g).getBoundingClientRect();
+          for (const n of z.names) if (!inside({ x: xOf(n), y: yOf(n) }, r, 0)) return n + ' sits outside the zone of its stage';
+          for (const c of caps) {
+            const q = c.getBoundingClientRect();
+            if (!inside({ x: (q.left + q.right) / 2, y: q.top + 2 }, r, 1)) return 'a caption of stage ' + z.g + ' sits outside its zone';
+          }
+        } else {
+          const rows = inMap('.vzone').find((el) => +el.dataset.g === z.g).querySelectorAll(':scope > .vw > .st');
+          const b = same('the steps in the zone of stage ' + z.g, [...rows].map((x) => x.dataset.step), z.names);
+          if (b) return b;
+        }
+      }
+      return '';
+    },
+    C2: () => {
+      for (const z of zonesOf().filter((x) => x.fan)) {
+        const w = is('the captions of the fan of ' + z.names[0], zoneCaps(z.g).map((el) => el.textContent).join(' | '), z.top + ' | ' + z.bottom);
+        if (w) return w;
+      }
+      return '';
+    },
+    C3: () => {
+      for (const b of stops()) {
+        const s = byName.get(b.dataset.step);
+        const wn = b.querySelectorAll('.wn');
+        if (!(s && s.when !== undefined && !zoned(s.name))) {
+          if (wn.length) return b.dataset.step + ' shows its when in words, in a zone or with none';
+          continue;
+        }
+        if (wn.length !== 1) return s.name + ' shows ' + wn.length + ' whens in words';
+        const bad = is(s.name + "'s when", wn[0].textContent, 'when ' + whenWords(s.when)) || is('its title', wn[0].getAttribute('title'), 'when = ' + s.when);
+        if (bad) return bad;
+        if (css(wn[0], 'color') !== probe('var(--edge)')) return s.name + "'s when is not --edge";
+      }
+      return '';
+    },
+    C4: () => {
+      const zs = zonesOf().filter((z) => z.skip);
+      const got = inMap('path.e.skip').map((p) => +p.dataset.g);
+      const bad = same('the skip tracks', got, zs.map((z) => z.g)) || once('the skip tracks', got);
+      if (bad) return bad;
+      const words = inMap('text.sk');
+      if (wide() ? words.length !== zs.length || words.some((t) => t.textContent !== 'or skip') : words.length) return 'the skip tracks have ' + words.length + ' labels on the ' + (wide() ? 'wide' : 'narrow') + ' map';
+      for (const z of zs) {
+        const pts = pointsOf(inMap('path.e.skip').find((x) => +x.dataset.g === z.g), 40);
+        const [a, b] = [pts[0], pts[pts.length - 1]];
+        const [fork, join] = z.skip;
+        if (wide() ? !(a.x > xOf(fork) && b.x < xOf(join)) : !(a.y > yOf(fork) && b.y < yOf(join))) return 'the skip track of stage ' + z.g + ' does not run from ' + fork + ' to ' + join;
+        for (const n of z.names) if (pts.some((q) => inside(q, discOf(n), -3))) return 'the skip track of stage ' + z.g + ' runs through ' + n;
+      }
+      return '';
+    },
+    C5: () => {
+      const backs = steps.filter((s) => s.on_fail && byName.has(s.on_fail.step));
+      const loops = (s) => (s.on_fail.max_loops === undefined ? '' : ' · max_loops ' + s.on_fail.max_loops);
+      const labels = inMap(wide() ? '.lpl' : '.lpn');
+      if (labels.length !== backs.length) return labels.length + ' labels of ways back, want ' + backs.length;
+      for (const s of backs) {
+        const el = labels.find((x) => x.dataset.a === s.name && x.dataset.b === s.on_fail.step);
+        if (!el) return s.name + "'s way back has no label";
+        const want = wide() ? 'on_fail' + loops(s) : 'on_fail: ' + (s.on_fail.ahead ? 'on to ' : 'back to ') + s.on_fail.step + loops(s);
+        const bad = is(s.name + "'s label", el.textContent, want) || (css(el, 'color') === probe('var(--fail)') ? '' : s.name + "'s label is not --fail");
+        if (bad) return bad;
+        if (wide()) {
+          const r = el.getBoundingClientRect();
+          if (!pointsOf(inMap('path.e.fail').find((x) => x.dataset.a === s.name), 80).some((q) => inside(q, r, 2))) return s.name + "'s label is not on its arrow";
+        } else if (!stopOf(s.name).contains(el)) return s.name + "'s label is not under its name";
+      }
+      return '';
+    },
+    S1: async () => {
+      const ks = root.state || [];
+      const rows = inMap('button.srow[data-state]');
+      if (!wide()) return rows.length ? 'the narrow map draws a ledger' : '';
+      const bad = is('the rows', rows.map((b) => b.querySelector('.skn').textContent).join(), ks.map((k) => 'state.' + k.name).join());
+      if (bad || !ks.length) return bad;
+      const cap = inMap('.lc')[0];
+      if (!cap || cap.textContent !== 'State · [state.*]') return 'the ledger is headed ' + JSON.stringify(cap && cap.textContent);
+      if (rows.some((b) => b.getAttribute('aria-pressed') !== 'false')) return 'a row is pressed with no key marked';
+      const first = inMap('.rn').find((x) => +x.dataset.g === 1);
+      for (const b of rows) if (first && b.querySelector('.skn').getBoundingClientRect().right > first.getBoundingClientRect().left) return b.dataset.state + "'s name runs into the first stage";
+      if (rows[0].getBoundingClientRect().top < Math.max(...stops().map((b) => b.getBoundingClientRect().bottom))) return 'the ledger is not under the line';
+      // A row marks its key's steps, and pressed again clears them.
+      const k = ks[0];
+      const row = () => inMap('button.srow').find((x) => x.dataset.state === k.name);
+      row().click();
+      const marks = touch() === k.name ? marked(k) : 'a row writes ' + location.hash;
+      if (marks) return marks;
+      if (row().getAttribute('aria-pressed') !== 'true') return 'the row of the key marked is not pressed';
+      row().click();
+      return touch() || map().classList.contains('has-state') ? 'a row pressed again leaves ' + location.hash : '';
+    },
+    S2: () => (wide() && (root.state || []).length ? markIs('set', (k) => k.set_by, '=') : ''),
+    S3: () => (wide() && (root.state || []).length ? markIs('append', (k) => k.appended_by, '+') : ''),
+    S4: () => (wide() && (root.state || []).length ? markIs('read', (k) => k.read_by, '') : ''),
+    S5: () => {
+      if (wide()) {
+        const bad = (root.state || []).length ? markIs('file', (k) => k.file_read_by.filter((n) => !k.read_by.includes(n)), '') : '';
+        if (bad) return bad;
+        for (const m of inMap('.sm.im')) if (css(m, 'border-top-style') !== 'dashed') return 'a whole-state-file mark is not dashed';
+        return '';
+      }
+      for (const s of steps) {
+        const imp = stopOf(s.name).querySelectorAll('.chips span.sc.imp');
+        if (imp.length !== (s.reads_state_file ? 1 : 0)) return s.name + ' has ' + imp.length + ' whole-state-file chips';
+        if (imp.length && imp[0].textContent !== '$LOOPRAIL_STATE') return s.name + "'s whole-state-file chip reads " + imp[0].textContent;
+      }
+      return '';
+    },
+    S6: () => {
+      const os = inMap('.sm.o');
+      if (!wide()) return os.length ? 'the narrow map draws an output mark' : '';
+      const want = (root.state || []).filter((k) => k.outputs.length);
+      if (os.length !== want.length) return os.length + ' output marks, want ' + want.length;
+      for (const k of want) {
+        const m = rowMarks(k).find((x) => x.dataset.how === 'output');
+        if (!m || m.textContent !== '→') return 'state.' + k.name + ' has no → mark';
+        const r = m.getBoundingClientRect();
+        if (!near((r.left + r.right) / 2, xOf('outputs'), 15)) return 'the → of state.' + k.name + ' is not under outputs';
+      }
+      return '';
+    },
+    S7: () => {
+      const ks = root.state || [];
+      if (!wide()) return inMap('.sln, .gd').length ? 'the narrow map draws the ledger lines' : '';
+      if (!ks.length && !livesOf().length) return inMap('.sln, .gd, .rn').length ? 'a ledger with no row draws lines' : '';
+      for (const k of ks) {
+        const ms = rowMarks(k);
+        const line = inMap('path.sln').filter((p) => p.dataset.state === k.name);
+        if (line.length !== (ms.length > 1 ? 1 : 0)) return 'state.' + k.name + ' has ' + line.length + ' lines for ' + ms.length + ' marks';
+        if (line.length) {
+          const xs = ms.map((m) => (m.getBoundingClientRect().left + m.getBoundingClientRect().right) / 2);
+          const r = line[0].getBoundingClientRect();
+          if (!near(r.left, Math.min(...xs), 2) || !near(r.right, Math.max(...xs), 2)) return 'the line of state.' + k.name + ' does not join its marks';
+        }
+      }
+      const withSteps = [...new Set(steps.map((s) => stageOf(s.name)))];
+      const ticks = inMap('.rn');
+      const numbered = withSteps.map((g) => steps.filter((s) => stageOf(s.name) === g).map((s) => s.number).join('·'));
+      return (
+        same('the guides', inMap('path.gd').map((p) => +p.dataset.g), withSteps) ||
+        same('the ticks', ticks.map((p) => +p.dataset.g), withSteps) ||
+        is('the ticks, with Facts on', withSteps.map((g) => ticks.find((t) => +t.dataset.g === g).textContent).join(' '), numbered.join(' '))
+      );
+    },
+    S8: () => {
+      for (const b of stops()) {
+        const s = byName.get(b.dataset.step);
+        const got = [...b.querySelectorAll('.chips .sc[data-state]')].map((c) => (c.querySelector('i') ? c.querySelector('i').textContent : c.querySelector('svg') ? 'eye' : '?') + c.dataset.state);
+        const bad = is(b.dataset.step + "'s chips", got.join(' '), (wide() || !s ? [] : chipsOf(s)).join(' '));
+        if (bad) return bad;
+      }
+      return '';
+    },
+    F1: () => lifeIs(lifeKinds.F1),
+    F2: () => lifeIs(lifeKinds.F2),
+    F3: () => lifeIs(lifeKinds.F3),
+    F4: () => lifeIs(lifeKinds.F4),
+    F5: () => {
+      const ls = livesOf();
+      const key = inMap('.lkey li');
+      const cap = inMap('.rcap');
+      if (wide()) return key.length || cap.length || inMap('.rail').length ? 'the wide map draws rails' : '';
+      if (!ls.length) return key.length || cap.length ? 'a looprail with nothing that lives across stops draws a key to the rails' : '';
+      const bad =
+        is('the rails heading', cap[0] && cap[0].textContent, 'Lives for') ||
+        is('the key', key.map((li) => li.querySelector('b').textContent).join(' | '), ls.map((l) => l.name).join(' | ')) ||
+        is('the rails', new Set(inMap('path.rail').map((p) => p.dataset.life)).size, Math.min(5, ls.length));
+      if (bad) return bad;
+      const r = map().getBoundingClientRect();
+      const left = Math.min(...inMap('path.rail').map((p) => p.getBoundingClientRect().left));
+      for (const p of inMap('path.rail')) if (p.getBoundingClientRect().right > r.right + 3) return 'a rail runs past the map';
+      for (const b of stops()) if (b.querySelector('.vt').getBoundingClientRect().right > left + 1) return b.dataset.step + "'s words run under the rails";
+      return '';
+    },
+    X1: () => {
+      for (const b of stops()) {
+        const s = byName.get(b.dataset.step);
+        const no = b.querySelectorAll('.si > .no');
+        if (!s) {
+          if (no.length) return b.dataset.step + ' has a number badge';
+          continue;
+        }
+        if (no.length !== 1 || no[0].textContent !== String(s.number)) return s.name + "'s badge reads " + (no[0] && no[0].textContent) + ', want ' + s.number;
+        const d = discOf(s.name);
+        const r = no[0].getBoundingClientRect();
+        if (!(r.left < d.left + 6 && r.top < d.top + 6)) return s.name + "'s badge is not at the disc's top left";
+      }
+      return '';
+    },
+    X2: () => {
+      for (const b of stops()) {
+        const tg = b.querySelectorAll('.tg');
+        const bad = is(b.dataset.step + "'s facts", tg.length ? tg[0].textContent : '', factsOf(b.dataset.step).join(' · ')) || (tg.length > 1 ? b.dataset.step + ' has ' + tg.length + ' lines of facts' : '');
+        if (bad) return bad;
+        if (tg.length && css(tg[0], 'color') !== probe('var(--muted)')) return b.dataset.step + "'s facts are not --muted";
+      }
+      return '';
+    },
+    X3: () => {
+      for (const b of stops()) {
+        const vd = b.querySelectorAll('.vd');
+        const bad = is(b.dataset.step + "'s description", vd.length ? vd[0].textContent : '', wide() ? '' : describe(b.dataset.step));
+        if (bad) return bad;
+        if (vd.length && css(vd[0], '-webkit-line-clamp') !== '2') return b.dataset.step + "'s description is not clamped to two lines";
+      }
+      return '';
+    },
+  };
+  // layerSpot are the checks of how each layer's marks follow the
+  // spotlight: those of the picked stop id stay full, the others dim.
+  const layerSpot = {
+    B2: (id) => fits('with every layer on and ' + id + ' picked'),
+    C1: (id) => {
+      const g = stageOf(id);
+      for (const el of inMap(wide() ? 'rect.zone, .zc' : '.vzone > .cap')) {
+        const at = +(el.dataset.g || el.parentElement.dataset.g);
+        if ((at === g) !== (op(el) === 1)) return 'a mark of the zone of stage ' + at + ' is at ' + op(el);
+      }
+      return '';
+    },
+    C5: (id) => {
+      for (const el of inMap('.lpl, .lpn')) if ((el.dataset.a === id || el.dataset.b === id) !== (op(el) === 1)) return 'the label from ' + el.dataset.a + ' is at ' + op(el);
+      return '';
+    },
+    S1: (id) => {
+      const mine = keysOf(id);
+      const b = inMap('button.srow').find((x) => mine.has(x.dataset.state) !== (op(x) === 1));
+      return b ? 'the row of state.' + b.dataset.state + ' is at ' + op(b) : '';
+    },
+    S8: (id) => {
+      const mine = keysOf(id);
+      const c = inMap('.vt .chips .sc[data-state]').find((x) => mine.has(x.dataset.state) !== (op(x) === 1));
+      return c ? 'a chip of state.' + c.dataset.state + ' is at ' + op(c) : '';
+    },
+    F1: lifeLit(lifeKinds.F1),
+    F2: lifeLit(lifeKinds.F2),
+    F3: lifeLit(lifeKinds.F3),
+    F4: lifeLit(lifeKinds.F4),
+    X1: (id) => {
+      const no = stopOf(id).querySelector('.no');
+      return !no || css(no, 'background-color') === probe('var(--accent)', 'background-color') ? '' : "the picked stop's badge is " + css(no, 'background-color');
+    },
+  };
+  let layerFound = null;
+  const layerRow = async (row) => {
+    if (!root) return '';
+    if (!layerFound) {
+      layerFound = {};
+      const note = (r, bad) => {
+        if (bad && !layerFound[r]) layerFound[r] = bad;
+      };
+      await home();
+      location.hash = '#map&layers=' + allLayers.join('+');
+      await tick();
+      try {
+        for (const [r, fn] of Object.entries(layerChecks)) {
+          try {
+            note(r, await fn());
+          } catch (e) {
+            note(r, 'threw ' + e);
+          }
+        }
+        for (const id of order()) {
+          stopOf(id).click();
+          for (const [r, fn] of Object.entries(layerSpot)) {
+            try {
+              const bad = fn(id);
+              if (bad) note(r, 'with ' + id + ' picked, ' + bad);
+            } catch (e) {
+              note(r, 'with ' + id + ' picked, threw ' + e);
+            }
+          }
+          $('#lm-strip [data-role="clear"]').click();
+        }
+      } finally {
+        await home();
+      }
+    }
+    return layerFound[row] || '';
   };
 
   perStop = {
@@ -976,6 +2355,16 @@ addEventListener('load', () => {
           } else if (hid || dd.textContent !== (e.value || '')) return key + ' ' + e.name + ' reads ' + dd.textContent + ', want ' + e.value;
         }
       }
+      // The agent's lifetime and llm rows are written as the file is.
+      const a = s.agent && (root.agents || []).find((x) => x.name === s.agent);
+      if (a) {
+        const got = ['lifetime', 'llm'].flatMap((k) => [...(ddOf(sec, k)?.querySelectorAll('code.hl') || [])].map((c) => c.textContent));
+        const json = root.format === 'json';
+        const want = [a.lifetime, ...a.llm].map((v, i) => (json || !i ? JSON.stringify(v) : null));
+        for (const [i, w] of want.entries()) {
+          if (w !== null ? got[i] !== w : !(got[i] || '').includes(' = ')) return 'the agent row ' + i + ' reads ' + got[i] + ' in a ' + (json ? 'JSON' : 'TOML') + ' looprail';
+        }
+      }
       for (const k of s.keys.filter((x) => x.role === 'shell' && !x.text.includes(d.hidden))) {
         if (![...ddOf(sec, k.key).querySelectorAll('pre')].some((p) => p.textContent === k.text)) return k.key + ' does not read ' + JSON.stringify(k.text);
       }
@@ -1096,6 +2485,7 @@ addEventListener('load', () => {
         if (code.getAttribute('tabindex') !== '0') return 'the lines take no focus';
         if (!code.querySelector('.hl')) return 'the lines are not coloured';
         for (const t of code.querySelectorAll('.t-tbl')) if (!/^\[/.test(t.textContent)) return 'a table header reads ' + t.textContent;
+        if (root.format !== 'json' && /^\s*#/m.test(code.textContent) && !code.querySelector('.t-com')) return 'a comment of the lines is not coloured as one';
       }
       return tokensRight(insp());
     },

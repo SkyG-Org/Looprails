@@ -360,6 +360,15 @@ func (v mcpView) word(s mcpStep) string {
 			return stateWords[st]
 		}
 	}
+	// A step of the child of a looprail step that was skipped never runs,
+	// so it is skipped too, as the TUI's model says.
+	if i := strings.LastIndex(s.path, "/"); i > 0 {
+		for _, p := range v.steps() {
+			if p.path == s.path[:i] && v.word(p) == stateWords["skipped"] {
+				return stateWords["skipped"]
+			}
+		}
+	}
 	return stateWords[""]
 }
 
@@ -525,10 +534,14 @@ var mcpReaders = map[string]func(v mcpView) []string{
 		}
 		return []string{"running"}
 	},
+	// The steps are the top-level paths: the steps of a looprail step's
+	// child runs are rows under it, which the children read.
 	"steps": func(v mcpView) []string {
 		var out []string
 		for _, s := range v.steps() {
-			out = append(out, s.path[strings.LastIndex(s.path, "/")+1:]+" "+v.word(s))
+			if !strings.Contains(s.path, "/") {
+				out = append(out, s.path+" "+v.word(s))
+			}
 		}
 		return out
 	},
@@ -554,14 +567,33 @@ var mcpReaders = map[string]func(v mcpView) []string{
 	"items": func(v mcpView) []string {
 		var out []string
 		for _, s := range v.steps() {
-			name := s.path[strings.LastIndex(s.path, "/")+1:]
+			if strings.Contains(s.path, "/") {
+				continue
+			}
 			for _, e := range s.execs {
 				if e.Status == "pending" || len(e.Items) == 0 {
 					continue
 				}
 				items := v.items(e)
 				quiet := settled(e.Status) && !slices.ContainsFunc(items, func(it mcpItem) bool { return it.group() == "failed" || it.group() == "asking" })
-				out = append(out, itemRowsOf(name, items, quiet)...)
+				out = append(out, itemRowsOf(s.path, items, quiet)...)
+			}
+		}
+		return out
+	},
+	// The children of each top-level step: the steps of its child runs, a
+	// looprail step's, by their name, and the words of their state.
+	"children": func(v mcpView) []string {
+		var out []string
+		steps := v.steps()
+		for _, s := range steps {
+			if strings.Contains(s.path, "/") {
+				continue
+			}
+			for _, c := range steps {
+				if strings.HasPrefix(c.path, s.path+"/") {
+					out = append(out, s.path+" "+c.path[strings.LastIndex(c.path, "/")+1:]+" "+v.word(c))
+				}
 			}
 		}
 		return out

@@ -18,7 +18,7 @@ The form lists each server with its address, its authorization server and its sc
 2. **Come back.** When the browser is on this machine, looprail takes the sign-in at its redirect address, `http://127.0.0.1:33418/callback`, by itself. Elsewhere, the browser fails to load that address: copy the address it ended on, and paste it into the form.
 
 - Whichever comes first ends that server's sign-in. A pasted address goes straight to the redirect address and is never kept in the run folder.
-- A failed sign-in says why in the server's place: what an authorization server answered shows as its status and error code only, and secrets and the values of `env` variables are hidden. Try again makes a new link.
+- A failed sign-in says why in the server's place: what an authorization server answered, at its token or registration endpoint, shows as its status and error code only, and secrets and the values of `env` variables are hidden. Try again makes a new link.
 - Cancel ends the run before any step, or fails the step that asked.
 - The terminal UI shows the form on the whole screen, its title saying how many servers are done: the servers on the left, and on the right the two numbered steps over the numbered choices. Its paste field says what the address starts with. The page shows one server at a time, in three steps, under `Server 1 of 2`.
 - Over `--std` the form is the `authorize` event, answered by the `authorize` reply. A paste with no address is refused there, on the page and over MCP, and one that reaches the sign-in needs no other answer. Over MCP it is the pending request `authorize`, answered by `provide_looprail_input` with `authorize`. The [protocol](https://looprails.io/guide/#stdio) and the [MCP tools](https://looprails.io/guide/#mcp) say more.
@@ -30,7 +30,7 @@ The form lists each server with its address, its authorization server and its sc
 - Space opens the row, which leads with a `! login` line naming each server and where it stands.
 - `l` on the row signs in, asking first for only the inputs a server's address needs, and runs no step. The mark goes once the grants are there, but for a server whose address comes from the inputs.
 - Esc, `q` or ctrl+c leaves the sign-in screen at once, even while a server does not answer, and cancels the sign-in.
-- A server whose address comes from the inputs always may need a login: each address gets a grant of its own, and `l` always offers the sign-in. A looprail that a looprail step runs gets the inputs of the same names. One run once per `for_each` item takes its inputs from the run, so the run signs in to its servers.
+- A server whose address comes from the inputs always may need a login: each address gets a grant of its own, and `l` always offers the sign-in. A looprail that a looprail step runs gets the inputs of the same names. When the step sets `input`, it gets only those arguments: the sign-in asks for just the inputs that the arguments its servers' addresses need reference, and a server whose address comes from one that references a step or the state may need a login. One run once per `for_each` item takes its inputs from the run, so the run signs in to its servers.
 - `--json` gives such a looprail its `login`, `needed`, `may-need` or `signed-in`, and its `servers`, each with its own.
 
 ## Where grants are kept

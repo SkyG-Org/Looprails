@@ -575,7 +575,9 @@ namespace looprail.live {
       if (execs.some(waiting) && !execs.some((v) => v.status === 'running' && !waiting(v))) return 'waiting';
       const states = execs.map((v) => v.status);
       for (const st of order) if (states.indexOf(st) >= 0) return st;
-      return null;
+      // A step of the child of a looprail step that was skipped never runs.
+      const up = path.lastIndexOf('/');
+      return up > 0 && this.status(path.slice(0, up)) === 'skipped' ? 'skipped' : null;
     }
 
     // keep takes a step view as the server sent it. Its item lines are the
