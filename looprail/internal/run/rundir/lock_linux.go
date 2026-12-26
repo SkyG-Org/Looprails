@@ -23,16 +23,24 @@ import (
 // a sandbox that emulates /proc, holds trusts the lock and its PID, as
 // looprail did before it checked.
 //
-// It is an error when the probe of fdinfo cannot run, and when the fds of
-// pid exist but this process may not read them, as when pid belongs to
-// another user: then nothing says who holds the lock, so no PID is named or
-// signalled. A pid that is not in this PID namespace, as a runner in another
-// container, has no fds here, and holds says it holds nothing.
+// A flock the kernel shows pid holding is proof on its own, so a runner is
+// found holding its lock even while the probe of fdinfo cannot run. With
+// no such flock, holds needs the probe to tell a PID left behind from a
+// /proc that lists no flock: it is an error when the probe cannot run, and
+// when the fds of pid exist but this process may not read them, as when pid
+// belongs to another user. Then nothing says who holds the lock, so no PID
+// is named or signalled. A pid that is not in this PID namespace, as a
+// runner in another container, has no fds here, and holds says it holds
+// nothing.
 func holds(pid int, fi os.FileInfo) (bool, error) {
 	return fdinfo.holds(pid, fi)
 }
 
 func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
+	shown, readErr := showsFlock(pid, fi)
+	if shown {
+		return true, nil
+	}
 	locks, err := p.listsLocks()
 	if err != nil {
 		return false, fmt.Errorf("cannot tell whether process %d holds %s: cannot probe /proc fdinfo: %w", pid, RunLock, err)
@@ -40,6 +48,16 @@ func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
 	if !locks {
 		return true, nil
 	}
+	if readErr != nil {
+		return false, fmt.Errorf("cannot tell whether process %d holds %s: %w", pid, RunLock, readErr)
+	}
+	return false, nil
+}
+
+// showsFlock says the fdinfo of an fd of pid on the file fi names lists a
+// write flock pid took on it. It is an error when the fds of pid exist but
+// this process may not read them.
+func showsFlock(pid int, fi os.FileInfo) (bool, error) {
 	want, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return false, nil
@@ -50,7 +68,7 @@ func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("cannot tell whether process %d holds %s: %w", pid, RunLock, err)
+		return false, err
 	}
 	for _, fd := range fds {
 		var st syscall.Stat_t
@@ -66,20 +84,29 @@ func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
 }
 
 // fdinfoProbe says whether /proc lists the flocks of this process in its
-// fdinfo: it takes one on a file it opens and looks for it there. It keeps
-// only an answer the probe gave. A probe that could not run, with no file
-// to lock, a lock refused or an fdinfo read that fails, keeps nothing and
-// returns its error, so holds names no PID in that call and the next call
-// probes again: a failure never turns the check off. Only a probe that ran
-// and found no flock listed, or no fdinfo at all, says no.
+// fdinfo: it takes one on a file it opens and looks for it there. It tries
+// each of its files in turn, and the first that probes gives the answer. It
+// keeps only an answer a probe gave. When none could probe, with no file to
+// lock, a lock refused or an fdinfo read that fails, it keeps nothing and
+// returns their errors, so holds names no PID it cannot prove in that call
+// and the next call probes again: a failure never turns the check off. Only
+// a probe that ran and found no flock listed, or no fdinfo at all, says no.
 type fdinfoProbe struct {
 	mu    sync.Mutex
 	known bool
 	locks bool
-	open  func() (*os.File, error)
+	// files open the files to probe with, in order.
+	files []func() (*os.File, error)
+	// info is the fdinfo folder of this process.
+	info string
 }
 
-var fdinfo = &fdinfoProbe{open: probeFile}
+var fdinfo = &fdinfoProbe{files: probeFiles, info: "/proc/self/fdinfo"}
+
+// probeFiles are files only this process opens: one in memory when the
+// kernel can make one there, one in TMPDIR, and this process's own fdinfo
+// folder, which needs no room on any file system.
+var probeFiles = []func() (*os.File, error){memfdFile, tempFile, fdinfoFolder}
 
 func (p *fdinfoProbe) listsLocks() (bool, error) {
 	p.mu.Lock()
@@ -95,19 +122,34 @@ func (p *fdinfoProbe) listsLocks() (bool, error) {
 }
 
 func (p *fdinfoProbe) probe() (bool, error) {
-	f, err := p.open()
+	var errs probeErrors
+	for _, open := range p.files {
+		locks, err := p.probeWith(open)
+		if err == nil {
+			return locks, nil
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return false, errors.New("no file to probe with")
+	}
+	return false, errs
+}
+
+func (p *fdinfoProbe) probeWith(open func() (*os.File, error)) (bool, error) {
+	f, err := open()
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
 	var st syscall.Stat_t
 	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
-		return false, err
+		return false, &os.PathError{Op: "fstat", Path: f.Name(), Err: err}
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return false, err
+		return false, &os.PathError{Op: "flock", Path: f.Name(), Err: err}
 	}
-	b, err := os.ReadFile(filepath.Join("/proc/self/fdinfo", strconv.Itoa(int(f.Fd()))))
+	b, err := os.ReadFile(filepath.Join(p.info, strconv.Itoa(int(f.Fd()))))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -117,18 +159,38 @@ func (p *fdinfoProbe) probe() (bool, error) {
 	return flocked(b, os.Getpid(), st.Ino), nil
 }
 
-// probeFile is a file only this process opens, in memory when the kernel
-// can make one there.
-func probeFile() (*os.File, error) {
-	if fd, err := unix.MemfdCreate("looprail-lock-probe", unix.MFD_CLOEXEC); err == nil {
-		return os.NewFile(uintptr(fd), "looprail-lock-probe"), nil
+// probeErrors are the errors of each file a probe tried.
+type probeErrors []error
+
+func (e probeErrors) Error() string {
+	msgs := make([]string, len(e))
+	for i, err := range e {
+		msgs[i] = err.Error()
 	}
+	return strings.Join(msgs, "; ")
+}
+
+func (e probeErrors) Unwrap() []error { return e }
+
+func memfdFile() (*os.File, error) {
+	fd, err := unix.MemfdCreate("looprail-lock-probe", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, os.NewSyscallError("memfd_create", err)
+	}
+	return os.NewFile(uintptr(fd), "looprail-lock-probe"), nil
+}
+
+func tempFile() (*os.File, error) {
 	f, err := os.CreateTemp("", "looprail-lock-probe-")
 	if err != nil {
 		return nil, err
 	}
 	os.Remove(f.Name())
 	return f, nil
+}
+
+func fdinfoFolder() (*os.File, error) {
+	return os.Open("/proc/self/fdinfo")
 }
 
 // flocked says the fdinfo text info lists a write flock that pid took on
