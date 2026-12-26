@@ -364,6 +364,30 @@ def format-part [file: string, text] {
   $text | since-tables
 }
 
+# Only these two schema properties catch up with the loader in
+# internal/spec/tmpdirs.go, which already reads their empty strings as unset.
+# Replace a property with its merge-base shape only if the sole change is
+# wrapping its existing constraint with the empty-string alternative.
+def format-changed [file: string, before, after] {
+  if $file != $schema_file or $before == null or $after == null {
+    return ((format-part $file $before) != (format-part $file $after))
+  }
+  let old = $before | from json | schema-shape
+  mut new = $after | from json | schema-shape
+  for field in [{ name: max_size, keyword: pattern } { name: on_full, keyword: enum }] {
+    let path = ['$defs' tmpdir properties $field.name] | into cell-path
+    let original = $old | get --optional $path
+    if not ($original | describe | str starts-with "record") { continue }
+    let constraint = $original | get --optional $field.keyword
+    if ($original | get --optional type) != "string" or $constraint == null or "anyOf" in ($original | columns) { continue }
+    let wrapped = $original | reject $field.keyword | insert anyOf [{ const: "" } { $field.keyword: $constraint }]
+    if ($new | get --optional $path) == $wrapped {
+      $new = $new | update $path $original
+    }
+  }
+  ($old | to json --raw) != ($new | to json --raw)
+}
+
 # The top-level var declarations of since.go's TEXT, SinceTable and
 # placeTables, without comment lines: the tables that say when each field
 # entered the format. Its functions, such as the walk down a key's fields,
@@ -484,7 +508,7 @@ export def lrp-problems [top: path, root: path, staged: bool] {
   let base = $since.base
   let changes = $since.changes
   let files = $changes | where {|f| format-file $f } | where {|f|
-    (format-part $f (at-base $top $base $f)) != (format-part $f (in-root $root $f))
+    format-changed $f (at-base $top $base $f) (in-root $root $f)
   }
   let rules = if ($changes | any {|f| rule-source $f }) { rule-changes $top $root $base } else { [] }
   let format = $files | append $rules
