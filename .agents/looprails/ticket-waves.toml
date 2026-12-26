@@ -5,7 +5,7 @@
 [metadata]
 name = "Ticket Waves"
 description = "Takes tickets in waves, runs ticket-single on every ticket of a wave at the same time, and starts the next wave only when every ticket before it has landed: its issue is closed, or, when it merges into another branch than main, its pull request into that branch is merged. With wave_issues, it closes each wave's issue once every ticket of the wave has landed."
-spec_version = "1.2.8"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -187,6 +187,12 @@ description = "Runs ticket-single on every open ticket of the wave, at the same 
 needs = ["plan"]
 for_each = "{{ steps.plan.outputs.items }}"
 looprail = ".agents/looprails/ticket-single.toml"
+input = {
+  issue = "{{ each.issue }}",
+  worktrees_root = "{{ each.worktrees_root }}",
+  base = "{{ each.base }}",
+  close = "{{ each.close }}"
+}
 
 [[step.close-waves]]
 kind = "shell"

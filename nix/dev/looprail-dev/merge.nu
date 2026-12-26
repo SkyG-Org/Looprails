@@ -42,7 +42,7 @@ def commit-merge [top: path, remote: string] {
   print --stderr $"Committed the merge of ($remote): (^git -C $top log -1 --oneline | str trim)."
 }
 
-const no_merge = { conflicted: false, clean: [] }
+const no_merge = { conflicted: false, clean: false }
 
 # Commit the work and merge origin/main into the branch, when main moved.
 #
@@ -51,9 +51,8 @@ const no_merge = { conflicted: false, clean: [] }
 # it fetches main, and when the branch does not hold origin/main, commits
 # everything in the checkout with MESSAGE, through commit-message, and merges
 # origin/main with --no-commit, whose commit keeps git's default message. --remote merges another origin/<branch> instead, such as the
-# ticket branch a change leaves. Prints {"conflicted": <bool>, "clean": [...]}:
-# clean holds one item, the checkout as `worktree`, when the merge went through
-# and is open, for the auto-fixes and the checks to run on; otherwise it is empty.
+# ticket branch a change leaves. The clean flag is true only for an open
+# merge ready for auto-fixes and checks.
 export def "main merge start" [
   message: string = "" # the commit message for the work; empty merges nothing
   --remote: string = "origin/main" # the remote branch to merge in
@@ -81,14 +80,14 @@ export def "main merge start" [
   if $merge.exit_code != 0 and ($files | is-empty) {
     error make --unspanned { msg: $"git merge ($remote) failed: exit status ($merge.exit_code)" }
   }
-  let clean = if ($files | is-empty) and (merging $top) { [{ worktree: $top }] } else { [] }
+  let clean = ($files | is-empty) and (merging $top)
   { conflicted: ($files | is-not-empty), clean: $clean } | to json --raw
 }
 
 # Settle the merge `merge start` opened: commit it, or hand back what the
 # coder must fix.
 #
-# Prints {"feedback": [...]}, each entry a {"title", "body"} for the coder.
+# Prints {"needs_fix", "feedback"}, each entry a {"title", "body"} for the coder.
 # With an empty MESSAGE, or no merge open, it is empty and nothing is
 # committed. A merge that conflicted gives one entry to resolve it, and one
 # that merged cleanly but failed a check in the run state's failures gives
@@ -103,16 +102,16 @@ export def "main merge settle" [
   let top = root
   if ($message | str trim | is-empty) or not (merging $top) {
     print --stderr $"No merge of ($remote) is open; nothing to settle."
-    return ({ feedback: [] } | to json --raw)
+    return ({ feedback: [], needs_fix: false } | to json --raw)
   }
   let files = git-files $top diff --name-only --diff-filter=U
   if $conflicted or ($files | is-not-empty) {
-    return ({ feedback: [(conflict-feedback $files $remote)] } | to json --raw)
+    return ({ needs_fix: true, feedback: [(conflict-feedback $files $remote)] } | to json --raw)
   }
   let names = lr-get-state failures | where {|f| ($f.status? | default failed) == failed } | get name
   if ($names | is-not-empty) {
-    return ({ feedback: [(broken-feedback $names $remote)] } | to json --raw)
+    return ({ needs_fix: true, feedback: [(broken-feedback $names $remote)] } | to json --raw)
   }
   commit-merge $top $remote
-  { feedback: [] } | to json --raw
+  { feedback: [], needs_fix: false } | to json --raw
 }

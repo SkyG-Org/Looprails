@@ -5,7 +5,7 @@
 [metadata]
 name = "Merge Main"
 description = "Commits the work and merges origin/main in when main moved, checks a clean merge, and commits it or hands back what the coder must fix; with resolve, has the coder fix it and commits the finished merge instead."
-spec_version = "1.2.8"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -79,17 +79,6 @@ schema = {
   }
 }
 
-[state.feedback]
-description = "What the coder must fix in the open merge, from the last settle, each with a title and a body; empty once the merge is committed."
-schema = {
-  type = "array",
-  items = {
-    type = "object",
-    required = ["title", "body"],
-    properties = { title = { type = "string" }, body = { type = "string" } }
-  }
-}
-
 # ===============
 # Actual Loop
 # ===============
@@ -107,15 +96,8 @@ outputs = {
     schema = { type = "boolean" }
   },
   clean = {
-    description = "One item, the checkout, when the merge went through and is open; otherwise empty.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["worktree"],
-        properties = { worktree = { type = "string" } }
-      }
-    }
+    description = "Whether a clean merge is open for formatting and checks.",
+    schema = { type = "boolean" }
   }
 }
 
@@ -123,15 +105,17 @@ outputs = {
 kind = "looprail"
 description = "Formats, tidies and regenerates a clean merge, so one that leaves generated files stale fixes itself."
 needs = ["merge"]
-for_each = "{{ steps.merge.outputs.clean }}"
+when = "{{ steps.merge.outputs.clean }}"
 looprail = ".agents/looprails/auto-fix.toml"
+input = { worktree = "{{ inputs.worktree }}" }
 
 [[step.checks]]
 kind = "looprail"
 description = "Runs the checks and the tests on a clean merge, and keeps what failed in the state's failures."
 needs = ["auto-fixes"]
-for_each = "{{ steps.merge.outputs.clean }}"
+when = "{{ steps.merge.outputs.clean }}"
 looprail = ".agents/looprails/checks.toml"
+input = { worktree = "{{ inputs.worktree }}" }
 state_update = { append = [{ failures = "{{ outputs.failures }}" }] }
 
 [[step.settle]]
@@ -142,11 +126,15 @@ cwd = "{{ inputs.worktree }}"
 run = [
   "looprail-dev merge settle {{ inputs.merge_main }} {{ steps.merge.outputs.conflicted }} --remote {{ inputs.remote }} > $LOOPRAIL_OUTPUTS && looprail-dev branch publish {{ inputs.checkpoint }}"
 ]
-# code-loop.toml appends this feedback to its state's feedback, whose items
+# code-loop.toml stores this feedback in its state, whose items
 # also hold a review finding's files and evidence, and a looprail loads only
 # when each field the state's items declare is declared here too. So the
 # schema declares them, though a merge never sets either.
 outputs = {
+  needs_fix = {
+    description = "Whether the open merge needs the coder.",
+    schema = { type = "boolean" }
+  },
   feedback = {
     description = "What the coder must fix in the open merge, each with a title, a body and an optional category, which a merge leaves out; empty when the merge was committed or there was none. It never sets files or evidence, which the schema declares only so code-loop can add it to its state's feedback.",
     schema = {
@@ -175,66 +163,30 @@ outputs = {
     }
   }
 }
-state_update = { set = { feedback = "{{ outputs.feedback }}" } }
-
-[[step.resolve-round]]
-kind = "script"
-description = "With resolve, hands the coder the task, the checkout and what settle left; otherwise, or when settle left nothing, hands it nothing."
-needs = ["settle"]
-runtime = "jq"
-input = {
-  resolve = "{{ inputs.resolve }}",
-  task = "{{ inputs.task }}",
-  checkpoint = "{{ inputs.checkpoint }}",
-  worktree = "{{ inputs.worktree }}",
-  feedback = "{{ state.feedback }}"
-}
-script = '''
-{items: (if (.resolve | not) or (.feedback | length) == 0 then [] elif .task == "" then error("resolve needs the task.") else [{task: .task, worktree: .worktree, checkpoint: .checkpoint, feedback: .feedback}] end)}
-'''
-outputs = {
-  items = {
-    description = "One item with the task, the checkout and settle's feedback, which implement takes as inputs; empty without resolve or when settle left none.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["task", "worktree", "feedback"],
-        properties = {
-          checkpoint = { type = "boolean" },
-          task = { type = "string" },
-          worktree = { type = "string" },
-          feedback = {
-            type = "array",
-            items = {
-              type = "object",
-              required = ["title", "body"],
-              properties = {
-                title = { type = "string" },
-                body = { type = "string" }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
 
 [[step.resolve]]
 kind = "looprail"
 description = "The coder fixes what the merge left, until every check passes, and leaves the merge open."
-needs = ["resolve-round"]
-for_each = "{{ steps.resolve-round.outputs.items }}"
+needs = ["settle"]
+when = "{{ inputs.resolve && steps.settle.outputs.needs_fix }}"
 looprail = ".agents/looprails/implement.toml"
+input = {
+  task = "{{ inputs.task }}",
+  worktree = "{{ inputs.worktree }}",
+  checkpoint = "{{ inputs.checkpoint }}",
+  feedback = "{{ steps.settle.outputs.feedback }}"
+}
 
 [[step.resolved]]
 kind = "script-gate"
 description = "Passes without resolve, or once settle left nothing, and otherwise sends the run back to merge, which commits the merge the coder finished."
 needs = ["resolve"]
 runtime = "jq"
-input = { feedback = "{{ state.feedback }}", resolve = "{{ inputs.resolve }}" }
-script = "(.resolve | not) or (.feedback | length) == 0"
+input = {
+  needs_fix = "{{ steps.settle.outputs.needs_fix }}",
+  resolve = "{{ inputs.resolve }}"
+}
+script = "(.resolve and .needs_fix) | not"
 on_fail = "merge"
 max_loops = 3
 

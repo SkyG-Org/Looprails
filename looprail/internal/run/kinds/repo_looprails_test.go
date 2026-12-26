@@ -126,6 +126,76 @@ func TestImplementLoopsBackToCodeWhileChecksFail(t *testing.T) {
 	}
 }
 
+func TestCIFixRunsOnlyOnRedAndReplacesFailures(t *testing.T) {
+	for _, ci := range []string{"green", "red"} {
+		t.Run(ci, func(t *testing.T) {
+			code, s, st := runRepoLooprail(t, "ci-fix.toml", nil, map[string]func(int, *engine.Task) engine.Result{
+				"status": func(int, *engine.Task) engine.Result {
+					return engine.Result{Outputs: map[string]any{"ci": ci, "worktree": ".", "found": map[string]any{"ci": ci}}}
+				},
+				"fix": func(int, *engine.Task) engine.Result {
+					return engine.Result{Outputs: map[string]any{"summary": "fixed"}}
+				},
+				"checks": func(call int, tk *engine.Task) engine.Result {
+					if repoCall(t, tk)["worktree"] != "." {
+						t.Error("checks did not receive the fix checkout")
+					}
+					failures := []any{}
+					if call == 1 {
+						failures = append(failures, failure("lint"))
+					}
+					return engine.Result{Outputs: map[string]any{"failures": failures}}
+				},
+				"push":   func(int, *engine.Task) engine.Result { return engine.Result{} },
+				"report": func(int, *engine.Task) engine.Result { return engine.Result{} },
+			})
+			rounds, pushes := 0, 0
+			if ci == "red" {
+				rounds, pushes = 2, 1
+			}
+			if code != 0 || s.calls["fix"] != rounds || s.calls["checks"] != rounds || s.calls["push"] != pushes || s.calls["report"] != 1 {
+				t.Fatalf("exit %d, calls %v", code, s.calls)
+			}
+			if failures, _ := st.last()["failures"].([]any); len(failures) != 0 {
+				t.Errorf("stale failures %v", failures)
+			}
+		})
+	}
+}
+
+func TestRepoLooprailsPassExplicitInputs(t *testing.T) {
+	for _, dir := range []string{".agents/looprails", "docs/examples"} {
+		root := filepath.Join("..", "..", "..", "..", dir)
+		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() || filepath.Ext(path) != ".toml" {
+				return err
+			}
+			f, err := spec.Load(path)
+			if err != nil {
+				return err
+			}
+			for _, step := range f.Steps {
+				if step.Kind == spec.KindLooprail && !step.HasCallInput() {
+					t.Errorf("%s step %s must specify input", path, step.Name)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func repoCall(t *testing.T, tk *engine.Task) map[string]any {
+	t.Helper()
+	inputs, explicit, err := tk.Step.CallInputs(tk.Step.Child, tk.Scope)
+	if !explicit || err != nil {
+		t.Errorf("%s inputs explicit=%v, err=%v", tk.Step.Name, explicit, err)
+	}
+	return inputs
+}
+
 func TestCodeReviewGatePassesOnTheThirdReviewOrWithNoFeedback(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -148,7 +218,7 @@ func TestCodeReviewGatePassesOnTheThirdReviewOrWithNoFeedback(t *testing.T) {
 					return engine.Result{Outputs: map[string]any{"feedback": []any{}}}
 				},
 				"review": func(call int, tk *engine.Task) engine.Result {
-					item, _ := tk.Item.(map[string]any)
+					item := repoCall(t, tk)
 					if item["base"] != "abc123" || item["summary"] != "done" || item["task"] != "t" || item["worktree"] != "." {
 						t.Errorf("review got the item %v, want the task, worktree, start's base and implement's summary", item)
 					}
@@ -234,7 +304,7 @@ func TestCodeLoopHandsTheReviewsEvidenceToTheCoder(t *testing.T) {
 		},
 		"implement": func(call int, tk *engine.Task) engine.Result {
 			if call == 2 {
-				fed, _ = tk.Item.(map[string]any)["feedback"].([]any)
+				fed, _ = repoCall(t, tk)["feedback"].([]any)
 			}
 			return engine.Result{Outputs: map[string]any{"summary": "done"}}
 		},
@@ -288,10 +358,9 @@ func TestSingleTicketFilesOnlyTheMustFixFindingsWithTheirEvidence(t *testing.T) 
 		} {
 			t.Run(rail.step+"/"+tt.name, func(t *testing.T) {
 				var item map[string]any
-				code, s, _ := runRepoLooprail(t, rail.file, rail.inputs, map[string]func(int, *engine.Task) engine.Result{
-					"existing": outputs(map[string]any{"found": false, "url": "", "branch": "", "base": ""}),
-					rail.step: outputs(map[string]any{"issue": 5, "title": "The ticket", "branch": "b", "worktree": ".", "task": "t", "start": "origin/main",
-						"catch_up": []any{}, "items": []any{map[string]any{"task": "t", "worktree": ".", "merge_main": "m", "base": "main", "remote": "origin/main"}}}),
+				code, s, st := runRepoLooprail(t, rail.file, rail.inputs, map[string]func(int, *engine.Task) engine.Result{
+					"existing":    outputs(map[string]any{"found": false, "url": "", "branch": "", "base": ""}),
+					rail.step:     outputs(map[string]any{"issue": 5, "title": "The ticket", "branch": "b", "worktree": ".", "task": "t", "start": "origin/main"}),
 					"setup":       outputs(nil),
 					"pr":          outputs(map[string]any{"url": "https://github.com/o/r/pull/12"}),
 					"code":        outputs(map[string]any{"must_fix": tt.mustFix, "optional_fix": tt.optional}),
@@ -301,7 +370,7 @@ func TestSingleTicketFilesOnlyTheMustFixFindingsWithTheirEvidence(t *testing.T) 
 					"land":        outputs(nil),
 					"cleanup":     outputs(nil),
 					"followups": func(_ int, tk *engine.Task) engine.Result {
-						item, _ = tk.Item.(map[string]any)
+						item = repoCall(t, tk)
 						return engine.Result{Outputs: map[string]any{"url": "https://github.com/o/r/issues/13"}}
 					},
 				})
@@ -310,6 +379,13 @@ func TestSingleTicketFilesOnlyTheMustFixFindingsWithTheirEvidence(t *testing.T) 
 				}
 				if s.calls["followups"] != tt.filed {
 					t.Fatalf("followups ran %d times, want %d", s.calls["followups"], tt.filed)
+				}
+				wantURL := ""
+				if tt.filed == 1 {
+					wantURL = "https://github.com/o/r/issues/13"
+				}
+				if got := st.last()["follow_up_issue"]; got != wantURL {
+					t.Errorf("follow_up_issue = %v, want %q", got, wantURL)
 				}
 				if tt.filed == 0 {
 					return

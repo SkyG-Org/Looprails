@@ -1352,17 +1352,18 @@ def "test diff --base shows what changed after base and leaves out what a merge 
   rm --recursive --force $top $origin $other
 }
 
+def "test task branch and reuse" [] {
   let task = main task read abc | from json
   assert equal $task.branch "task/ba7816bf8f01"
-  assert equal $task.items.0.checkpoint true
+  assert equal $task.start "origin/main"
   let resumed = main task read abc --reuse $task.branch | from json
   assert equal $resumed.start "origin/task/ba7816bf8f01"
-  assert equal $resumed.catch_up.0.resolve true
+  assert str contains $resumed.task $task.branch
+}
+
 def "test ticket read hands the code loop origin/main as its base" [] {
   let found = ticket-of { number: 7, title: "Fix it", body: "", comments: [], issueType: null } ".worktrees"
-  assert equal $found.items.0.base "origin/main"
-  assert equal $found.items.0.remote "origin/main"
-  assert equal $found.items.0.merge_main "Fix it"
+  assert equal $found.start "origin/main"
   assert equal $found.branch "feature/7/fix-it"
 }
 
@@ -1381,21 +1382,17 @@ def "test ticket read names a ticket branch and hands a task the ticket branch a
   assert equal $ticket.branch "ticket/7/fix-it"
   let task = ticket-of ($issue | merge { number: 9 }) ".worktrees" "ticket/7/fix-it"
   assert equal $task.branch "feature/9/fix-it"
-  assert equal $task.items.0.base "origin/ticket/7/fix-it"
-  assert equal $task.items.0.remote "origin/ticket/7/fix-it"
+  assert equal $task.start "origin/ticket/7/fix-it"
 }
 
 def "test ticket read --reuse starts from the earlier branch and catches it up with the base first" [] {
   let issue = { number: 7, title: "Fix it", body: "", comments: [], issueType: null }
   let fresh = ticket-of $issue ".worktrees" "ticket/3/x"
   assert equal $fresh.start "origin/ticket/3/x"
-  assert equal $fresh.catch_up []
   let reused = ticket-of $issue ".worktrees" "ticket/3/x" "" "bug/7/old"
   assert equal $reused.branch "bug/7/old"
   assert equal $reused.worktree ".worktrees/bug-7-old"
   assert equal $reused.start "origin/bug/7/old"
-  assert equal ($reused.catch_up | length) 1
-  assert equal ($reused.catch_up.0 | reject task) { worktree: ".worktrees/bug-7-old", merge_main: "Fix it", remote: "origin/ticket/3/x", checkpoint: true, resolve: true }
   assert str contains $reused.task "bug/7/old already holds work"
 }
 
@@ -1550,25 +1547,26 @@ def "test merge start opens a merge of a moved main, and settle hands back a con
 
   do $push_main main.txt "main\n"
   "work\n" | save ($top | path join work.txt)
-  assert equal (do $in_top { main merge start "" }) { conflicted: false, clean: [] } "an empty message merges nothing"
+  assert equal (do $in_top { main merge start "" }) { conflicted: false, clean: false } "an empty message merges nothing"
   let start = do $in_top { main merge start "the work" }
-  assert equal $start { conflicted: false, clean: [{ worktree: (^git -C $top rev-parse --show-toplevel | str trim) }] }
+  assert equal $start { conflicted: false, clean: true }
   assert equal (^git -C $top log -1 --format=%s | str trim) "the work"
   assert (merging $top)
 
   { failures: [{ name: docs, status: failed, report: "too long" }] } | to json | save --force $state
   let broken = do $in_top { main merge settle "the work" false }
+  assert $broken.needs_fix
   assert equal ($broken.feedback | get title) ["Fix the checks the merge of origin/main broke"]
   assert str contains $broken.feedback.0.body "fail on it: docs."
   assert (merging $top) "a broken merge stays open"
 
   { failures: [] } | to json | save --force $state
-  assert equal (do $in_top { main merge settle "the work" false }) { feedback: [] }
+  assert equal (do $in_top { main merge settle "the work" false }) { feedback: [], needs_fix: false }
   assert not (merging $top) "a passing merge is committed"
 
   do $push_main file.txt "main side\n"
   "branch side\n" | save --force ($top | path join file.txt)
-  assert equal (do $in_top { main merge start "more work" }) { conflicted: true, clean: [] }
+  assert equal (do $in_top { main merge start "more work" }) { conflicted: true, clean: false }
   let conflict = do $in_top { main merge settle "more work" true }
   assert equal ($conflict.feedback | get title) ["Resolve the conflicts of the merge of origin/main"]
   assert str contains $conflict.feedback.0.body "conflicts in: file.txt."
@@ -2076,6 +2074,7 @@ def main [] {
     { name: "diff snapshots the checkout against the selected remote branch", run: { test diff snapshots the checkout against the selected remote branch } }
     { name: "branch start commits the work once, and with a base commits nothing", run: { test branch start commits the work once, and with a base commits nothing } }
     { name: "diff --base shows what changed after base and leaves out what a merge of origin/main brought, and all of it on main", run: { test diff --base shows what changed after base and leaves out what a merge of origin/main brought, and all of it on main } }
+    { name: "task branch and reuse", run: { test task branch and reuse } }
     { name: "ticket read hands the code loop origin/main as its base", run: { test ticket read hands the code loop origin/main as its base } }
     { name: "ticket read names the branch from the issue type, whatever the labels", run: { test ticket read names the branch from the issue type, whatever the labels } }
     { name: "ticket read names a ticket branch and hands a task the ticket branch as its base", run: { test ticket read names a ticket branch and hands a task the ticket branch as its base } }

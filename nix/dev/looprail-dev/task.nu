@@ -30,11 +30,8 @@ export def "main task read" [
   let remote = $"origin/($base)"
   let continuing = $reuse == $branch
   let brief = if $continuing { $"($task)\n\nBuild on the earlier commits on ($branch) as part of this change." } else { $task }
-  let item = { task: $brief, worktree: $worktree, merge_main: $title, base: $remote, remote: $remote, checkpoint: true }
   {
     title: $title, branch: $branch, worktree: $worktree, task: $brief
     start: (if $continuing { $"origin/($branch)" } else { $remote })
-    items: [$item]
-    catch_up: (if $continuing { [($item | reject base | insert resolve true)] } else { [] })
   } | to json --raw
 }

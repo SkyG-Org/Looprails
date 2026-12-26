@@ -5,7 +5,7 @@
 [metadata]
 name = "Single Task"
 description = "Implements a text task on a checksum branch, opens or resumes a draft pull request, reviews, syncs docs, merges and files remaining must-fix findings in one follow-up issue."
-spec_version = "1.2.8"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -111,21 +111,6 @@ schema = {
   }
 }
 
-[state.feedback]
-description = "What the coder must fix in the last merge of origin/main, each with a title and a body; empty once the merge is committed."
-schema = {
-  type = "array",
-  items = {
-    type = "object",
-    required = ["title", "body"],
-    properties = { title = { type = "string" }, body = { type = "string" } }
-  }
-}
-
-[state.follow_up_urls]
-description = "The URL of the follow-up issue filed for the must_fix findings the last review left; empty when none was filed."
-schema = { type = "array", items = { type = "string" } }
-
 [state.follow_up_issue]
 description = "The follow-up issue filed for the must_fix findings the last review left; empty when none was filed."
 schema = { type = "string" }
@@ -189,35 +174,16 @@ looprail-dev pr scrap {{ steps.existing.outputs.url }} --comment "Closed: a pers
 '''
 ]
 
-[[step.decide]]
-kind = "script"
-description = "Continues the existing branch only when the person chose reuse."
-needs = ["scrap"]
-runtime = "jq"
-input = {
-  choice = "{{ state.reuse }}",
-  branch = "{{ steps.existing.outputs.branch }}"
-}
-script = '''
-if .choice == "reuse" then {reuse: .branch}
-elif .choice == "new" or .choice == "" then {reuse: ""}
-else error("Answer reuse or new.") end
-'''
-on_fail = "ask-reuse"
-max_loops = 3
-outputs = {
-  reuse = {
-    description = "The branch of the pull request the run continues on; empty when it starts afresh.",
-    schema = { type = "string" }
-  }
-}
-
 [[step.task]]
 kind = "shell"
 description = "Derives the branch, worktree and title from the task."
-needs = ["decide"]
+needs = ["scrap"]
 run = [
-  "looprail-dev task read {{ inputs.task }} {{ inputs.worktrees_root }} --base {{ inputs.base }} --reuse {{ steps.decide.outputs.reuse }} > $LOOPRAIL_OUTPUTS"
+  '''
+reuse=''
+if [ {{ state.reuse }} = reuse ]; then reuse={{ steps.existing.outputs.branch }}; fi
+looprail-dev task read {{ inputs.task }} {{ inputs.worktrees_root }} --base {{ inputs.base }} --reuse "$reuse" > "$LOOPRAIL_OUTPUTS"
+'''
 ]
 outputs = {
   title = {
@@ -239,42 +205,6 @@ outputs = {
   start = {
     description = "The ref the worktree's branch starts from: origin/<the reused branch>, or else origin/<base>.",
     schema = { type = "string", minLength = 1 }
-  },
-  catch_up = {
-    description = "One item with the task, the worktree, the merge_main commit message, the remote branch and resolve, which merge-main takes as inputs, when the branch is reused; empty otherwise.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["task", "worktree", "merge_main", "remote", "resolve"],
-        properties = {
-          checkpoint = { type = "boolean" },
-          task = { type = "string" },
-          worktree = { type = "string" },
-          merge_main = { type = "string" },
-          remote = { type = "string" },
-          resolve = { type = "boolean" }
-        }
-      }
-    }
-  },
-  items = {
-    description = "One item with the task, the worktree, the merge_main commit message, the base to review from and the remote branch the change merges into, which the looprail steps take as inputs.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["task", "worktree", "merge_main", "base", "remote"],
-        properties = {
-          checkpoint = { type = "boolean" },
-          task = { type = "string" },
-          worktree = { type = "string" },
-          merge_main = { type = "string" },
-          base = { type = "string" },
-          remote = { type = "string" }
-        }
-      }
-    }
   }
 }
 
@@ -305,15 +235,30 @@ outputs = {
 kind = "looprail"
 description = "On a reused branch, merges origin/<base> in, has the coder resolve the conflicts and fix what the merge broke, and commits the merge, before the work starts; skipped on a new branch."
 needs = ["pr"]
-for_each = "{{ steps.task.outputs.catch_up }}"
+when = "{{ state.reuse == 'reuse' }}"
 looprail = ".agents/looprails/merge-main.toml"
+input = {
+  task = "{{ steps.task.outputs.task }}",
+  merge_main = "{{ steps.task.outputs.title }}",
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true,
+  resolve = true
+}
 
 [[step.code]]
 kind = "looprail"
 description = "The code loop implements the task, merges origin/main in, and reviews the change, keeping the must_fix findings left and the optional_fix ones."
 needs = ["catch-up"]
-for_each = "{{ steps.task.outputs.items }}"
 looprail = ".agents/looprails/code-loop.toml"
+input = {
+  task = "{{ steps.task.outputs.task }}",
+  merge_main = "{{ steps.task.outputs.title }}",
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true,
+  base = "origin/{{ inputs.base }}"
+}
 state_update = {
   append = [
     { must_fix = "{{ outputs.must_fix }}" },
@@ -340,8 +285,12 @@ outputs = {
 kind = "looprail"
 description = "Updates the docs the branch's change since it left main makes out of date."
 needs = ["commit"]
-for_each = "{{ steps.task.outputs.items }}"
 looprail = ".agents/looprails/docs-sync.toml"
+input = {
+  worktree = "{{ steps.task.outputs.worktree }}",
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true
+}
 
 [[step.docs-commit]]
 kind = "shell"
@@ -350,84 +299,27 @@ needs = ["docs"]
 cwd = "{{ steps.task.outputs.worktree }}"
 run = ["looprail-dev branch commit 'Sync the docs' --push"]
 
-[[step.merge-round]]
-kind = "shell"
-description = "Empties the state's feedback before each merge of origin/main."
-needs = ["docs-commit"]
-run = ["echo 'feedback=[]' >> \"$LOOPRAIL_STATE_UPDATES\""]
-
 [[step.merge]]
 kind = "looprail"
-description = "Merges origin/main in again when main moved since the code loop, and commits the merge, or keeps what the coder must fix in it in the state's feedback."
-needs = ["merge-round"]
-for_each = "{{ steps.task.outputs.items }}"
+description = "Merges the latest base branch, resolves conflicts and failed checks, and publishes the finished merge."
+needs = ["docs-commit"]
 looprail = ".agents/looprails/merge-main.toml"
-state_update = { append = [{ feedback = "{{ outputs.feedback }}" }] }
-
-[[step.resolve-round]]
-kind = "script"
-description = "Hands the coder the task and the merge's feedback, or nothing when the merge left none."
-needs = ["merge"]
-runtime = "jq"
 input = {
   task = "{{ steps.task.outputs.task }}",
+  merge_main = "{{ steps.task.outputs.title }}",
   worktree = "{{ steps.task.outputs.worktree }}",
-  feedback = "{{ state.feedback }}"
+  remote = "origin/{{ inputs.base }}",
+  checkpoint = true,
+  resolve = true
 }
-script = "{items: (if (.feedback | length) == 0 then [] else [{task: .task, worktree: .worktree, feedback: .feedback}] end)}"
-outputs = {
-  items = {
-    description = "One item with the task, the worktree and the merge's feedback, which implement takes as inputs; empty when the merge left none.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["task", "worktree", "feedback"],
-        properties = {
-          checkpoint = { type = "boolean" },
-          task = { type = "string" },
-          worktree = { type = "string" },
-          feedback = {
-            type = "array",
-            items = {
-              type = "object",
-              required = ["title", "body"],
-              properties = {
-                title = { type = "string" },
-                body = { type = "string" }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-[[step.resolve]]
-kind = "looprail"
-description = "The coder fixes what the merge left, until every check passes."
-needs = ["resolve-round"]
-for_each = "{{ steps.resolve-round.outputs.items }}"
-looprail = ".agents/looprails/implement.toml"
-
-[[step.merged]]
-kind = "script-gate"
-description = "Passes when the merge was committed, and otherwise sends the run back to merge, which commits the merge the coder finished."
-needs = ["resolve"]
-runtime = "jq"
-input = { feedback = "{{ state.feedback }}" }
-script = "(.feedback | length) == 0"
-on_fail = "merge-round"
-max_loops = 3
 
 [[step.land]]
 kind = "shell"
 description = "Marks the pull request ready, merges it and removes the remote branch."
-needs = ["merged"]
+needs = ["merge"]
 cwd = "{{ steps.task.outputs.worktree }}"
 run = ["looprail-dev pr merge {{ steps.pr.outputs.url }}"]
-on_fail = "merge-round"
+on_fail = "merge"
 max_loops = 2
 
 [[step.findings]]
@@ -441,74 +333,47 @@ input = {
   commit = "{{ steps.commit.outputs.sha }}",
   must_fix = "{{ state.must_fix }}"
 }
-script = '''
-  def once: reduce .[] as $x ([]; if index([$x]) == null then . + [$x] else . end);
-  def merged: reduce .[] as $f ([];
-    (map(.title) | index([$f.title])) as $i
-    | if $i == null then . + [$f]
-      else .[$i].files = ((.[$i].files // []) + ($f.files // []) | once)
-        | .[$i].evidence = ((.[$i].evidence // []) + ($f.evidence // []) | once) end);
-  def heading: (if (.category // "") != "" then "\(.category): " else "" end) + .title;
-  .title as $title | .pr as $pr | .commit as $commit
-  | ($pr | split("/") | last | tonumber? // null) as $review
-  | (.must_fix | merged) as $found
-  | if ($found | length) == 0 then {items: []}
-    else {items: [{
-      title: "🚨 Follow-ups for PR #\($review): \($title)",
-      body: (["## Summary", "The review of PR #\($review) left these must-fix findings. The change merged in \($pr).",
-              "## Must-fix", ($found | map("### \(heading)\n\n\(.body)") | join("\n\n")),
-              "## Acceptance criteria", "Each finding is fixed, or closed with a reason."] | join("\n\n")),
-      type: "follow-up",
-      urgent: true,
-      evidence: [$found[] | {heading: heading, category: (.category // ""), evidence: (.evidence // []), commit: $commit}
-                 + (if $review == null then {} else {review: $review} end)],
-      labels: (["review-finding"] + [$found[] | .category // "" | select(. != "") | "review:\(.)"] | once)
-    }]} end
-'''
+file = "findings.jq"
 outputs = {
-  items = {
-    description = "The one follow-up issue to file, as file-issue.toml takes it; empty when the last review left no must_fix finding.",
+  needed = {
+    description = "Whether any must-fix findings remain.",
+    schema = { type = "boolean" }
+  },
+  title = { description = "The follow-up title.", schema = { type = "string" } },
+  body = {
+    description = "The deduplicated findings.",
+    schema = { type = "string" }
+  },
+  evidence = {
+    description = "The evidence for each finding.",
     schema = {
       type = "array",
       items = {
         type = "object",
-        required = ["title", "body", "type", "urgent", "evidence", "labels"],
+        required = ["heading", "evidence"],
         properties = {
-          title = { type = "string" },
-          body = { type = "string" },
-          type = { type = "string" },
-          urgent = { type = "boolean" },
+          heading = { type = "string", minLength = 1 },
+          category = { type = "string" },
+          review = { type = "integer", minimum = 1 },
+          commit = { type = "string" },
           evidence = {
             type = "array",
             items = {
               type = "object",
-              required = ["heading", "evidence"],
+              required = ["quote", "source"],
               properties = {
-                heading = { type = "string", minLength = 1 },
-                category = { type = "string" },
-                review = { type = "integer", minimum = 1 },
-                commit = { type = "string" },
-                evidence = {
-                  type = "array",
-                  items = {
-                    type = "object",
-                    required = ["quote", "source"],
-                    properties = {
-                      quote = { type = "string" },
-                      source = { type = "string" }
-                    }
-                  }
-                }
+                quote = { type = "string" },
+                source = { type = "string" }
               }
             }
-          },
-          labels = {
-            type = "array",
-            items = { type = "string", minLength = 1 }
           }
         }
       }
-    }
+    },
+  },
+  labels = {
+    description = "Labels for the finding categories.",
+    schema = { type = "array", items = { type = "string", minLength = 1 } }
   }
 }
 
@@ -516,24 +381,17 @@ outputs = {
 kind = "looprail"
 description = "Files the one follow-up issue through file-issue.toml, without asking a person, and keeps its URL; skipped when the last review left no must_fix finding."
 needs = ["findings"]
-for_each = "{{ steps.findings.outputs.items }}"
+when = "{{ steps.findings.outputs.needed }}"
 looprail = ".agents/looprails/file-issue.toml"
-state_update = { append = [{ follow_up_urls = "{{ outputs.url }}" }] }
-
-[[step.follow-up]]
-kind = "script"
-description = "Keeps the filed follow-up issue's URL, or empty when the last review left no must_fix finding, for the run to hand back."
-needs = ["followups"]
-runtime = "jq"
-input = { follow_up_urls = "{{ state.follow_up_urls }}" }
-script = '{follow_up_issue: (.follow_up_urls[0] // "")}'
-outputs = {
-  follow_up_issue = {
-    description = "The follow-up issue URL, if filed.",
-    schema = { type = "string" }
-  }
+input = {
+  title = "{{ steps.findings.outputs.title }}",
+  body = "{{ steps.findings.outputs.body }}",
+  type = "follow-up",
+  urgent = true,
+  labels = "{{ steps.findings.outputs.labels }}",
+  evidence = "{{ steps.findings.outputs.evidence }}"
 }
-state_update = { set = { follow_up_issue = "{{ outputs.follow_up_issue }}" } }
+state_update = { set = { follow_up_issue = "{{ outputs.url }}" } }
 
 [[step.cleanup]]
 kind = "shell"

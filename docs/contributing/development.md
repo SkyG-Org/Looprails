@@ -137,6 +137,10 @@ The release does not sync the docs. `looprail-dev release docs` commits and push
 
 The run hands back the release's link and its tag. `publish` creates the release with your `gh`, so it starts `.github/workflows/pages.yml`, which deploys the site from that tag to GitHub Pages, as [The website](site.md#deploying-it) says. It also starts `.github/workflows/python-release.yml`, which attaches the Python package to that release, as [The Python package](#the-python-package) says.
 
+### Nested looprails
+
+In `.agents/looprails/` and `docs/examples/`, always set `input` on a `kind = "looprail"` step. Use `input = {}` to pass no arguments. An explicit mapping disables all implicit matching by name, including fields of a `for_each` item. Omitted arguments use the child’s defaults.
+
 ### Single tasks and tickets
 
 Use `task-single.toml` with a text `task` or `ticket-single.toml` with an issue number. The task branch is `task/<hash>`, where the hash is the first 12 hex digits of SHA-256 over the exact task text. Repeating the task offers to reuse its open pull request or start over. Both workflows push coder changes before checks, leave open merges for the merge step to commit and push, and file remaining must-fix findings in one follow-up issue after landing.
