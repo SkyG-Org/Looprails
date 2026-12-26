@@ -430,17 +430,18 @@ namespace looprail.linemap.app {
     });
     dialog.addEventListener('keydown', (e) => {
       if (e.isComposing) return;
+      const down = e.key === 'ArrowDown';
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         close();
       } else if (e.key === 'Enter' && e.target === search) {
         rows.find(({ row }) => !row.hidden)?.row.click();
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      } else if (down || e.key === 'ArrowUp') {
         e.preventDefault();
         const visible = rows.filter(({ row }) => !row.hidden);
         const i = visible.findIndex(({ row }) => row === e.target);
-        const next = e.key === 'ArrowDown' ? i + 1 : i < 0 ? visible.length - 1 : i - 1;
+        const next = down ? i + 1 : i < 0 ? visible.length - 1 : i - 1;
         (visible[next]?.row || search).focus();
       }
     });
