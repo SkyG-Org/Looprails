@@ -14,8 +14,8 @@
 //
 // A template that does not parse, escape or type-check fails generation,
 // naming its file, line and column, and so does a construct the renderers
-// do not support. A new page or fragment is a template a target lists, and
-// a new target is an entry of targets.
+// do not support. A new page or fragment is a template a target lists, as
+// an entry or a part, and a new target is an entry of targets.
 //
 // tmplgen imports text/template and html/template, which nothing the binary
 // links may: TestTheBinaryLinksNoTemplate holds that.
@@ -63,13 +63,18 @@ var targets = []*target{
 		},
 	},
 	{
-		Dir:    "internal/front/web/simple",
-		HTML:   true,
-		Files:  []string{"assets/page.html.tmpl"},
-		Funcs:  "funcs",
-		Writer: "*bytes.Buffer",
-		Entries: append([]entry{{Template: "page.html.tmpl", Func: "renderPage", Dot: "doc"}},
-			partEntries("head", "ident", "state", "slots", "runclock", "inputs", "now", "op", "views", "time", "gen", "genlive", "genrest", "stack", "detail", "details", "end")...),
+		Dir:     "internal/front/web/simple",
+		HTML:    true,
+		Files:   []string{"assets/page.html.tmpl"},
+		Funcs:   "funcs",
+		Writer:  "*bytes.Buffer",
+		Entries: []entry{{Template: "page.html.tmpl", Func: "renderPage", Dot: "doc"}},
+		// The parts of the page a change redraws, by the data-part that
+		// holds each, which simple.UpdateOf renders each on its own.
+		Parts:     []string{"head", "ident", "state", "slots", "runclock", "inputs", "now", "op", "views", "time", "gen", "genlive", "genrest", "stack", "detail", "details", "end"},
+		PartNames: "Parts",
+		PartTable: "parts",
+		Dot:       "doc",
 	},
 	fixture,
 }
@@ -85,16 +90,6 @@ var fixture = &target{
 		{Template: "page.html.tmpl", Func: "renderPage", Dot: "Page"},
 		{Template: "row", Func: "renderRow", Dot: "*Item"},
 	},
-}
-
-// partEntries are the renderers of the parts of the Simple page, which
-// simple.Parts lists and its update renders each on its own.
-func partEntries(parts ...string) []entry {
-	var out []entry
-	for _, p := range parts {
-		out = append(out, entry{Template: p, Func: "renderPart_" + p, Dot: "doc"})
-	}
-	return out
 }
 
 func main() {

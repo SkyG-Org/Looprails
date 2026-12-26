@@ -174,6 +174,9 @@ func (f *fn) node(n parse.Node) error {
 		}
 	case *parse.CommentNode:
 	case *parse.ActionNode:
+		if f.g.t.HTML && len(n.Pipe.Decl) == 0 && !escaped(n.Pipe) {
+			return f.fail(n, "the action is not escaped: render its template only from a root the target lists")
+		}
 		v, err := f.pipe(n.Pipe)
 		if err != nil {
 			return err
@@ -197,6 +200,21 @@ func (f *fn) node(n parse.Node) error {
 		return f.fail(n, "unsupported construct %T", n)
 	}
 	return nil
+}
+
+// escaped says html/template escaped the action: it appends its escapers
+// to the pipe of every action that prints, so the last command of one it
+// escaped is one of them.
+func escaped(p *parse.PipeNode) bool {
+	if len(p.Cmds) == 0 {
+		return false
+	}
+	last := p.Cmds[len(p.Cmds)-1]
+	if len(last.Args) == 0 {
+		return false
+	}
+	id, ok := last.Args[0].(*parse.IdentifierNode)
+	return ok && strings.HasPrefix(id.Ident, "_html_template_")
 }
 
 // print writes v as text/template prints the value of an action.
@@ -786,9 +804,8 @@ func (f *fn) truth(v value) string {
 	case *types.Pointer, *types.Signature, *types.Chan:
 		return v.code + " != nil"
 	case *types.Interface:
-		if u.NumMethods() > 0 {
-			return v.code + " != nil"
-		}
+		// text/template tests the value an interface holds, so an error
+		// or a Stringer that holds an empty string is false, as nil is.
 		f.g.use(htmlsafePath)
 		return "htmlsafe.Truth(" + v.code + ")"
 	case *types.Struct:

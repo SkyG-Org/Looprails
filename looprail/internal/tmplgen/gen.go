@@ -56,6 +56,14 @@ type target struct {
 	// each with a dot of type Dot.
 	Table string
 	Dot   string
+	// Parts, with Files, are templates the package renders each on its own
+	// with a dot of type Dot, and reaches by name. tmplgen writes PartNames,
+	// a []string of their names, and PartTable, their renderers in the same
+	// order: the target is the one place a part is named, so a part has a
+	// renderer exactly when the package lists it.
+	Parts     []string
+	PartNames string
+	PartTable string
 	// texts, in a test, are the templates' texts by their path from Dir,
 	// read in place of the files.
 	texts map[string]string
@@ -163,9 +171,24 @@ func (g *gen) stubs() map[string]any {
 	return stubs
 }
 
+// roots are the templates of a set the package renders on its own: its
+// entries, its parts and, with Pages, the page itself.
+func (g *gen) roots(set string) []string {
+	var out []string
+	if g.t.Pages != "" {
+		out = append(out, set)
+	}
+	for _, e := range g.t.Entries {
+		out = append(out, e.Template)
+	}
+	return append(out, g.t.Parts...)
+}
+
 // parse parses the target's templates, and escapes the HTML ones from each
-// entry as html/template does before it first runs one, keeping the trees
-// it rewrites.
+// root as html/template does before it first runs one, keeping the trees
+// it rewrites. A template the package renders on its own is escaped as
+// one, in the text context, whether or not another template calls it, as
+// html/template escapes it when ExecuteTemplate first runs it.
 func (g *gen) parse() error {
 	srcs, err := g.t.sources(g.root)
 	if err != nil {
@@ -205,8 +228,11 @@ func (g *gen) parse() error {
 					return g.parseError(err)
 				}
 			}
-			for _, e := range g.t.Entries {
-				err := t.ExecuteTemplate(io.Discard, e.Template, nil)
+			for _, root := range g.roots(set) {
+				if t.Lookup(root) == nil {
+					continue
+				}
+				err := t.ExecuteTemplate(io.Discard, root, nil)
 				var escErr *htmltemplate.Error
 				if errors.As(err, &escErr) {
 					return g.parseError(err)
@@ -306,6 +332,9 @@ func generate(root string, l *loaded, t *target) ([]byte, error) {
 		}
 		heads.WriteString("}\n")
 	}
+	if err := g.parts(&heads); err != nil {
+		return nil, err
+	}
 	for _, e := range t.Entries {
 		dot, err := g.lookupType(e.Dot)
 		if err != nil {
@@ -354,4 +383,34 @@ func generate(root string, l *loaded, t *target) ([]byte, error) {
 		return nil, fmt.Errorf("%s: the generated renderers do not parse: %w", t.Dir, err)
 	}
 	return src, nil
+}
+
+// parts writes the target's PartNames and PartTable, when it has parts.
+func (g *gen) parts(heads *bytes.Buffer) error {
+	t := g.t
+	if len(t.Parts) == 0 {
+		return nil
+	}
+	if t.PartNames == "" || t.PartTable == "" || t.Dot == "" {
+		return fmt.Errorf("%s: parts need PartNames, PartTable and Dot", t.Dir)
+	}
+	dot, err := g.lookupType(t.Dot)
+	if err != nil {
+		return err
+	}
+	var names, fns []string
+	for _, p := range t.Parts {
+		if slices.Contains(names, strconv.Quote(p)) {
+			return fmt.Errorf("%s: the part %q is listed twice", t.Dir, p)
+		}
+		in, err := g.instance("", p, dot, false)
+		if err != nil {
+			return fmt.Errorf("%s: the part %q: %w", t.Dir, p, err)
+		}
+		names = append(names, strconv.Quote(p))
+		fns = append(fns, in.fn)
+	}
+	fmt.Fprintf(heads, "\n// %s are the templates the package renders each on its own, by name,\n// as tmplgen lists them.\nvar %s = []string{%s}\n", t.PartNames, t.PartNames, strings.Join(names, ", "))
+	fmt.Fprintf(heads, "\n// %s are the renderers of %s, in the same order.\nvar %s = [...]func(%s) error{%s}\n", t.PartTable, t.PartNames, t.PartTable, g.params(g.typeName(dot)), strings.Join(fns, ", "))
+	return nil
 }

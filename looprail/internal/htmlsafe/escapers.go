@@ -1,13 +1,6 @@
 package htmlsafe
 
-import (
-	"fmt"
-	"strings"
-)
-
-// filterFailsafe is the word written in place of a value a filter refuses,
-// as html/template writes it.
-const filterFailsafe = "ZgotmplZ"
+import "fmt"
 
 // The escapers html/template adds to an action for the context it is in,
 // by the name it gives each in the escaped template, which the generated
@@ -70,41 +63,8 @@ func evalArgs(args ...any) string {
 }
 
 // TextHTML is the template builtin html, which escapes the text of its
-// arguments whatever their content type, as text/template's HTMLEscaper.
+// arguments whatever their content type, as text/template's HTMLEscaper:
+// HTMLEscapeString is text/template's, in escape_gen.go.
 func TextHTML(args ...any) string {
 	return HTMLEscapeString(evalArgs(args...))
-}
-
-// HTMLEscapeString is s escaped for HTML text or a quoted attribute, as
-// text/template's HTMLEscapeString escapes it.
-func HTMLEscapeString(s string) string {
-	if !strings.ContainsAny(s, "'\"&<>\000") {
-		return s
-	}
-	var b strings.Builder
-	last := 0
-	for i := 0; i < len(s); i++ {
-		var esc string
-		switch s[i] {
-		case 0:
-			esc = "�"
-		case '"':
-			esc = "&#34;"
-		case '\'':
-			esc = "&#39;"
-		case '&':
-			esc = "&amp;"
-		case '<':
-			esc = "&lt;"
-		case '>':
-			esc = "&gt;"
-		default:
-			continue
-		}
-		b.WriteString(s[last:i])
-		b.WriteString(esc)
-		last = i + 1
-	}
-	b.WriteString(s[last:])
-	return b.String()
 }

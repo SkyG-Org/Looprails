@@ -114,10 +114,11 @@ var _ = run_go_generate_in_looprail_first
 
 // assets are the page's styles and compiled scripts, in builtDir, which
 // the package embeds as one pack (builtPack) and reads on first use. Its
-// template is Go: tmplgen writes renderPage and a renderPart_<name> for
-// each of Parts, in tmpl_gen.go, from assets/page.html.tmpl. The shared modules it compiles into builtDir/common are not
-// in the pack: the page carries render's copy of them (render.SharedScript),
-// which the same sources compile to.
+// template is Go: tmplgen writes renderPage, and Parts with their renderers,
+// in tmpl_gen.go, from assets/page.html.tmpl. The shared modules it
+// compiles into builtDir/common are not in the pack: the page carries
+// render's copy of them (render.SharedScript), which the same sources
+// compile to.
 var assets = packfs.Open(builtPack)
 
 // scripts are the compiled scripts the page carries, in order, under
@@ -186,15 +187,6 @@ func (funcs) fold(name string, open bool, hidden ...bool) fold {
 }
 func (funcs) selector(s render.Selector) (htmlsafe.HTML, error) { return render.ViewSelector(s) }
 
-// parts are the renderers of Parts, by name.
-var parts = map[string]func(*bytes.Buffer, funcs, doc) error{
-	"head": renderPart_head, "ident": renderPart_ident, "state": renderPart_state, "slots": renderPart_slots,
-	"runclock": renderPart_runclock, "inputs": renderPart_inputs, "now": renderPart_now, "op": renderPart_op,
-	"views": renderPart_views, "time": renderPart_time, "gen": renderPart_gen, "genlive": renderPart_genlive,
-	"genrest": renderPart_genrest, "stack": renderPart_stack, "detail": renderPart_detail, "details": renderPart_details,
-	"end": renderPart_end,
-}
-
 // doc is what the page's template draws.
 type doc struct {
 	View
@@ -235,10 +227,6 @@ func (v View) Selector() render.Selector {
 	return s
 }
 
-// Parts are the parts of the page a change redraws, by the data-part that
-// holds each.
-var Parts = []string{"head", "ident", "state", "slots", "runclock", "inputs", "now", "op", "views", "time", "gen", "genlive", "genrest", "stack", "detail", "details", "end"}
-
 // ActivityParts are the parts whose change, while the Gen view's live key
 // stays the same, is the live steps' activity alone: their last lines and
 // their counts, which the server batches (View.LiveKey).
@@ -257,16 +245,19 @@ type Update struct {
 	Asking string `json:"asking,omitempty"`
 }
 
-// UpdateOf renders the parts of v. A running clock's time is left out of
-// them, which the page's script writes as it swaps a part in: a part's HTML
-// changes when what it shows does, not as its clocks count on.
+// UpdateOf renders the parts of v: Parts, the parts of the page a change
+// redraws, by the data-part that holds each, with parts, their renderers,
+// which tmplgen writes in tmpl_gen.go from the one list of its target. A
+// running clock's time is left out of them, which the page's script writes
+// as it swaps a part in: a part's HTML changes when what it shows does, not
+// as its clocks count on.
 func UpdateOf(v View) (Update, error) {
 	u := Update{Parts: map[string]string{}, Title: v.Title, Icon: string(v.Favicon), End: v.End, Needs: v.Needs}
 	u.Asking = v.Asking
 	d := doc{View: v}
-	for _, name := range Parts {
+	for i, name := range Parts {
 		var b bytes.Buffer
-		if err := parts[name](&b, funcs{}, d); err != nil {
+		if err := parts[i](&b, funcs{}, d); err != nil {
 			return Update{}, err
 		}
 		u.Parts[name] = untimed(b.String())

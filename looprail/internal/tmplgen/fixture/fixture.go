@@ -6,6 +6,7 @@ package fixture
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
@@ -19,6 +20,7 @@ type Page struct {
 	Counts  map[string]int
 	Owner   *Item
 	Note    any
+	Mark    fmt.Stringer
 	Safe    htmlsafe.HTML
 	Script  htmlsafe.JS
 	Style   htmlsafe.CSS

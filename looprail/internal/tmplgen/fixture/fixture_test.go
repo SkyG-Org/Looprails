@@ -24,8 +24,14 @@ func parsed(t *testing.T) *htmltemplate.Template {
 	}).Parse(string(src)))
 }
 
+// mark is a Stringer whose empty value the template holds false, as it
+// does the value any interface holds.
+type mark string
+
+func (m mark) String() string { return string(m) }
+
 // plainPages are pages that hold both branches
-// of each condition, empty lists and maps, quotes, script and style
+// of each condition, an interface that holds an empty value, empty lists and maps, quotes, script and style
 // terminators, unsafe URLs, missing data and helpers that fail.
 func plainPages() map[string]Page {
 	child := &Item{Name: "kid", N: 1}
@@ -35,8 +41,8 @@ func plainPages() map[string]Page {
 		{Name: "it's & <three>", N: -1, Tags: []string{"</style>"}},
 	}
 	return map[string]Page{
-		"full":          {Title: `"quoted" & <tagged>`, Link: "https://looprails.io/?a=1&b=<2>", Items: items, Counts: map[string]int{"b": 2, "a": 1}, Owner: &Item{Name: "own", Child: child}, Note: "a <note>"},
-		"empty":         {Title: "t", Owner: &Item{Name: "own", Child: &Item{Name: "kid"}}, Items: []Item{{Name: "only"}}},
+		"full":          {Title: `"quoted" & <tagged>`, Link: "https://looprails.io/?a=1&b=<2>", Items: items, Counts: map[string]int{"b": 2, "a": 1}, Owner: &Item{Name: "own", Child: child}, Note: "a <note>", Mark: mark("<m>")},
+		"empty":         {Title: "t", Mark: mark(""), Owner: &Item{Name: "own", Child: &Item{Name: "kid"}}, Items: []Item{{Name: "only"}}},
 		"unsafe url":    {Title: "</title><script>x</script>", Link: "javascript:alert('x')", Items: items[:1], Owner: &Item{Child: child}, Note: 0},
 		"script ends":   {Title: "</script><!--", Link: "data:text/html,<b>", Items: items[1:], Owner: &Item{Child: child}, Note: []int{1}},
 		"no owner":      {Title: "t", Items: items},

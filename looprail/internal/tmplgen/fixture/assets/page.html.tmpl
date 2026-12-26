@@ -9,6 +9,7 @@
 <div data-x={{ .Title }}>{{ .Safe }}</div>
 <p title="{{ .Safe }}">{{ .Note }}</p>
 {{- if .Note }}<p>note: {{ .Note }}</p>{{ end }}
+{{- if .Mark }}<p>mark: {{ .Mark }}</p>{{ else }}<p>no mark</p>{{ end }}
 {{- with .Owner }}
 <p>owner {{ .Name }}{{ with .Child }}, child {{ .Name }}{{ else }}, no child{{ end }}</p>
 {{- else }}

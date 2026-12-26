@@ -7,10 +7,17 @@
 // template's methods and functions through Call, and takes the truth of a
 // value of no static type with Truth, as text/template does.
 //
-// The escapers and what they read are html/template's own, copied from Go
-// 1.27.5, under the Go licence, LICENSE, and kept as they are. The parity
-// tests of the renderers, which run each template beside its renderer,
-// fail when a Go release changes how html/template escapes.
+// The escapers and what they read are not kept here: escgen copies them,
+// as go generate runs, from the html/template and text/template sources of
+// the Go toolchain that builds the binary, into escape_gen.go, which Git
+// ignores. So the binary escapes as the html/template of the Go it is built
+// with, and a Go release that fixes html/template's escaping fixes the
+// binary's with no change here. escgen fails when a release moves what it
+// leaves out or takes, and its test fails when escape_gen.go is not what
+// the toolchain's sources give. Error is htmlsafe's own, as the escapers'
+// errors are the generator's. The parity tests of the renderers, which run
+// each template beside its renderer, hold the escaping the generator
+// chooses to html/template's.
 //
 // With the build tag tmplparity the content types are html/template's
 // (types_parity.go), so a test can run a template and its renderer on the
@@ -18,3 +25,6 @@
 //
 // It imports nothing of looprail.
 package htmlsafe
+
+// escgen runs before tmplgen, which type-checks this package.
+//go:generate go run ./escgen escape_gen.go

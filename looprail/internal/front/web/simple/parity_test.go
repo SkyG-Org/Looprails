@@ -51,11 +51,10 @@ func TestTheRenderersMatchTheTemplate(t *testing.T) {
 				{Over: true, Exit: &exit, Left: "it's </script> gone", Title: &title, Retitle: true},
 			} {
 				v := r.view(in)
-				for _, part := range append([]string{"page.html.tmpl"}, Parts...) {
-					d := doc{View: v}
-					render := parts[part]
-					if part == "page.html.tmpl" {
-						d, render = pageDoc(v), renderPage
+				for p := -1; p < len(Parts); p++ {
+					part, d, render := "page.html.tmpl", pageDoc(v), renderPage
+					if p >= 0 {
+						part, d, render = Parts[p], doc{View: v}, parts[p]
 					}
 					var want, got bytes.Buffer
 					if err := tmpl.ExecuteTemplate(&want, part, d); err != nil {

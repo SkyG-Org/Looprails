@@ -87,6 +87,31 @@ func TestABadTemplateFailsWithItsPlace(t *testing.T) {
 	}
 }
 
+// A part that no entry calls is escaped on its own, as html/template
+// escapes it when it first runs it, and not printed raw.
+func TestAPartNoEntryCallsIsEscaped(t *testing.T) {
+	root := moduleRoot(t)
+	pkgs, err := list(root, "./"+fixture.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := load(pkgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := *fixture
+	tg.Entries = tg.Entries[:1]
+	tg.texts = map[string]string{"assets/page.html.tmpl": `<p>page</p>{{ define "lone" }}<b>{{ .Title }}</b>{{ end }}`}
+	tg.Parts, tg.PartNames, tg.PartTable, tg.Dot = []string{"lone"}, "loneNames", "loneParts", "Page"
+	src, err := generate(root, l, &tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "htmlsafe.HTMLEscaper(dot.Title)") || strings.Contains(string(src), "w.WriteString(dot.Title)") {
+		t.Errorf("the part is not escaped:\n%s", src)
+	}
+}
+
 // The renderers write what html/template writes of their templates, byte
 // for byte: each target's parity test runs with the tag tmplparity, under
 // which the content types of htmlsafe are html/template's, so both run on
