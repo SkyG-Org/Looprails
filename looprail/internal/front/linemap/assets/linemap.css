@@ -40,12 +40,12 @@ html:has(#lm-picker[open]) { overflow: hidden }
 #lm-picker input:focus-visible { outline: 2px solid var(--accent) }
 #lm-results { overflow: auto; overscroll-behavior: contain }
 #lm-results button { width: 100%; justify-content: space-between; padding: .6rem .75rem; font-weight: 700; outline-offset: -2px }
-#lm-results small { display: block; font-size: .82rem; font-weight: 400; color: var(--muted) }
+#lm-results small, #lm-results code { display: block; font-size: .82rem; font-weight: 400; color: var(--muted) }
 button#lm-name, #lm-picker button:hover, #lm-results button[aria-current="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)) }
 button#lm-name:hover, #lm-results button[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)) }
 #lm-results button[aria-current="true"]::after { content: "✓" }
 @media (max-width: 900px) {
-  #lm-picker { inset: auto 0 0; width: 100%; max-height: 80dvh; border-radius: 20px 20px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)) }
+  #lm-picker { inset: auto 0 var(--bottom, 0px); width: 100%; max-height: min(80dvh, var(--visible-height, 100dvh)); border-radius: 20px 20px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)) }
   #lm-picker::backdrop { background: color-mix(in srgb, var(--fg) 40%, transparent) }
 }
 

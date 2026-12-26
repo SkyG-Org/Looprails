@@ -330,7 +330,9 @@ func TestLooprailPicker(t *testing.T) {
 		write(name, read(t, filepath.Join(pkgDir, "testdata", "ends", name)))
 	}
 	long := read(t, filepath.Join(pkgDir, "testdata", "shell", "long.toml"))
-	for i := range 12 {
+	write("copy.toml", long)
+	write("original.toml", long)
+	for i := range 10 {
 		name := fmt.Sprintf("long-%02d", i)
 		write(name+".toml", strings.Replace(long, "A looprail", name+" looprail", 1))
 	}

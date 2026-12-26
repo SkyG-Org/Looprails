@@ -361,19 +361,19 @@ namespace looprail.linemap.app {
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.id = 'lm-name';
-    trigger.setAttribute('aria-haspopup', 'dialog');
-    trigger.setAttribute('aria-controls', dialog.id);
-    trigger.setAttribute('aria-expanded', 'false');
     document.getElementById('lm-name')!.replaceWith(trigger);
 
     const search = dialog.querySelector('input')!;
     const results = document.getElementById('lm-results')!;
     const empty = dialog.querySelector('p')!;
-    const close = (): void => {
-      dialog.close();
-      trigger.setAttribute('aria-expanded', 'false');
-      trigger.focus({ preventScroll: true });
-    };
+    const { open, close } = looprail.kit.headerDialog(trigger, dialog);
+    const names = new Set<string>();
+    const repeated = new Set<string>();
+    for (const file of files) {
+      const name = d.files[file].name;
+      if (names.has(name)) repeated.add(name);
+      names.add(name);
+    }
     const rows = files.map((file) => {
       const f = d.files[file];
       const row = document.createElement('button');
@@ -384,6 +384,11 @@ namespace looprail.linemap.app {
         const description = document.createElement('small');
         description.textContent = f.description;
         label.append(description);
+      }
+      if (repeated.has(f.name)) {
+        const path = document.createElement('code');
+        path.textContent = f.path;
+        label.append(path);
       }
       row.append(label);
       row.addEventListener('click', () => {
@@ -399,7 +404,16 @@ namespace looprail.linemap.app {
       empty.hidden = rows.some(({ row }) => !row.hidden);
       results.scrollTop = 0;
     };
+    // A phone keyboard can shrink and pan the visual viewport without
+    // resizing the layout viewport that positions the fixed sheet.
+    const viewport = window.visualViewport;
+    const fitSheet = (): void => {
+      if (!viewport) return;
+      dialog.style.setProperty('--visible-height', viewport.height + 'px');
+      dialog.style.setProperty('--bottom', Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) + 'px');
+    };
     const position = (): void => {
+      fitSheet();
       const rect = trigger.getBoundingClientRect();
       dialog.style.setProperty('--left', rect.left + 'px');
       dialog.style.setProperty('--top', rect.bottom + 8 + 'px');
@@ -409,25 +423,20 @@ namespace looprail.linemap.app {
       filter();
       for (const { row, file } of rows) row.setAttribute('aria-current', String(file === place.file));
       position();
-      dialog.showModal();
+      open();
       results.scrollTop = 0;
-      trigger.setAttribute('aria-expanded', 'true');
       if (matchMedia('(width > 900px)').matches) search.focus();
     });
     window.addEventListener('resize', () => {
       if (dialog.open) position();
     });
+    viewport?.addEventListener('resize', fitSheet);
+    viewport?.addEventListener('scroll', fitSheet);
     window.addEventListener('popstate', () => {
       if (dialog.open) close();
     });
     search.addEventListener('input', filter);
     dialog.querySelector('button')!.addEventListener('click', close);
-    dialog.addEventListener('cancel', close);
-    dialog.addEventListener('click', (e) => {
-      if (e.target !== dialog) return;
-      const r = dialog.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
-    });
     dialog.addEventListener('keydown', (e) => {
       if (e.isComposing) return;
       const down = e.key === 'ArrowDown';

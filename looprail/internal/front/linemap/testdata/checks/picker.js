@@ -34,10 +34,35 @@ addEventListener('load', async () => {
     list.scrollTop = list.scrollHeight;
     check(list.scrollTop > 0 && search.getBoundingClientRect().top >= r.top, 'results must scroll below search');
     check($('#lm-results [aria-current="true"]').textContent.includes('No input'), 'wrong current file');
+    filter('A looprail with');
+    check(rows().length === 2 && rows().map((row) => row.querySelector('code')?.textContent).join() === 'copy.toml,original.toml', 'identical metadata needs distinct paths');
+    // Model a keyboard that reduces the visible height and then pans the
+    // viewport while the layout viewport stays the same size.
+    const viewport = window.visualViewport;
+    if (innerWidth <= 900) {
+      search.focus();
+      Object.defineProperty(viewport, 'height', { configurable: true, value: 340 });
+      viewport.dispatchEvent(new Event('resize'));
+      filter('');
+      check(dialog.getBoundingClientRect().top >= 0 && dialog.getBoundingClientRect().bottom <= 340, 'keyboard covers list');
+      Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 50 });
+      viewport.dispatchEvent(new Event('scroll'));
+    }
     filter('NOTHING BACK');
     check(rows().length === 1 && rows()[0].textContent.includes('No output'), 'description search');
+    const visible = (el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.top >= viewport.offsetTop && rect.bottom <= viewport.offsetTop + viewport.height;
+    };
+    check(visible(rows()[0]) && visible(search), 'keyboard covers filtered result');
     filter('not found');
     check(!rows().length && $('#lm-picker [role=status]').offsetHeight, 'missing empty result');
+    check(visible($('#lm-picker [role=status]')), 'keyboard covers empty result');
+    if (innerWidth <= 900) {
+      delete viewport.height;
+      delete viewport.offsetTop;
+      viewport.dispatchEvent(new Event('resize'));
+    }
     filter('');
     check(rows().length === 14, 'clear did not restore all files');
     for (const dismiss of [() => key('Escape'), () => $('#lm-picker [aria-label=Close]').click(), () => dialog.dispatchEvent(new MouseEvent('click', { clientX: 1, clientY: 1 }))]) {

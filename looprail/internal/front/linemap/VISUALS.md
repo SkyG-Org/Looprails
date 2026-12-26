@@ -26,7 +26,7 @@ Columns:
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| H1 | The looprail's name, a link to the Line map | `[metadata].name` | `File.Name` | `files[root].name` | The template's `#lm-name`; `app.ts: head()` | `--fg`, `--accent` on hover |
+| H1 | The name links to the Line map. With several loaded files it opens a searchable picker instead, a bottom sheet up to 900 px and a dropdown above. A check marks the current file and paths distinguish repeated names. | The file's path, `[metadata].name` and `.description` | `File.Path`, `File.Name`, `File.Description` | `folder.entries`, `files[file].name`, `.description`, `.path` | `#lm-name` and `#lm-picker` in the template, `app.ts: head()`, `picker()`, `switchFile()` | `--fg`, `--accent`, `--panel`, `--muted` |
 | H2 | The file's path and its description, the description clipped to two lines under 900 px | the file's path; `[metadata].description` | `File.Path`, `File.Description` | `files[root].path`, `.description` | `#lm-path`, `#lm-lead`; `app.ts: head()` | `--muted`, `--mono` |
 | H3 | The menu: Line map, State, Setup, the page shown marked `aria-current="page"` | none (page chrome) | none | none | The template's `nav.lm-menu a[data-page]`; `app.ts: pages()`, `setPage()`; `address.ts: read()`, `write()` | `--accent`, `--on-accent`, `--line` |
 | H4 | The Theme button and its dialog | none | none | none | The template's `#theme-open`; the dialog is `common/theme.ts`, carried through `render.SharedScript("common/theme.js")`, not rewritten | the shared dialog's own, in `theme.css` |
