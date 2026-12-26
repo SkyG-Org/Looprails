@@ -4,7 +4,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"math"
 	"regexp"
 	"strconv"
@@ -25,7 +25,7 @@ var faviconSVG []byte
 var Favicon = dataURL(faviconSVG)
 
 // Favicon is the page's icon, typed so the template keeps the data URL.
-func (*doc) Favicon() template.URL { return template.URL(Favicon) }
+func (*doc) Favicon() htmlsafe.URL { return htmlsafe.URL(Favicon) }
 
 // runIcons are the icons the live page shows in its tab while the run goes
 // or waits for a person, and once it passed, failed, was cancelled or was
@@ -141,3 +141,6 @@ func num(x float64) string { return strconv.FormatFloat(math.Round(x*100)/100, '
 func dataURL(svg []byte) string {
 	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(svg)
 }
+
+// Sprite is the sprite of kind icons the page carries.
+func (*doc) Sprite() htmlsafe.HTML { return Sprite() }

@@ -1,6 +1,6 @@
 # A branch's pull request, from opening it to its merge.
 use cli.nu [no-command]
-use shared.nu [root git-locked work-branch push-branch commit-message branch-ticket drop-branch-config]
+use shared.nu [root git-locked work-branch push-branch commit-message branch-ticket drop-branch-config checkout-top remove-scratch-dirs]
 use worktree.nu [worktrees]
 
 # Commands that open, merge or scrap the pull request of the branch.
@@ -186,9 +186,10 @@ export def issue-to-close [close: int, close_if: string] {
 #
 # Closes the pull request with --comment when it is open, deletes its branch
 # on origin by its full ref, removes every worktree of this repo on that
-# branch, with what is uncommitted in it, and deletes the local branch and its
-# settings, the recorded ticket with them. Refuses, touching nothing, a branch
-# from a fork, main, and a branch the main checkout is on.
+# branch, with what is uncommitted in it and its scratch folder, and deletes
+# the local branch and its settings, the recorded ticket with them. Refuses,
+# touching nothing, a branch from a fork, main, and a branch the main checkout
+# is on.
 export def "main pr scrap" [
   url: string # the pull request's URL
   --comment: string = "" # the comment to close it with
@@ -213,7 +214,9 @@ export def "main pr scrap" [
     print --stderr $"Deleted ($branch) on origin."
   }
   for w in $found {
+    let scratch = checkout-top $w.path
     git-locked -C $top worktree remove --force $w.path | ignore
+    remove-scratch-dirs $scratch
     print --stderr $"Removed the worktree ($w.path)."
   }
   if (^git -C $top rev-parse --verify --quiet $ref | complete).exit_code == 0 {

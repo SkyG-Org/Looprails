@@ -208,6 +208,9 @@ func (t *Tree) fill(f *Frame, n *Node) {
 			n.Frame = t.frame(n.D.Step, n.Key, inner)
 		}
 		n.St = t.own(n, n.Frame)
+		if n.St == Skipped {
+			skipFrame(n.Frame)
+		}
 		return
 	}
 	list, known, src := t.Run.List(n.D, f.Prefix)
@@ -236,12 +239,29 @@ func (t *Tree) fill(f *Frame, n *Node) {
 			it.Frame = t.frame(n.D.Step, n.Key+"["+strconv.Itoa(i)+"]", it.Loop)
 		}
 		it.St = t.itemState(n, it)
+		if it.St == Skipped {
+			skipFrame(it.Frame)
+		}
 		n.Items = append(n.Items, it)
 	}
 	if rail && len(n.Items) == 1 {
 		n.Frame = n.Items[0].Frame
 	}
 	n.St = t.own(n, nil)
+}
+
+// skipFrame shows the steps of f, the run of a looprail step or item that
+// was skipped, as skipped: no event names them, as they never run.
+func skipFrame(f *Frame) {
+	if f == nil {
+		return
+	}
+	for _, n := range f.Nodes {
+		if n.S == nil && n.St == Pending {
+			n.St = Skipped
+			skipFrame(n.Frame)
+		}
+	}
 }
 
 // sentBack says n's failed run sent its run back: its gate rejected it, or

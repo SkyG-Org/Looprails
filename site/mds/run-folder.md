@@ -201,7 +201,7 @@ A checkpoint is the run's record of what finished. An interrupted run continues 
 - the hashes of the [brief](glossary.md#brief) files it reads; a step's `brief_text` is part of the looprail's hash instead,
 - the [static inputs](glossary.md#static-input),
 - what finished in each step,
-- the run's [state](glossary.md#run-state), as its last change left it. A shell command's changes are saved in the same write as the record that it exited 0, so `--continue` never runs it again on the state it changed.
+- the run's [state](glossary.md#run-state), as its last change left it. A shell command's changes are saved in the same write as the record that it exited 0, so `--continue` never runs it again on the state it changed. A step's `state_update` is saved in the same write as the for_each items it applied for, so neither a `retry` nor `--continue` that keeps those items applies it again.
 
 A brief is hashed by its absolute path with its symlinks resolved, so a project opened through a symlink continues from either path. A checkpoint an older looprail saved through the symlink still loads. A changed hash refuses `--continue`, naming each: `the brief <path> changed since the checkpoint`. A checkpoint from before briefs were hashed is refused: `the checkpoint was saved by an older looprail that did not record briefs, so use --fresh`. A changed `brief_text` changes the looprail, so it refuses `--continue` as `the looprail file changed since the checkpoint`.
 
@@ -284,8 +284,8 @@ Any number of these attach to one run, and a question one answers closes on the 
 
 ## Runs whose process died
 
-- The runner holds `run.lock`, with its PID in it, until its last event. Another process takes a PID for the runner only while it holds that lock itself, as Linux's `/proc/<pid>/fd` proves, so a PID left behind gets no reply and no signal. A runner of another user is an error, and one in another PID namespace reads as not running. With no `/proc`, as on macOS, a held lock and its PID are trusted. PID 1 and the caller are never signalled. `looprail mcp` holds `mcp.lock` while the runner of a run it started lives.
-- A record with no exit code and no lock held belongs to a process that died. `runs status --watch` then says so, prints the command that continues the run, and exits 1. `looprail mcp` lists the run as `interrupted`, and never while a process still holds `run.lock` or `mcp.lock`: such a run belonging to another process is reported as running.
+- The runner holds `run.lock`, with its PID in it, until its last event. Others probe it with a shared lock, and again after a pause where `/proc/<pid>/fd` does not show the PID holding it, as an older looprail probes it exclusively for an instant. So a runner of any user or PID namespace counts as running and takes replies. Only a PID `/proc` shows holding the lock is signalled or named. With no `/proc` flocks, as on macOS, the lock's PID is trusted. Where that check cannot run, it is an error and no PID is signalled or named. PID 1 and the caller are never signalled.
+- `looprail mcp` holds `mcp.lock` while the runner of a run it started lives. A record with no exit code and no lock held belongs to a process that died. `runs status --watch` then says so, prints the command that continues the run, and exits 1. `looprail mcp` lists the run as `interrupted`, and never while a process still holds `run.lock` or `mcp.lock`: such a run belonging to another process is reported as running.
 
 ## Where the temp folders go
 

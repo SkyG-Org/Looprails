@@ -1,8 +1,9 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -73,23 +74,23 @@ type doc struct {
 	// Operator control, the inputs and the status bar from the Simple
 	// page's changes. Any other page has none, and no switch.
 	SimpleURL string
-	CSS       template.CSS
-	JS        template.JS
+	CSS       htmlsafe.CSS
+	JS        htmlsafe.JS
 	Title     string
 	Folder    *folder
 	Views     []*view
 	// Live is set on the page looprail run --web serves, which adds LiveCSS
 	// and LiveJS to follow the run and answer what it asks.
 	Live    bool
-	LiveCSS template.CSS
-	LiveJS  template.JS
+	LiveCSS htmlsafe.CSS
+	LiveJS  htmlsafe.JS
 	// ThemeJS applies a page's saved theme before it paints.
-	ThemeJS template.JS
+	ThemeJS htmlsafe.JS
 	// StateCSS and StateJS draw the [state] of the looprails a page
 	// looprail render wrote shows, as the live page draws a run's. They are
 	// set only when one of its looprails, or one they run, declares state.
-	StateCSS template.CSS
-	StateJS  template.JS
+	StateCSS htmlsafe.CSS
+	StateJS  htmlsafe.JS
 }
 
 type folder struct {
@@ -142,14 +143,16 @@ type input struct {
 	Name string
 	// Type is the input's type in a line, and its default as render.Value
 	// draws it.
-	Type        template.HTML
+	Type        htmlsafe.HTML
 	Required    bool
 	Description string
 	// Source says, for a looprail step's looprail, where the block takes the
 	// input from, and SourceID links to it when it is an input of the
-	// looprail the block sits in.
+	// looprail the block sits in. Written says Source is the value the
+	// block's input writes for it, as the file writes it.
 	Source   string
 	SourceID string
+	Written  bool
 }
 
 type pair struct{ Name, Value string }
@@ -208,14 +211,14 @@ type brief struct {
 
 type read struct {
 	Ref         string
-	Type        template.HTML
+	Type        htmlsafe.HTML
 	Description string
 	ID          string
 }
 
 type write struct {
 	Name        string
-	Type        template.HTML
+	Type        htmlsafe.HTML
 	Description string
 	UsedBy      []link
 }
@@ -279,7 +282,7 @@ func newDoc(f *spec.File) *doc {
 }
 
 func pageDoc(title string) *doc {
-	return &doc{CSS: template.CSS(pageAssets().CSS), JS: template.JS(pageAssets().JS), ThemeJS: template.JS(pageAssets().ThemeJS), Title: title}
+	return &doc{CSS: htmlsafe.CSS(pageAssets().CSS), JS: htmlsafe.JS(pageAssets().JS), ThemeJS: htmlsafe.JS(pageAssets().ThemeJS), Title: title}
 }
 
 // liveTitle is the live page's title until the run's design names its
@@ -289,7 +292,7 @@ const liveTitle = "run"
 func newLiveDoc() *doc {
 	out := pageDoc(liveTitle)
 	out.Live = true
-	out.LiveCSS, out.LiveJS = template.CSS(pageAssets().LiveCSS), template.JS(pageAssets().LiveJS)
+	out.LiveCSS, out.LiveJS = htmlsafe.CSS(pageAssets().LiveCSS), htmlsafe.JS(pageAssets().LiveJS)
 	return out
 }
 
@@ -593,6 +596,7 @@ func (b *builder) runBlock(s *spec.Step, child *unit, parent *scope) *runInfo {
 	for i, in := range child.Info.Inputs {
 		c := *in
 		c.Source, c.SourceID = passedFrom(&c, s, parent)
+		_, c.Written = s.CallArguments()[in.Name]
 		passed[i] = &c
 	}
 	r := &runInfo{
@@ -614,7 +618,19 @@ func (b *builder) runBlock(s *spec.Step, child *unit, parent *scope) *runInfo {
 
 // passedFrom says where a looprail step takes one of its looprail's inputs, as
 // the engine's childInputs does, and links to the input it is taken from.
+// A step that sets input shows the value it writes for the input, never a
+// value worked out for a run, and passes nothing by name.
 func passedFrom(in *input, s *spec.Step, parent *scope) (string, string) {
+	if s.HasCallInput() {
+		v, ok := s.CallArguments()[in.Name]
+		switch {
+		case ok:
+			return argumentText(v), argumentLink(v, parent)
+		case !in.Required:
+			return "Nothing passes it, so it takes its default.", ""
+		}
+		return "Nothing passes it, and it is required.", ""
+	}
 	if s.ForEach != "" {
 		return forEachSource(in), ""
 	}
@@ -625,6 +641,62 @@ func passedFrom(in *input, s *spec.Step, parent *scope) (string, string) {
 		return "Nothing passes it, so it takes its default.", ""
 	}
 	return "Nothing passes it, and it is required.", ""
+}
+
+// argumentText is a value of a looprail step's input as the file writes it:
+// a string as it is, any other value as JSON.
+func argumentText(v any) string {
+	if text, ok := v.(string); ok {
+		return text
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
+}
+
+// argumentLink is the id of the caller's inputs, when a value of a looprail
+// step's input is one reference to one of them, and "" otherwise.
+func argumentLink(v any, parent *scope) string {
+	text, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	t, err := tmpl.Parse(text)
+	if err != nil {
+		return ""
+	}
+	if r, ok := t.Single(); ok && len(r.Parts) == 2 && r.Parts[0] == "inputs" && parent.hasInput(r.Parts[1]) {
+		return parent.inputsID
+	}
+	return ""
+}
+
+func (sc *scope) hasInput(name string) bool {
+	return sc.static[name] != nil || sc.derived[name] != nil
+}
+
+// passedNames names, for each input of the looprail a looprail step runs,
+// the inputs of this scope its value comes from: those of the same names, or
+// for a step that sets input those its value for the input references.
+func (sc *scope) passedNames(s *spec.Step) map[string][]string {
+	out := map[string][]string{}
+	if !s.HasCallInput() {
+		for _, name := range s.PassedInputs(sc.file) {
+			out[name] = []string{name}
+		}
+		return out
+	}
+	args := s.CallArguments()
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		for _, r := range s.ArgumentRefs(name) {
+			if len(r.Parts) == 2 && r.Parts[0] == "inputs" && sc.hasInput(r.Parts[1]) && !slices.Contains(out[name], r.Parts[1]) {
+				out[name] = append(out[name], r.Parts[1])
+			}
+		}
+	}
+	return out
 }
 
 func forEachSource(in *input) string {
@@ -643,19 +715,23 @@ func forEachSource(in *input) string {
 }
 
 // alias marks the steps of a looprail step's looprail that read an input the
-// block passes on as reading the parent's input too, and every static input
-// a derived one is made from, so highlighting any of them finds the steps.
-// A nested block has already done the same for the looprails below it.
+// block passes on as reading the parent's inputs it comes from too, and
+// every static input a derived one is made from, so highlighting any of them
+// finds the steps. A nested block has already done the same for the
+// looprails below it.
 func (sc *scope) alias(s *spec.Step, child *unit) {
-	for _, name := range s.PassedInputs(sc.file) {
+	passed := sc.passedNames(s)
+	for _, name := range slices.Sorted(maps.Keys(passed)) {
 		from := child.Info.ID + "." + name
 		for _, c := range child.cards {
 			if !slices.Contains(c.Keys, from) {
 				continue
 			}
-			for _, k := range sc.keys(name) {
-				if !slices.Contains(c.Keys, k) {
-					c.Keys = append(c.Keys, k)
+			for _, parentName := range passed[name] {
+				for _, k := range sc.keys(parentName) {
+					if !slices.Contains(c.Keys, k) {
+						c.Keys = append(c.Keys, k)
+					}
 				}
 			}
 			slices.Sort(c.Keys)
@@ -779,8 +855,8 @@ var statusFields = map[string]struct {
 
 // typeOf is the type the page shows for a declaration: its schema in a line,
 // and its default, as Value draws it.
-func typeOf(d spec.Declaration) template.HTML {
-	line := template.HTML(template.HTMLEscapeString(d.Schema.Describe()))
+func typeOf(d spec.Declaration) htmlsafe.HTML {
+	line := htmlsafe.HTML(htmlsafe.HTMLEscapeString(d.Schema.Describe()))
 	if d.Default != nil {
 		line += ", default " + Value(d.Default, ValueOpts{Label: "the default"})
 	}
@@ -788,9 +864,9 @@ func typeOf(d spec.Declaration) template.HTML {
 }
 
 // describe is the line a schema table shows as.
-func describe(table map[string]any) template.HTML {
+func describe(table map[string]any) htmlsafe.HTML {
 	s, _ := schema.Parse(table)
-	return template.HTML(template.HTMLEscapeString(s.Describe()))
+	return htmlsafe.HTML(htmlsafe.HTMLEscapeString(s.Describe()))
 }
 
 // reads counts a looprail step as reading the inputs it passes on, since its

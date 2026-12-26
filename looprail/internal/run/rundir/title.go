@@ -115,7 +115,7 @@ func (r *Record) PersonTitle(title string) error {
 // returns the state it wrote. It fails while the run goes, whose runner
 // takes the title.
 func SetPersonTitle(dir, title string) (State, error) {
-	if held(dir, RunLock) {
+	if Running(dir) {
 		return State{}, fmt.Errorf("the run in %s is still going: its runner takes the title", dir)
 	}
 	lock, err := Hold(dir, RunLock)

@@ -13,6 +13,7 @@ package model
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
@@ -487,7 +488,8 @@ const Asking = "asking"
 // Status is the status a path shows: Asking when a request names a step
 // at it, Waiting when a wait names a step at it and none of its executions
 // is at work, else the first of running, failed, pending, passed and
-// skipped any of its executions is in, else empty.
+// skipped any of its executions is in, else Skipped for a step of the
+// child of a looprail step that was skipped, which never runs, else empty.
 func (m *Run) Status(path string) string {
 	for _, r := range m.Requests {
 		if r.Path == path && r.Step != "" {
@@ -503,6 +505,9 @@ func (m *Run) Status(path string) string {
 		if slices.ContainsFunc(execs, func(s *Step) bool { return s.Status == st }) {
 			return st
 		}
+	}
+	if i := strings.LastIndex(path, "/"); i > 0 && m.Status(path[:i]) == Skipped {
+		return Skipped
 	}
 	return ""
 }

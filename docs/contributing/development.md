@@ -23,7 +23,10 @@ Run `looprail-dev --help` for the list of commands, and `looprail-dev <command> 
 **Temp files and diffs.**
 
 - Inside a looprail run, `looprail-dev` keeps its temp files, and `go`'s, in the run's `TMPDIR` and `GOTMPDIR`. Every looprail of `.agents/looprails/` declares them in `[config.tmpdirs]` ([Where the temp folders go](../../site/mds/run-folder.md#where-the-temp-folders-go)).
-- Outside a run it keeps them in the checkout's scratch folder, `lrt/<hash of the checkout path>` under `$XDG_CACHE_HOME` or `~/.cache`, rather than the `/tmp` tmpfs. It makes that folder on first use. `looprail-dev scratch` prints it, for the commands run outside `looprail-dev`.
+- Outside a run it keeps them in the checkout's scratch folder, and makes that folder on first use. `looprail-dev scratch` prints it, for the commands run outside `looprail-dev`. The folder is in one of two places:
+  - `/tmp/lrt-<uid>/<hash of the checkout path>` when `/tmp` is on disk. `looprail-dev` makes `/tmp/lrt-<uid>` with mode 0700.
+  - `lrt/<hash of the checkout path>` under `$XDG_CACHE_HOME` or `~/.cache` when `/tmp` is a tmpfs, which fills up, or its type cannot be read, or `/tmp/lrt-<uid>` is a symlink or belongs to another user.
+- `looprail-dev` deletes a worktree's scratch folder from both places when it removes the worktree: `looprail-dev worktree remove`, `looprail-dev pr scrap`, and `looprail-dev fix-main push` once it pushed the fix. A worktree removed with plain `git worktree remove` leaves its folder behind.
 - `looprail-dev diff [remote/branch]` fetches the named branch (default `origin/main`) and prints a patch from its merge base with HEAD to the current worktree. It includes committed changes, staged and unstaged edits, and non-ignored untracked files. Each invocation uses a temporary index. A binary file shows as one `Binary files ... differ` line, without its bytes.
 
 `looprail-dev` runs the main checkout's `nix/dev/looprail-dev/*.nu` on every call, so a running looprail, the MCP server and an open shell all pick up a change to them on the next call. The main checkout is the one the worktrees hang off, found through `git rev-parse --git-common-dir`.
@@ -59,7 +62,8 @@ A Go package's doc comment, its `// Package <name>` line or a command's `// Comm
 - Each package does one job, and those under `looprail/internal/` stay internal. Put new code where its job is, and don't create a package for a single function.
 - Test helpers several packages share have packages of their own: waits in `internal/waitfor`, git in `internal/gittest`, pseudo-terminals, on Linux only, in `internal/ptytest`, headless Chromium in `internal/front/render/browsertest`, and the fakes in `internal/agent/acptest`, `internal/systemone/systemonetest` and `internal/telemetry/telemetrytest`.
 - A fresh clone runs `go generate ./...` in `looprail/` before a plain `go build`, which fails until then with `undefined: run_go_generate_in_looprail_first`. [The pages' TypeScript](../../looprail/internal/front/ts/README.md) says how the build works.
-- `go generate` also writes the packs the binary embeds in place of text files, which `internal/packfs` serves: the pages' scripts and styles, and the LRPs and guides of `looprail/lrp`. Run it again after changing one of those files, as `looprail-dev` does before every command that compiles Go. A test that reads a stale pack fails, saying to.
+- `go generate` also writes the packs the binary embeds in place of text files, which `internal/packfs` serves: the pages' scripts and styles, `render`'s sprite of kind icons, `assets/sprite.svg`, and the LRPs and guides of `looprail/lrp`. Run it again after changing one of those files, as `looprail-dev` does before every command that compiles Go. A test that reads a stale pack fails, saying to.
+- `go generate` also writes, through `internal/tmplgen`, the Go renderers of the binary's templates, `tmpl_gen.go`, which the binary calls in place of `text/template` and `html/template`, and, through `internal/htmlsafe/escgen`, the escapers they call, `escape_gen.go`, copied from the toolchain's `html/template`. Run it again after changing a template or Go. A test that finds a stale renderer fails, saying to. [Size and startup](checks.md#size-and-startup) says why.
 
 ### Commands
 
@@ -89,7 +93,7 @@ A version is semver: `YYYY.M.D+<short commit>` for a stable release, such as `20
 - `nix/packages/version.nix` builds both from the commit's UTC date, without the time or leading zeros, and its short rev, which ends in `-dirty` for an uncommitted tree. `-dev` is a pre-release, so it sorts below the stable version of its date, and the commit is build metadata. `release_test.nu` holds this.
 - There is no release counter: a version without `-dev` is stable, and only a release is stamped with one.
 - The default `looprail` package carries the `-dev` form, passed with `-X main.version`. A plain `go build` stays `dev`.
-- `looprail-release` (`nix/packages/looprail-release.nix`) builds the static binary of each target in `nix/packages/release-targets.json`, stamped with the stable form and compressed with `gzip -9 -n` as `looprail-<os>-<arch>.gz`, and the `SHA256SUMS` of those `.gz` files. `-n` keeps the name and the time out of each `.gz`, so the build is reproducible. The 31,000,000-byte budget in `nix/packages/looprail.nix` still holds the uncompressed binary. The release attaches its output, and the site's page and `install.sh` download it from the latest release, as [The website](site.md) says.
+- `looprail-release` (`nix/packages/looprail-release.nix`) builds the static binary of each target in `nix/packages/release-targets.json`, stamped with the stable form and compressed with `gzip -9 -n` as `looprail-<os>-<arch>.gz`, and the `SHA256SUMS` of those `.gz` files. `-n` keeps the name and the time out of each `.gz`, so the build is reproducible. The 32,000,000-byte budget in `nix/packages/looprail.nix` still holds the uncompressed binary. The release attaches its output, and the site's page and `install.sh` download it from the latest release, as [The website](site.md) says.
 - Telemetry stays off for `dev` and a `-dev` version. A stable version ending in `-dirty` sends, and reports that whole version; the update check still skips it.
 - Don't hardcode a version anywhere.
 
@@ -224,7 +228,7 @@ The spec and the reference are no files. `looprail spec` serves the spec's pages
 - The command line's index and the page per command take each command's summary, details, arguments, flags and exit codes from its node of the registry in `internal/cli`, as `looprail help --json` prints it, through the templates `cli.md.tmpl` and `command.md.tmpl`.
 - `lrinfo` holds the one Markdown renderer, which the site's pages and the Spec page render through, and `sitegen/guide` the rules of the Spec page's links and raw HTML, as their doc comments say.
 
-The spec's pages are built from the templates of `internal/docgen/specdoc/pages/`, keyed by the paths below:
+The spec's pages are built from the templates of `internal/docgen/specdoc/pages/`, which `go generate` writes as Go renderers, keyed by the paths below:
 
 - `README.md` is the index, from `pages/index.md.tmpl`.
 - Each subject has a page, from `pages/<name>.md.tmpl`.

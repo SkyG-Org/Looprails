@@ -273,6 +273,20 @@ func TestAppendReplyNeedsARunner(t *testing.T) {
 	}
 }
 
+// A runner whose PID this process cannot prove, as one of another user or
+// PID namespace, still takes replies.
+func TestAppendReplyReachesARunnerWithNoProvenPID(t *testing.T) {
+	dir := t.TempDir()
+	holdRunLock(t, dir)
+	writeLock(t, dir, "1")
+	if pid, err := Owner(dir); err == nil {
+		t.Fatalf("Owner named %d, which does not hold the lock", pid)
+	}
+	if err := AppendReply(dir, "test", []byte(`{"answer":"1-1"}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRepliesFollowerSkipsWhatWasThere(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

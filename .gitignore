@@ -28,6 +28,12 @@ result-*
 /looprail/internal/front/**/assets/gen/
 /looprail/internal/front/**/ts_gen.go
 
+# the renderers tmplgen writes from the binary's templates, which `go generate ./...` in looprail/ runs
+/looprail/internal/**/tmpl_gen.go
+
+# the escapers escgen copies from the toolchain's html/template, which `go generate ./...` in looprail/ runs
+/looprail/internal/htmlsafe/escape_gen.go
+
 # the packed proposals and guides, which `go generate ./...` in looprail/ writes
 /looprail/lrp/docs.pack
 /looprail/lrp/pack_gen.go

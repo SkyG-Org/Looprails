@@ -100,7 +100,9 @@ func (f *File) childRefs() Errors {
 		return r.Parts[0] == "steps" && len(r.Parts) >= 2 && fromChild[r.Parts[1]]
 	}
 	for _, s := range f.Steps {
-		if slices.ContainsFunc(s.Refs(), namesChild) {
+		// A looprail step's input is checked against the looprail it runs
+		// only once that has loaded.
+		if slices.ContainsFunc(s.Refs(), namesChild) || s.HasCallInput() && s.Child != nil {
 			v.refs(s)
 		}
 		if s.Child != nil {
@@ -134,9 +136,10 @@ func (f *File) runsLooprails() bool {
 
 // PassedInputs names the inputs of the looprail the looprail step s runs that
 // it takes from parent's own inputs, static or derived, of the same names.
-// A step with for_each takes them from each item instead, and passes none.
+// A step with for_each takes them from each item instead, and passes none,
+// and so does a step that sets input, which passes nothing by name.
 func (s *Step) PassedInputs(parent *File) []string {
-	if s.Child == nil || s.ForEach != "" {
+	if s.Child == nil || s.ForEach != "" || s.HasCallInput() {
 		return nil
 	}
 	var out []string

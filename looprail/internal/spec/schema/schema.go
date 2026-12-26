@@ -144,7 +144,7 @@ func (s *Schema) Kind() Kind {
 	}
 	var shared Kind
 	for _, v := range s.valueSets() {
-		k := valueKind(v)
+		k := ValueKind(v)
 		if k == KindUnknown || shared != KindUnknown && k != shared {
 			return KindUnknown
 		}
@@ -181,7 +181,9 @@ func typeKind(t string) Kind {
 	return KindUnknown
 }
 
-func valueKind(v any) Kind {
+// ValueKind is the kind of a decoded value: a string, number, boolean,
+// array or object, or KindUnknown.
+func ValueKind(v any) Kind {
 	switch v.(type) {
 	case string:
 		return KindString

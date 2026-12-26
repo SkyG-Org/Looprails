@@ -369,7 +369,9 @@ type From struct {
 
 // AppendReply appends reply, one JSON object, to the replies of the run in
 // dir, with From naming this process and mode. It refuses unless a runner
-// holds RunLock, since no process would take the reply. An authorize reply
+// holds RunLock, since no process would take the reply. It asks Running and
+// not Owner: a reply names no PID, so it reaches a runner of another user or
+// PID namespace too. An authorize reply
 // that pastes an address goes to the sign-in's redirect address in its
 // place, as deliverPasted says.
 func AppendReply(dir, mode string, reply []byte) error {
@@ -380,8 +382,8 @@ func AppendReply(dir, mode string, reply []byte) error {
 	if _, ok := fields["from"]; ok {
 		return errors.New("a reply names no from of its own: AppendReply adds it")
 	}
-	if _, err := Owner(dir); err != nil {
-		return err
+	if !Running(dir) {
+		return noOwner(dir)
 	}
 	if delivered, err := deliverPasted(dir, fields); err != nil || delivered {
 		return err

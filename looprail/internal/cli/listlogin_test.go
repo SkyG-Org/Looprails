@@ -171,6 +171,81 @@ for_each = "{{ steps.plan.outputs.items }}"
 	}
 }
 
+// A looprail step that sets input gives the looprail it runs its
+// arguments, not the inputs of the same names: the sign-in works out the
+// address from the caller's inputs the arguments reference, asks only for
+// those, so an argument from an input it did not ask for keeps nothing
+// from signing in, and leaves unknown a server whose argument references a
+// step.
+func TestTheListSignsInWithTheArgumentsOfAnExplicitInput(t *testing.T) {
+	f := newListFixture(t)
+	f.add(t, f.project, "child.toml", `[metadata]
+spec_version = "1.2.6"
+name = "child"
+
+[inputs.static]
+host = { description = "The host.", schema = { type = "string" } }
+issue = { description = "The issue.", schema = { type = "integer" }, default = 0 }
+
+[mcp-servers.tracker]
+url = "https://{{ inputs.host }}/mcp"
+auth = { type = "oauth" }
+
+[[step.find]]
+kind = "mcp"
+description = "Finds."
+server = "tracker"
+tool = "search"
+`)
+	parent := f.add(t, f.project, "parent.toml", `[metadata]
+spec_version = "1.3.3"
+name = "parent"
+
+[inputs.static]
+domain = { description = "The domain.", schema = { type = "string" } }
+host = { description = "Not the child's host.", schema = { type = "string" }, default = "wrong.example.com" }
+issue = { description = "The issue, which no address needs.", schema = { type = "integer" } }
+
+[[step.once]]
+kind = "looprail"
+description = "Runs it once."
+looprail = ".agents/looprails/child.toml"
+input = { host = "issues.{{ inputs.domain }}", issue = "{{ inputs.issue }}" }
+
+[[step.plan]]
+kind = "shell"
+description = "Plans."
+run = ["true"]
+
+[step.plan.outputs]
+host = { description = "A host.", schema = { type = "string" } }
+
+[[step.later]]
+kind = "looprail"
+description = "Runs it on the planned host."
+looprail = ".agents/looprails/child.toml"
+needs = ["plan"]
+input = { host = "{{ steps.plan.outputs.host }}" }
+`)
+	file, errs := catalog.LoadAll(parent, f.project)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	if need := addressInputs(file); !need["domain"] || need["host"] || need["issue"] {
+		t.Errorf("the address needs %v, want domain and not host or issue", need)
+	}
+	servers, unknown, err := listServers(file, map[string]any{"domain": "example.com"}, environ{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servers) != 1 || servers[0].URL != "https://issues.example.com/mcp" {
+		t.Errorf("servers %+v", servers)
+	}
+	if strings.Join(unknown, " ") != "later/tracker" {
+		t.Errorf("unknown %q", unknown)
+	}
+}
+
 // The list's sign-in form asks only for the inputs a server's address
 // needs, through a derived input too, and a required input it does not
 // need keeps nothing from signing in.

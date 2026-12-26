@@ -25,17 +25,18 @@ import (
 // that draws a page, or reads its assets, fails on stale scripts.
 //
 //go:generate tsc -p ../ts/expert
-//go:generate go run ../ts/stamp ../ts/expert assets/css assets/vendor
+//go:generate go run ../ts/stamp ../ts/expert assets/css assets/vendor assets/sprite.svg
 var _ = run_go_generate_in_looprail_first
 
-// assetFiles are the template, styles and scripts of the page, in assets/:
-// the compiled TypeScript in builtDir, the styles and the scripts vendored
-// as released in assets/vendor/, which the package embeds as one pack
-// (builtPack) and reads on first use, and the templates and the icon as
-// they are.
+// assetFiles are the styles, scripts and sprite of the page, in assets/:
+// the compiled TypeScript in builtDir, the styles, the scripts vendored as
+// released in assets/vendor/ and the sprite of kind icons, which the
+// package embeds as one pack (builtPack) and reads on first use, and the
+// icon as it is. The page's templates are not among them: tmplgen writes
+// them as Go, renderPage and renderSelector in tmpl_gen.go.
 var assetFiles = packfs.Over(plainAssets, builtPack)
 
-//go:embed assets/*.*
+//go:embed assets/favicon.svg
 var plainAssets embed.FS
 
 // vendorScripts are the vendored scripts, which the page carries first:
@@ -67,12 +68,11 @@ var (
 )
 
 type assets struct {
-	Template string
-	// Selector is the template of the selector of a page's views, which
-	// the page's template and the Simple page's both draw.
-	Selector string
-	CSS      string
-	JS       string
+	// Sprite is the sprite of kind icons, which the page and the Simple
+	// page both carry.
+	Sprite string
+	CSS    string
+	JS     string
 	// ThemeJS runs first, in the head, to apply the saved theme before the
 	// page paints.
 	ThemeJS string
@@ -166,8 +166,7 @@ func loadAssets() assets {
 		styles = append(styles, f.Name())
 	}
 	return assets{
-		Template:  read("assets/page.html.tmpl"),
-		Selector:  read("assets/selector.html.tmpl"),
+		Sprite:    strings.TrimSuffix(read("assets/sprite.svg"), "\n"),
 		CSS:       join(in("css", pageStyles)),
 		JS:        join(in("vendor", vendorScripts)) + "\n" + join(js(pageScripts)),
 		ThemeJS:   read(js([]string{"theme-head.js"})[0]),

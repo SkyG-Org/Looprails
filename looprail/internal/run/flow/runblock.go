@@ -53,7 +53,7 @@ func (b *runBlock) Run(ctx context.Context, t *engine.Task) engine.Result {
 		return engine.Result{Err: fmt.Errorf("%s was not loaded", s.Looprail)}
 	}
 	child := s.WithOverrides(t.Item)
-	static, err := childInputs(child, t)
+	static, err := childInputs(s, child, t)
 	if err != nil {
 		return engine.Result{Err: fmt.Errorf("%s: %w", s.Looprail, err)}
 	}
@@ -95,10 +95,22 @@ func (b *runBlock) Run(ctx context.Context, t *engine.Task) engine.Result {
 	return engine.Result{Outputs: outputs}
 }
 
-// childInputs are the static inputs of the looprail a looprail step runs: the
-// item's fields of the same names (an item that is not an object is the
-// field item), or without for_each the run's own inputs of the same names.
-func childInputs(child *spec.File, t *engine.Task) (map[string]any, error) {
+// childInputs are the static inputs of the looprail a looprail step runs:
+// the arguments of the step's input, rendered for this attempt and item,
+// when it sets one (LRP-0051); otherwise the item's fields of the same names
+// (an item that is not an object is the field item), or without for_each
+// the run's own inputs of the same names.
+func childInputs(s *spec.Step, child *spec.File, t *engine.Task) (map[string]any, error) {
+	if values, explicit, err := s.CallInputs(child, t.Scope); explicit {
+		if err != nil {
+			where := "step " + s.Name
+			if t.HasItem {
+				where += fmt.Sprintf(", item %d", t.Index)
+			}
+			return nil, fmt.Errorf("%s: %w", where, err)
+		}
+		return values, nil
+	}
 	given := map[string]any{}
 	fields, ok := t.Item.(map[string]any)
 	if !ok {

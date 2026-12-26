@@ -2,7 +2,7 @@ package simple
 
 import (
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"net/url"
 	"slices"
 	"strconv"
@@ -81,7 +81,7 @@ type View struct {
 	// icon as a data URL, End how the run ended once it did, and Needs how
 	// many requests wait for a person.
 	Title, Icon, End string
-	Favicon          template.URL
+	Favicon          htmlsafe.URL
 	Needs            int
 	Now              Now
 	Bar              Bar
@@ -144,8 +144,8 @@ func openOf(list string) Open {
 
 // Now is the Now strip's sentence.
 type Now struct {
-	Icon  template.HTML
-	Shape template.HTML
+	Icon  htmlsafe.HTML
+	Shape htmlsafe.HTML
 	// Name is the step the run is at, or what the run does when it is at
 	// no step; Verb what it asks, Counts the counts that exist.
 	Name, Verb, Counts string
@@ -173,7 +173,7 @@ type WaitRow struct {
 // each as wide as its kind, never as long as it took.
 type Bar struct {
 	Segs  []Seg
-	Cols  template.CSS
+	Cols  htmlsafe.CSS
 	Arcs  []Arc
 	Notes []string
 }
@@ -197,7 +197,7 @@ type Cell struct {
 // Arc is a gate's way back over a rail or the bar, from the step it sends
 // the run back to.
 type Arc struct {
-	Style template.CSS
+	Style htmlsafe.CSS
 	Label string
 }
 
@@ -217,7 +217,7 @@ type Layer struct {
 // Rail is a frame's steps as a row of stops.
 type Rail struct {
 	Stops []Stop
-	Cols  template.CSS
+	Cols  htmlsafe.CSS
 	Arcs  []Arc
 	Notes []string
 }
@@ -228,7 +228,7 @@ type Rail struct {
 type Stop struct {
 	Class, In, Out, Label, Title, Extra string
 	Href, Loop, Words                   string
-	Shape                               template.HTML
+	Shape                               htmlsafe.HTML
 	Cells                               []Cell
 	Hatch, Current                      bool
 }
@@ -319,7 +319,7 @@ func Build(in Input) View {
 		v.Summary = b.summary()
 	}
 	v.Title = b.title(v)
-	v.Favicon = template.URL(runIcon(v.Icon))
+	v.Favicon = htmlsafe.URL(runIcon(v.Icon))
 	return v
 }
 
@@ -623,7 +623,7 @@ func (b *builder) bar() Bar {
 		}
 		bar.Segs = append(bar.Segs, seg)
 	}
-	bar.Cols = template.CSS("grid-template-columns:" + strings.Join(cols, " "))
+	bar.Cols = htmlsafe.CSS("grid-template-columns:" + strings.Join(cols, " "))
 	bar.Arcs = b.arcs(b.root.Nodes)
 	return bar
 }
@@ -686,7 +686,7 @@ func (b *builder) arcs(nodes []*progress.Node) []Arc {
 		if g.Max > 0 {
 			label += fmt.Sprintf(" (max %d)", g.Max)
 		}
-		arcs = append(arcs, Arc{Style: template.CSS(fmt.Sprintf("left:%.2f%%;width:%.2f%%", left, max(right-left, 2))), Label: label})
+		arcs = append(arcs, Arc{Style: htmlsafe.CSS(fmt.Sprintf("left:%.2f%%;width:%.2f%%", left, max(right-left, 2))), Label: label})
 	}
 	return arcs
 }
@@ -798,7 +798,7 @@ func (b *builder) rail(f *progress.Frame, sel *progress.Node) *Rail {
 		}
 		r.Stops = append(r.Stops, s)
 	}
-	r.Cols = template.CSS("grid-template-columns:" + strings.Join(cols, " "))
+	r.Cols = htmlsafe.CSS("grid-template-columns:" + strings.Join(cols, " "))
 	return r
 }
 

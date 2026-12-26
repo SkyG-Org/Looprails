@@ -3,7 +3,7 @@ use std/assert
 use check.nu *
 use hook.nu *
 use test.nu *
-use shared.nu [go-generate go-packages packages_file failure-dir nix-files merging scratch-dir use-scratch-dir commit-message record-ticket branch-ticket]
+use shared.nu [go-generate go-packages packages_file failure-dir nix-files merging scratch-dir use-scratch-dir remove-scratch-dirs commit-message record-ticket branch-ticket]
 use scratch.nu *
 use gen.nu [tree-state]
 use python-tools.nu [python-tool]
@@ -1491,7 +1491,7 @@ def "test wave close closes only the open wave issues whose tasks have all lande
   assert str contains $mismatch "3 waves but 2 wave issues"
 }
 
-def "test worktree remove keeps a branch that is not on origin/main, and --into takes the ticket branch it was merged into" [] {
+def "test worktree remove keeps a branch that is not on origin/main and its scratch folders, and --into takes the ticket branch it was merged into and removes its scratch folders from both places" [] {
   let top = repo
   let origin = ^mktemp -d -t looprail-origin.XXXXXX | str trim
   ^git clone -q --bare $top $origin
@@ -1507,13 +1507,26 @@ def "test worktree remove keeps a branch that is not on origin/main, and --into 
   ^git -C $path add --all
   ^git -C $path commit -q -m task
   ^git -C $path push -q origin feature/2/y:refs/heads/ticket/1/x
-  let refused = try { do { cd $top; main worktree remove $path }; false } catch { true }
-  assert $refused "a branch merged only into the ticket branch is not removed from origin/main"
-  assert ($path | path exists)
-  do { cd $top; main worktree remove $path --into origin/ticket/1/x }
-  assert not ($path | path exists)
-  assert equal (^git -C $top branch --list feature/2/y | str trim) ""
-  rm --recursive --force $top $origin
+  let tmp = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
+  let cache = ^mktemp -d -t looprail-cache.XXXXXX | str trim
+  with-env { XDG_CACHE_HOME: $cache } {
+    # The scratch folders under /tmp and under the cache, of the worktree and of the main checkout.
+    let scratch = [btrfs tmpfs] | each {|type| scratch-dir (^git -C $path rev-parse --show-toplevel | str trim) --tmp $tmp --fs-type $type }
+    let kept = [btrfs tmpfs] | each {|type| scratch-dir ($top | path expand) --tmp $tmp --fs-type $type }
+    $scratch ++ $kept | each {|d| mkdir $d; "x" | save ($d | path join file) }
+    let refused = try { do { cd $top; main worktree remove $path }; false } catch { true }
+    assert $refused "a branch merged only into the ticket branch is not removed from origin/main"
+    let refused = try { do { cd $top; remove-worktree $path --tmp $tmp }; false } catch { true }
+    assert $refused "a branch merged only into the ticket branch is not removed from origin/main"
+    assert ($path | path exists)
+    for d in $scratch { assert (($d | path join file) | path exists) $"a refused remove removed the scratch folder ($d)" }
+    do { cd $top; remove-worktree $path --into origin/ticket/1/x --tmp $tmp }
+    assert not ($path | path exists)
+    assert equal (^git -C $top branch --list feature/2/y | str trim) ""
+    for d in $scratch { assert not ($d | path exists) $"the removed worktree's scratch folder ($d) is kept" }
+    for d in $kept { assert (($d | path join file) | path exists) $"another checkout's scratch folder ($d) is removed" }
+  }
+  rm --recursive --force $top $origin $tmp $cache
 }
 
 def "test merge start opens a merge of a moved main, and settle hands back a conflict or a broken check and commits a passing merge" [] {
@@ -1660,37 +1673,116 @@ def "test every commit looprail-dev makes takes its message from commit-message,
   assert equal $plain [] "a commit in looprail-dev does not take its message from commit-message"
 }
 
+def "test scratch-dir is under /tmp/lrt-uid when /tmp is on disk, and under the cache folder for a tmpfs, a symlink or a folder of another user" [] {
+  let top = repo | path expand
+  let tmp = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
+  let cache = ^mktemp -d -t looprail-cache.XXXXXX | str trim
+  let uid = ^id -u | str trim | into int
+  let root = $tmp | path join $"lrt-($uid)"
+  with-env { XDG_CACHE_HOME: $cache } {
+    let dir = scratch-dir $top --tmp $tmp --fs-type btrfs
+    assert equal ($dir | path dirname) $root
+    assert equal ($dir | path basename | str length) 8
+    assert equal (^stat --format=%a $root | str trim) "700" "lrt-<uid> is made with mode 0700"
+    assert (not ($dir | path exists)) "scratch-dir made the scratch folder itself"
+    ^chmod 0755 $root
+    assert equal (scratch-dir $top --tmp $tmp --fs-type btrfs) $dir
+    assert equal (^stat --format=%a $root | str trim) "700" "an open lrt-<uid> is closed to others"
+
+    let cached = $cache | path join lrt ($dir | path basename)
+    assert equal (scratch-dir $top --tmp $tmp --fs-type tmpfs) $cached "a tmpfs /tmp is used"
+    assert equal (scratch-dir $top --tmp $tmp --fs-type "") $cached "a /tmp of unknown type is used"
+    assert equal (scratch-dir $top --tmp ($tmp | path join missing)) $cached "the type of a missing /tmp is read"
+
+    let other = $uid + 1
+    mkdir ($tmp | path join $"lrt-($other)")
+    assert equal (scratch-dir $top --tmp $tmp --fs-type btrfs --uid $other) $cached "another user's lrt-<uid> is used"
+
+    let linked = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
+    ^ln -s $root ($linked | path join $"lrt-($uid)")
+    assert equal (scratch-dir $top --tmp $linked --fs-type btrfs) $cached "a symlinked lrt-<uid> is used"
+    rm --recursive --force $linked
+  }
+  with-env { HOME: $cache } {
+    hide-env --ignore-errors XDG_CACHE_HOME
+    assert equal (scratch-dir $top --tmp $tmp --fs-type tmpfs) ($cache | path join .cache lrt (scratch-dir $top --tmp $tmp --fs-type btrfs | path basename))
+  }
+  rm --recursive --force $top $tmp $cache
+}
+
 def "test use-scratch-dir makes the scratch folder of the checkout when it is missing and points the temp folders at it" [] {
   hide-env --ignore-errors LOOPRAIL_CURRENT_RUN_DIR
   # Resolved, as git shows it: a run's TMPDIR can be a symlink.
   let top = repo | path expand
+  let tmp = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
   let cache = ^mktemp -d -t looprail-cache.XXXXXX | str trim
   with-env { XDG_CACHE_HOME: $cache } {
+    for type in [btrfs tmpfs] {
+      let dir = scratch-dir $top --tmp $tmp --fs-type $type
+      let place = if $type == tmpfs { $cache | path join lrt } else { $tmp | path join $"lrt-(^id -u | str trim)" }
+      assert equal ($dir | path dirname) $place
+      assert (not ($dir | path exists)) "the scratch folder is made before it is used"
+      let seen = do { cd $top; use-scratch-dir --tmp $tmp --fs-type $type; [$env.TMPDIR $env.GOTMPDIR] }
+      assert equal $seen [$dir $dir]
+      assert ($dir | path exists) "use-scratch-dir did not make the scratch folder"
+    }
+    # main scratch takes the real /tmp: its folder is removed before anything is asserted.
     let dir = scratch-dir $top
-    assert ($dir | str starts-with ($cache | path join lrt))
-    assert (($dir | path basename | str length) == 8)
-    assert (not ($dir | path exists)) "the scratch folder is made before it is used"
-    let seen = do { cd $top; use-scratch-dir; [$env.TMPDIR $env.GOTMPDIR] }
-    assert equal $seen [$dir $dir]
-    assert ($dir | path exists) "use-scratch-dir did not make the scratch folder"
-    "kept" | save ($dir | path join old)
-    assert equal (do { cd $top; main scratch }) $dir
-    assert equal (ls $dir | length) 1 "main scratch emptied the scratch folder"
+    let seen = try {
+      "kept" | save (do { cd $top; main scratch } | path join old)
+      { printed: (do { cd $top; main scratch }), files: (ls $dir | length) }
+    } catch {|e| { error: $e.msg } }
+    remove-scratch-dirs $top
+    if "error" in $seen { error make --unspanned { msg: $seen.error } }
+    assert equal $seen.printed $dir
+    assert equal $seen.files 1 "main scratch emptied the scratch folder"
+    assert (not ($dir | path exists))
   }
-  rm --recursive --force $top $cache
+  rm --recursive --force $top $tmp $cache
 }
 
 def "test use-scratch-dir keeps the temp folders of a looprail run and makes no scratch folder" [] {
-  let top = repo
+  let top = repo | path expand
+  let tmp = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
   let cache = ^mktemp -d -t looprail-cache.XXXXXX | str trim
   let run = $cache | path join run
   let vars = { XDG_CACHE_HOME: $cache, LOOPRAIL_CURRENT_RUN_DIR: $run, TMPDIR: ($run | path join tmp), GOTMPDIR: ($run | path join gotmp) }
   with-env $vars {
-    let seen = do { cd $top; use-scratch-dir; [$env.TMPDIR $env.GOTMPDIR] }
-    assert equal $seen [($run | path join tmp) ($run | path join gotmp)]
-    assert (not (scratch-dir $top | path exists)) "use-scratch-dir made a scratch folder inside a run"
+    for type in [btrfs tmpfs] {
+      let seen = do { cd $top; use-scratch-dir --tmp $tmp --fs-type $type; [$env.TMPDIR $env.GOTMPDIR] }
+      assert equal $seen [($run | path join tmp) ($run | path join gotmp)]
+      assert (not (scratch-dir $top --tmp $tmp --fs-type $type | path exists)) "use-scratch-dir made a scratch folder inside a run"
+    }
   }
-  rm --recursive --force $top $cache
+  rm --recursive --force $top $tmp $cache
+}
+
+def "test remove-scratch-dirs removes the scratch folder of the checkout from both places and no other" [] {
+  let top = repo | path expand
+  let other = repo | path expand
+  let tmp = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
+  let cache = ^mktemp -d -t looprail-cache.XXXXXX | str trim
+  with-env { XDG_CACHE_HOME: $cache } {
+    let dirs = [btrfs tmpfs] | each {|type| [$top $other] | each {|t| scratch-dir $t --tmp $tmp --fs-type $type } }
+    $dirs | flatten | each {|d| mkdir ($d | path join sub); "x" | save ($d | path join sub file) }
+    # Go leaves some of its folders read-only.
+    ^chmod a-w ($dirs.0.0 | path join sub)
+    remove-scratch-dirs $top --tmp $tmp
+    assert (not ($dirs.0.0 | path exists)) "the folder under /tmp is kept"
+    assert (not ($dirs.1.0 | path exists)) "the folder under the cache is kept"
+    assert ($dirs.0.1 | path exists) "another checkout's folder under /tmp is removed"
+    assert ($dirs.1.1 | path exists) "another checkout's folder under the cache is removed"
+    remove-scratch-dirs $top --tmp $tmp
+
+    # Through a symlinked lrt-<uid>, nothing is removed.
+    let linked = ^mktemp -d -t looprail-tmp.XXXXXX | str trim
+    let uid = ^id -u | str trim
+    ^ln -s ($tmp | path join $"lrt-($uid)") ($linked | path join $"lrt-($uid)")
+    remove-scratch-dirs $other --tmp $linked
+    assert ($dirs.0.1 | path exists) "a folder behind a symlinked lrt-<uid> is removed"
+    rm --recursive --force $linked
+  }
+  rm --recursive --force $top $other $tmp $cache
 }
 
 def "test the launcher runs the scripts of the main checkout, the store or LOOPRAIL_DEV_SRC" [] {
@@ -1991,14 +2083,16 @@ def main [] {
     { name: "scope link gives the task issues and the wave issues in wave order", run: { test scope link gives the task issues and the wave issues in wave order } }
     { name: "a ticket lands into main when its issue closes, and into another branch when its issue closes or its pull request merges", run: { test a ticket lands into main when its issue closes, and into another branch when its issue closes or its pull request merges } }
     { name: "wave close closes only the open wave issues whose tasks have all landed", run: { test wave close closes only the open wave issues whose tasks have all landed } }
-    { name: "worktree remove keeps a branch that is not on origin/main, and --into takes the ticket branch it was merged into", run: { test worktree remove keeps a branch that is not on origin/main, and --into takes the ticket branch it was merged into } }
+    { name: "worktree remove keeps a branch that is not on origin/main and its scratch folders, and --into takes the ticket branch it was merged into and removes its scratch folders from both places", run: { test worktree remove keeps a branch that is not on origin/main and its scratch folders, and --into takes the ticket branch it was merged into and removes its scratch folders from both places } }
     { name: "merge start opens a merge of a moved main, and settle hands back a conflict or a broken check and commits a passing merge", run: { test merge start opens a merge of a moved main, and settle hands back a conflict or a broken check and commits a passing merge } }
     { name: "every commit, merge and push looprail-dev makes skips the hooks", run: { test every commit, merge and push looprail-dev makes skips the hooks } }
     { name: "commit-message prefixes a ticket branch's messages once and leaves other branches' alone", run: { test commit-message prefixes a ticket branch's messages once and leaves other branches' alone } }
     { name: "worktree add records the ticket, its commits carry it once, and worktree remove drops it", run: { test worktree add records the ticket, its commits carry it once, and worktree remove drops it } }
     { name: "every commit looprail-dev makes takes its message from commit-message, but the merge of origin/main", run: { test every commit looprail-dev makes takes its message from commit-message, but the merge of origin/main } }
+    { name: "scratch-dir is under /tmp/lrt-uid when /tmp is on disk, and under the cache folder for a tmpfs, a symlink or a folder of another user", run: { test scratch-dir is under /tmp/lrt-uid when /tmp is on disk, and under the cache folder for a tmpfs, a symlink or a folder of another user } }
     { name: "use-scratch-dir makes the scratch folder of the checkout when it is missing and points the temp folders at it", run: { test use-scratch-dir makes the scratch folder of the checkout when it is missing and points the temp folders at it } }
     { name: "use-scratch-dir keeps the temp folders of a looprail run and makes no scratch folder", run: { test use-scratch-dir keeps the temp folders of a looprail run and makes no scratch folder } }
+    { name: "remove-scratch-dirs removes the scratch folder of the checkout from both places and no other", run: { test remove-scratch-dirs removes the scratch folder of the checkout from both places and no other } }
     { name: "ticket read --reuse starts from the earlier branch and catches it up with the base first", run: { test ticket read --reuse starts from the earlier branch and catches it up with the base first } }
     { name: "ticket pr finds the pull requests of an issue by branch or body, never from a fork", run: { test ticket pr finds the pull requests of an issue by branch or body, never from a fork } }
     { name: "pr open names the issue in the body of a moved pull request the way its new base needs", run: { test pr open names the issue in the body of a moved pull request the way its new base needs } }

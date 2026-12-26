@@ -451,9 +451,9 @@ var fields = map[string]field{
 	},
 	"step.input": {
 		Def:  "human-input",
-		Desc: "On a human step, the kind of answer it asks for, and what goes with it: its options, a form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or `input`, not both. See [Input](#input). On a script or script-gate step, any value, the one JSON value the script receives, whose strings are templates rendered as an api step's `body` is, and which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps).",
-		Cell: "On a human step, the kind of answer it asks for: see [Input](#input). On a script or script-gate step, any value, the JSON the script receives, its strings templates that may not reference `env`; unset, `{}`.",
-		Type: "[human input](#human-input-fields) on a human step; any value on a script or script-gate step",
+		Desc: "On a human step, the kind of answer it asks for, and what goes with it: its options, a form's schema, a default and files to show. Unset, the reply is text. A step sets `choices` or `input`, not both. See [Input](#input). On a script or script-gate step, any value, the one JSON value the script receives, whose strings are templates rendered as an api step's `body` is, and which may not reference `env`. Unset, it is `{}`. See [Script steps](#script-steps). On a looprail step, since spec 1.3.3, a table of the arguments it passes the looprail it runs, each key an input of that looprail and each value rendered as a script step's input is, which may not reference `env`. Set, even as `{}`, it passes nothing by name, and every input it leaves out takes its default. See [Looprail inputs](#looprail-inputs).",
+		Cell: "Human: the answer it asks for, see [Input](#input). Script: the JSON the script gets; unset, `{}`. Looprail, since 1.3.3: its arguments, see [Looprail inputs](#looprail-inputs).",
+		Type: "[human input](#human-input-fields) on a human step; any value on a script or script-gate step; table on a looprail step",
 	},
 	"step.runtime": {
 		Desc: "The runtime a script or script-gate step runs its script with: a `[runtimes.<name>]` of the file, or a builtin runtime looprail provides: `starlark`, which runs a Starlark script inside looprail, or `jq`, which runs a jq filter inside looprail.",
@@ -894,6 +894,7 @@ var groupDescs = map[string]string{
 	"for-each":          "`for_each`, `each` and the fields of an item.",
 	"shell":             "Where a reference may sit in a shell command.",
 	"looprail-steps":    "Looprail steps, the files they run, and the agents and decision models those files define.",
+	"looprail-inputs":   "The `input` of a looprail step: the inputs its keys name, what its values reference, and the types they have.",
 	"overrides":         "The `overrides` of a looprail step: what each matches and the agent it puts in.",
 	"limits":            "The `[limits]` table.",
 	"briefs":            "Reading a step's brief.",

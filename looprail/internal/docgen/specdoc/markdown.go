@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"text/template"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/anchor"
 	"github.com/SkyG-Org/Looprail/looprail/internal/install"
@@ -24,8 +23,7 @@ type renderer struct {
 	lrps     map[int]lrp.Proposal
 	tables   map[string]int
 	sections map[string]int
-	funcs    template.FuncMap
-	data     map[string]any
+	data     *pageData
 	// list is every page but the index, which lists them.
 	list []Page
 }
@@ -46,50 +44,74 @@ func (m *model) renderer(exs []example, set lrp.Set, checks bool) (*renderer, er
 	for _, p := range set.Proposals() {
 		r.lrps[p.Number] = p
 	}
-	r.funcs = template.FuncMap{
-		"table":      r.table,
-		"examples":   r.section,
-		"kinds":      r.kinds,
-		"list":       func(items []string) string { return codeList(items, "and") },
-		"orList":     func(items []string) string { return codeList(items, "or") },
-		"statusList": statusList,
-		"providers":  providerList,
-		"ruleIndex":  r.ruleIndex,
-		"rulesOf":    rulesOf,
-		"lrps":       r.proposalsOf,
-		"pages":      r.pageList,
-	}
-	r.data = map[string]any{
-		"Generator":        Generator,
-		"SystemError":      systemError,
-		"JSONError":        jsonError,
-		"URI":              ResourceURI,
-		"Kinds":            spec.Kinds,
-		"Providers":        spec.Providers,
-		"Statuses":         spec.Statuses,
-		"Questions":        spec.QuestionTypes,
-		"OutputsEnv":       kinds.OutputsEnv,
-		"CurrentRunDirEnv": kinds.CurrentRunDirEnv,
-		"ReservedEnv":      reservedEnvText(),
-		"StateEnv":         kinds.StateEnv,
-		"StateUpdatesEnv":  kinds.StateUpdatesEnv,
-		"Common":           r.commonFields(),
-		"Denied":           spec.KindDenies[spec.KindLooprail],
-		"SpecVersion":      spec.Version,
-		"SchemaID":         schemaID,
-		"SchemaURL":        install.SchemaURL,
-		"SchemaGlob":       install.TombiGlob,
+	r.data = &pageData{
+		Generator:        Generator,
+		SystemError:      systemError,
+		JSONError:        jsonError,
+		URI:              ResourceURI,
+		Kinds:            spec.Kinds,
+		Providers:        spec.Providers,
+		Statuses:         spec.Statuses,
+		Questions:        spec.QuestionTypes,
+		OutputsEnv:       kinds.OutputsEnv,
+		CurrentRunDirEnv: kinds.CurrentRunDirEnv,
+		ReservedEnv:      reservedEnvText(),
+		StateEnv:         kinds.StateEnv,
+		StateUpdatesEnv:  kinds.StateUpdatesEnv,
+		Common:           r.commonFields(),
+		Denied:           spec.KindDenies[spec.KindLooprail],
+		SpecVersion:      spec.Version,
+		SchemaID:         schemaID,
+		SchemaURL:        install.SchemaURL,
+		SchemaGlob:       install.TombiGlob,
 	}
 	return r, nil
 }
 
-func (r *renderer) execute(name, text string) (string, error) {
-	t, err := template.New(name).Delims("{%", "%}").Option("missingkey=error").Funcs(r.funcs).Parse(text)
-	if err != nil {
-		return "", fmt.Errorf("spec: %s: %w", name, err)
+// pageData is what a page's template reads, as {% .Name %}.
+type pageData struct {
+	Generator, SystemError, JSONError, URI                               string
+	Kinds, Providers, Statuses, Questions                                []string
+	OutputsEnv, CurrentRunDirEnv, ReservedEnv, StateEnv, StateUpdatesEnv string
+	Common, Denied                                                       []string
+	SpecVersion, SchemaID, SchemaURL, SchemaGlob                         string
+}
+
+// pageFuncs are the functions a page's template calls, by the same names.
+type pageFuncs struct{ r *renderer }
+
+func (f pageFuncs) table(name string) (string, error)       { return f.r.table(name) }
+func (f pageFuncs) examples(section string) (string, error) { return f.r.section(section) }
+func (f pageFuncs) kinds() string                           { return f.r.kinds() }
+func (pageFuncs) list(items []string) string                { return codeList(items, "and") }
+func (pageFuncs) orList(items []string) string              { return codeList(items, "or") }
+func (pageFuncs) statusList() string                        { return statusList() }
+func (pageFuncs) providers() string                         { return providerList() }
+func (f pageFuncs) ruleIndex() (string, error)              { return f.r.ruleIndex() }
+func (pageFuncs) rulesOf(ids ...string) (string, error)     { return rulesOf(ids...) }
+func (f pageFuncs) lrps(numbers ...int) (string, error)     { return f.r.proposalsOf(numbers...) }
+func (f pageFuncs) pages() string                           { return f.r.pageList() }
+
+// bodies write the body of each page that has a template of its own, by
+// the template's name, its path under pages/.
+type bodies interface {
+	names() []string
+	body(name string, f pageFuncs, d *pageData) (string, error)
+}
+
+// generated are the bodies tmplgen writes from the templates as Go,
+// pageBodies in tmpl_gen.go, which the binary carries in place of them.
+type generated struct{}
+
+func (generated) names() []string { return slices.Sorted(maps.Keys(pageBodies)) }
+
+func (generated) body(name string, f pageFuncs, d *pageData) (string, error) {
+	render, ok := pageBodies[name]
+	if !ok {
+		return "", fmt.Errorf("spec: %s: no template is named %q", name, name)
 	}
 	var b strings.Builder
-	if err := t.Execute(&b, r.data); err != nil {
+	if err := render(&b, f, d); err != nil {
 		return "", fmt.Errorf("spec: %s: %w", name, err)
 	}
 	return b.String(), nil

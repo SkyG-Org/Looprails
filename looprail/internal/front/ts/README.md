@@ -38,7 +38,9 @@ Each file is a script, not a module, and puts what it exports in a namespace und
 
 `tsc` writes each page's files under its Go package, in the `outDir` of the page's `tsconfig.json`, `assets/gen/`, which Git ignores, with the paths they have under `ts/`. The tsconfig is the one place that names the folder: `stamp` writes it into the package as `builtDir`, and `load.js` reads it.
 
-Each package embeds its scripts as one pack, which `stamp` writes (below) and `internal/packfs` serves beside the files embedded as they are, decoding it on first use. `render` packs `assets/css/` and `assets/vendor/` too, and keeps its templates and icon as they are. `web/simple` packs `assets/page.css` and `assets/page.html.tmpl` too, and `linemap` `assets/linemap.css` and `assets/page.html.tmpl`. Text compresses far better as one stream, so the binary carries about a fifth of their bytes.
+Each package embeds its scripts as one pack, which `stamp` writes (below) and `internal/packfs` serves beside the files embedded as they are, decoding it on first use. `render` packs `assets/css/`, `assets/vendor/` and its sprite of kind icons, `assets/sprite.svg`, too, and keeps its icon as it is. `web/simple` packs `assets/page.css` too, and `linemap` `assets/linemap.css`. Text compresses far better as one stream, so the binary carries about a fifth of their bytes.
+
+No package carries its templates, `assets/*.html.tmpl`: `go generate` writes each as a Go renderer, `tmpl_gen.go`, after the stamps (`internal/tmplgen`).
 
 `web/simple` and `linemap` leave their compiled `common/` out of their packs: they carry `render`'s copy of those modules, through `render.SharedScript`, so the binary holds them once. `TestThePageCarriesTheSharedModulesItCompiles`, in each of the two, fails when a page compiles them to other code than `render`, as with other compiler options.
 
@@ -52,7 +54,7 @@ Two things are left out on purpose:
 - The Expert page: `loadAssets` in `render/design.go` names its scripts by base name, in `pageScripts`, `stateScripts` and `theme-head.js`, and joins them in that order. It reads each from `builtDir`, and from nowhere else. The live set is `live.js`, then `live-answer.js`, which the scripts that answer a request read as they load (`liveHead`), then every other `live*.js` by base name, which `TestTheLiveScriptsLoadInTheirOrder` holds. Two compiled scripts of one base name panic.
 - The line map page: `shared`, `scripts` and `sheets` in `linemap/page.go` list what it carries, in order: `common/escape.js`, `common/markup.js`, `common/kit.js` and `common/theme.js`, through `render.SharedScript`, then `linemap/data.js`, `linemap/syntax.js`, `linemap/source.js`, `linemap/address.js`, `linemap/layout.js`, `linemap/words.js`, `linemap/marks.js`, `linemap/card.js`, `linemap/spotlight.js`, `linemap/trail.js`, `linemap/state-page.js`, `linemap/setup-page.js`, `linemap/map-wide.js`, `linemap/map-narrow.js`, `linemap/legend.js`, `linemap/map.js` and `linemap/app.js`.
   - Its one style is `render.Tokens()`, then `linemap/assets/linemap.css`.
-  - `linemap.HTML` and `linemap.Folder` write them into `linemap/assets/page.html.tmpl`, with the definition document as one JSON block, `#looprail-definition`, which `data.ts` reads.
+  - `linemap.HTML` and `linemap.Folder` write them into `linemap/assets/page.html.tmpl`, through its renderer, with the definition document as one JSON block, `#looprail-definition`, which `data.ts` reads.
   - It is a file, not a served page: it fetches nothing, and its Content-Security-Policy allows no host.
   - It carries no script of `expert/` but `theme-head`, and none of the old render's page sheets; `TestThePageCarriesNothingOfTheOldPage` in `linemap` holds both. It leaves its compiled `common/` out of its pack, as `web/simple` does.
 - The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
@@ -88,7 +90,7 @@ The Simple page's own script only swaps in the HTML the server draws, so the hel
 
 ## Building
 
-Run this in `looprail/`, once in a fresh clone and again after a change to a `.ts` file or to a file a page packs:
+Run this in `looprail/`, once in a fresh clone and again after a change to a `.ts` file, to a file a page packs or to a page's template:
 
 ```sh
 go generate ./...

@@ -19,6 +19,8 @@
 #   counts    the run and retry each step says it is on
 #   items     each for_each item's label and the words of its state, or
 #             how many items a fold holds
+#   children  each step of a looprail step's child runs, under its
+#             top-level step: its name and the words of its state
 #   requests  the step each open request is about, or operator for the
 #             question of the turns the operator has queued at the end
 #   asks      each open typed question, a step's agent's or a human
@@ -95,6 +97,7 @@ mcp = "get_looprail_steps, looprail-run-steps"
 [[element]]
 web = "outline"
 pane = "steps"
+facts = ["children"]
 mcp = "get_looprail_steps, looprail-run-steps"
 
 [[element]]

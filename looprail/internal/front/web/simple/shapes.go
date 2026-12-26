@@ -2,7 +2,7 @@ package simple
 
 import (
 	"fmt"
-	"html/template"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"regexp"
 	"strings"
 	"sync"
@@ -13,8 +13,8 @@ import (
 
 // mini is the small picture of a step kind, as the current page's
 // looprail.kit.mini draws it, in the kind's fill from theme.css.
-func mini(kind string, px int) template.HTML {
-	k := template.HTMLEscapeString(kind)
+func mini(kind string, px int) htmlsafe.HTML {
+	k := htmlsafe.HTMLEscapeString(kind)
 	f := "var(--f-" + k + ")"
 	var g string
 	switch kind {
@@ -27,7 +27,7 @@ func mini(kind string, px int) template.HTML {
 	default:
 		g = `<rect x="2" y="7" width="28" height="18" rx="9" fill="` + f + `"/><use class="ic" href="#icon-` + k + `" x="9" y="9" width="14" height="14"/>`
 	}
-	return template.HTML(fmt.Sprintf(`<svg class="mini k-%s" width="%d" height="%d" viewBox="0 0 32 32" aria-hidden="true">%s</svg>`, k, px, px, g))
+	return htmlsafe.HTML(fmt.Sprintf(`<svg class="mini k-%s" width="%d" height="%d" viewBox="0 0 32 32" aria-hidden="true">%s</svg>`, k, px, px, g))
 }
 
 var (
@@ -42,7 +42,7 @@ var (
 
 // inlineIcon is the run icon name, drawn in the page: the running bot's
 // pupil circles its eye.
-func inlineIcon(name string) template.HTML {
+func inlineIcon(name string) htmlsafe.HTML {
 	svg := string(icons.SVG(name))
 	if svg == "" {
 		return ""
@@ -56,7 +56,7 @@ func inlineIcon(name string) template.HTML {
 			svg = pupil().ReplaceAllStringFunc(svg, func(c string) string { return strings.TrimSuffix(c, "/>") + ">" + spin + "</circle>" })
 		}
 	}
-	return template.HTML(svg)
+	return htmlsafe.HTML(svg)
 }
 
 // runIcon is the run icon name as a data URL, for the tab.

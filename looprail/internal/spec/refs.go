@@ -71,6 +71,9 @@ func (v *validator) refs(s *Step) {
 	if s.RunsScript() && s.ScriptInput != nil {
 		v.scriptRefs(sc, s.Field+".input", s.ScriptInput)
 	}
+	if s.HasCallInput() {
+		v.callInput(sc, s)
+	}
 	if s.Kind == KindWait && s.Until != nil {
 		v.waitRefs(sc, s)
 	}
@@ -338,9 +341,11 @@ func isArray(d *Declaration) bool {
 	return k == schema.KindArray || k == schema.KindUnknown
 }
 
-type inputValues map[string]any
+// InputValues resolves the references to a file's inputs, inputs.<name>,
+// from the map, and fails on any other reference.
+type InputValues map[string]any
 
-func (in inputValues) Resolve(r tmpl.Ref) (any, bool, error) {
+func (in InputValues) Resolve(r tmpl.Ref) (any, bool, error) {
 	if len(r.Parts) != 2 || r.Parts[0] != "inputs" {
 		return nil, false, fmt.Errorf("%s is not an input", r)
 	}
@@ -355,7 +360,7 @@ func (f *File) Derive(static map[string]any) (map[string]any, error) {
 		all[k] = v
 	}
 	for _, d := range f.Derived {
-		text, err := d.T.Plain(inputValues(static))
+		text, err := d.T.Plain(InputValues(static))
 		if err != nil {
 			return nil, fmt.Errorf("inputs.derived.%s: %w", tmpl.QuoteName(d.Name), err)
 		}
