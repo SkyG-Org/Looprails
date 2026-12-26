@@ -13,7 +13,7 @@
 [metadata]
 name = "File Issue"
 description = "Files one GitHub issue: looks for open duplicates, rates its effort, priority and readiness and tags the categories it still needs scoping in with the jev decision model, creates it with its issue type and label and the labels it is given, creating any the repository lacks, sets its Priority and Effort issue fields, puts it on the Looprails: Roadmap project with the Status Community, Follow Up, Needs Scoping or Ready for Work, and comments on it with each tagged category and the evidence an agent found for it, and with the evidence of the review findings it is given."
-spec_version = "1.2.8"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -314,24 +314,6 @@ criteria = {
   needs-scoping = "Any section is missing or vague, or a decision is left open."
 }
 
-[[step.ready]]
-kind = "script"
-description = "Counts a ready rating with a confidence below the cutoff as needs-scoping. The cutoff, 0.8, is provisional until calibrated against past runs."
-needs = ["rate"]
-runtime = "jq"
-input = {
-  readiness = "{{ state.readiness }}",
-  readiness_confidence = "{{ state.readiness_confidence }}"
-}
-script = '{readiness: (if .readiness == "ready" and .readiness_confidence >= 0.8 then "ready" else "needs-scoping" end)}'
-outputs = {
-  readiness = {
-    description = "The readiness rating after applying the cutoff.",
-    schema = { type = "string", enum = ["ready", "needs-scoping"] }
-  }
-}
-state_update = { set = { readiness = "{{ outputs.readiness }}" } }
-
 # The scoping categories are named in four places, which must agree: tag's
 # questions, the table of labels and cutoffs in categories, the key enum of
 # state.scoping and the headings of briefs/file-issue-evidence.md.
@@ -397,7 +379,7 @@ instructions = "The state is the title and body of a new GitHub issue: material 
 [[step.categories]]
 kind = "script"
 description = "Keeps each category the decision model tagged with an answer at or above its cutoff in the state's scoping, with its label and confidence, and counts the issue as needs-scoping when any is kept; adds unclassified when the issue needs scoping but none is. The cutoffs, 0.5 and 0.3 for missing_ux_design so almost no UI change slips through, are provisional until calibrated against past runs."
-needs = ["tag", "ready"]
+needs = ["tag", "rate"]
 runtime = "jq"
 input = {
   type = "{{ inputs.type }}",
@@ -412,7 +394,8 @@ input = {
   unresolved_dependency = "{{ steps.tag.outputs.unresolved_dependency }}",
   parity_unstated = "{{ steps.tag.outputs.parity_unstated }}",
   missing_repro = "{{ steps.tag.outputs.missing_repro }}",
-  readiness = "{{ state.readiness }}"
+  readiness = "{{ state.readiness }}",
+  readiness_confidence = "{{ state.readiness_confidence }}"
 }
 script = '''
   [
@@ -428,7 +411,7 @@ script = '''
     {key: "parity_unstated", label: "Front-End Parity Unstated", cutoff: 0.5},
     {key: "missing_repro", label: "Missing Reproduction", cutoff: 0.5}
   ] as $table
-  | .readiness as $readiness
+  | (if .readiness == "ready" and .readiness_confidence >= 0.8 then "ready" else "needs-scoping" end) as $readiness
   | . as $answers
   | [$table[] | select($answers[.key] >= .cutoff) | {key, label, confidence: $answers[.key]}]
   | if length == 0 and ($readiness != "ready" or $answers.type == "needs-scoping")

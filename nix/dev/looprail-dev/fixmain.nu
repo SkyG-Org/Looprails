@@ -240,9 +240,7 @@ export def fix-checkout [path: string, commit: string] {
 # there; nothing waits for a run to finish. Red pulls the failed jobs, the
 # lines of their logs that name a failure and the end of each log, and checks
 # out the commit on a detached HEAD in
-# ROOT/ci-fix. Prints {"commit", "subject", "ci", "url", "message",
-# "worktree", "items"}: items holds one {"task", "worktree", "commit"} for the
-# fix loop when the run is red, and is empty otherwise, as is worktree.
+# ROOT/ci-fix. The report reads found. Only a red run has a task and worktree.
 export def "main fix-main status" [
   root: string = ".worktrees" # the folder the checkout to fix in is made in
 ] {
@@ -252,14 +250,17 @@ export def "main fix-main status" [
   let state = ci-state $read.runs $commit
   print --stderr $state.message
   let found = { commit: $commit, subject: $subject, ci: $state.ci, url: $state.url, message: $state.message }
-  if $state.ci != "red" { return ($found | merge { worktree: "", items: [] } | to json --raw) }
+  let status = {|worktree, task|
+    $found | select commit ci url | merge { found: ($found | insert worktree $worktree), worktree: $worktree, task: $task } | to json --raw
+  }
+  if $state.ci != "red" { return (do $status "" "") }
   let jobs = ^gh run view $state.run --json jobs | complete
   let jobs = if $jobs.exit_code == 0 { $jobs.stdout | from json | get jobs | failed-jobs $in } else { [] }
   let log = ^gh run view $state.run --log-failed | complete
   let logs = if $log.exit_code == 0 { failed-logs $log.stdout } else { [] }
   let path = fix-checkout ($root | path join $checkout_name) $commit
   let task = fix-task $commit $subject $state.url $jobs $logs
-  $found | merge { worktree: $path, items: [{ task: $task, worktree: $path, commit: $commit }] } | to json --raw
+  do $status $path $task
 }
 
 # The commit message of the fix of COMMIT: the run it fixes, and SUMMARY, the
@@ -328,7 +329,7 @@ export def "main fix-main push" [
 }
 
 # The run's outcome and report, as {outcome, rounds, report}. FOUND is what
-# status printed, without items, and STATE the run state's tried, failures,
+# the found field of status, and STATE the run state's tried, failures,
 # pushed and note. outcome is green, pending or cancelled when the run was not
 # red; on a red run it is fixed once a commit was pushed, and unfixed otherwise.
 export def fix-report [found: record, state: record] {
@@ -352,7 +353,7 @@ export def fix-report [found: record, state: record] {
 
 # Report what a ci-fix.toml run found and did, in its last step.
 #
-# Reads the run state's found, what status printed without its items, which
+# Reads the run state's found, the status result, which
 # the looprail keeps there rather than passing the commit's subject on the
 # command line, and its tried, failures, pushed and note. Prints {"outcome",
 # "rounds", "report"}: outcome is green, pending, cancelled, fixed or unfixed,

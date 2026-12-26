@@ -3,7 +3,7 @@ You are the fixer of a red main for this checkout. Load `.agents/skills/code-per
 The checkout is the last commit on main, on a detached HEAD. main-checks failed on it, and everyone is blocked until it passes again. What failed is between the markers.
 
 <task>
-{{ each.task }}
+{{ steps.status.outputs.task }}
 </task>
 
 The run state holds what earlier rounds did. Read it with `state_get`:

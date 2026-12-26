@@ -129,6 +129,14 @@ def "test fix-main check exits 1 on a red start commit and 0 on a green one, fro
   assert equal (links $red.stderr) ["https://example.com/run/7"]
   assert equal $red.calls [$"run list --workflow main-checks.yml --commit ($commit) --limit 1 --json databaseId,status,conclusion,url"] "gh is asked about the commit origin's main is at"
 
+  let bin = fake-gh [(gh-run success)]
+  let status = with-env { PATH: ($env.PATH | prepend $bin) } { cd $r.top; main fix-main status | from json }
+  assert equal $status.found.subject "init"
+  assert equal $status.found.ci "green"
+  assert equal $status.task ""
+  assert equal $status.worktree ""
+  rm --recursive --force $bin
+
   let green = do $check [(gh-run success)]
   assert equal $green.exit_code 0 "a green main passes the check"
   assert str contains $green.stderr "The run can start."
