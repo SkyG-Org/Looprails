@@ -2219,16 +2219,30 @@
       "description": "One temp folder of the run, named by an environment variable.",
       "properties": {
         "max_size": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)$"
+            }
+          ],
           "description": "The most the folder may hold, such as `500MB` or `1.5GiB`. Unset, the folder has no limit. See [The size limit](#the-size-limit).",
-          "pattern": "^[0-9]+(\\.[0-9]+)?(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)$",
           "type": "string"
         },
         "on_full": {
-          "description": "What happens when the folder holds more than `max_size`: `evict` removes the files changed least recently, `fail` fails the step that found it over. Unset, it is `evict`. Needs `max_size`. See [The size limit](#the-size-limit).",
-          "enum": [
-            "evict",
-            "fail"
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "enum": [
+                "evict",
+                "fail"
+              ]
+            }
           ],
+          "description": "What happens when the folder holds more than `max_size`: `evict` removes the files changed least recently, `fail` fails the step that found it over. Unset, it is `evict`. Needs `max_size`. See [The size limit](#the-size-limit).",
           "type": "string"
         },
         "share": {

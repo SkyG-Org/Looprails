@@ -81,6 +81,23 @@ description = "Runs a."
 run = ["true"]
 `,
 	},
+	{
+		Name: "tmpdirs-blank", Section: "tmpdirs",
+		Title: "An empty `max_size` and an empty `on_full`, which mean unset: the folder has no limit.",
+		TOML: `
+[metadata]
+spec_version = "1.0.0"
+name = "blank"
+
+[config.tmpdirs]
+GOCACHE = { max_size = "", on_full = "" }
+
+[[step.a]]
+kind = "shell"
+description = "Runs a."
+run = ["true"]
+`,
+	},
 	{Name: "tmpdir-name", Rule: "tmpdir-name", TOML: exTmpBase + "\n[config.tmpdirs]\n\"1A\" = {}\n", Err: "config.tmpdirs.1A: a variable's name is letters, digits and _, not starting with a digit", SchemaRejects: true},
 	{Name: "tmpdir-reserved", Rule: "tmpdir-reserved", TOML: exTmpBase + "\n[config.tmpdirs]\nPATH = {}\n", Err: "config.tmpdirs.PATH: PATH is reserved; a temp folder may not be one of PATH, PWD, or start with LOOPRAIL_, which looprail uses itself", SchemaRejects: true},
 	{Name: "tmpdir-unknown-key", Rule: "tmpdir-unknown-key", TOML: exTmpBase + "\n[config.tmpdirs]\nTMPDIR = { size = \"1GB\" }\n", Err: `config.tmpdirs.TMPDIR.size: "size" is not a tmpdir key; use max_size, on_full or share`, SchemaRejects: true},

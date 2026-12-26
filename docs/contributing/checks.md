@@ -50,6 +50,7 @@ The registry in `nix/dev/looprail-dev/check.nu` is the only list of checks, and 
 It compares the checkout with its merge-base with origin/main, and passes on main.
 
 - A format change is a change to the looprail schema beyond its descriptions, to the tables of `internal/spec/since.go`, its top-level `var` declarations, beyond their comments, or to the set of load-rule ids. A rule may be reworded or move file with no LRP.
+- A schema field that is a string and newly lets `""` through beside its `enum` or `pattern` is no format change. That is the `anyOf` that `Blank` in the field table writes, around the `enum` or `pattern` the merge-base has. `Blank` marks only a string the loader reads as unset when empty, so the schema then admits only files that already load. Any other change to the field, and dropping the `""`, is still a format change.
 - A format change fails unless it adds a new LRP under `looprail/lrp/proposals/` and bumps `spec.Version`, and that LRP's `since` is the new version. A bump with no new LRP fails too.
 - A released migrator is frozen: its test data, for a version at or below the merge-base's, may not change or go.
 - It then runs the `internal/spec/migrate` tests, which fail on a missing migrator, fix or before-and-after pair, and migrate the corpus of past-spec looprails.

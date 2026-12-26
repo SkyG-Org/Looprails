@@ -363,6 +363,70 @@ def format-part [file: string, text] {
   $text | since-tables
 }
 
+# Whether FILE's text BEFORE, at the merge-base, and AFTER, in the checkout,
+# differ in what the lrp check compares. In the schema, a string field that
+# newly lets "" through beside its enum or pattern, the anyOf the field
+# table's Blank writes, is no change: the field table marks Blank only an
+# optional string the loader reads as unset when empty, so the schema then
+# admits only files the loader already accepts.
+def format-changed [file: string, before, after] {
+  if $file != $schema_file or $before == null or $after == null {
+    return ((format-part $file $before) != (format-part $file $after))
+  }
+  let old = $before | from json | schema-shape
+  let new = $after | from json | schema-shape | unblank $old
+  ($old | sorted-keys | to json --raw) != ($new | sorted-keys | to json --raw)
+}
+
+# The value of KEY in OLD, or null when OLD is no record or lacks it.
+def field-of [old, key: string] {
+  if not ($old | describe | str starts-with "record") { return null }
+  $old | transpose key value | where key == $key | get value.0?
+}
+
+# Whether the record R is the anyOf the field table's Blank writes: a string
+# whose anyOf is "" then a schema of only an enum or a pattern, which no other
+# key of R also sets.
+def blank-wrap [r: record] {
+  let any = field-of $r anyOf
+  if ($r | get --optional type) != "string" or ($any | describe | str replace --regex '<.*' '') not-in [list table] { return false }
+  if ($any | length) != 2 or ($any | first) != { const: "" } { return false }
+  let sub = $any | last
+  if not ($sub | describe | str starts-with "record") or ($sub | is-empty) { return false }
+  let keys = $sub | columns
+  ($keys | all {|k| $k in [enum pattern] }) and ($keys | all {|k| $k not-in ($r | columns) })
+}
+
+# The schema shape NEW with each Blank anyOf that OLD, the merge-base's shape,
+# lacks at the same place put back as the enum or pattern it wraps.
+def unblank [old] {
+  let new = $in
+  let kind = $new | describe | str replace --regex '<.*' ''
+  if $kind == "record" {
+    mut r = $new
+    if (blank-wrap $r) and (field-of $old anyOf) != (field-of $r anyOf) {
+      $r = $r | reject anyOf | merge ($r.anyOf | last)
+    }
+    $r | transpose key value
+      | reduce --fold {} {|e, acc| $acc | insert $e.key ($e.value | unblank (field-of $old $e.key)) }
+  } else if $kind in [list table] {
+    let was = if ($old | describe | str replace --regex '<.*' '') in [list table] { $old } else { [] }
+    $new | enumerate | each {|e| $e.item | unblank ($was | get --optional $e.index) }
+  } else { $new }
+}
+
+# V with the keys of each record sorted, so two schemas compare by content.
+def sorted-keys [] {
+  let v = $in
+  let kind = $v | describe | str replace --regex '<.*' ''
+  if $kind == "record" {
+    $v | transpose key value | sort-by key
+      | reduce --fold {} {|e, acc| $acc | insert $e.key ($e.value | sorted-keys) }
+  } else if $kind in [list table] {
+    $v | each {|x| $x | sorted-keys }
+  } else { $v }
+}
+
 # The top-level var declarations of since.go's TEXT, SinceTable and
 # placeTables, without comment lines: the tables that say when each field
 # entered the format. Its functions, such as the walk down a key's fields,
@@ -483,7 +547,7 @@ export def lrp-problems [top: path, root: path, staged: bool] {
   let base = $since.base
   let changes = $since.changes
   let files = $changes | where {|f| format-file $f } | where {|f|
-    (format-part $f (at-base $top $base $f)) != (format-part $f (in-root $root $f))
+    format-changed $f (at-base $top $base $f) (in-root $root $f)
   }
   let rules = if ($changes | any {|f| rule-source $f }) { rule-changes $top $root $base } else { [] }
   let format = $files | append $rules

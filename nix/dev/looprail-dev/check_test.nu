@@ -984,7 +984,7 @@ def format-repo [] {
   let files = {
     "looprail/internal/spec/version.go": "package spec\n\nconst Version = \"0.1.0\"\n"
     "looprail/internal/spec/since.go": "package spec\n\n// The table.\nvar SinceTable = map[int][]string{1: {\"metadata\"}}\n"
-    "looprail/looprail.schema.json": "{\"$id\": \"https://old.example/looprail-1.schema.json\", \"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}}}\n"
+    "looprail/looprail.schema.json": "{\"$id\": \"https://old.example/looprail-1.schema.json\", \"description\": \"A file.\", \"properties\": {\"description\": {\"type\": \"string\", \"description\": \"What it does.\"}, \"on_full\": {\"enum\": [\"evict\", \"fail\"], \"type\": \"string\"}, \"max_size\": {\"pattern\": \"^[0-9]+B$\", \"type\": \"string\"}}}\n"
     "looprail/internal/spec/rules.go": $"package spec\n\nvar \(\n(rule-line name-required 'The name is missing.')\truleSchemaTable = rules.New\(rules.Types, schema.RuleTable, \"A schema is not a table.\", \"%s\"\)\n\)\n"
     "looprail/internal/spec/tmpl/rules.go": $"package tmpl\n\nvar \(\n(rule-line when-form)\)\n"
     "looprail/internal/spec/schema/load.go": "package schema\n\nconst (\n\tRuleTable = \"schema-table\"\n)\n"
@@ -1101,6 +1101,44 @@ def "test the lrp check reads the rule ids of the rules.New calls, so a rule may
   edit $top $rules (rule-line name-required 'The name is missing.') ""
   ^git -C $top add -A
   assert str contains (lrp-problems $top $top true | str join "\n") $"  ($rules): rule name-required removed" "the staged index drops an id too"
+  rm --recursive --force $top $r.origin
+}
+
+def "test the lrp check takes a schema that newly lets an empty string through, and nothing more" [] {
+  let r = format-repo
+  let top = $r.top
+  let schema = "looprail/looprail.schema.json"
+  let problems = {|| lrp-problems $top $top false | str join "\n" }
+  let changed = "These files changed the looprail file format:\n  looprail/looprail.schema.json"
+  let enum = "{\"enum\": [\"evict\", \"fail\"], \"type\": \"string\"}"
+  let pattern = "{\"pattern\": \"^[0-9]+B$\", \"type\": \"string\"}"
+  let blank_enum = "{\"anyOf\": [{\"const\": \"\"}, {\"enum\": [\"evict\", \"fail\"]}], \"type\": \"string\"}"
+  edit $top $schema $enum $blank_enum
+  edit $top $schema $pattern "{\"anyOf\": [{\"const\": \"\"}, {\"pattern\": \"^[0-9]+B$\"}], \"type\": \"string\"}"
+  assert equal (do $problems) "" "an empty string beside an enum or a pattern, as Blank writes it, is no format change"
+  for c in [
+    { why: "a value other than the empty string", to: "{\"anyOf\": [{\"const\": \"stop\"}, {\"enum\": [\"evict\", \"fail\"]}], \"type\": \"string\"}" }
+    { why: "a changed enum inside the anyOf", to: "{\"anyOf\": [{\"const\": \"\"}, {\"enum\": [\"evict\", \"fail\", \"stop\"]}], \"type\": \"string\"}" }
+    { why: "a key other than enum or pattern inside the anyOf", to: "{\"anyOf\": [{\"const\": \"\"}, {\"enum\": [\"evict\", \"fail\"], \"minLength\": 1}], \"type\": \"string\"}" }
+    { why: "a third branch of the anyOf", to: "{\"anyOf\": [{\"const\": \"\"}, {\"enum\": [\"evict\", \"fail\"]}, {\"const\": \"stop\"}], \"type\": \"string\"}" }
+    { why: "an enum beside the anyOf", to: "{\"anyOf\": [{\"const\": \"\"}, {\"enum\": [\"evict\", \"fail\"]}], \"enum\": [\"evict\"], \"type\": \"string\"}" }
+    { why: "a field that is not a string", to: "{\"anyOf\": [{\"const\": \"\"}, {\"enum\": [\"evict\", \"fail\"]}], \"type\": \"integer\"}" }
+  ] {
+    edit $top $schema $blank_enum $c.to
+    assert str contains (do $problems) $changed $c.why
+    edit $top $schema $c.to $blank_enum
+  }
+  edit $top $schema "\"max_size\"" "\"min_size\""
+  assert str contains (do $problems) $changed "a new field that lets an empty string through is a format change"
+  edit $top $schema "\"min_size\"" "\"max_size\""
+  ^git -C $top commit -q -a -m blank
+  ^git -C $top switch -q main
+  ^git -C $top merge -q --ff-only feature/x
+  ^git -C $top push -q origin main
+  ^git -C $top fetch -q origin
+  ^git -C $top switch -q -c feature/y
+  edit $top $schema $blank_enum $enum
+  assert str contains (do $problems) $changed "dropping the empty string is a format change"
   rm --recursive --force $top $r.origin
 }
 
@@ -1909,6 +1947,7 @@ def main [] {
     { name: "the lrp check needs a new LRP and a bump for a format change", run: { test the lrp check needs a new LRP and a bump for a format change } }
     { name: "the lrp check takes a new id of the schema for no format change", run: { test the lrp check takes a new id of the schema for no format change } }
     { name: "the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move", run: { test the lrp check reads the rule ids of the rules.New calls, so a rule may be reworded or move } }
+    { name: "the lrp check takes a schema that newly lets an empty string through, and nothing more", run: { test the lrp check takes a schema that newly lets an empty string through, and nothing more } }
     { name: "the lrp check takes a draft LRP that the change implements", run: { test the lrp check takes a draft LRP that the change implements } }
     { name: "the lrp check freezes the test data of a released migrator", run: { test the lrp check freezes the test data of a released migrator } }
     { name: "the lrp check fails a version bump with no LRP and points to the rule", run: { test the lrp check fails a version bump with no LRP and points to the rule } }

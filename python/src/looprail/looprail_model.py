@@ -40,6 +40,7 @@ NamedAgentLifetime: TypeAlias = Literal[
 ]
 
 TmpdirOnFull: TypeAlias = Literal[
+    "",
     "evict",
     "fail",
 ]

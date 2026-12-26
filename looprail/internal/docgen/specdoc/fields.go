@@ -299,12 +299,12 @@ var fields = map[string]field{
 	},
 	"tmpdir.max_size": {
 		Desc:   "The most the folder may hold, such as `500MB` or `1.5GiB`. Unset, the folder has no limit. See [The size limit](#the-size-limit).",
-		Schema: map[string]any{"pattern": spec.SizePattern},
-		Rules:  []string{"A size is a number above zero, with an optional fraction, then `B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`, with no space."},
+		Schema: map[string]any{"pattern": spec.SizePattern}, Blank: true,
+		Rules: []string{"A size is a number above zero, with an optional fraction, then `B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`, with no space."},
 	},
 	"tmpdir.on_full": {
 		Desc:   "What happens when the folder holds more than `max_size`: `evict` removes the files changed least recently, `fail` fails the step that found it over. Unset, it is `evict`. Needs `max_size`. See [The size limit](#the-size-limit).",
-		Schema: map[string]any{"enum": spec.OnFulls},
+		Schema: map[string]any{"enum": spec.OnFulls}, Blank: true,
 	},
 	"tmpdir.share": {Desc: "Whether the steps of the looprails this run runs see the folder. Unset, it is true. See [Child looprails](#temp-folders-and-child-looprails)."},
 
