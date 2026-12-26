@@ -229,20 +229,20 @@ def "test cite keeps only the quotes found in the source they name" [] {
 
 def "test decide cite reads the findings from the state and the texts from the environment" [] {
   let r = cite-root
-  let state = $r.dir | path join state.json
+  let state = $r.dir | path join values.json
   { findings: [{ title: F0, body: B0, files: [], evidence: [
     { quote: "let x = 1", source: "nix/a.nu:1" }
     { quote: "Settle it", source: decisions }
     { quote: "made up", source: task }
   ] }] } | to json | save --force $state
-  let decisions = [{ question: "Q?", answer: "Settle it here." }] | to json --raw
-  let out = with-env { LOOPRAIL_STATE: $state, CITE_TASK: "The task.", CITE_SUMMARY: "", CITE_DECISIONS: $decisions } {
+  { inputs: { decisions: [{ question: "Q?", answer: "Settle it here." }] } } | to json | save ($r.dir | path join state.json)
+  let out = with-env { LOOPRAIL_STATE: $state, CITE_TASK: "The task.", CITE_SUMMARY: "", LOOPRAIL_CURRENT_RUN_DIR: $r.dir } {
     cd $r.root
     main decide cite
   } | from json
   assert equal ($out.findings.0.evidence | get quote) ["let x = 1" "Settle it"]
   { findings: [] } | to json | save --force $state
-  assert equal (with-env { LOOPRAIL_STATE: $state } { main decide cite } | from json) { findings: [] } "a clean review has nothing to cite"
+  assert equal (with-env { LOOPRAIL_STATE: $state, LOOPRAIL_CURRENT_RUN_DIR: $r.dir } { main decide cite } | from json) { findings: [] } "a clean review has nothing to cite"
   rm --recursive $r.dir
 }
 
@@ -402,7 +402,8 @@ def "test decide diff, review-diff and audit-slice read the patch file" [] {
   # audit-slice takes the generated files from the checkout's manifest.
   let a = section "nix/a.nu" "a"
   (section "looprail/looprail-std.schema.json" "g") + $a + (section "-dash.go" "d") | save --raw --force $patch
-  with-env { FINDING_TITLE: "-t", FINDING_BODY: "-b", AUDIT_TASK: "the task", AUDIT_DECISIONS: "" } {
+  { inputs: { decisions: [] } } | to json | save ($dir | path join state.json)
+  with-env { FINDING_TITLE: "-t", FINDING_BODY: "-b", AUDIT_TASK: "the task", LOOPRAIL_CURRENT_RUN_DIR: $dir } {
     assert equal (main decide audit-slice $patch nix/a.nu looprail/looprail-std.schema.json | from json) { audit_diff: $a }
     assert equal (main decide audit-slice $patch "-dash.go" | from json | get audit_diff) (section "-dash.go" "d")
     assert equal (main decide audit-slice $patch | from json | get audit_diff) ($a + (section "-dash.go" "d")) "no files listed: the whole diff without generated files"

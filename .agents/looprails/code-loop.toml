@@ -5,7 +5,7 @@
 [metadata]
 name = "Code Loop"
 description = "Commits the worktree first unless given a base, implements a task, merges origin/main in when asked, reviews the change since that commit, sends what the merge and the review leave for the coder back to implement, and after two rounds on the review hands its must_fix findings back with the optional_fix ones."
-spec_version = "1.2.8"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -64,7 +64,7 @@ agent = { name = "operator" }
 # ===============
 #
 [state.feedback]
-description = "What the merge and the review left for the coder, each with a title and a body, and a review finding with its category, the files it concerns and its evidence; round hands it to implement, so the coder sees the quotes, and empties it."
+description = "What the merge and the review left for the coder, each with a title and a body, and a review finding with its category, the files it concerns and its evidence; each merge or review replaces the previous round’s feedback."
 schema = {
   type = "array",
   items = {
@@ -118,7 +118,7 @@ schema = {
 }
 
 [state.decisions]
-description = "What the coder stopped on, each with its question and the person's answer; round hands them to every later round of implement, and review-round to the review."
+description = "What the coder stopped on, each with its question and the person's answer; every later implementation and review sees them."
 schema = {
   type = "array",
   items = {
@@ -149,85 +149,18 @@ outputs = {
   }
 }
 
-[[step.round]]
-kind = "script"
-description = "Hands implement the task and the checkout, with the state's feedback and decisions, then empties the state's feedback."
-needs = ["start"]
-runtime = "jq"
-input = {
-  task = "{{ inputs.task }}",
-  checkpoint = "{{ inputs.checkpoint }}",
-  worktree = "{{ inputs.worktree }}",
-  feedback = "{{ state.feedback }}",
-  decisions = "{{ state.decisions }}"
-}
-script = '''
-{items: [{task: .task, worktree: .worktree, checkpoint: .checkpoint, feedback: .feedback, decisions: .decisions}], feedback: []}
-'''
-state_update = { set = { feedback = "{{ outputs.feedback }}" } }
-outputs = {
-  feedback = {
-    description = "Clear the feedback after handing it to the coder.",
-    schema = { type = "array", items = { type = "object" } }
-  },
-  items = {
-    description = "One item with the task, the checkout, the feedback and the decisions, which implement takes as inputs.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["task", "worktree", "feedback", "decisions"],
-        properties = {
-          checkpoint = { type = "boolean" },
-          task = { type = "string" },
-          worktree = { type = "string" },
-          feedback = {
-            type = "array",
-            items = {
-              type = "object",
-              required = ["title", "body"],
-              properties = {
-                title = { type = "string" },
-                body = { type = "string" },
-                category = { type = "string" },
-                files = { type = "array", items = { type = "string" } },
-                evidence = {
-                  type = "array",
-                  items = {
-                    type = "object",
-                    required = ["quote", "source"],
-                    properties = {
-                      quote = { type = "string" },
-                      source = { type = "string" }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          decisions = {
-            type = "array",
-            items = {
-              type = "object",
-              required = ["question", "answer"],
-              properties = {
-                question = { type = "string" },
-                answer = { type = "string" }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
 [[step.implement]]
 kind = "looprail"
 description = "Implements the task, or fixes the feedback, until every check passes, and adds what the coder stopped on and the person's answers to the state's decisions."
-needs = ["round"]
-for_each = "{{ steps.round.outputs.items }}"
+needs = ["start"]
 looprail = ".agents/looprails/implement.toml"
+input = {
+  task = "{{ inputs.task }}",
+  worktree = "{{ inputs.worktree }}",
+  checkpoint = "{{ inputs.checkpoint }}",
+  feedback = "{{ state.feedback }}",
+  decisions = "{{ state.decisions }}"
+}
 state_update = { append = [{ decisions = "{{ outputs.answers }}" }] }
 
 [[step.merge]]
@@ -235,71 +168,47 @@ kind = "looprail"
 description = "With merge_main, merges origin/main in, and adds what the coder must fix in the merge to the state's feedback."
 needs = ["implement"]
 looprail = ".agents/looprails/merge-main.toml"
-state_update = { append = [{ feedback = "{{ outputs.feedback }}" }] }
+input = {
+  task = "{{ inputs.task }}",
+  worktree = "{{ inputs.worktree }}",
+  checkpoint = "{{ inputs.checkpoint }}",
+  merge_main = "{{ inputs.merge_main }}",
+  remote = "{{ inputs.remote }}",
+  resolve = false
+}
+state_update = { set = { feedback = "{{ outputs.feedback }}" } }
 
 [[step.merged]]
 kind = "script-gate"
-description = "Passes when the merge left no feedback, and otherwise sends it back to implement through round."
+description = "Passes when the merge left no feedback, and otherwise sends it back to implement."
 needs = ["merge"]
 runtime = "jq"
 input = { feedback = "{{ state.feedback }}" }
 script = "(.feedback | length) == 0"
-on_fail = "round"
+on_fail = "implement"
 max_loops = 4
-
-[[step.review-round]]
-kind = "script"
-description = "Adds the commit to diff from, the remote branch and every decision so far to each of implement's entries, which already hold the task, the checkout and the coder's summary, for review to take as inputs."
-needs = ["merged"]
-for_each = "{{ steps.implement.outputs }}"
-runtime = "jq"
-input = {
-  base = "{{ steps.start.outputs.base }}",
-  remote = "{{ inputs.remote }}",
-  decisions = "{{ state.decisions }}"
-}
-script = "{base: .base, remote: .remote, decisions: .decisions}"
-outputs = {
-  decisions = {
-    description = "What the coder stopped on and the person's answers, from every round so far; empty when there is nothing.",
-    schema = {
-      type = "array",
-      items = {
-        type = "object",
-        required = ["question", "answer"],
-        properties = {
-          question = { type = "string" },
-          answer = { type = "string" }
-        }
-      }
-    }
-  },
-  base = {
-    description = "The commit the review diffs from.",
-    schema = { type = "string", minLength = 1 }
-  },
-  remote = {
-    description = "The remote branch the change merges into.",
-    schema = { type = "string", minLength = 1 }
-  }
-}
 
 [[step.review]]
 kind = "looprail"
 description = "Reviews the change since base against the task and the coder's summary, adds the must_fix findings to the state's feedback and keeps the optional_fix ones."
-needs = ["review-round"]
-for_each = "{{ steps.review-round.outputs }}"
+needs = ["merged"]
 looprail = ".agents/looprails/review.toml"
+input = {
+  task = "{{ inputs.task }}",
+  worktree = "{{ inputs.worktree }}",
+  base = "{{ steps.start.outputs.base }}",
+  remote = "{{ inputs.remote }}",
+  decisions = "{{ state.decisions }}",
+  summary = "{{ steps.implement.outputs.summary }}"
+}
 state_update = {
-  append = [
-    { feedback = "{{ outputs.must_fix }}" },
-    { optional_fix = "{{ outputs.optional_fix }}" },
-  ]
+  set = { feedback = "{{ outputs.must_fix }}" },
+  append = [{ optional_fix = "{{ outputs.optional_fix }}" }]
 }
 
 [[step.reviewed]]
 kind = "script-gate"
-description = "Passes when the review left no must_fix finding, or once the coder has had two rounds to fix them, so the third review's are handed back; otherwise sends the findings back to implement through round."
+description = "Passes when the review left no must_fix finding, or once the coder has had two rounds to fix them, so the third review's are handed back; otherwise sends the findings back to implement."
 needs = ["review"]
 runtime = "jq"
 input = {
@@ -307,7 +216,7 @@ input = {
   round = "{{ steps.review.loops }}"
 }
 script = ".round >= 3 or (.feedback | length) == 0"
-on_fail = "round"
+on_fail = "implement"
 max_loops = 3
 
 [outputs.must_fix]

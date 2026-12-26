@@ -5,7 +5,7 @@
 [metadata]
 name = "Implement"
 description = "Only implements a coding change and ensures that all deterministic gates are followed"
-spec_version = "1.2.8"
+spec_version = "1.3.3"
 
 [config]
 enable_nix = true
@@ -219,6 +219,7 @@ kind = "looprail"
 description = "Formats the code, tidies go.mod and regenerates the generated files before the checks and the tests run."
 needs = ["unblocked"]
 looprail = ".agents/looprails/auto-fix.toml"
+input = { worktree = "{{ inputs.worktree }}" }
 
 [[step.stage]]
 kind = "shell"
@@ -234,6 +235,7 @@ kind = "looprail"
 description = "Runs every check and the tests on the checkout, and sets the state's failures to what failed."
 needs = ["stage"]
 looprail = ".agents/looprails/checks.toml"
+input = { worktree = "{{ inputs.worktree }}" }
 state_update = { set = { failures = "{{ outputs.failures }}" } }
 
 [[step.passing]]
