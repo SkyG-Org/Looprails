@@ -221,8 +221,11 @@ func recordPID(lock *os.File) error {
 // named. On Linux the kernel says who holds it: the process with the PID
 // RunLock records must hold the lock through its own open of that very
 // file. Elsewhere, and on a Linux whose /proc lists no flock in fdinfo,
-// Owner trusts a held lock and the PID it records. On Linux, a call where
-// the probe of fdinfo cannot run is an error, as are Stop and KillOwner.
+// Owner trusts a held lock and the PID it records. On Linux, a lock the
+// kernel shows that PID holding needs no probe of fdinfo, so a runner is
+// always found. Any other call where that probe cannot run is an error, as
+// are Stop and KillOwner, since nothing then tells a PID left behind from
+// a /proc that lists no flock.
 //
 // On Linux the caller must be able to read /proc/<pid>/fd of the runner:
 // a runner of another user is an error that says so, and a runner in
