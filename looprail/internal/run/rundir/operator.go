@@ -169,7 +169,7 @@ func (r *Record) Resolution(res engine.Resolution) {
 // continued and its open questions read as before. It fails while the run
 // goes, whose operator records through its Record.
 func AppendOperator(dir string, ev engine.OperatorEvent) error {
-	if held(dir, RunLock) {
+	if Running(dir) {
 		return fmt.Errorf("the run in %s is still going: its operator records through the run", dir)
 	}
 	lock, err := Hold(dir, RunLock)

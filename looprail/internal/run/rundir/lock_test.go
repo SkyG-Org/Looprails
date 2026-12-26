@@ -70,6 +70,65 @@ func TestFind(t *testing.T) {
 	}
 }
 
+// Two processes probing a free lock at once never see each other's probe as
+// a runner.
+func TestProbesNeverMakeAFreeLockLookHeld(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "12345")
+	stop, probed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(probed)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				Running(dir)
+			}
+		}
+	}()
+	held := 0
+	for range 2000 {
+		if Running(dir) || Owned(dir) {
+			held++
+		}
+	}
+	close(stop)
+	<-probed
+	if held > 0 {
+		t.Errorf("a free lock looked held in %d of 2000 probes while another probed it", held)
+	}
+}
+
+// A lock held for an instant, as an older looprail's exclusive probe holds
+// it, is free when probed again, and a lock a runner keeps is still held.
+// A lock confirm proves held is probed once.
+func TestHeldProbesAgainWhatItCannotConfirm(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "12345")
+	probe, err := os.Open(filepath.Join(dir, RunLock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	if err := syscall.Flock(int(probe.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	unconfirmed := func() bool { return false }
+	if heldAfter(dir, RunLock, unconfirmed, func(time.Duration) { probe.Close() }) {
+		t.Error("a lock probed for an instant counts as held")
+	}
+	holdRunLock(t, dir)
+	pauses := 0
+	if !heldAfter(dir, RunLock, unconfirmed, func(time.Duration) { pauses++ }) || pauses != len(reprobePauses) {
+		t.Errorf("a runner's lock it cannot confirm: held after %d of %d pauses", pauses, len(reprobePauses))
+	}
+	pauses = 0
+	if !heldAfter(dir, RunLock, func() bool { return true }, func(time.Duration) { pauses++ }) || pauses != 0 {
+		t.Errorf("a confirmed lock: held after %d pauses; want none", pauses)
+	}
+}
+
 // startRunner starts the test binary as a runner that holds the run in dir,
 // and waits until RunLock records its PID.
 func startRunner(t *testing.T, dir string) *exec.Cmd {
