@@ -414,7 +414,8 @@ type Step struct {
 	Ask           string               `toml:"ask"`
 	Choices       []string             `toml:"choices"`
 	// RawInput is input as the file writes it, which each kind decodes on
-	// its own: a script step's into ScriptInput, any other's into Input.
+	// its own: a script step's into ScriptInput, a looprail step's into
+	// CallInput, any other's into Input.
 	RawInput    toml.Primitive          `toml:"input"`
 	Method      string                  `toml:"method"`
 	URL         string                  `toml:"url"`
@@ -440,11 +441,15 @@ type Step struct {
 	// it.
 	Child *File `toml:"-"`
 
-	// Input is a human step's input, and that of any other kind but script,
-	// which then fails to load. ScriptInput is a script step's: any value,
-	// whose strings are templates (LRP-0047).
+	// Input is a human step's input, and that of any other kind but script
+	// and looprail, which then fails to load. ScriptInput is a script
+	// step's: any value, whose strings are templates (LRP-0047). CallInput
+	// is a looprail step's: the arguments it passes to the looprail it
+	// runs, a table whose strings are templates, or nil when the step sets
+	// no input (LRP-0051).
 	Input       *HumanInput `toml:"-"`
 	ScriptInput any         `toml:"-"`
+	CallInput   any         `toml:"-"`
 	// ScriptText is the text a script step runs: its script, or the text of
 	// its file as the file loaded. ScriptPath is that file's path, resolved,
 	// or "" for an inline script. ExternalRuntime is the [runtimes.<name>]
@@ -909,8 +914,8 @@ func decodeError(err error, fromJSON bool) error {
 	return Errors{at(key, ruleTOMLType, "line "+m[1]+": "+plainTOML(m[3]))}
 }
 
-// decodeInputs decodes each step's input by its kind: a script or
-// script-gate step's as any value, and any other's as a human step's input,
+// decodeInputs decodes each step's input by its kind: a script, script-gate
+// or looprail step's as any value, and any other's as a human step's input,
 // so that one keeps the decoder's own errors and unknown keys. It also marks
 // the steps that write the key brief.
 func decodeInputs(md toml.MetaData, raw *rawFile) error {
@@ -936,6 +941,12 @@ func decodeInputs(md toml.MetaData, raw *rawFile) error {
 				}
 				continue
 			}
+			if s.Kind == KindLooprail {
+				if err := md.PrimitiveDecode(s.RawInput, &s.CallInput); err != nil {
+					return err
+				}
+				continue
+			}
 			in := &HumanInput{}
 			if err := md.PrimitiveDecode(s.RawInput, in); err != nil {
 				return err
@@ -946,13 +957,13 @@ func decodeInputs(md toml.MetaData, raw *rawFile) error {
 	return nil
 }
 
-// scriptSteps names the script and script-gate steps of the file, whose
-// input holds any value.
+// scriptSteps names the script, script-gate and looprail steps of the
+// file, whose input holds any value.
 func scriptSteps(raw *rawFile) map[string]bool {
 	out := map[string]bool{}
 	for name, elems := range raw.Step {
 		for _, s := range elems {
-			if s != nil && IsScript(s.Kind) {
+			if s != nil && (IsScript(s.Kind) || s.Kind == KindLooprail) {
 				out[name] = true
 			}
 		}
@@ -965,8 +976,8 @@ func undecoded(keys []toml.Key, scripts map[string]bool) Errors {
 	var reported []string
 	for _, k := range keys {
 		// body and arguments hold any value, whose keys the decoder does
-		// not mark as decoded, and so do a script step's input and a
-		// runtime's command.
+		// not mark as decoded, and so do a script or looprail step's input
+		// and a runtime's command.
 		if len(k) > 3 && k[0] == "step" && (k[2] == "body" || k[2] == "arguments" || k[2] == "input" && scripts[k[1]]) {
 			continue
 		}

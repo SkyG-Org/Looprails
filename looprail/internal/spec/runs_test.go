@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -124,17 +125,25 @@ provider = "codex"
 	}
 }
 
+// An override matches the item as it is, whether or not the step sets
+// input, which passes nothing by name.
 func TestWithOverrides(t *testing.T) {
+	for _, input := range []string{"", "input = {}\n"} {
+		t.Run(strings.TrimSpace(input), func(t *testing.T) { testWithOverrides(t, input) })
+	}
+}
+
+func testWithOverrides(t *testing.T, input string) {
 	dir := writeFiles(t, map[string]string{
 		"brief.md": "do it",
 		"parent.toml": `[metadata]
-spec_version = "1.0.0"
+spec_version = "1.3.3"
 name = "p"
 [[step.run]]
 kind = "looprail"
 description = "Runs run."
 looprail = "child.toml"
-[[step.run.override]]
+` + input + `[[step.run.override]]
 match = { label = "needs-evidence" }
 agent = { name = "fast" }
 [agents.fast]
@@ -229,6 +238,216 @@ missing = { description = "Has a default.", schema = { type = "string" }, defaul
 	}
 	if got := f.Step("list").PassedInputs(f); got != nil {
 		t.Errorf("a step passes %v, want none", got)
+	}
+}
+
+// callChild is the looprail the explicit-input tests call: four inputs with
+// defaults and one derived input.
+const callChild = `[metadata]
+spec_version = "1.0.0"
+name = "child"
+[inputs.static]
+issue = { description = "The issue.", schema = { type = "integer", minimum = 0 }, default = 0 }
+parent = { description = "The parent.", schema = { type = "integer" }, default = 0 }
+create_issue = { description = "Files an issue.", schema = { type = "boolean" }, default = false }
+base = { description = "The base.", schema = { type = "string" }, default = "main" }
+[inputs.derived]
+slug = "issue-{{ inputs.issue }}"
+` + shellStep
+
+// strictChild requires issue, which Batch also has.
+const strictChild = `[metadata]
+spec_version = "1.0.0"
+name = "strict"
+[inputs.static]
+issue = { description = "The issue.", schema = { type = "integer" } }
+` + shellStep
+
+// callParent is Batch in TOML, with one looprail step whose looprail, extra
+// lines and input the test fills in.
+func callParent(version, looprail, extra, input string) string {
+	return fmt.Sprintf(`[metadata]
+spec_version = %q
+name = "Batch"
+[inputs.static]
+issue = { description = "The issue.", schema = { type = "integer" }, default = 123 }
+base = { description = "The base.", schema = { type = "string" }, default = "release" }
+title = { description = "A title.", schema = { type = "string" }, default = "t" }
+[[step.list]]
+kind = "shell"
+description = "Lists."
+run = ["true"]
+[step.list.outputs]
+items = { description = "The items.", schema = { type = "array", items = { type = "object", properties = { number = { type = "integer" } } } } }
+
+[[step.plan]]
+kind = "looprail"
+description = "Plans."
+looprail = %q
+needs = ["list"]
+%sinput = %s
+`, version, looprail, extra, input)
+}
+
+// callParentJSON is callParent in JSON: extra is the JSON members of the
+// step before input, each followed by a comma.
+func callParentJSON(version, looprail, extra, input string) string {
+	return fmt.Sprintf(`{
+  "metadata": {"spec_version": %q, "name": "Batch"},
+  "inputs": {"static": {
+    "issue": {"description": "The issue.", "schema": {"type": "integer"}, "default": 123},
+    "base": {"description": "The base.", "schema": {"type": "string"}, "default": "release"},
+    "title": {"description": "A title.", "schema": {"type": "string"}, "default": "t"}
+  }},
+  "step": {
+    "list": {"kind": "shell", "description": "Lists.", "run": ["true"], "outputs": {"items": {"description": "The items.", "schema": {"type": "array", "items": {"type": "object", "properties": {"number": {"type": "integer"}}}}}}},
+    "plan": {"kind": "looprail", "description": "Plans.", "looprail": %q, "needs": ["list"], %s"input": %s}
+  }
+}`, version, looprail, extra, input)
+}
+
+// loadCall loads parent, written in the folder with the children, and the
+// looprails it runs, and returns the file or the first error.
+func loadCall(t *testing.T, name, parent string) (*File, error) {
+	t.Helper()
+	dir := writeFiles(t, map[string]string{"child.toml": callChild, "strict.toml": strictChild})
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(parent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	return f, f.LoadRuns(dir)
+}
+
+type callForm struct {
+	name   string
+	parent func(version, looprail, extra, input string) string
+	// input turns the TOML and JSON forms of an input into this form's.
+	pick func(toml, json string) string
+}
+
+var callForms = []callForm{
+	{"batch.toml", callParent, func(toml, _ string) string { return toml }},
+	{"batch.json", callParentJSON, func(_, json string) string { return json }},
+}
+
+// An explicit input loads in TOML and in JSON, passes nothing by name, and
+// keeps {} apart from an unset input.
+func TestCallInputLoads(t *testing.T) {
+	for _, form := range callForms {
+		t.Run(form.name, func(t *testing.T) {
+			for _, c := range []struct {
+				toml, json string
+				want       map[string]any
+			}{
+				{
+					`{ issue = "{{ inputs.issue }}", parent = "{{ inputs.issue }}", create_issue = true }`,
+					`{"issue": "{{ inputs.issue }}", "parent": "{{ inputs.issue }}", "create_issue": true}`,
+					map[string]any{"issue": "{{ inputs.issue }}", "parent": "{{ inputs.issue }}", "create_issue": true},
+				},
+				{`{}`, `{}`, map[string]any{}},
+			} {
+				f, err := loadCall(t, form.name, form.parent("1.3.3", "child.toml", "", form.pick(c.toml, c.json)))
+				if err != nil {
+					t.Fatalf("%s: %v", c.toml, err)
+				}
+				s := f.Step("plan")
+				if !s.HasCallInput() || !reflect.DeepEqual(s.CallArguments(), c.want) {
+					t.Errorf("%s: the arguments are %#v, want %#v", c.toml, s.CallArguments(), c.want)
+				}
+				if got := s.PassedInputs(f); got != nil {
+					t.Errorf("%s: a step with input passes %v by name, want none", c.toml, got)
+				}
+			}
+		})
+	}
+}
+
+// A for_each step's input may reference each, and a later step reads the
+// step's outputs as a list.
+func TestCallInputWithForEach(t *testing.T) {
+	for _, form := range callForms {
+		t.Run(form.name, func(t *testing.T) {
+			extra := form.pick("for_each = \"{{ steps.list.outputs.items }}\"\n", `"for_each": "{{ steps.list.outputs.items }}", `)
+			input := form.pick(`{ issue = "{{ each.number }}", base = "{{ inputs.base }}" }`, `{"issue": "{{ each.number }}", "base": "{{ inputs.base }}"}`)
+			f, err := loadCall(t, form.name, form.parent("1.3.3", "child.toml", extra, input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var refs []string
+			for _, r := range f.Step("plan").FieldRefs() {
+				refs = append(refs, r.Field+" "+r.Ref.String())
+			}
+			want := []string{"for_each steps.list.outputs.items", "input.base inputs.base", "input.issue each.number"}
+			if !reflect.DeepEqual(refs, want) {
+				t.Errorf("the step's references are %v, want %v", refs, want)
+			}
+		})
+	}
+}
+
+// The steps that run a looprail without input keep taking its inputs by
+// name.
+func TestCallInputUnsetPassesByName(t *testing.T) {
+	f, err := loadCall(t, "batch.toml", strings.Replace(callParent("1.0.0", "child.toml", "", ""), "input = \n", "", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := f.Step("plan"); s.HasCallInput() || !reflect.DeepEqual(s.PassedInputs(f), []string{"issue", "base"}) {
+		t.Errorf("a step without input passes %v, want [issue base]", s.PassedInputs(f))
+	}
+}
+
+// What a looprail step's input may not hold fails at load, in TOML and in
+// JSON, naming the step and the argument.
+func TestCallInputErrors(t *testing.T) {
+	cases := []struct {
+		name, looprail, toml, json string
+		extraTOML, extraJSON       string
+		version                    string
+		field, rule, msg           string
+	}{
+		{name: "unknown", toml: `{ nope = 1 }`, json: `{"nope": 1}`, field: "step.plan.input.nope", rule: "looprail-input", msg: `child.toml has no input "nope"; its static inputs are issue, parent, create_issue, base`},
+		{name: "derived", toml: `{ slug = "x" }`, json: `{"slug": "x"}`, field: "step.plan.input.slug", rule: "looprail-input", msg: `"slug" is a derived input of child.toml`},
+		{name: "string for integer", toml: `{ issue = "abc" }`, json: `{"issue": "abc"}`, field: "step.plan.input.issue", rule: "looprail-input-type", msg: `the input issue of child.toml cannot take "abc": "abc" is not a whole number`},
+		{name: "below minimum", toml: `{ issue = -1 }`, json: `{"issue": -1}`, field: "step.plan.input.issue", rule: "looprail-input-type", msg: `the input issue of child.toml cannot take -1: -1 is below minimum 0`},
+		{name: "reference of another type", toml: `{ issue = "{{ inputs.title }}" }`, json: `{"issue": "{{ inputs.title }}"}`, field: "step.plan.input.issue", rule: "looprail-input-type", msg: `{{ inputs.title }} is a string, but the input issue of child.toml takes a whole number`},
+		{name: "text for integer", toml: `{ issue = "#{{ inputs.issue }}" }`, json: `{"issue": "#{{ inputs.issue }}"}`, field: "step.plan.input.issue", rule: "looprail-input-type", msg: "renders as a string"},
+		{name: "list for boolean", toml: `{ create_issue = ["{{ inputs.base }}"] }`, json: `{"create_issue": ["{{ inputs.base }}"]}`, field: "step.plan.input.create_issue", rule: "looprail-input-type", msg: "holds an array"},
+		{name: "required left out", looprail: "strict.toml", toml: `{}`, json: `{}`, field: "step.plan.input", rule: "looprail-input", msg: `leaves out "issue", which strict.toml requires`},
+		{name: "not a table", toml: `5`, json: `5`, field: "step.plan.input", rule: "looprail-input", msg: "must be a table"},
+		{name: "env", toml: `{ base = "{{ env.HOME }}" }`, json: `{"base": "{{ env.HOME }}"}`, field: "step.plan.input.base", rule: "looprail-input-ref", msg: "may not reference env"},
+		{name: "each without for_each", toml: `{ issue = "{{ each.number }}" }`, json: `{"issue": "{{ each.number }}"}`, field: "step.plan.input.issue", rule: "looprail-input-ref", msg: "each is only valid"},
+		{name: "unknown item field", toml: `{ issue = "{{ each.nope }}" }`, json: `{"issue": "{{ each.nope }}"}`, extraTOML: "for_each = \"{{ steps.list.outputs.items }}\"\n", extraJSON: `"for_each": "{{ steps.list.outputs.items }}", `, field: "step.plan.input.issue", rule: "looprail-input-ref", msg: "nope"},
+		{name: "unneeded step", toml: `{ base = "{{ steps.plan.outputs.x }}" }`, json: `{"base": "{{ steps.plan.outputs.x }}"}`, field: "step.plan.input.base", rule: "looprail-input-ref", msg: "steps.plan.outputs.x"},
+		{name: "older spec", version: "1.3.2", toml: `{}`, json: `{}`, field: "step.plan.input", rule: "spec-since", msg: "`input` on a looprail step needs spec_version 1.3.3"},
+	}
+	for _, form := range callForms {
+		for _, c := range cases {
+			t.Run(form.name+"/"+c.name, func(t *testing.T) {
+				looprail, version := c.looprail, c.version
+				if looprail == "" {
+					looprail = "child.toml"
+				}
+				if version == "" {
+					version = "1.3.3"
+				}
+				_, err := loadCall(t, form.name, form.parent(version, looprail, form.pick(c.extraTOML, c.extraJSON), form.pick(c.toml, c.json)))
+				var errs Errors
+				if !errors.As(err, &errs) {
+					t.Fatalf("loads with %v, want %s at %s", err, c.rule, c.field)
+				}
+				for _, e := range errs {
+					if e.Field == c.field && e.Rule == c.rule && strings.Contains(e.Msg, c.msg) {
+						return
+					}
+				}
+				t.Errorf("fails with %v, want %s at %s holding %q", errs, c.rule, c.field, c.msg)
+			})
+		}
 	}
 }
 

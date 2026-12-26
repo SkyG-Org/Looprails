@@ -318,15 +318,16 @@ func TestAContinuedRunRunsOnlyTheOrderedItemsThatDidNotPass(t *testing.T) {
 	}
 }
 
-func TestARetryOfOrderedItemsAppliesTheKeptItemsAgain(t *testing.T) {
+func TestARetryOfOrderedItemsAppliesTheKeptItemsOnce(t *testing.T) {
 	const update = "state_update = { append = [{ errors = \"{{ outputs.found }}\" }] }\n"
 	for _, c := range []struct {
 		kind string
 		want []any
 	}{
 		// A failed looprail step applies its updates, 102's among them, and
-		// the retry applies them again for every item.
-		{spec.KindLooprail, files("102", "101", "102", "103", "104", "105")},
+		// the retry applies those of the other items, but not the kept
+		// 102's again.
+		{spec.KindLooprail, files("102", "101", "103", "104", "105")},
 		// A failed shell step applies none.
 		{spec.KindShell, files("101", "102", "103", "104", "105")},
 	} {

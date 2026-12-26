@@ -11,6 +11,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/jq"
 	"github.com/SkyG-Org/Looprail/looprail/internal/scripting"
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec/rules"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/tmpl"
 )
 
@@ -221,6 +222,13 @@ func (v *validator) unusedRuntimes() {
 // scriptRefs checks the templates in every string of a script or
 // script-gate step's input, which may reference neither env nor what the step cannot see.
 func (v *validator) scriptRefs(sc scope, field string, value any) {
+	v.inputRefs(sc, field, value, ruleScriptInput)
+}
+
+// inputRefs checks the templates in every string of value, a step's input,
+// which may reference neither env nor what the step cannot see. Each
+// problem breaks rule.
+func (v *validator) inputRefs(sc scope, field string, value any, rule *rules.Rule) {
 	switch value := value.(type) {
 	case string:
 		t, err := tmpl.Parse(value)
@@ -230,25 +238,25 @@ func (v *validator) scriptRefs(sc scope, field string, value any) {
 		}
 		for _, r := range t.Refs() {
 			if r.Parts[0] == EnvNamespace {
-				v.add(field, ruleScriptInput, fmt.Sprintf("{{ %s }}: %s step's input may not reference env", r, article(sc.step.Kind)))
+				v.add(field, rule, fmt.Sprintf("{{ %s }}: %s step's input may not reference env", r, article(sc.step.Kind)))
 				continue
 			}
 			if _, err := v.resolve(sc, r); err != nil {
-				v.add(field, ruleScriptInput, fmt.Sprintf("{{ %s }}: %v", r, err))
+				v.add(field, rule, fmt.Sprintf("{{ %s }}: %v", r, err))
 			}
 		}
 		sc.step.templates = append(sc.step.templates, fieldTemplate{field: field, t: t})
 	case map[string]any:
 		for _, k := range sortedKeys(value) {
-			v.scriptRefs(sc, field+"."+tmpl.QuoteName(k), value[k])
+			v.inputRefs(sc, field+"."+tmpl.QuoteName(k), value[k], rule)
 		}
 	case []any:
 		for i, e := range value {
-			v.scriptRefs(sc, fmt.Sprintf("%s[%d]", field, i), e)
+			v.inputRefs(sc, fmt.Sprintf("%s[%d]", field, i), e, rule)
 		}
 	case []map[string]any:
 		for i, e := range value {
-			v.scriptRefs(sc, fmt.Sprintf("%s[%d]", field, i), e)
+			v.inputRefs(sc, fmt.Sprintf("%s[%d]", field, i), e, rule)
 		}
 	}
 }

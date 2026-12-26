@@ -684,12 +684,26 @@ max_loops = 2
 // item that passed is kept, the skipped one stays skipped without its child
 // ever starting, and the failed one runs again. The items are ordered, as
 // only ordered items keep the ones that passed across a retry (LRP-0049).
+// D needs C, so it first runs in the retry, and hands back A's ticket.
+//
+// The failed attempt applies what its children handed back, A's ticket, as
+// a failed looprail step does. A kept item does not apply its outputs again
+// (state.md, "Each time"): neither a person's retry nor a run stopped at the
+// question and continued puts A's ticket in twice, and D's equal one is
+// D's own.
 func TestARetriedLooprailStepKeepsItsSkippedItems(t *testing.T) {
-	dir := writeLooprails(t, map[string]string{"batch.toml": batchChild, "caller.toml": batchHead + `
+	for _, c := range []struct {
+		name string
+		// resume is how the run goes on after C fails: a person's retry, or
+		// a stop at the question and a continued run.
+		resume string
+	}{{"retry", engine.ActionRetry}, {"stop and continue", engine.ActionStop}} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := writeLooprails(t, map[string]string{"batch.toml": batchChild, "caller.toml": batchHead + `
 [state.tickets]
 description = "The tickets. B has no ticket, which batch.toml needs, so it would fail if it ran."
 schema = { type = "array", items = { type = "object" } }
-default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = [], run = true, ticket = 3 }]
+default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = [], run = true, ticket = 3 }, { name = "D", needs = ["C"], run = true, ticket = 1 }]
 [state.ran]
 description = "The tickets whose outputs were applied, in order."
 schema = { type = "array", items = { type = "integer" } }
@@ -704,44 +718,103 @@ each_needs = "{{ each.needs }}"
 when = "{{ each.run }}"
 state_update = { append = [{ ran = "{{ outputs.ticket }}" }] }
 `})
-	inDir(t, dir)
-	front := &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
-	retried := false
-	front.answer = func(q engine.Question) engine.Answer {
-		if q.Step == "batch" && !retried {
-			retried = true
-			return engine.Answer{Action: engine.ActionRetry}
-		}
-		return engine.Answer{Action: engine.ActionStop}
+			inDir(t, dir)
+			front := &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
+			asked := false
+			front.answer = func(q engine.Question) engine.Answer {
+				if q.Step == "batch" && !asked {
+					asked = true
+					return engine.Answer{Action: c.resume}
+				}
+				return engine.Answer{Action: engine.ActionStop}
+			}
+			var report Report
+			config := Config{File: loadIn(t, dir, "caller.toml"), Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: Fresh, Front: front, Output: io.Discard, Report: &report}
+			code, err := Run(context.Background(), config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !asked {
+				t.Fatal("the person was never asked about batch")
+			}
+			if c.resume == engine.ActionStop {
+				if code == 0 {
+					t.Fatal("the run passed, want it stopped at the question")
+				}
+				if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1)}) {
+					t.Errorf("the stopped run's ran is %v, want A's ticket alone", got)
+				}
+				front = &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}
+				report = Report{}
+				config.Mode, config.Front = Continue, front
+				if code, err = Run(context.Background(), config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code != 0 {
+				t.Fatalf("exit %d", code)
+			}
+			var got []string
+			for i := range 4 {
+				got = append(got, front.lastStatus("batch", i))
+			}
+			if want := []string{engine.Passed, engine.Skipped, engine.Passed, engine.Passed}; !slices.Equal(got, want) {
+				t.Errorf("the items are %v, want %v", got, want)
+			}
+			calls := strings.Split(strings.TrimSpace(readOr("calls", "")), "\n")
+			slices.Sort(calls)
+			if want := []string{"call 1", "call 1", "call 3", "call 3"}; !slices.Equal(calls, want) {
+				t.Errorf("the child was called %q, want A and D once, B never and C twice", calls)
+			}
+			if front.heard("batch[1]/") {
+				t.Error("the front heard of a step of the skipped item's child")
+			}
+			if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1), int64(3), int64(1)}) {
+				t.Errorf("the state's ran is %v, want [1 3 1]: A's on the failed attempt, then C's and D's, never B's nor A's again", got)
+			}
+		})
 	}
-	var report Report
-	code, err := Run(context.Background(), Config{File: loadIn(t, dir, "caller.toml"), Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: Fresh, Front: front, Output: io.Discard, Report: &report})
-	if err != nil || code != 0 {
-		t.Fatalf("exit %d, %v", code, err)
+}
+
+// A gate's on_fail that sends the run back to a looprail step runs its
+// items afresh: each that passed in the visit before runs again and
+// applies its outputs again (state.md, "Each time").
+func TestALooprailStepAppliesItsItemsAgainOnAFreshLoop(t *testing.T) {
+	code, _, report := batchRun(t, `
+[state.tickets]
+description = "The tickets."
+schema = { type = "array", items = { type = "object" } }
+default = [{ name = "A", needs = [], run = true, ticket = 1 }, { name = "B", needs = [], run = false }, { name = "C", needs = ["A"], run = true, ticket = 5 }]
+[state.ran]
+description = "The tickets whose outputs were applied, in order."
+schema = { type = "array", items = { type = "integer" } }
+default = []
+[[step.batch]]
+kind = "looprail"
+description = "Runs the approved tickets."
+looprail = "batch.toml"
+for_each = "{{ state.tickets }}"
+each_key = "{{ each.name }}"
+each_needs = "{{ each.needs }}"
+when = "{{ each.run }}"
+state_update = { append = [{ ran = "{{ outputs.ticket }}" }] }
+[[step.again]]
+kind = "shell-gate"
+description = "Sends the run back to batch once."
+needs = ["batch"]
+run = ["test -f looped || { touch looped; exit 1; }"]
+accept_exit = [0]
+on_fail = "batch"
+max_loops = 1
+`, map[string]any{}, nil)
+	if code != 0 {
+		t.Fatalf("exit %d", code)
 	}
-	if !retried {
-		t.Error("batch was never retried")
+	if got := readOr("calls", ""); got != "call 1\ncall 5\ncall 1\ncall 5\n" {
+		t.Errorf("the child was called %q, want A and C on each visit", got)
 	}
-	var got []string
-	for i := range 3 {
-		got = append(got, front.lastStatus("batch", i))
-	}
-	if want := []string{engine.Passed, engine.Skipped, engine.Passed}; !slices.Equal(got, want) {
-		t.Errorf("the items are %v, want %v", got, want)
-	}
-	calls := strings.Split(strings.TrimSpace(readOr("calls", "")), "\n")
-	slices.Sort(calls)
-	if want := []string{"call 1", "call 3", "call 3"}; !slices.Equal(calls, want) {
-		t.Errorf("the child was called %q, want A once, B never and C twice", calls)
-	}
-	if front.heard("batch[1]/") {
-		t.Error("the front heard of a step of the skipped item's child")
-	}
-	// The failed attempt applies what its child handed back, A's ticket, as
-	// a failed looprail step does. The retry applies A's again, as it kept A,
-	// and C's (state.md, "Each time"). B, skipped, applies nothing either time.
-	if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1), int64(1), int64(3)}) {
-		t.Errorf("the state's ran is %v, want [1 1 3]: A's on the failed attempt, then A's and C's on the retry, and never B's", got)
+	if got := report.State["ran"]; !reflect.DeepEqual(got, []any{int64(1), int64(5), int64(1), int64(5)}) {
+		t.Errorf("the state's ran is %v, want A's and C's tickets on each visit", got)
 	}
 }
 
@@ -884,5 +957,346 @@ func TestAJSONLooprailStepsWhenSkipsOrFailsItsWholeList(t *testing.T) {
 				t.Errorf("batch never failed with %q", c.err)
 			}
 		})
+	}
+}
+
+// callChildAt is the looprail the explicit-input tests call: four inputs
+// with defaults, a step that logs them to work/log, and its issue as the
+// output seen. It fails while work/fail-<issue> exists, and first waits a
+// minute, touching work/waiting, while work/hold-<issue> exists, removing
+// either.
+func callChildAt(work string) string {
+	return fmt.Sprintf(`[metadata]
+spec_version = "1.0.0"
+name = "child"
+[inputs.static]
+issue = { description = "The issue.", schema = { type = "integer", minimum = 0 }, default = 0 }
+parent = { description = "The parent.", schema = { type = "integer" }, default = 0 }
+create_issue = { description = "Files an issue.", schema = { type = "boolean" }, default = false }
+base = { description = "The base.", schema = { type = "string" }, default = "main" }
+[[step.probe]]
+kind = "shell"
+description = "Logs its inputs."
+run = ["if [ -f %[1]s/hold-{{ inputs.issue }} ]; then rm %[1]s/hold-{{ inputs.issue }}; touch %[1]s/waiting; sleep 60; fi; echo {{ inputs.issue }} {{ inputs.parent }} {{ inputs.create_issue }} {{ inputs.base }} >> %[1]s/log; if [ -f %[1]s/fail-{{ inputs.issue }} ]; then rm %[1]s/fail-{{ inputs.issue }}; exit 1; fi; printf '{\"seen\":%%s}' {{ inputs.issue }} > \"$LOOPRAIL_OUTPUTS\""]
+[step.probe.outputs]
+seen = { description = "The issue it saw.", schema = { type = "integer" } }
+[outputs]
+seen = { description = "The issue it saw.", from = "{{ steps.probe.outputs.seen }}" }
+`, work)
+}
+
+// callHead is the caller Batch, with issue 123 and base release.
+const callHead = `[metadata]
+spec_version = "1.3.3"
+name = "Batch"
+[inputs.static]
+issue = { description = "The issue.", schema = { type = "integer" }, default = 123 }
+base = { description = "The base.", schema = { type = "string" }, default = "release" }
+`
+
+// newCall writes parent, under the name, and child.toml into a folder of
+// their own and loads them, as newParent does.
+func newCall(t *testing.T, name, parent, child string) *parentRun {
+	t.Helper()
+	dir := t.TempDir()
+	for file, text := range map[string]string{name: parent, "child.toml": child} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := spec.Load(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.LoadRuns(dir); err != nil {
+		t.Fatal(err)
+	}
+	return &parentRun{t: t, dir: dir, file: f, front: &childFront{outputs: map[string]map[string]any{}, inputs: map[string]map[string]any{}}}
+}
+
+// runCall runs the caller with its inputs at their defaults.
+func (p *parentRun) runCall(ctx context.Context, mode Mode) (int, error) {
+	static, errs := p.file.CheckInputs(nil)
+	if len(errs) > 0 {
+		p.t.Fatal(errs)
+	}
+	return Run(ctx, Config{File: p.file, Static: static, Dir: p.runDir(), Mode: mode, Front: p.front, Output: io.Discard, Report: &p.report})
+}
+
+func (p *parentRun) inputsOf(prefix string) map[string]any {
+	p.front.mu.Lock()
+	defer p.front.mu.Unlock()
+	return p.front.inputs[prefix]
+}
+
+func (p *parentRun) outputsOf(step string) map[string]any {
+	p.front.mu.Lock()
+	defer p.front.mu.Unlock()
+	return p.front.outputs[step]
+}
+
+func childArgs(issue, parent int64, create bool, base string) map[string]any {
+	return map[string]any{"issue": issue, "parent": parent, "create_issue": create, "base": base}
+}
+
+// A single call passes the arguments its input gives, typed, and the
+// defaults of the rest, in TOML and in JSON; with no input it passes the
+// caller's inputs by name, and with input = {} none. Its outputs are the
+// child's, one by one.
+func TestAnExplicitInputPassesItsArguments(t *testing.T) {
+	mapping := map[string]string{
+		"toml": `input = { issue = "{{ inputs.issue }}", parent = "{{ inputs.issue }}", create_issue = true }`,
+		"json": `"input": {"issue": "{{ inputs.issue }}", "parent": "{{ inputs.issue }}", "create_issue": true}`,
+	}
+	empty := map[string]string{"toml": "input = {}", "json": `"input": {}`}
+	for _, c := range []struct {
+		name  string
+		input map[string]string
+		want  map[string]any
+	}{
+		{"mapped", mapping, childArgs(123, 123, true, "main")},
+		{"unset", map[string]string{"toml": "", "json": ""}, childArgs(123, 0, false, "release")},
+		{"empty", empty, childArgs(0, 0, false, "main")},
+	} {
+		for _, form := range []string{"toml", "json"} {
+			t.Run(c.name+"/"+form, func(t *testing.T) {
+				work := t.TempDir()
+				name, parent := "batch.toml", callHead+"[[step.plan]]\nkind = \"looprail\"\ndescription = \"Plans.\"\nlooprail = \"child.toml\"\n"+c.input["toml"]+"\n"
+				if form == "json" {
+					input := ""
+					if c.input["json"] != "" {
+						input = ", " + c.input["json"]
+					}
+					name, parent = "batch.json", `{"metadata": {"spec_version": "1.3.3", "name": "Batch"},
+"inputs": {"static": {"issue": {"description": "The issue.", "schema": {"type": "integer"}, "default": 123}, "base": {"description": "The base.", "schema": {"type": "string"}, "default": "release"}}},
+"step": {"plan": {"kind": "looprail", "description": "Plans.", "looprail": "child.toml"`+input+`}}}`
+				}
+				p := newCall(t, name, parent, callChildAt(work))
+				if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
+					t.Fatalf("run: exit %d, %v", code, err)
+				}
+				if got := p.inputsOf("plan/"); !reflect.DeepEqual(got, c.want) {
+					t.Errorf("the child got %#v, want %#v", got, c.want)
+				}
+				if got := p.outputsOf("plan"); fmt.Sprint(got) != fmt.Sprintf("map[seen:%v]", c.want["issue"]) {
+					t.Errorf("plan outputs %v, want the child's seen alone", got)
+				}
+			})
+		}
+	}
+}
+
+// listOf is a step list whose output items holds items, written as JSON.
+func listOf(items string) string {
+	return fmt.Sprintf(`
+[[step.list]]
+kind = "shell"
+description = "Lists the tickets."
+run = ["printf '{\"items\":%s}' > \"$LOOPRAIL_OUTPUTS\""]
+[step.list.outputs]
+items = { description = "The tickets.", schema = { type = "array", items = { type = "object", properties = { number = { type = "integer" }, after = { type = "array", items = { type = "integer" } } } } } }
+`, items)
+}
+
+// entriesOutput gives the caller's output entries, the entries of plan.
+const entriesOutput = "\n[outputs]\nentries = { description = \"The entries.\", from = \"{{ steps.plan.outputs }}\" }\n"
+
+// ordered starts each item of plan once the items its field after names
+// have passed.
+const ordered = "each_key = \"{{ each.number }}\"\neach_needs = \"{{ each.after }}\"\n"
+
+const eachPlan = `
+[[step.plan]]
+kind = "looprail"
+description = "Plans each ticket."
+looprail = "child.toml"
+needs = ["list"]
+for_each = "{{ steps.list.outputs.items }}"
+`
+
+// With for_each, each item gets only the arguments the input maps for it,
+// never its fields of the same names, and the step's entries keep each item
+// as it was, in order, with the child's outputs.
+func TestAnExplicitInputMapsEachItem(t *testing.T) {
+	items := `[{\"number\":123,\"issue\":999,\"base\":\"release\"},{\"number\":456,\"issue\":998,\"base\":\"release\"}]`
+	for _, c := range []struct {
+		name, input string
+		want        [2]map[string]any
+		seen        [2]int64
+	}{
+		{"mapped", "input = { issue = \"{{ each.number }}\" }\n", [2]map[string]any{childArgs(123, 0, false, "main"), childArgs(456, 0, false, "main")}, [2]int64{123, 456}},
+		{"unset", "", [2]map[string]any{childArgs(999, 0, false, "release"), childArgs(998, 0, false, "release")}, [2]int64{999, 998}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := newCall(t, "batch.toml", callHead+listOf(items)+eachPlan+c.input+entriesOutput, callChildAt(t.TempDir()))
+			if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
+				t.Fatalf("run: exit %d, %v", code, err)
+			}
+			for i, want := range c.want {
+				if got := p.inputsOf(fmt.Sprintf("plan[%d]/", i)); !reflect.DeepEqual(got, want) {
+					t.Errorf("item %d's child got %#v, want %#v", i, got, want)
+				}
+			}
+			entries := p.report.Outputs["entries"]
+			want := []any{
+				map[string]any{"number": int64(123), "issue": int64(999), "base": "release", "seen": c.seen[0]},
+				map[string]any{"number": int64(456), "issue": int64(998), "base": "release", "seen": c.seen[1]},
+			}
+			if fmt.Sprint(entries) != fmt.Sprint(want) {
+				t.Errorf("plan's entries are %v, want %v", entries, want)
+			}
+		})
+	}
+}
+
+// An argument that resolves to a value its input's schema rejects fails its
+// item before that item's child starts, naming the step, the argument and
+// the item; the item it needs, which passed first, keeps its run.
+func TestAnInvalidArgumentFailsItsItemBeforeTheChildStarts(t *testing.T) {
+	work := t.TempDir()
+	items := `[{\"number\":1,\"after\":[]},{\"number\":-1,\"after\":[1]}]`
+	p := newCall(t, "batch.toml", callHead+listOf(items)+eachPlan+ordered+"input = { issue = \"{{ each.number }}\" }\n", callChildAt(work))
+	if code, _ := p.runCall(context.Background(), Fresh); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	p.want("plan", one(1), engine.Failed, "child.toml: step plan, item 1: input.issue: ")
+	p.want("plan", one(1), engine.Failed, "-1")
+	p.want("plan", one(0), engine.Passed, "")
+	if exists(filepath.Join(p.runDir(), "steps", "plan", "1", "items", "1", "run")) {
+		t.Error("the item with the invalid argument started its child")
+	}
+	if got := readLog(t, work); got != "1 0 false main\n" {
+		t.Errorf("log %q, want item 0's child alone", got)
+	}
+}
+
+// An item its when skips never renders its arguments: the argument -1,
+// below the child's minimum, does not fail it, and its child never starts.
+func TestASkippedItemDoesNotRenderItsArguments(t *testing.T) {
+	work := t.TempDir()
+	list := `
+[[step.list]]
+kind = "shell"
+description = "Lists the tickets."
+run = ["printf '{\"items\":[{\"number\":1,\"run\":true},{\"number\":-1,\"run\":false}]}' > \"$LOOPRAIL_OUTPUTS\""]
+[step.list.outputs]
+items = { description = "The tickets.", schema = { type = "array", items = { type = "object", properties = { number = { type = "integer" }, run = { type = "boolean" } } } } }
+`
+	p := newCall(t, "batch.toml", callHead+list+eachPlan+"when = \"{{ each.run }}\"\ninput = { issue = \"{{ each.number }}\" }\n", callChildAt(work))
+	if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
+		t.Fatalf("run: exit %d, %v", code, err)
+	}
+	p.want("plan", one(0), engine.Passed, "")
+	p.want("plan", one(1), engine.Skipped, "")
+	if got := readLog(t, work); got != "1 0 false main\n" {
+		t.Errorf("log %q, want item 0's child alone", got)
+	}
+}
+
+// A retried item renders its arguments again, from the caller's state as
+// it is, and the item that passed before it does not run again.
+func TestARetriedItemRendersItsArgumentsAgain(t *testing.T) {
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "fail-123"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items := `[{\"number\":7,\"after\":[]},{\"number\":123,\"after\":[7]}]`
+	p := newCall(t, "batch.toml", callHead+listOf(items)+eachPlan+ordered+"input = { issue = \"{{ each.number }}\" }\n", callChildAt(work))
+	retried := false
+	p.front.answer = func(q engine.Question) engine.Answer {
+		if q.Step == "plan" && !retried {
+			retried = true
+			return engine.Answer{Action: engine.ActionRetry}
+		}
+		return engine.Answer{Action: engine.ActionStop}
+	}
+	if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
+		t.Fatalf("run: exit %d, %v", code, err)
+	}
+	if !retried {
+		t.Fatal("the failed item was never retried")
+	}
+	if got := readLog(t, work); got != "7 0 false main\n123 0 false main\n123 0 false main\n" {
+		t.Errorf("log %q, want item 7 once and item 123 twice", got)
+	}
+}
+
+// A looprail step an on_fail edge sends the run back to renders its
+// arguments from the state as the loop left it.
+func TestALoopRendersTheArgumentsFromTheNewState(t *testing.T) {
+	work := t.TempDir()
+	marker := filepath.Join(work, "marker")
+	parent := callHead + `
+[state]
+n = { description = "The issue.", schema = { type = "integer" }, default = 123 }
+
+[[step.plan]]
+kind = "looprail"
+description = "Plans the issue in the state."
+looprail = "child.toml"
+input = { issue = "{{ state.n }}" }
+
+[[step.bump]]
+kind = "shell"
+description = "Moves to issue 456."
+needs = ["plan"]
+run = ["printf '{\"n\":456}' > \"$LOOPRAIL_OUTPUTS\""]
+state_update = { set = { n = "{{ outputs.n }}" } }
+[step.bump.outputs]
+n = { description = "The next issue.", schema = { type = "integer" } }
+
+[[step.again]]
+kind = "shell-gate"
+description = "Sends the run back to plan once."
+needs = ["bump"]
+run = ["test -f ` + marker + ` || { touch ` + marker + `; exit 1; }"]
+accept_exit = [0]
+on_fail = "plan"
+max_loops = 2
+`
+	p := newCall(t, "batch.toml", parent, callChildAt(work))
+	if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
+		t.Fatalf("run: exit %d, %v", code, err)
+	}
+	if got := readLog(t, work); got != "123 0 false main\n456 0 false main\n" {
+		t.Errorf("log %q, want 123 and then 456", got)
+	}
+}
+
+// A run stopped after one item passed, before the next did its work,
+// continues with the next item's own arguments and defaults, keeps the
+// passed item's output without running it again, and lists the entries in
+// item order.
+func TestAContinuedRunMapsThePendingItem(t *testing.T) {
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "hold-456"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items := `[{\"number\":123,\"after\":[]},{\"number\":456,\"after\":[123]}]`
+	p := newCall(t, "batch.toml", callHead+listOf(items)+eachPlan+ordered+"input = { issue = \"{{ each.number }}\", base = \"{{ inputs.base }}\" }\n"+entriesOutput, callChildAt(work))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() {
+		code, _ := p.runCall(ctx, Fresh)
+		done <- code
+	}()
+	waitfor.WaitFor(t, "item 456's child to hold", func() bool { return exists(filepath.Join(work, "waiting")) })
+	cancel()
+	if code := <-done; code != 1 {
+		t.Fatalf("cancelled: exit %d", code)
+	}
+	if code, err := p.runCall(context.Background(), Continue); code != 0 || err != nil {
+		t.Fatalf("continued: exit %d, %v", code, err)
+	}
+	if got := readLog(t, work); got != "123 0 false release\n456 0 false release\n" {
+		t.Errorf("log %q, want each item's child to do its work once", got)
+	}
+	want := []any{
+		map[string]any{"number": int64(123), "after": []any{}, "seen": int64(123)},
+		map[string]any{"number": int64(456), "after": []any{int64(123)}, "seen": int64(456)},
+	}
+	if got := p.report.Outputs["entries"]; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("the entries are %v, want %v", got, want)
 	}
 }
