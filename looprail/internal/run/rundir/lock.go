@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -99,9 +100,23 @@ func claimed(dir string) bool {
 	return claims.dirs[abs]
 }
 
-// Running says a looprail process holds RunLock in dir.
+// Running says a looprail process holds RunLock in dir. It names no PID,
+// so it holds for a runner of any user or PID namespace too.
+//
+// A lock its shared probe finds held counts at once when the kernel shows
+// the PID RunLock records holding it, as Owner checks. Otherwise the lock
+// is probed again after a pause: an older looprail probes with an exclusive
+// lock, which holds it only for an instant, while a runner holds it until
+// its last event.
 func Running(dir string) bool {
-	return held(dir, RunLock)
+	return held(dir, RunLock, func() bool {
+		pid, fi, err := recordedPID(dir)
+		if err != nil {
+			return false
+		}
+		ok, err := holds(pid, fi)
+		return err == nil && ok
+	})
 }
 
 // Keep writes KeepFile into dir.
@@ -114,19 +129,51 @@ func Kept(dir string) bool {
 	return exists(filepath.Join(dir, KeepFile))
 }
 
-func held(dir, name string) bool {
+// held says some process holds the lock file name in dir. Its probe takes
+// a shared lock, which only the exclusive lock of Hold refuses: with an
+// exclusive probe, two processes probing a free lock at once would each see
+// the other's probe and take a dead run for a running one. A lock found
+// held that confirm, when given, does not prove held is probed again after
+// each of reprobePauses, since an older looprail's exclusive probe holds it
+// for an instant.
+func held(dir, name string, confirm func() bool) bool {
+	return heldAfter(dir, name, confirm, time.Sleep)
+}
+
+// reprobePauses are the pauses before each probe again of a lock held by a
+// process held cannot name.
+var reprobePauses = []time.Duration{time.Millisecond, 10 * time.Millisecond}
+
+// heldAfter is held, which pauses with pause.
+func heldAfter(dir, name string, confirm func() bool, pause func(time.Duration)) bool {
 	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
+	if !probe(f) {
+		return false
+	}
+	if confirm != nil && confirm() {
+		return true
+	}
+	for _, d := range reprobePauses {
+		pause(d)
+		if !probe(f) {
+			return false
+		}
+	}
+	return true
+}
+
+func probe(f *os.File) bool {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
 }
 
 // Owned says a live process holds the run folder: the looprail run writing
 // it, or the MCP server whose child that is.
 func Owned(dir string) bool {
-	return held(dir, RunLock) || held(dir, ServerLock)
+	return Running(dir) || held(dir, ServerLock, nil)
 }
 
 // Live says the run in dir is still live: its record holds no exit code,
@@ -173,16 +220,15 @@ func recordPID(lock *os.File) error {
 // an error unless that process holds RunLock, so a PID left behind is never
 // named. On Linux the kernel says who holds it: the process with the PID
 // RunLock records must hold the lock through its own open of that very
-// file. Elsewhere, and on a Linux whose /proc lists no flock in fdinfo,
-// Owner trusts a held lock and the PID it records, so a probe of the lock
-// by another process at the moment a dead run's PID is reused can still
-// name that PID.
+// file. Elsewhere, on a Linux whose /proc lists no flock in fdinfo, and in
+// a call where the probe of fdinfo cannot run, Owner trusts a held lock and
+// the PID it records.
 //
 // On Linux the caller must be able to read /proc/<pid>/fd of the runner:
 // a runner of another user is an error that says so, and a runner in
 // another PID namespace, as in another container sharing the run folder,
-// reads as no process running the run. Code that asks only whether a
-// process runs the run, and names or signals none, asks Running.
+// has no PID here. Code that asks only whether a process runs the run, and
+// names or signals none, asks Running.
 func Owner(dir string) (int, error) {
 	pid, fi, err := recordedPID(dir)
 	if err != nil {
@@ -258,7 +304,7 @@ func recordedPID(dir string) (int, os.FileInfo, error) {
 	if !fi.Mode().IsRegular() {
 		return 0, nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+	if !probe(f) {
 		return 0, nil, noOwner(dir)
 	}
 	b := make([]byte, maxPIDText+1)

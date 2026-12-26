@@ -18,16 +18,21 @@ import (
 // names: one of its fds is that file, by device and inode, and its fdinfo
 // lists a write flock pid took on that inode. A probe of the lock by
 // another process takes it through an open of its own, so it never shows
-// here. Where /proc lists no flock in fdinfo, as with no /proc, an old
-// kernel or a sandbox that emulates /proc, holds trusts the lock and its
-// PID.
+// here, nor does an older looprail's probe, which takes it exclusively.
+// Where /proc lists no flock in fdinfo, as with no /proc, an old kernel or
+// a sandbox that emulates /proc, and while the probe of fdinfo cannot run,
+// holds trusts the lock and its PID, as looprail did before it checked.
 //
 // It is an error when the fds of pid exist but this process may not read
 // them, as when pid belongs to another user: then nothing says who holds
 // the lock. A pid that is not in this PID namespace, as a runner in another
 // container, has no fds here, and holds says it holds nothing.
 func holds(pid int, fi os.FileInfo) (bool, error) {
-	if !fdinfoLocks() {
+	return fdinfo.holds(pid, fi)
+}
+
+func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
+	if !p.listsLocks() {
 		return true, nil
 	}
 	want, ok := fi.Sys().(*syscall.Stat_t)
@@ -47,27 +52,64 @@ func holds(pid int, fi os.FileInfo) (bool, error) {
 		if syscall.Stat(filepath.Join(proc, "fd", fd.Name()), &st) != nil || st.Dev != want.Dev || st.Ino != want.Ino {
 			continue
 		}
-		if flocked(filepath.Join(proc, "fdinfo", fd.Name()), pid, want.Ino) {
+		b, err := os.ReadFile(filepath.Join(proc, "fdinfo", fd.Name()))
+		if err == nil && flocked(b, pid, want.Ino) {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// fdinfoLocks says /proc lists the flocks of this process in its fdinfo:
-// it takes one on a file of its own and looks for it there.
-var fdinfoLocks = sync.OnceValue(func() bool {
-	f, err := probeFile()
+// fdinfoProbe says whether /proc lists the flocks of this process in its
+// fdinfo: it takes one on a file it opens and looks for it there. It keeps
+// only an answer the probe gave. A probe that could not run, with no file
+// to lock or a lock refused, keeps nothing and says no, so holds trusts the
+// lock for that call alone and the next call probes again: a passing
+// failure never turns the check off for the life of the process.
+type fdinfoProbe struct {
+	mu    sync.Mutex
+	known bool
+	locks bool
+	open  func() (*os.File, error)
+}
+
+var fdinfo = &fdinfoProbe{open: probeFile}
+
+func (p *fdinfoProbe) listsLocks() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.known {
+		locks, err := p.probe()
+		if err != nil {
+			return false
+		}
+		p.known, p.locks = true, locks
+	}
+	return p.locks
+}
+
+func (p *fdinfoProbe) probe() (bool, error) {
+	f, err := p.open()
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer f.Close()
 	var st syscall.Stat_t
-	if syscall.Fstat(int(f.Fd()), &st) != nil || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return false
+	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
+		return false, err
 	}
-	return flocked(filepath.Join("/proc/self/fdinfo", strconv.Itoa(int(f.Fd()))), os.Getpid(), st.Ino)
-})
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return false, err
+	}
+	b, err := os.ReadFile(filepath.Join("/proc/self/fdinfo", strconv.Itoa(int(f.Fd()))))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return flocked(b, os.Getpid(), st.Ino), nil
+}
 
 // probeFile is a file only this process opens, in memory when the kernel
 // can make one there.
@@ -83,15 +125,11 @@ func probeFile() (*os.File, error) {
 	return f, nil
 }
 
-// flocked says the fdinfo file at path lists a write flock that pid took on
+// flocked says the fdinfo text info lists a write flock that pid took on
 // inode ino. The device it names is not compared: on btrfs it is the file
 // system's, not the subvolume's that stat gives.
-func flocked(path string, pid int, ino uint64) bool {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	for line := range strings.Lines(string(b)) {
+func flocked(info []byte, pid int, ino uint64) bool {
+	for line := range strings.Lines(string(info)) {
 		rest, ok := strings.CutPrefix(line, "lock:")
 		if !ok {
 			continue
