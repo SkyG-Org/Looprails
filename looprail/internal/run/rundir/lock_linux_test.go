@@ -96,9 +96,9 @@ func TestStopSignalsNoPIDTheRunnerDidNotRecord(t *testing.T) {
 	}
 }
 
-// While the probe of /proc fdinfo cannot run, holds trusts the lock for
-// that call alone: the next call probes again, and an answer the probe gave
-// is kept.
+// While the probe of /proc fdinfo cannot run, holds is an error, so Stop
+// and KillOwner signal no PID it could not check: the next call probes
+// again, and an answer the probe gave is kept.
 func TestFdinfoProbeKeepsOnlyAnAnswer(t *testing.T) {
 	f, err := os.CreateTemp(t.TempDir(), "unlocked")
 	if err != nil {
@@ -109,16 +109,17 @@ func TestFdinfoProbeKeepsOnlyAnAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &fdinfoProbe{open: func() (*os.File, error) { return nil, errors.New("no file to lock") }}
-	if ok, err := p.holds(os.Getpid(), fi); err != nil || !ok || p.known {
-		t.Fatalf("holds with no probe = %v, %v, kept %v; want it to trust the lock and keep nothing", ok, err, p.known)
+	refused := errors.New("no file to lock")
+	p := &fdinfoProbe{open: func() (*os.File, error) { return nil, refused }}
+	if ok, err := p.holds(os.Getpid(), fi); !errors.Is(err, refused) || ok || p.known {
+		t.Fatalf("holds with no probe = %v, %v, kept %v; want the probe's error and nothing kept", ok, err, p.known)
 	}
 	p.open = probeFile
 	if ok, err := p.holds(os.Getpid(), fi); err != nil || ok {
 		t.Fatalf("holds of a file nobody locked, once the probe could run = %v, %v", ok, err)
 	}
 	p.open = func() (*os.File, error) { return nil, errors.New("probed again") }
-	if !p.listsLocks() {
-		t.Error("the answer the probe gave was not kept")
+	if locks, err := p.listsLocks(); err != nil || !locks {
+		t.Errorf("the answer the probe gave was not kept: %v, %v", locks, err)
 	}
 }

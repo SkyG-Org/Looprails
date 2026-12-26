@@ -20,19 +20,24 @@ import (
 // another process takes it through an open of its own, so it never shows
 // here, nor does an older looprail's probe, which takes it exclusively.
 // Where /proc lists no flock in fdinfo, as with no /proc, an old kernel or
-// a sandbox that emulates /proc, and while the probe of fdinfo cannot run,
-// holds trusts the lock and its PID, as looprail did before it checked.
+// a sandbox that emulates /proc, holds trusts the lock and its PID, as
+// looprail did before it checked.
 //
-// It is an error when the fds of pid exist but this process may not read
-// them, as when pid belongs to another user: then nothing says who holds
-// the lock. A pid that is not in this PID namespace, as a runner in another
+// It is an error when the probe of fdinfo cannot run, and when the fds of
+// pid exist but this process may not read them, as when pid belongs to
+// another user: then nothing says who holds the lock, so no PID is named or
+// signalled. A pid that is not in this PID namespace, as a runner in another
 // container, has no fds here, and holds says it holds nothing.
 func holds(pid int, fi os.FileInfo) (bool, error) {
 	return fdinfo.holds(pid, fi)
 }
 
 func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
-	if !p.listsLocks() {
+	locks, err := p.listsLocks()
+	if err != nil {
+		return false, fmt.Errorf("cannot tell whether process %d holds %s: cannot probe /proc fdinfo: %w", pid, RunLock, err)
+	}
+	if !locks {
 		return true, nil
 	}
 	want, ok := fi.Sys().(*syscall.Stat_t)
@@ -63,9 +68,10 @@ func (p *fdinfoProbe) holds(pid int, fi os.FileInfo) (bool, error) {
 // fdinfoProbe says whether /proc lists the flocks of this process in its
 // fdinfo: it takes one on a file it opens and looks for it there. It keeps
 // only an answer the probe gave. A probe that could not run, with no file
-// to lock or a lock refused, keeps nothing and says no, so holds trusts the
-// lock for that call alone and the next call probes again: a passing
-// failure never turns the check off for the life of the process.
+// to lock, a lock refused or an fdinfo read that fails, keeps nothing and
+// returns its error, so holds names no PID in that call and the next call
+// probes again: a failure never turns the check off. Only a probe that ran
+// and found no flock listed, or no fdinfo at all, says no.
 type fdinfoProbe struct {
 	mu    sync.Mutex
 	known bool
@@ -75,17 +81,17 @@ type fdinfoProbe struct {
 
 var fdinfo = &fdinfoProbe{open: probeFile}
 
-func (p *fdinfoProbe) listsLocks() bool {
+func (p *fdinfoProbe) listsLocks() (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.known {
 		locks, err := p.probe()
 		if err != nil {
-			return false
+			return false, err
 		}
 		p.known, p.locks = true, locks
 	}
-	return p.locks
+	return p.locks, nil
 }
 
 func (p *fdinfoProbe) probe() (bool, error) {
