@@ -583,7 +583,16 @@ func drawStatusAt(t *testing.T, url, sub, size, script string, opts ...browserte
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkJS := checkts.CompileChecks(t, "testdata", script)
+	var checkJS string
+	if strings.HasSuffix(script, ".ts") {
+		checkJS = checkts.CompileChecks(t, "testdata", script)
+	} else {
+		b, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkJS = string(b)
+	}
 	scripts := "<script>window.statusFed = " + string(fed) + "; window.testDesign = window.statusFed.snapshot.design;</script>" +
 		"<script>" + string(prelude) + "</script>" +
 		"<script>" + checkJS + "</script>"
