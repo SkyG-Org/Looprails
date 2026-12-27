@@ -4,7 +4,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const looprail = require('../../load.js').load('common/escape', 'common/kit', 'expert/requests/live-answer');
+const looprail = require('../../load.js').load('common/escape', 'common/kit', 'common/authorize', 'expert/requests/live-answer');
 const req = looprail.requests;
 
 // reply posts with looprail.live.answer replying status, and returns the

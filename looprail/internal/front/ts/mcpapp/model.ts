@@ -88,40 +88,11 @@ namespace looprail.mcpapp {
     since?: string;
   }
 
-  export interface AuthServer {
-    name: string;
-    url: string;
-    state: string;
-    link?: string;
-    error?: string;
-  }
-
-  export interface AuthMethod {
-    id: string;
-    name: string;
-    type?: string;
-    description?: string;
-  }
-
-  export interface AuthHarness {
-    name: string;
-    command?: string[];
-    state: string;
-    agents?: string[];
-    link?: string;
-    terminal?: string[];
-    hint?: string;
-    error?: string;
-    redirect?: string;
-    method?: string;
-    methods?: AuthMethod[];
-    skippable?: boolean;
-  }
-
-  export interface AuthorizeInfo {
-    servers?: AuthServer[];
-    harnesses?: AuthHarness[];
-  }
+  export type AuthServer = looprail.authorize.Server;
+  export type AuthMethod = looprail.authorize.Method;
+  export type AuthHarness = looprail.authorize.Harness;
+  export type AuthorizeInfo = looprail.authorize.Form;
+  export type HarnessAction = looprail.authorize.Action;
 
   export interface QuestionAttachment {
     path: string;
@@ -201,8 +172,6 @@ namespace looprail.mcpapp {
     picked?: Record<string, boolean>;
   }
 
-  export type HarnessAction = "method" | "paste" | "input" | "skip" | "retry" | "cancel";
-
   export const liveStates: ReadonlySet<string> = new Set([
     "awaiting_inputs",
     "running",
@@ -281,18 +250,6 @@ namespace looprail.mcpapp {
     return d.picked;
   }
 
-  // harnessActions are the actions a person may take on the acting harness
-  // h of a sign-in, as HarnessActions of protocol/events says them.
-  export function harnessActions(h: AuthHarness): HarnessAction[] {
-    const out: HarnessAction[] = [];
-    const m = (h.methods || []).find((x) => x.id === h.method);
-    if (h.state === "choose" || ((h.methods || []).length > 1 && h.state === "failed")) out.push("method");
-    if (h.state === "open" && h.redirect) out.push("paste");
-    if (h.state === "open" && m && m.type === "terminal") out.push("input");
-    if (h.skippable) out.push("skip");
-    return out.concat(["retry", "cancel"]);
-  }
-
   // harnessActionLabel is the button label for a sign-in action.
   export function harnessActionLabel(action: HarnessAction, h?: AuthHarness | null): string {
     switch (action) {
@@ -309,17 +266,6 @@ namespace looprail.mcpapp {
       case "cancel":
         return "Cancel";
     }
-  }
-
-  // actingHarness is the harness of the form a person acts on, as
-  // ActingHarness of protocol/events picks it.
-  export function actingHarness(a: AuthorizeInfo): AuthHarness | null {
-    const hs = a.harnesses || [];
-    return (
-      hs.find((h) => ["open", "choose", "failed", "waiting"].includes(h.state)) ||
-      hs.find((h) => h.state !== "signed-in" && h.state !== "skipped") ||
-      null
-    );
   }
 
   export function parseInputFields(schema: unknown): InputField[] {

@@ -390,8 +390,8 @@ namespace looprail.mcpapp {
         el("button", { onclick: () => sendAuth({ action: "cancel" }) }, harnessActionLabel("cancel")),
       );
     }
-    const h = actingHarness(a);
-    const actions: HarnessAction[] = h ? harnessActions(h) : ["retry", "cancel"];
+    const h = looprail.authorize.actingHarness(a);
+    const actions: HarnessAction[] = h ? looprail.authorize.harnessActions(h) : ["retry", "cancel"];
     const rows = (a.harnesses || []).map((x) =>
       el(
         "div",

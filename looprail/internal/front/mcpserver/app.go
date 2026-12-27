@@ -47,7 +47,7 @@ var appHTML string
 var appAssets = packfs.Open(builtPack)
 
 var (
-	appShared  = []string{"common/escape.js", "common/markup.js", "common/values.js", "common/json.js"}
+	appShared  = []string{"common/escape.js", "common/markup.js", "common/values.js", "common/json.js", "common/authorize.js"}
 	appScripts = []string{"mcpapp/model.js", "mcpapp/app.js"}
 )
 
@@ -58,13 +58,14 @@ var appJS = sync.OnceValue(func() string {
 	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
 		panic("mcpserver: " + err.Error())
 	}
-	parts := make([]string, len(appScripts))
-	for i, name := range appScripts {
+	parts := make([]string, 0, 1+len(appScripts))
+	parts = append(parts, render.SharedScript("common/authorize.js"))
+	for _, name := range appScripts {
 		b, err := appAssets.ReadFile(path.Join(builtDir, name))
 		if err != nil {
 			panic("mcpserver: " + tsbuild.NotBuilt + " (" + err.Error() + ")")
 		}
-		parts[i] = string(b)
+		parts = append(parts, string(b))
 	}
 	return strings.Join(parts, "\n")
 })

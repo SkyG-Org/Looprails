@@ -3,7 +3,13 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mcpapp } = require('../load.js').load('common/escape', 'common/values', 'common/json', 'mcpapp/model');
+const { authorize, mcpapp } = require('../load.js').load(
+  'common/escape',
+  'common/values',
+  'common/json',
+  'common/authorize',
+  'mcpapp/model',
+);
 
 test('dataOf returns the last text block that parses as a JSON object', () => {
   assert.equal(mcpapp.dataOf(null), null);
@@ -79,7 +85,7 @@ test('draft state preserves raw text and drops undefined values on clear', () =>
   assert.deepEqual(mcpapp.pickedOf(d1, opts), { a: false, b: true, c: true });
 });
 
-test('harnessActions, actingHarness and harnessActionLabel follow sign-in rules', () => {
+test('authorize helpers and harnessActionLabel follow sign-in rules', () => {
   const auth = {
     harnesses: [
       { name: 'done', state: 'signed-in' },
@@ -96,16 +102,16 @@ test('harnessActions, actingHarness and harnessActionLabel follow sign-in rules'
       },
     ],
   };
-  const h = mcpapp.actingHarness(auth);
+  const h = authorize.actingHarness(auth);
   assert.equal(h.name, 'codex');
-  assert.deepEqual(mcpapp.harnessActions(h), ['paste', 'input', 'skip', 'retry', 'cancel']);
+  assert.deepEqual(authorize.harnessActions(h), ['paste', 'input', 'skip', 'retry', 'cancel']);
   assert.equal(mcpapp.harnessActionLabel('retry', h), 'Start again');
   assert.equal(mcpapp.harnessActionLabel('retry', { name: 'codex', state: 'failed' }), 'Try again');
   assert.equal(mcpapp.harnessActionLabel('paste'), 'Send the address');
   assert.equal(mcpapp.harnessActionLabel('skip'), 'Skip it');
 
   assert.deepEqual(
-    mcpapp.harnessActions({
+    authorize.harnessActions({
       name: 'claude',
       state: 'failed',
       methods: [
@@ -114,6 +120,16 @@ test('harnessActions, actingHarness and harnessActionLabel follow sign-in rules'
       ],
     }),
     ['method', 'retry', 'cancel'],
+  );
+  // An open harness with an empty method does not offer terminal input.
+  assert.deepEqual(
+    authorize.harnessActions({
+      name: 'claude',
+      state: 'open',
+      method: '',
+      methods: [{ id: '', name: 'Blank', type: 'terminal' }],
+    }),
+    ['retry', 'cancel'],
   );
 });
 
