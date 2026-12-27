@@ -14,6 +14,13 @@ Beside the rows, `map_test.go` holds five things.
 
 `TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.js`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `theme.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.
 
+`TestLooprailPicker` in `page_test.go` opens a folder with several loaded looprails at 390 × 844 and 1280 × 900 px. Its browser checks in `testdata/checks/picker.js` cover the following behavior.
+
+- The H1 name opens a bottom sheet at widths up to 900 px and a dropdown below the name on wider screens.
+- Search filters names and descriptions. A checkmark identifies the current file and paths distinguish repeated names.
+- The keyboard navigates and selects files. Escape, Close and a click outside dismiss the picker and return focus to the name.
+- Switching files keeps the current page. Back and Forward restore the file and page together.
+
 Columns:
 
 - **In the file**: the table and key of the looprail file.
