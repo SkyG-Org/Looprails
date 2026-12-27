@@ -227,14 +227,15 @@ document.addEventListener('DOMContentLoaded', async function () {
  await send({ type: 'closed', id: 'c3' });
  check(ov().hidden, 'a closed request left its modal open');
 
- // A required input nothing gave stops Start until it is filled in.
- await send(request('c4', { confirm: { file: 'ship.toml', inputs: [{ name: 'task', schema: { type: 'string' }, describe: 'string', required: true, value: '', source: 'required' }] } }));
- check(sheet().textContent.includes('required') && start().getAttribute('aria-disabled') === 'true', 'a required input with no value does not hold Start');
- n = posted().length;
- click(start());
- check(posted().length === n && ferr('task') === 'is required', 'Start sent an empty required input');
- await send({ type: 'closed', id: 'c4' });
-
+ if (document.documentElement.hasAttribute('data-replay')) {
+  // A required input nothing gave stops Start until it is filled in.
+  await send(request('c4', { confirm: { file: 'ship.toml', inputs: [{ name: 'task', schema: { type: 'string' }, describe: 'string', required: true, value: '', source: 'required' }] } }));
+  check(sheet().textContent.includes('required') && start().getAttribute('aria-disabled') === 'true', 'a required input with no value does not hold Start');
+  n = posted().length;
+  click(start());
+  check(posted().length === n && ferr('task') === 'is required', 'Start sent an empty required input');
+  await send({ type: 'closed', id: 'c4' });
+ }
  // A refusal that names no field, and a plain error, show again after a
  // close and a reopen.
  await send(request('c5'));

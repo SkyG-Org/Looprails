@@ -107,6 +107,16 @@ document.addEventListener('DOMContentLoaded', async function () {
  await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: fed.slice(-9) });
  check(heard.length === 19 && heard[18].id === extra.id, 'the reconnect handed on ' + heard.slice(18).map(r => r.id).join());
 
+ const reconnectAfterGap = async () => {
+  const later = Array.from({ length: 10 }, (_, i) => rec('region[1]/zones', 'harness', 'stderr', 'later ' + i, { at: at(200 + i) }));
+  await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: later });
+  check(L.since() === Date.parse(at(200)), 'a reconnect after a gap holds every record since ' + L.since());
+ };
+ if (!document.documentElement.matches('[data-component], [data-replay]')) {
+  await reconnectAfterGap();
+  return pass();
+ }
+
  // The joins.
  const plan = R.join('plan', 1);
  check(plan.kind === 'shell' && plan.title === 'plan' && plan.crumbs === 'plan' && plan.input === 'true' && !Object.keys(plan.inputs).length, 'plan joins as ' + JSON.stringify(plan));
@@ -182,9 +192,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
  // A node the page did not watch from its start asks for its count, once.
  window.searchRecords = [rec('plan', 'shell', 'call', 'sh one.sh'), rec('plan', 'shell', 'call', 'sh two.sh')];
- const later = Array.from({ length: 10 }, (_, i) => rec('region[1]/zones', 'harness', 'stderr', 'later ' + i, { at: at(200 + i) }));
- await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: later });
- check(L.since() === Date.parse(at(200)), 'a reconnect after a gap holds every record since ' + L.since());
+ await reconnectAfterGap();
  const m = searches.length;
  check(R.summary('plan', 1) === '✓ · 5s', 'the summary before the count is ' + R.summary('plan', 1));
  await until(() => R.summary('plan', 1) === '2 calls · ✓ · 5s', 'the count of plan\'s calls');

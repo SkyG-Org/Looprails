@@ -12,7 +12,8 @@ This folder holds the TypeScript of the two web pages `--web` serves, the Simple
 | `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. |
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
-| `load.js` | What the unit tests load the compiled scripts with, from the `outDir` of each page's `tsconfig.json`. |
+| `load.js` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
+| `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
 
 Each tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`. A new file needs no change to a tsconfig.
 
@@ -122,6 +123,148 @@ A module that decides with no page under it has its tests beside it, as `<name>.
   - `error` is the run's message, where the page's check fails too.
   - A case with `page: "unchecked"` has a pattern only Go reads, such as `\A`, `(?P<n>…)` or `[[:alpha:]]`: the page cannot compile it and passes over it, as it never refuses on a schema rule.
 - The tests are JavaScript: the shell has no Node declarations for `tsc`.
+
+## Component tests
+
+Run `looprail-dev test affected` in the dev shell. For a narrow run, use `looprail-dev test unit -n 1 -r 'Test(Live|Simple|Line|Row)Components$' ./internal/front/render ./internal/front/web/simple ./internal/front/linemap`. The web check runs the same tests with the browser tests.
+
+The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`, passing that module path only to the Node child. Re-enter the shell after a dependency change; no test installs packages. CI fails if Node or the pinned modules are missing.
+
+- Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows.
+- `dom.js` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
+- The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
+- [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
+
+### Replaying a reduction
+
+Set `LOOPRAIL_BROWSER_REPLAY` to a comma-separated list for one uncached run. Each name adds its Chromium assertions while the component proof and the other groups keep running. For example, from the dev shell run
+
+```sh
+LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Components)$' ./internal/front/render
+```
+
+- The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
+- Simple has `updates` and `chips`. Run `TestSimpleComponents` and `TestTheHeaderChipsCopyTheirPaths` to include the old browser probes on their original Go fixtures.
+- `walks` restores both full walks for every input. `map-rows` and `detail-rows` add the respective checks back to `TestEachRowIsDrawn`, including T3 and V1. Keep `TestWalkSelection` and `TestEveryRowHasASubTest` as checks of the default selection.
+
+To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
+
+### Which test covers a change
+
+Each pair ran the original Chromium check and its replacement on the same generated fixture and temporary faulty script, after both passed before injection. **Both failed** means each rejected the named fault.
+
+The initial comparisons used the scripts at `3562b31f` with the component proofs before removal. **Review** marks comparisons repeated or added on `4aa9cf4f` with these changes.
+
+#### Line map
+
+The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.js`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.js`.
+
+| Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
+| --- | --- | --- | --- |
+| `keys.js`, arrows, Home and End | `TestLineComponents`, focus and endpoints | Selected walks exercise real focus | Review, `lines.toml`, clamp to index 1. Both failed on Home. |
+| `keys.js`, stop selection and redraw | `TestLineComponents`, pressed stop and focus | All inputs pick a stop. Selected walks check focus and opacity. | Review, `lines.toml`, disable focus restoration. Both failed on the picked stop. |
+| `keys.js`, previous and next, disabled endpoints and focus transfer | `TestLineComponents`, strip | Selected walks check movement and focus on Clear | Review, `lines.toml`, previous targets itself or next stays enabled on outputs. Both failed on each fault. |
+| `keys.js`, strip and card Clear | `TestLineComponents`, both buttons | Selected walks return focus to the stop | Review, `lines.toml`, remove each button's clear attribute separately. Both failed on each button. |
+| `keys.js`, taps inside and outside the card | `TestLineComponents`, spotlight | Selected walks check the pick and focus | Review, `lines.toml`, ignore background taps or clear on card taps. Both failed on each fault. |
+| `keys.js`, plain and Ctrl-click on a step link | `TestLineComponents`, activation and default action | Selected walks check browser handling and focus | Review, `lines.toml`, disable link dispatch or intercept Ctrl-click. Both failed on each fault. |
+| `keys.js`, dive and Back | `TestLineComponents`, nested paths | All inputs dive, fit and return. Selected walks check focus and scroll. | Review, `nested/root.toml`, ignore Back. Both failed to restore focus to one. |
+| `any.js`, viewport, order and Tab. `keys.js`, motion | Chromium retained | Both sizes, including nested and return paths | Chromium failed on a 4000 px page and on a running animation. In review it rejected an inert child and hidden stops. |
+| `rows.js`, B3 glance | `TestRowComponents`, B3 | Strip controls and fit | `lines.toml`, change polite to off. Both failed. |
+| `rows.js`, L6 fork, L7 join and L10 fan | `TestRowComponents`, same ids | Track geometry and fit | `lines.toml`, remove fork dots, join dots or thin tracks. Both failed for each id. |
+| `rows.js`, G2 kinds, G3 tracks, G4 marks and G5 state | `TestRowComponents`, same ids | Folded legend | `nested/root.toml`, remove the kind icon and corrupt the slot, fork and output labels. Both failed for all four ids. |
+| `rows.js`, T3 child heading | `TestRowComponents`, T3 | Dive, visible heading and fit | `nested/root.toml`, replace runs with stops. Both failed. |
+| `rows.js`, SP4 description and U2 temp folders | `TestRowComponents`, SP4 and U2 | State and Setup navigation and scrolling | `layers.toml`, wrong description and variable annotation. Both failed for each id. |
+| `rows.js`, V1 step source | `TestRowComponents`, V1 spans and masks | Each Source button must open visible content | `lines.toml`, advance line numbers by one. Both failed. In review Chromium also failed when Source ignored the click. |
+
+The new layer matrix separately caught hiding state marks only when State and Facts were on together, on `layers.toml` at both widths.
+
+#### Simple
+
+The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.js`.
+
+| Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
+| --- | --- | --- | --- |
+| `TestAnUpdateSwapsThePartsIn`, now and title | Running page, partial update | The served page subscribes to the relative view URL with its query and applies an SSE message | Review, running demo, write wrong instead of the update title. Both failed. |
+| `TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing`, identical first update | Identical update, mutations and node identity | Served update | `wave_tickets` at q1, bypass the first fragment comparison. Both failed on unwanted replacements. |
+| Same case, changed update replaces only now | Identical update, second message | Served update | Review, `wave_tickets` at q1, discard the changed now part. Both failed on zero replacements. |
+| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock | Served focus, click, path, announcement and blur | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
+| `TestTheHeaderKeepsItsChipsAsItIsDrawnAnew`, hover through redraw | Copy and defer, tip and identity | Served focus and blur | Review, `single_ticket` at line 400, omit chip resynchronisation. Both lost the tip. |
+| Same case, defer redraw until feedback ends | Copy and defer, Second and Third titles | Served copy feedback | `single_ticket` at line 400, bypass the flashing guard. Both failed on premature replacement. |
+
+#### Expert
+
+The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Records, Trail and Keys, `state.toml` for history and `ship.toml` for the other cases. Trail and Keys run at both widths.
+
+| Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
+| --- | --- | --- | --- |
+| `live-core.js`, replace one execution at a shared path | Core, status and execution count | Snapshot, item paths and reconnect | Keep running status at docs/stale. Both failed. |
+| `live-records.js`, joins and input paths | Records, plan, item and canary | Snapshot, folds, updates and reconnect | Review, join paths with !. Both failed on canary. |
+| `live-records.js`, newest three, parent rollup and retry summary | Records, burst and summaries | Live row delivery | Review, keep two rows or break the summary separator. Both failed on each fault. |
+| `live-records.js`, search filter, count, pages, cursor and error | Records, search client | Reconnect snapshot | Drop the before cursor. Both failed on page one. |
+| `live-records.js`, fetched rows, late count and retention | Records, latest and held | No repaint, reconnect hands on only new records | Allow stale replacement. Both failed when the older row displaced canary. |
+| `live-state-history.js`, tied changes | State history, counts and last value | Visible truncation and lag | Drop the second change at one tick. Both saw ten instead of eleven. |
+| `live-state-history.js`, eviction after 50,000 records | State history, missing count and window | Visible truncated history | Review, double the page limit. Both failed on missing truncation. |
+| `live-trail.js`, quiet items, grouping and bound after expansion | Trail, fold and expand | Grouping, scrolling, raw value dialog and initial bound | Reverse groups or raise the budget to 600. Both failed. Review phone expansion exposed 500 browser and 498 component rows. |
+| `live-keys.js`, bracket movement | Keys, next and previous episode | Search, G, scrolling and dispatch | Review, reverse the ] direction. Both failed on the first episode move. Both also caught G going to row zero. |
+| `live-requests.js`, c2 Start over | `requests/ship.component.js`, checkpoint | c1 Continue and real reply journey | Send continue true. Both failed on c2. |
+| `live-requests.js`, identity, refusal and handoff | `requests/ship.component.js`, refused reply and late success | q1 submit, refuse, reopen and resubmit, q6/q7 handoff, focus and Tab | Wrong id, cleared draft or late success closing the next request. Both failed on each fault. |
+| `live-ask.js`, a1 confirmation, a2 choice and a4 form | `requests/ship.component.js`, agent choices | All cases, including forms, proposals, attachments, validation, focus and reopening | Send pg instead of lite or count 4 instead of 3. Both failed. |
+| `live-ask-human.js`, h1 selected options, h2 default and h3 text | `requests/ship.component.js`, human answers | All cases, including file link, group order and first focus | Reverse d, b. Both failed. |
+| `live-confirm.js`, c4 required field and blocked Start | `confirm/ship.component.js`, required inputs | Other validation, native controls and handoff | Change is required to required. Both failed on c4. |
+| `live-confirm.js`, c2 edits, payload, busy state and refusal | `confirm/ship.component.js`, edited review | Start, Cancel, command line, scrolling and handoff | Duplicate Start, corrupt payload or clear the refused limit. Both failed on each fault. |
+
+Requests, Ask and Ask Human still run at 390×844 and 1440×1000. Requests keeps q1 through refusal, Escape, reopen and Ctrl+Enter, the checkpoint's Continue, and the q6/q7 handoff. The component owns the c2 Start over permutation.
+
+Confirm runs at 390×844 and 1400×1000, keeping the c2 edited review and refusal, c3 JSON editor, c6 busy dismissal, c11 checkpoint handoff, command line, inputs and Cancel. The component owns the c4 empty required field. Migration and reload retain their browser tests.
+
+### Simple and Gen cases kept in Chromium
+
+None of these has a matching component journey with the same fault demonstrated. The Simple tests are in `web/simple/page_test.go` and the Gen test is in `web/simple/gen_test.go`.
+
+| Test | Browser obligation |
+| --- | --- |
+| `TestAValueOpensInTheViewer` | Inline fit, native viewer and focus return after redraw |
+| `TestTheRunDetailsCardAndEveryInput` | Nested dialogs, phone fit and scroll position |
+| `TestTheEstimateExplainsItselfOnlyInItsTip` | Focus, Escape and tip visibility through redraw |
+| `TestTheExpertModalsAnswerTheRunOnThePage` | Simple page integration with Expert modals and controls |
+| `TestReleaseOnThePageAsksAndPostsTheSignal` | Server-rendered wait, Release modal and signal post |
+| `TestTheGenViewAtAPhonesWidthInEachTheme` | Phone and desktop overflow, screen height and themes |
+
+### Migration evidence and pending benchmarks
+
+Both runners ran the same four generated cases and caught stale record replacement, a wrong clipboard path, replacement of an identical part and loss of a refused draft. Cold runs took 1.298 s with Node and 2.624 s with Jest. Jest removed no clock, response or isolation helper, so the shell supplies only the Node runner and its dependencies.
+
+The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
+
+The review used fresh Node processes with `--test-randomize`, seeds 1 through 30. The map and row inputs also used Python `random.Random(i).shuffle` for i from 0 through 29, reversing the width list on odd i. There were no retries or timeouts.
+
+| Group | Cases per run | First passes | First failures |
+| --- | --- | --- | --- |
+| Records, Core, State History | One of each | 30/30 | 0 |
+| Trail and Keys | Each at 390 and 1440 | 30/30 | 0 |
+| Requests, Ask and Ask Human | Four ship cases | 30/30 | 0 |
+| Confirm | Two ship cases | 30/30 | 0 |
+| Simple | Three cases | 30/30 | 0 |
+| Line map | 47 inputs at two widths | 30/30 | 0 |
+| Visual rows | 31 files and folders at two widths | 30/30 | 0 |
+
+After the last nested navigation changes, the 24 multi-file inputs and the visual rows passed another 30 runs each with the same order scheme. The served update and header focus tests each passed 15 Chromium runs with Go shuffle seed 33 and 15 with seed 44. A warm `TestSimpleComponents` cache hit became a fresh run after touching either `dom.js` or `load.js`.
+
+The local web samples ran on a 32-CPU host with uncontrolled cache and load. Each passed on the first attempt with no retries or timeouts. The review run used the shell's Node and the Nix output for the pinned modules, with `LOOPRAIL_PAGE_MODULES` set explicitly because the shell predated the lock file.
+
+| Local sample | Web | Render | Line map excluding walks | Keyboard | Reduced motion | Walks combined | Simple | CPU time | Peak child RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Original | 177.63 s | 62.028 s | 32.889 s | 15.025 s | 13.040 s | 28.065 s | 7.283 s | 698.73 s | Unrecorded |
+| Before review | 81.20 s | 21.647 s | 20.067 s | 9.258 s | 1.417 s | 10.675 s | 7.670 s | 491.58 s | 1,308,976 KiB |
+| Review | 95.02 s | 21.472 s | 34.141 s | 9.144 s | 1.474 s | 10.618 s | 7.410 s | 640.06 s | 1,234,924 KiB |
+
+The review run kept 102 browser walk loads, with the added time over the earlier migration sample concentrated in the line map outside the browser walks. The component suite exercises the spotlight at both widths and renders 16 layer combinations, batching inputs into four Go subtests that reuse layer coverage for identical file definitions within each batch. CPU time rose from the earlier migration sample and remained below the original local sample.
+
+Performance graduation is deferred until ten alternating pairs of the original and integrated revisions run on the same slow-runner class. Keep the site matrix, five-minute Go timeout and single check retry unchanged. Use each revision's dev shell with matching load and cache conditions.
+
+For each `looprail-dev check web`, save any `.tmp/checks/web.flaky` or `web.failure` before the next run. Record first failures, retries, timeouts, package and total times, both walks and their sum, navigations, CPU time and peak memory. Report incomplete attempts separately.
+
+Compare completed medians against the 25% web and 35% combined walk targets. Check render against 240 seconds and investigate any increase in first-attempt failures or resource use. Local timings alone cannot establish these results.
 
 ## The root
 

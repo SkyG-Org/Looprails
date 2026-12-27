@@ -12,7 +12,8 @@ document.addEventListener('looprail-card-shown', e => cardsShown.push(e.detail.e
 document.addEventListener('DOMContentLoaded', async function () {
  const live = looprail.live;
  check(live, 'live.js does not define looprail.live');
- const visible = e => !!e && e.getClientRects().length > 0;
+ const component = document.documentElement.hasAttribute('data-component');
+ const visible = e => !!e && (component || e.getClientRects().length > 0);
  const pill = () => $('#runbar .runstate'), words = () => $('#runbar .runtext').textContent;
  const has = (text, part) => check(text.includes(part), JSON.stringify(text) + ' does not say ' + part);
  const stat = name => ($('#runbar .stat[data-stat="' + name + '"]') || { textContent: '' }).textContent;
@@ -86,8 +87,10 @@ document.addEventListener('DOMContentLoaded', async function () {
  await send({ type: 'step', step: { name: 'docs[1]/stale', path: 'docs/stale', kind: 'decision-model', status: 'running' } });
  check(live.executions('docs/stale').map(v => v.name).join() === 'docs[0]/stale,docs[1]/stale', 'executions reads ' + live.executions('docs/stale').map(v => v.name));
  check(live.status('docs/stale') === 'running' && live.step('docs[0]/stale').status === 'failed', 'an item path shows ' + live.status('docs/stale'));
- await send({ type: 'step', step: { name: 'docs[1]/stale', path: 'docs/stale', kind: 'decision-model', status: 'passed' } });
- check(live.status('docs/stale') === 'failed' && live.executions('docs/stale').length === 2, 'a later step view did not replace the old one');
+ if (component || document.documentElement.hasAttribute('data-replay')) {
+  await send({ type: 'step', step: { name: 'docs[1]/stale', path: 'docs/stale', kind: 'decision-model', status: 'passed' } });
+  check(live.status('docs/stale') === 'failed' && live.executions('docs/stale').length === 2, 'a later step view did not replace the old one');
+ }
 
  // A request makes its step asking until it closes.
  n = calls.length;

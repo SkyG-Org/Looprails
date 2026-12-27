@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
 
 // The page modules that decide with no page under them run under node
@@ -23,10 +25,14 @@ func TestPageModulesInNode(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
+	if _, err := os.Stat("../ts/load.js"); err != nil {
+		t.Fatal(err)
+	}
 	var tests []string
 	err = filepath.WalkDir(filepath.Join("..", "ts"), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".test.js") {
 			tests = append(tests, p)
+			_, err = os.Stat(p)
 		}
 		return err
 	})
@@ -36,4 +42,14 @@ func TestPageModulesInNode(t *testing.T) {
 	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}
+}
+
+func TestLiveComponents(t *testing.T) {
+	fixtures := map[string]string{}
+	fixtures["ship"] = liveFile(t, "ship.toml")
+	for name, fixture := range map[string]string{"core": "ship", "records": "rows", "state-history": "state", "keys": "rows", "trail": "rows"} {
+		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
+	}
+	t.Parallel()
+	browsertest.Components(t, "../ts", "expert/*", fixtures)
 }

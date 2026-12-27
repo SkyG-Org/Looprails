@@ -12,6 +12,7 @@
 // peek bar on a phone; and 300 items within the bounds. #phase=<n> stops
 // before phase n, for a screenshot.
 document.addEventListener('DOMContentLoaded', async function () {
+ const component = document.documentElement.hasAttribute('data-component');
  const T = looprail.trail, R = looprail.records, M = looprail.items, P = looprail.panel;
  const stop = Number((/phase=(\d+)/.exec(location.hash) || [])[1] || 99);
  const base = Date.UTC(2026, 10, 12, 1, 0, 0), at = s => new Date(base + s * 1000).toISOString();
@@ -134,8 +135,8 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(ep('check[1]', 1) && $('.tr-name', ep('check[1]', 1)).textContent === 'tls' && $('.tr-in', ep('check[1]', 1)).textContent === '{"each":"tls"}', 'the item tls says ' + (ep('check[1]', 1) || {}).textContent);
  // What an episode was given follows the value component's one rule: a
  // value its line holds shows inline, as that line.
- check($('.tr-in .jv-line', ep('check[1]', 1)) && !$('.tr-in .jv-chip', ep('check[1]', 1)), 'the item tls\'s input is a chip: ' + $('.tr-in', ep('check[1]', 1)).innerHTML);
- check(getComputedStyle(h).position === 'sticky' && getComputedStyle(ep('region[0]/zone[1]/canary', 2)).position !== 'sticky', 'the top three levels do not stick, or the fourth does');
+ if (!component) check($('.tr-in .jv-line', ep('check[1]', 1)) && !$('.tr-in .jv-chip', ep('check[1]', 1)), 'the item tls\'s input is a chip: ' + $('.tr-in', ep('check[1]', 1)).innerHTML);
+ if (!component) check(getComputedStyle(h).position === 'sticky' && getComputedStyle(ep('region[0]/zone[1]/canary', 2)).position !== 'sticky', 'the top three levels do not stick, or the fourth does');
 
  // Folded when quiet, open while running or failed.
  const open = (key, loop) => sec(key, loop).classList.contains('is-open');
@@ -198,14 +199,14 @@ document.addEventListener('DOMContentLoaded', async function () {
  const jumps = () => $$('.lp .tr-jump');
  const names = () => jumps().map(b => $('.tr-jw', b).textContent).join('|');
  check(names() === 'tls r1|check r1|eu/b|probe · eu/b' && jumps().every(b => /^\d\d:\d\d:\d\d$/.test($('.tr-jtime', b).textContent)), 'the index lists ' + jumps().map(b => b.textContent));
- check(getComputedStyle($('.lp .tr-jidx')).overflowY === 'auto' && getComputedStyle($('.lp .tr-jidx')).maxHeight === '220px', 'the index does not scroll within itself');
+ if (!component) check(getComputedStyle($('.lp .tr-jidx')).overflowY === 'auto' && getComputedStyle($('.lp .tr-jidx')).maxHeight === '220px', 'the index does not scroll within itself');
  const box = el => el.getBoundingClientRect(), body = $('.lp-body');
  const seen = el => { const r = box(el), b = box(body); return r.height > 0 && r.bottom > b.top && r.top < b.bottom; };
  await tap($(':scope > .tr-h [data-act="fold"]', sec('region[0]/zone[1]/probe', 1)));
  check(!open('region[0]/zone[1]/probe', 1), 'the probe did not fold');
  for (const [i, sel] of /** @type {[number, () => Element][]} */ ([[0, () => ep('check[1]', 1)], [1, () => sec('check', 1).nextElementSibling], [2, () => ep('region[0]/zone[1]/probe', 1)], [3, () => sec('region[0]/zone[1]/probe', 1).nextElementSibling]])) {
   await tap(jumps()[i]);
-  check(sel() && sel().classList.contains('is-sel') && sel().classList.contains('is-flash') && seen(sel()), 'the jump ' + jumps()[i].textContent + ' did not reach or flash ' + (sel() && sel().outerHTML.slice(0, 120)));
+  check(sel() && sel().classList.contains('is-sel') && sel().classList.contains('is-flash') && (component || seen(sel())), 'the jump ' + jumps()[i].textContent + ' did not reach or flash ' + (sel() && sel().outerHTML.slice(0, 120)));
   check($$('.lp .tr-ji.is-cur').length === 1 && $$('.lp .tr-ji')[i].classList.contains('is-cur'), 'the index marks ' + $$('.lp .tr-ji.is-cur').map(e => e.textContent) + ' as where the jump went');
  }
  check(open('region[0]/zone[1]/probe', 1), 'a jump left its failure folded');
@@ -231,6 +232,8 @@ document.addEventListener('DOMContentLoaded', async function () {
  await tap($('.tr-scope .tr-x'));
  check(T.scope() === '' && tops().length === 5, 'the bar did not widen to the run');
 
+ const line = $('.railhost .line');
+ if (!component) {
  // ---- follow-live: scrolling up pauses it, the pill or the bottom resume it ----
  const more = (n, from) => Array.from({ length: n }, (_, i) => rec(14 + (from + i) * 0.01, 'check', 'shell', 'call', 'sh rollout.sh check c10 #' + (from + i), { item: 10, loop: 2, data: { index: 100 + from + i } }));
  for (const r of more(60, 0)) window.feed.onmessage({ data: JSON.stringify({ type: 'record', record: r }) });
@@ -257,7 +260,6 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(T.follow(), 'reaching the bottom did not resume');
 
  // ---- a click opens the node on the Line with the fitting detail ----
- const line = $('.railhost .line');
  const tlsOut = () => $$('.tr-r', sec('check[1]', 1))[1];
  click(tlsOut());
  await until(() => M.sel.get('check') === 0, 'the run switch flipped to run 1');
@@ -275,11 +277,13 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(zonesView && T.selected().id === selBefore && T.follow() && drawn === n1 && M.sel.get('check') === 0 && zonesIn.isConnected, 'the input chip of us also pressed its row: ' + [!!zonesView, T.selected().id, T.follow(), drawn - n1]);
  click($('.jv-close', zonesView));
  T.follow(false);
+ }
  // A row of a folded item: c3 passed in run 2, behind the fold of ten.
  await push({ type: 'record', record: rec(16, 'check', 'shell', 'call', "sh rollout.sh check 'c3' again", { item: 3, loop: 2, data: { index: 77 } }) });
  await tap($('[data-act="quiet"]', sec('check', 2)));
  await tap($('[data-act="fold"]', ep('check[3]', 2)));
  await until(() => $('.tr-r', sec('check[3]', 2)), 'the row of c3');
+ if (!component) {
  check(!$('.rl-r[data-node="check[3]"]', line), 'c3 is not folded on the Line');
  click($$('.tr-r', sec('check[3]', 2)).pop());
  await until(() => M.sel.get('check') === undefined && $('.rl-r[data-node="check[3]"]', line), 'c3 unfolded on the Line');
@@ -316,6 +320,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   P.sheet('full');
  }
 
+ }
  // ---- 300 items stay within bounds ----
  const many = Array.from({ length: 300 }, (_, i) => '"x' + i + '"');
  // x292 fails with a label that is JSON cut short.
@@ -348,13 +353,16 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(kids('check', 2).length === 10, 'the 300 items show ' + kids('check', 2).length + ' items');
  const rowsDrawn = $$('.lp .tr-r').length, headers = $$('.lp .tr-h').length;
  check(rowsDrawn <= 300 && rowsDrawn >= 150 && headers < 80, 'the trail draws ' + rowsDrawn + ' rows and ' + headers + ' headers');
- // Asked for every earlier row of the running items, it still draws at most 300.
- for (let n = 0; n < 3; n++) for (let i = 294; i < 300; i++) {
-  const b = $(':scope > .tr-gap [data-act="earlier"]', sec('check[' + i + ']', 2));
-  if (b) await tap(b);
+ if (component || document.documentElement.hasAttribute('data-replay')) {
+  // Asked for every earlier row of the running items, it still draws at most 300.
+  for (let n = 0; n < 3; n++) for (let i = 294; i < 300; i++) {
+   const b = $(':scope > .tr-gap [data-act="earlier"]', sec('check[' + i + ']', 2));
+   if (b) await tap(b);
+  }
+  const most = $$('.lp .tr-r').length;
+  check(most <= 300 && most > rowsDrawn && $$('.lp .tr-gap [data-act="show"]').length, 'with every earlier row asked for, the trail draws ' + most + ' rows');
+  if (component) return pass();
  }
- const most = $$('.lp .tr-r').length;
- check(most <= 300 && most > rowsDrawn && $$('.lp .tr-gap [data-act="show"]').length, 'with every earlier row asked for, the trail draws ' + most + ' rows');
  // The index names x292 by its branch, cut in the middle, and its raw
  // value is a chip, {…}, that opens it in the value viewer.
  check(counts() === '✗ 6|↩ 2', 'with the failed items the jump bar says ' + counts());

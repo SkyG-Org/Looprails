@@ -1,0 +1,10 @@
+{
+  "name": "looprail-page-tests",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@sinonjs/fake-timers": "15.0.0",
+    "css.escape": "1.5.1",
+    "jsdom": "26.1.0"
+  }
+}
