@@ -121,13 +121,19 @@ func TestInstallRecordsFailedFiles(t *testing.T) {
 }
 
 func TestInstallEventHarnessNames(t *testing.T) {
-	r := install.Report{Scope: "project", Files: []install.File{
-		{Path: "/p/.mcp.json", Harnesses: []string{"Claude Code"}, Status: install.Failed},
-		{Path: "/p/.codex/config.toml", Harnesses: []string{"Codex"}, Status: install.Unchanged},
-		{Path: "/p/.agents/skills/looprail/SKILL.md", Harnesses: []string{"Codex", "goose", "pi", "Someone else"}, Status: install.Created},
-	}}
+	r := install.Report{
+		Scope:      "project",
+		Deselected: []string{"Claude Code"},
+		Files: []install.File{
+			{Path: "/p/.mcp.json", Harnesses: []string{"Claude Code"}, Status: install.Failed},
+			{Path: "/p/.claude/settings.json", Harnesses: []string{"Claude Code"}, Status: install.Updated},
+			{Path: "/p/.pi/extensions/looprail/index.ts", Harnesses: []string{"pi"}, Status: install.Removed},
+			{Path: "/p/.codex/config.toml", Harnesses: []string{"Codex"}, Status: install.Unchanged},
+			{Path: "/p/.agents/skills/looprail/SKILL.md", Harnesses: []string{"Codex", "goose", "Someone else"}, Status: install.Created},
+		},
+	}
 	e := installEvent(r)
-	if e.Scope != telemetry.ScopeProject || e.Failed != 1 || !slices.Equal(e.Harnesses, []string{"codex", "goose", "pi"}) {
+	if e.Scope != telemetry.ScopeProject || e.Failed != 1 || !slices.Equal(e.Harnesses, []string{"codex", "goose"}) {
 		t.Errorf("event %+v", e)
 	}
 }

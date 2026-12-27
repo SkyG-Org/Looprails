@@ -482,7 +482,9 @@ func TestSelectionModesAndCleanup(t *testing.T) {
 	}
 	wantCurrent(t, "after pi:mcp", oMCP)
 
-	// Narrowing claude:full to claude:mcp preserves user-owned keys in settings.json.
+	// Narrowing claude:full to claude:mcp strips looprail's hook and status line
+	// from settings.json while preserving user-owned keys, and emits no false
+	// "older looprail install" note.
 	f3 := newCheckFixture(t)
 	settingsPath := filepath.Join(f3.home, ".claude/settings.json")
 	put(t, settingsPath, `{"theme": "dark"}`+"\n")
@@ -493,11 +495,74 @@ func TestSelectionModesAndCleanup(t *testing.T) {
 	cMCP, _ := ParseSelection("claude:mcp")
 	oCMCP := f3.options(true)
 	oCMCP.Selection = cMCP
-	Install(oCMCP)
-	if got := read(t, settingsPath); !strings.Contains(got, `"theme"`) {
-		t.Errorf("claude:mcp lost user-owned key in settings.json: %s", got)
+	files, checkRep = outdated(t, oCMCP)
+	if !*checkRep.Outdated || files[settingsPath] != ToRemove {
+		t.Fatalf("claude:full -> claude:mcp Check: outdated=%v files=%v", *checkRep.Outdated, files)
+	}
+	r = Install(oCMCP)
+	if got := read(t, settingsPath); !strings.Contains(got, `"theme"`) || strings.Contains(got, "hook post-tool-use") || strings.Contains(got, "statusline") {
+		t.Errorf("claude:mcp settings.json = %s", got)
+	}
+	for _, n := range r.Notes {
+		if strings.Contains(n, "older looprail install") {
+			t.Errorf("unexpected older-install note: %s", n)
+		}
 	}
 	wantCurrent(t, "after claude:mcp", oCMCP)
+
+	// Narrowing claude:full to claude:mcp deletes settings.json when it held only
+	// looprail's hook and status line.
+	f4 := newCheckFixture(t)
+	settingsOnly := filepath.Join(f4.home, ".claude/settings.json")
+	o4Full := f4.options(true)
+	o4Full.Selection = cFull
+	f4.install(t, o4Full)
+	o4MCP := f4.options(true)
+	o4MCP.Selection = cMCP
+	r = Install(o4MCP)
+	if _, err := os.Stat(settingsOnly); !os.IsNotExist(err) {
+		t.Errorf("empty settings.json still exists: %v", err)
+	}
+	if !slices.ContainsFunc(r.Files, func(file File) bool { return file.Path == settingsOnly && file.Status == Removed }) {
+		t.Errorf("settings.json not reported removed: %+v", r.Files)
+	}
+	wantCurrent(t, "after claude:mcp empty settings", o4MCP)
+
+	// Deselecting a harness emits a selection note (not "older looprail install")
+	// for its shared config file, and does not advise installing deselected skipped harnesses.
+	f5 := newCheckFixture(t)
+	f5.install(t, f5.options(true))
+	oCodex := f5.options(true)
+	oCodex.Path = t.TempDir() // grok and pi not found
+	oCodex.Selection, _ = ParseSelection("codex")
+	r = Install(oCodex)
+	notesJoined := strings.Join(r.Notes, "\n")
+	if strings.Contains(notesJoined, "older looprail install") {
+		t.Errorf("deselected configs reported as older install:\n%s", notesJoined)
+	}
+	if !strings.Contains(notesJoined, "no longer managed by your harness selection") {
+		t.Errorf("missing deselected config note:\n%s", notesJoined)
+	}
+	if strings.Contains(notesJoined, "Grok not found") || strings.Contains(notesJoined, "pi not found") {
+		t.Errorf("advised installing deselected skipped harnesses:\n%s", notesJoined)
+	}
+
+	// Shared .agents/skills/looprail/SKILL.md is kept when Codex/goose are
+	// deselected while pi is selected and temporarily absent from PATH.
+	f6 := newCheckFixture(t)
+	f6.install(t, f6.options(false))
+	skillPath := filepath.Join(f6.project, ".agents/skills/looprail/SKILL.md")
+	oClaudePi := f6.options(false)
+	oClaudePi.Path = t.TempDir() // pi temporarily not on PATH
+	oClaudePi.Selection, _ = ParseSelection("claude,pi")
+	files, _ = outdated(t, oClaudePi)
+	if files[skillPath] == ToRemove {
+		t.Errorf("shared SKILL.md marked to remove while pi is selected and skipped: %v", files)
+	}
+	Install(oClaudePi)
+	if _, err := os.Stat(skillPath); err != nil {
+		t.Errorf("shared SKILL.md deleted while pi is selected and skipped: %v", err)
+	}
 }
 
 func TestSettingsBackedByUserconfig(t *testing.T) {

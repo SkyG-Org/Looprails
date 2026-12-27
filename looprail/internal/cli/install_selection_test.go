@@ -327,4 +327,40 @@ func TestInstallPickerModel(t *testing.T) {
 	if !p2.cancelled || p2.confirmed {
 		t.Errorf("esc: cancelled=%v confirmed=%v", p2.cancelled, p2.confirmed)
 	}
+
+	// Saved explicit selection including an undetected harness (pi:mcp) is preserved.
+	savedWithPi, _ := install.ParseSelection("claude:mcp,pi:mcp")
+	p3 := newInstallPicker(opts, savedWithPi, ui.Decision{})
+	p3 = pressInstallKeys(p3, "enter")
+	if !p3.confirmed || p3.spec() != "claude:mcp,pi:mcp" {
+		t.Errorf("undetected saved harness dropped: spec=%q, want claude:mcp,pi:mcp", p3.spec())
+	}
+
+	// Saved explicit selection excluding undetected harnesses does not collapse to "all".
+	savedExcl, _ := install.ParseSelection("claude:full,codex,goose")
+	p4 := newInstallPicker(opts, savedExcl, ui.Decision{})
+	p4 = pressInstallKeys(p4, "enter")
+	if !p4.confirmed || p4.spec() != "claude:full,codex,goose" {
+		t.Errorf("excluded undetected harnesses collapsed: spec=%q, want claude:full,codex,goose", p4.spec())
+	}
+}
+
+func TestInstallSetAutoUpdateShowsUserconfigFix(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write to an open folder")
+	}
+	f := newBareInstallFixture(t)
+	dir := filepath.Join(f.home, ".looprail")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	var out, errOut bytes.Buffer
+	code := runInstall([]string{"--auto-update", "on", "--project", f.project}, nil, &out, &errOut, selfCommand(t), selfCommand(t))
+	if code != 2 || !strings.Contains(errOut.String(), "fix it with:") {
+		t.Errorf("open .looprail dir: exit %d, stderr=%q", code, errOut.String())
+	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -224,7 +225,7 @@ func installRun(c *call, global, project []string) int {
 			printSettingsError(stderr, err)
 			return settingsExit(err)
 		}
-	case !o.yes && !o.asJSON:
+	case !o.yes && !o.asJSON && !cfg.Managed:
 		if in, termOut, ok := terminals(stdin, stdout); ok {
 			spec, confirmed, err := pickHarnessesOnScreen(opts, savedSel, ui.NewScreen(termOut, os.Getenv).Look(), in, termOut)
 			if err != nil {
@@ -374,7 +375,12 @@ func capitalize(s string) string {
 // outdated install in scopes at once, removals included.
 func setAutoUpdate(home string, on bool, scopes []install.Options, out, errs *ui.Out) int {
 	if err := install.SaveSettings(home, install.Settings{AutoUpdate: on}); err != nil {
-		errs.Error(fmt.Sprintf("could not save the auto-update setting: %v", err))
+		var cerr *userconfig.Error
+		if errors.As(err, &cerr) {
+			errs.Error(cerr.Text())
+		} else {
+			errs.Error(fmt.Sprintf("could not save the auto-update setting: %v", err))
+		}
 		return settingsExit(err)
 	}
 	failed := false
@@ -399,16 +405,6 @@ func setAutoUpdate(home string, on bool, scopes []install.Options, out, errs *ui
 	return 0
 }
 
-// telemetryHarnesses maps install's harness names to the fixed names the
-// install event sends.
-var telemetryHarnesses = map[string]string{
-	"Claude Code": "claude",
-	"Codex":       "codex",
-	"Grok":        "grok",
-	"goose":       "goose",
-	"pi":          "pi",
-}
-
 // installEvent is the install event for r: its scope, the harnesses a file
 // was written or already right for, and how many files failed. No path,
 // command or note goes into it.
@@ -418,13 +414,19 @@ func installEvent(r install.Report) telemetry.InstallEvent {
 		e.Scope = telemetry.ScopeGlobal
 	}
 	for _, f := range r.Files {
-		if f.Status == install.Failed {
+		switch f.Status {
+		case install.Failed:
 			e.Failed++
+			continue
+		case install.Removed:
 			continue
 		}
 		for _, h := range f.Harnesses {
-			if name, ok := telemetryHarnesses[h]; ok && !slices.Contains(e.Harnesses, name) {
-				e.Harnesses = append(e.Harnesses, name)
+			if slices.Contains(r.Deselected, h) {
+				continue
+			}
+			if id, ok := install.HarnessID(h); ok && !slices.Contains(e.Harnesses, id) {
+				e.Harnesses = append(e.Harnesses, id)
 			}
 		}
 	}

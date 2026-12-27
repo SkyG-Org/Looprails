@@ -3,11 +3,10 @@
 package cli
 
 import (
-	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,57 +14,22 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
-type ptyWatcher struct {
-	t       *testing.T
-	mu      sync.Mutex
-	buf     bytes.Buffer
-	from    int
-	changed chan struct{}
-}
-
-func watchPTY(t *testing.T, master *os.File) *ptyWatcher {
+// readPTYUntil reads from master until the ANSI-stripped output holds end.
+func readPTYUntil(t *testing.T, master io.Reader, end string) string {
 	t.Helper()
-	w := &ptyWatcher{t: t, changed: make(chan struct{}, 1)}
-	go func() {
-		chunk := make([]byte, 4096)
-		for {
-			n, err := master.Read(chunk)
-			if n > 0 {
-				w.mu.Lock()
-				w.buf.Write(chunk[:n])
-				w.mu.Unlock()
-				select {
-				case w.changed <- struct{}{}:
-				default:
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	return w
-}
-
-func (w *ptyWatcher) wait(text string) string {
-	w.t.Helper()
-	deadline := time.After(10 * time.Second)
+	var got strings.Builder
+	buf := make([]byte, 256)
 	for {
-		w.mu.Lock()
-		rest := escapes.ReplaceAllString(w.buf.String()[w.from:], "")
-		if i := strings.Index(rest, text); i >= 0 {
-			w.from = w.buf.Len()
-			w.mu.Unlock()
-			return rest
+		n, err := master.Read(buf)
+		if n > 0 {
+			got.Write(buf[:n])
+			clean := escapes.ReplaceAllString(got.String(), "")
+			if strings.Contains(clean, end) {
+				return clean
+			}
 		}
-		w.mu.Unlock()
-		select {
-		case <-w.changed:
-		case <-deadline:
-			w.mu.Lock()
-			rest := escapes.ReplaceAllString(w.buf.String()[w.from:], "")
-			w.mu.Unlock()
-			w.t.Fatalf("PTY never showed %q; saw:\n%s", text, rest)
+		if err != nil {
+			t.Fatalf("reading the terminal waiting for %q after %q: %v", end, got.String(), err)
 		}
 	}
 }
@@ -84,21 +48,35 @@ func TestInstallInteractivePickerInPTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	self := selfCommand(t)
 
-	runInPTY := func(args []string, interact func(master *os.File, w *ptyWatcher)) int {
+	runInPTY := func(args []string, interact func(master *os.File)) int {
 		t.Helper()
 		master, tty := ptytest.Open(t)
-		w := watchPTY(t, master)
 		done := make(chan int, 1)
 		var errOut lockedBuffer
+		finished := false
 		go func() {
-			done <- runInstall(args, tty, tty, &errOut, selfCommand(t), selfCommand(t))
+			done <- runInstall(args, tty, tty, &errOut, self, self)
 		}()
+		t.Cleanup(func() {
+			if finished {
+				return
+			}
+			_, _ = master.Write([]byte{3})
+			go io.Copy(io.Discard, master)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+			}
+		})
 		if interact != nil {
-			interact(master, w)
+			interact(master)
 		}
+		go io.Copy(io.Discard, master)
 		select {
 		case code := <-done:
+			finished = true
 			if errOut.String() != "" && code != 0 {
 				t.Logf("stderr: %s", errOut.String())
 			}
@@ -110,8 +88,8 @@ func TestInstallInteractivePickerInPTY(t *testing.T) {
 	}
 
 	// 1. Pressing Esc cancels without writing any files.
-	code := runInPTY([]string{"--global"}, func(master *os.File, w *ptyWatcher) {
-		screen := w.wait("not found")
+	code := runInPTY([]string{"--global"}, func(master *os.File) {
+		screen := readPTYUntil(t, master, "not found")
 		if !strings.Contains(screen, "Select harnesses to install") || !strings.Contains(screen, "[x] Claude Code") {
 			t.Errorf("initial PTY screen:\n%s", screen)
 		}
@@ -128,22 +106,22 @@ func TestInstallInteractivePickerInPTY(t *testing.T) {
 
 	// 2. Cycle Claude Code to mcp, uncheck goose and pi, confirm with Enter.
 	// Found order: 0=Claude Code, 1=Codex, 2=goose, 3=pi.
-	code = runInPTY([]string{"--global"}, func(master *os.File, w *ptyWatcher) {
-		w.wait("not found")
+	code = runInPTY([]string{"--global"}, func(master *os.File) {
+		readPTYUntil(t, master, "not found")
 		send := func(seq string) {
 			if _, err := master.Write([]byte(seq)); err != nil {
 				t.Fatal(err)
 			}
 		}
 		send("\x1b[C") // right: Claude Code full -> mcp
-		w.wait("Claude Code   mode: mcp (MCP, skill)")
+		readPTYUntil(t, master, "Claude Code   mode: mcp (MCP, skill)")
 		send("\x1b[B") // down -> Codex
 		send("\x1b[B") // down -> goose
 		send(" ")      // space: uncheck goose
-		w.wait("[ ] goose")
+		readPTYUntil(t, master, "[ ] goose")
 		send("\x1b[B") // down -> pi
 		send(" ")      // space: uncheck pi
-		w.wait("[ ] pi")
+		readPTYUntil(t, master, "[ ] pi")
 		send("\r") // enter: confirm
 	})
 	if code != 0 {
@@ -165,8 +143,8 @@ func TestInstallInteractivePickerInPTY(t *testing.T) {
 	}
 
 	// 3. Running again pre-populates the picker with saved choices; Esc leaves everything intact.
-	code = runInPTY([]string{"--global"}, func(master *os.File, w *ptyWatcher) {
-		screen := w.wait("not found")
+	code = runInPTY([]string{"--global"}, func(master *os.File) {
+		screen := readPTYUntil(t, master, "not found")
 		for _, want := range []string{"Select harnesses to install", "[x] Claude Code   mode: mcp (MCP, skill)", "[x] Codex", "[ ] goose", "[ ] pi"} {
 			if !strings.Contains(screen, want) {
 				t.Errorf("re-opened picker missing %q:\n%s", want, screen)

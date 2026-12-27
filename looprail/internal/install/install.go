@@ -75,27 +75,32 @@ type Harness struct {
 	Found func(o Options, h Harness) bool
 }
 
-// DefaultMode is the harness's default integration mode.
-func (h Harness) DefaultMode() Mode {
-	for _, m := range h.Modes {
+// DefaultModeIndex is the index of the harness's default integration mode.
+func (h Harness) DefaultModeIndex() int {
+	for i, m := range h.Modes {
 		if m.Default {
-			return m
+			return i
 		}
 	}
+	return 0
+}
+
+// DefaultMode is the harness's default integration mode.
+func (h Harness) DefaultMode() Mode {
 	if len(h.Modes) > 0 {
-		return h.Modes[0]
+		return h.Modes[h.DefaultModeIndex()]
 	}
 	return Mode{ID: ModeMCP, Label: ModeMCP}
 }
 
-// ModeByID returns the mode with id, if the harness offers it.
-func (h Harness) ModeByID(id string) (Mode, bool) {
-	for _, m := range h.Modes {
+// ModeIndex returns the index of the mode with id, or -1 if not found.
+func (h Harness) ModeIndex(id string) int {
+	for i, m := range h.Modes {
 		if m.ID == id {
-			return m, true
+			return i
 		}
 	}
-	return Mode{}, false
+	return -1
 }
 
 // IsFound says whether the harness is detected under o.
@@ -103,7 +108,8 @@ func (h Harness) IsFound(o Options) bool {
 	return h.Found == nil || h.Found(o, h)
 }
 
-func harnessIDByName(name string) (string, bool) {
+// HarnessID returns the canonical ID for the harness display name.
+func HarnessID(name string) (string, bool) {
 	for _, h := range Harnesses {
 		if h.Name == name {
 			return h.ID, true
@@ -700,6 +706,13 @@ func (p *plan) notes() []string {
 		notes = append(notes, fmt.Sprintf("%s already sets a status line, so it was left as it is. To show the active looprail runs in it, have your status line script pass the JSON it reads on stdin to `%s statusline` too and print that line after its own, for example: input=$(cat); echo \"$(printf '%%s' \"$input\" | your-script) $(printf '%%s' \"$input\" | %s statusline)\"", p.keptLine[len(p.keptLine)-1], ShellCommand(o.Command), ShellCommand(o.Command)))
 	}
 	for _, name := range p.report.Skipped {
+		if o.Selection.Explicit {
+			if id, ok := HarnessID(name); ok {
+				if _, selected := o.Selection.Modes[id]; !selected {
+					continue
+				}
+			}
+		}
 		notes = append(notes, name+" not found, skipped. Install it, then run looprail install again.")
 	}
 	if len(p.noProject) > 0 {
@@ -749,14 +762,28 @@ func Install(o Options) Report {
 	// install drops: a file gone, a file it removes, a config it leaves.
 	var forget []string
 	left := p.leftConfigs(m)
-	forget = append(forget, left...)
+	for _, c := range left {
+		forget = append(forget, c.path)
+	}
 	if !o.Global && o.Tombi == TombiNo {
 		forget = append(forget, TombiPath(o))
 	}
-	for path := range p.retired(m) {
+	retired := p.retired(m)
+	for path, e := range retired {
 		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 			forget = append(forget, path)
+			continue
 		}
+		if e.Kind == KindSettings {
+			forget = append(forget, path)
+		}
+	}
+	for _, f := range p.retiredSettings(m) {
+		f.Status, f.Error = cleanSettings(f.Path, ShellCommand(o.Command))
+		if f.Status == Failed {
+			forget = slices.DeleteFunc(forget, func(p string) bool { return p == f.Path })
+		}
+		r.Files = append(r.Files, f)
 	}
 	for _, f := range p.stale(m) {
 		if err := os.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -848,4 +875,45 @@ func sameStat(path string, before fs.FileInfo) bool {
 		return errors.Is(err, fs.ErrNotExist)
 	}
 	return err == nil && now.Size() == before.Size() && now.ModTime().Equal(before.ModTime())
+}
+
+// cleanSettings removes looprail's hook and status line from a retired
+// settings file, deleting the file if no other keys remain.
+func cleanSettings(path, command string) (string, string) {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Removed, ""
+	}
+	if err != nil {
+		return Failed, err.Error()
+	}
+	out, changed, err := RemoveClaudeSettings(data, command)
+	if err != nil {
+		return Failed, err.Error()
+	}
+	if !changed {
+		return Unchanged, ""
+	}
+	if out == nil {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return Failed, err.Error()
+		}
+		return Removed, ""
+	}
+	return write(path, func(old []byte) ([]byte, error) {
+		cleaned, changed, err := RemoveClaudeSettings(old, command)
+		if err != nil {
+			return nil, err
+		}
+		if !changed {
+			return old, nil
+		}
+		if cleaned == nil {
+			return []byte("{}\n"), nil
+		}
+		return cleaned, nil
+	})
 }

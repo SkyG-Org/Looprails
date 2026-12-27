@@ -37,6 +37,10 @@ func Check(o Options) Report {
 			r.Files = append(r.Files, f)
 		}
 	}
+	for _, f := range p.retiredSettings(m) {
+		f.Status = ToRemove
+		r.Files = append(r.Files, f)
+	}
 	for _, f := range p.stale(m) {
 		f.Status = ToRemove
 		r.Files = append(r.Files, f)
@@ -114,32 +118,32 @@ func (p *plan) planned() map[string]bool {
 }
 
 // retired is the manifest's entries for this scope that this build or the
-// current harness/mode selection no longer writes. An entry of a harness
-// install does not find is kept when it is not explicitly excluded; one of
-// a harness that is deselected, narrowed in mode or no longer known is
-// retired. The tombi.toml entry is never one: whether install writes it is
-// the project's choice, which --tombi=no drops.
+// current harness/mode selection no longer writes. An entry shared with any
+// harness that install does not find and did not explicitly exclude is kept;
+// one whose harnesses are all deselected, narrowed in mode, or no longer
+// known is retired. The tombi.toml entry is never one: whether install writes
+// it is the project's choice, which --tombi=no drops.
 func (p *plan) retired(m Manifest) map[string]ManifestEntry {
 	planned := p.planned()
-	retireHarness := func(h string) bool {
+	keepHarness := func(h string) bool {
 		if !slices.Contains(p.report.Skipped, h) {
-			return true
+			return false
 		}
 		if p.o.Selection.Explicit {
-			if id, ok := harnessIDByName(h); ok {
+			if id, ok := HarnessID(h); ok {
 				if _, selected := p.o.Selection.Modes[id]; !selected {
-					return true
+					return false
 				}
 			}
 		}
-		return false
+		return true
 	}
 	out := map[string]ManifestEntry{}
 	for path, e := range m.Files {
 		if e.Scope != p.scope || planned[filepath.Clean(path)] || e.Kind == KindTombi {
 			continue
 		}
-		if len(e.Harnesses) > 0 && !slices.ContainsFunc(e.Harnesses, retireHarness) {
+		if len(e.Harnesses) > 0 && slices.ContainsFunc(e.Harnesses, keepHarness) {
 			continue
 		}
 		out[path] = e
@@ -152,28 +156,75 @@ func (p *plan) retired(m Manifest) map[string]ManifestEntry {
 // deletes.
 func wholeFile(kind string) bool { return kind == KindSkill || kind == KindExtension }
 
+// retiredSettings is the retired settings files that still contain
+// looprail's hook or status line, so --check reports them as to remove and
+// Install strips looprail's entries while preserving user-owned keys.
+func (p *plan) retiredSettings(m Manifest) []File {
+	retired := p.retired(m)
+	command := ShellCommand(p.o.Command)
+	var out []File
+	for _, path := range slices.Sorted(maps.Keys(retired)) {
+		e := retired[path]
+		if e.Kind != KindSettings {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if _, found, err := settingsPart(data, command); err == nil && found {
+			out = append(out, File{Path: path, Kind: e.Kind, Harnesses: slices.Clone(e.Harnesses)})
+		}
+	}
+	return out
+}
+
+type leftConfig struct {
+	path       string
+	deselected bool
+}
+
 // leftConfigs is the configs the manifest lists for this scope that hold
-// looprail's entry and that this build no longer writes. They are the
-// user's files too, so install leaves them and says so.
-func (p *plan) leftConfigs(m Manifest) []string {
-	var out []string
+// looprail's entry and that this build or selection no longer writes. They
+// are the user's files too, so install leaves them and says so.
+func (p *plan) leftConfigs(m Manifest) []leftConfig {
+	var out []leftConfig
 	for path, e := range p.retired(m) {
-		if wholeFile(e.Kind) {
+		if wholeFile(e.Kind) || e.Kind == KindSettings {
 			continue
 		}
 		if _, err := os.Lstat(path); err == nil {
-			out = append(out, path)
+			deselected := len(e.Harnesses) > 0
+			for _, h := range e.Harnesses {
+				if _, ok := HarnessID(h); !ok {
+					deselected = false
+					break
+				}
+			}
+			out = append(out, leftConfig{path: path, deselected: deselected})
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b leftConfig) int {
+		if a.path < b.path {
+			return -1
+		}
+		if a.path > b.path {
+			return 1
+		}
+		return 0
+	})
 	return out
 }
 
 // leftNotes is what install says of the configs it leaves.
-func leftNotes(paths []string) []string {
+func leftNotes(configs []leftConfig) []string {
 	var out []string
-	for _, path := range paths {
-		out = append(out, fmt.Sprintf("%s was written by an older looprail install, and this looprail no longer writes it: remove its %s entry by hand if no harness uses it.", path, ServerName))
+	for _, c := range configs {
+		if c.deselected {
+			out = append(out, fmt.Sprintf("%s is no longer managed by your harness selection: remove its %s entry by hand if you no longer use it.", c.path, ServerName))
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s was written by an older looprail install, and this looprail no longer writes it: remove its %s entry by hand if no harness uses it.", c.path, ServerName))
 	}
 	return out
 }

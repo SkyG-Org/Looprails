@@ -26,6 +26,7 @@ type installPickerItem struct {
 type installPicker struct {
 	items     []installPickerItem
 	nFound    int
+	saved     install.Selection
 	sel       int
 	out       *ui.Out
 	note      string
@@ -37,13 +38,7 @@ type installPicker struct {
 func newInstallPicker(opts install.Options, saved install.Selection, look ui.Decision) installPicker {
 	var found, missing []installPickerItem
 	for _, h := range install.Harnesses {
-		defIdx := 0
-		for i, m := range h.Modes {
-			if m.Default {
-				defIdx = i
-				break
-			}
-		}
+		defIdx := h.DefaultModeIndex()
 		if !h.IsFound(opts) {
 			missing = append(missing, installPickerItem{harness: h, found: false, modeIdx: defIdx})
 			continue
@@ -51,11 +46,8 @@ func newInstallPicker(opts install.Options, saved install.Selection, look ui.Dec
 		item := installPickerItem{harness: h, found: true, modeIdx: defIdx}
 		if modeID, ok := saved.ModeFor(h); ok {
 			item.selected = true
-			for i, m := range h.Modes {
-				if m.ID == modeID {
-					item.modeIdx = i
-					break
-				}
+			if idx := h.ModeIndex(modeID); idx >= 0 {
+				item.modeIdx = idx
 			}
 		}
 		found = append(found, item)
@@ -63,6 +55,7 @@ func newInstallPicker(opts install.Options, saved install.Selection, look ui.Dec
 	return installPicker{
 		items:  append(found, missing...),
 		nFound: len(found),
+		saved:  saved,
 		out:    look.On(io.Discard),
 	}
 }
@@ -132,30 +125,52 @@ func (p installPicker) selectedCount() int {
 	return n
 }
 
-// spec formats the confirmed selection as an install.harnesses value.
-func (p installPicker) spec() string {
-	allDefault := p.nFound > 0
-	var parts []string
+// selection builds the install.Selection from the confirmed picker items,
+// preserving any previously saved explicit choices for currently undetected
+// harnesses.
+func (p installPicker) selection() install.Selection {
+	modes := map[string]string{}
+	allFoundDefault := p.nFound > 0
 	for i := 0; i < p.nFound; i++ {
 		it := p.items[i]
 		if !it.selected {
-			allDefault = false
+			allFoundDefault = false
 			continue
 		}
 		m := it.harness.Modes[it.modeIdx]
 		if !m.Default {
-			allDefault = false
+			allFoundDefault = false
 		}
-		if len(it.harness.Modes) > 1 {
-			parts = append(parts, it.harness.ID+":"+m.ID)
-		} else {
-			parts = append(parts, it.harness.ID)
+		modes[it.harness.ID] = m.ID
+	}
+	if !p.saved.Explicit {
+		if allFoundDefault {
+			return install.Selection{}
+		}
+		return install.Selection{Explicit: true, Modes: modes}
+	}
+	for i := p.nFound; i < len(p.items); i++ {
+		id := p.items[i].harness.ID
+		if m, ok := p.saved.Modes[id]; ok {
+			modes[id] = m
 		}
 	}
-	if allDefault {
-		return userconfig.DefaultInstallHarnesses
+	allKnownDefault := true
+	for _, h := range install.Harnesses {
+		if m, ok := modes[h.ID]; !ok || m != h.DefaultMode().ID {
+			allKnownDefault = false
+			break
+		}
 	}
-	return strings.Join(parts, ",")
+	if allKnownDefault {
+		return install.Selection{}
+	}
+	return install.Selection{Explicit: true, Modes: modes}
+}
+
+// spec formats the confirmed selection as an install.harnesses value.
+func (p installPicker) spec() string {
+	return p.selection().String()
 }
 
 func (p installPicker) View() string {
