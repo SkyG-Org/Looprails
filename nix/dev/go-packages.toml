@@ -181,6 +181,7 @@ structure-vocabulary = [
 "looprail/internal/docgen/specdoc/" = ["looprail/internal/tmplgen"]
 "looprail/internal/front/ts/" = [
   "looprail/internal/front/linemap",
+  "looprail/internal/front/mcpserver",
   "looprail/internal/front/parity",
   "looprail/internal/front/render",
   "looprail/internal/front/web/simple"

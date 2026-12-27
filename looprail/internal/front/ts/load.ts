@@ -13,9 +13,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // built is where go generate writes a page's compiled TypeScript, as the
 // page's tsconfig.json says: its outDir, with each script at its path under
 // the tsconfig's rootDir. A name under simple/ is the Simple page's, one
-// under linemap/ the line map page's, and every other the Expert page's,
-// which compiles the shared common/ too.
-const pages = ['simple', 'linemap'];
+// under linemap/ the line map page's, one under mcpapp/ the MCP app's, and
+// every other the Expert page's, which compiles the shared common/ too.
+const pages = ['simple', 'linemap', 'mcpapp'];
 
 type PageTSConfig = {
   compilerOptions: {

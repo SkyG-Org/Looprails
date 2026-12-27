@@ -387,6 +387,7 @@ func checkDeclarationFreshness(t *testing.T) {
 		{filepath.Join("..", "ts", "expert"), "", filepath.Join("assets", "gen", "expert")},
 		{filepath.Join("..", "ts", "linemap"), filepath.Join("..", "linemap", "ts_gen.go"), filepath.Join("..", "linemap", "assets", "gen", "linemap")},
 		{filepath.Join("..", "ts", "simple"), filepath.Join("..", "web", "simple", "ts_gen.go"), filepath.Join("..", "web", "simple", "assets", "gen", "simple")},
+		{filepath.Join("..", "ts", "mcpapp"), filepath.Join("..", "mcpserver", "ts_gen.go"), filepath.Join("..", "mcpserver", "assets", "gen", "mcpapp")},
 	} {
 		if page.tsGen != "" {
 			b, err := os.ReadFile(page.tsGen)

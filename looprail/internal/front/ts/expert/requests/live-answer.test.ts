@@ -5,7 +5,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const lr = load('common/escape', 'common/kit', 'expert/requests/live-answer');
+const lr = load('common/escape', 'common/kit', 'common/authorize', 'expert/requests/live-answer');
 const req = lr.requests;
 
 type AnswerStubRoot = {

@@ -24,6 +24,7 @@
     "../render/assets/gen/common/**/*.d.ts",
     "../render/assets/gen/expert/**/*.d.ts",
     "../linemap/assets/gen/linemap/**/*.d.ts",
-    "../web/simple/assets/gen/simple/**/*.d.ts"
+    "../web/simple/assets/gen/simple/**/*.d.ts",
+    "../mcpserver/assets/gen/mcpapp/**/*.d.ts"
   ]
 }
