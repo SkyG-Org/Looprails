@@ -1,36 +1,41 @@
 package render
 
 import (
-	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"path"
-	"regexp"
 	"strings"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 )
 
 // The simple page of a run, front/web/simple, draws with this page's palette,
 // state colours, kind shapes, icon sprite and saved theme, so the two
 // never drift apart.
 
-// rootBlocks are the :root blocks of a style sheet, which hold its
-// colours.
-var rootBlocks = regexp.MustCompile(`(?s):root \{.*?\n\}`)
-
-// Tokens are the colours of the pages: theme.css whole, the kind shapes of
-// shapes.css, and the state and end colours of live.css.
+// Tokens are the colours of the pages: tokens.css whole, plus the bounded
+// kind-shapes section of base.css and theme-dialog.css so existing callers
+// (web/simple, linemap) that have not yet migrated to BaseStyle and
+// ThemeDialogStyle keep their look unchanged.
 func Tokens() htmlsafe.CSS {
-	read := func(name string) string {
-		b, err := assetFiles.ReadFile("assets/css/" + name)
-		if err != nil {
-			panic(err)
-		}
-		return string(b)
-	}
-	parts := []string{read("theme.css"), read("shapes.css")}
-	parts = append(parts, rootBlocks.FindAllString(read("live.css"), -1)...)
-	return htmlsafe.CSS(strings.Join(parts, "\n"))
+	a := pageAssets()
+	shapes := extractSection("base.css", a.BaseCSS, "kind-shapes")
+	return htmlsafe.CSS(strings.Join([]string{
+		a.TokensCSS,
+		shapes,
+		a.ThemeDialogCSS,
+	}, "\n"))
 }
+
+// BaseStyle is base.css: the shared resets, accessibility utilities, Markdown
+// prose styles, kind and status colours, shapes and shared keyframes.
+func BaseStyle() string { return pageAssets().BaseCSS }
+
+// ThemeDialogStyle is theme-dialog.css: the Theme button and its modal dialog.
+func ThemeDialogStyle() string { return pageAssets().ThemeDialogCSS }
+
+// DetailStyle is detail.css: the live step detail feed, I/O modal and outline
+// state styles.
+func DetailStyle() string { return pageAssets().DetailCSS }
 
 // Sprite is the sprite of kind icons the pages draw a kind's icon from, by
 // #icon-<kind>.
@@ -53,27 +58,11 @@ func JSONStyle() htmlsafe.CSS { return htmlsafe.CSS(pageAssets().JSONCSS) }
 // app.
 func JSONScript() string { return pageAssets().JSONJS }
 
-// headerStyles are the sheets of the run's one header, which both pages
-// carry: the Expert page among its page and live sheets. pageswitch.css,
-// the selector of the views, is a page sheet, which a page looprail
-// render wrote carries too.
-var headerStyles = []string{"live.css", "live-control.css", "live-retitle.css", "pageswitch.css", "live-header.css"}
-
 // HeaderStyle is the style of the run's one header, as the Expert page
 // draws it, for the Simple page: the run bar, the identity line and its
 // chips, the controls, the title field, the selector of the views, the
 // inputs and the status bar.
-func HeaderStyle() htmlsafe.CSS {
-	parts := make([]string, len(headerStyles))
-	for i, name := range headerStyles {
-		b, err := assetFiles.ReadFile("assets/css/" + name)
-		if err != nil {
-			panic(err)
-		}
-		parts[i] = string(b)
-	}
-	return htmlsafe.CSS(strings.Join(parts, "\n"))
-}
+func HeaderStyle() htmlsafe.CSS { return htmlsafe.CSS(pageAssets().HeaderCSS) }
 
 // SharedScript is the shared module name of ../ts/common/ as this page
 // compiled it, its path under the outDir, as common/escape.js. The Simple

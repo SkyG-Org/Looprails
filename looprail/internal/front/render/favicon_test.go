@@ -13,7 +13,7 @@ import (
 
 // TestFaviconIsTheAgentBot checks favicon.svg draws the agent the way
 // mini does, in the compiled kit.js of ../ts/common/kit.ts, with the
-// colours of theme.css.
+// colours of tokens.css.
 func TestFaviconIsTheAgentBot(t *testing.T) {
 	read := func(name string) string {
 		b, err := assetFiles.ReadFile("assets/" + name)
@@ -27,12 +27,12 @@ func TestFaviconIsTheAgentBot(t *testing.T) {
 		t.Fatal("kit.js draws no agent")
 	}
 	want := strings.ReplaceAll(glyph[1], "' + f + '", "var(--f-agent)")
-	theme := read("css/theme.css")
+	theme := read("css/tokens.css")
 	want = regexp.MustCompile(`var\((--f-[a-z-]+)\)`).ReplaceAllStringFunc(want, func(v string) string {
 		name := strings.TrimSuffix(strings.TrimPrefix(v, "var("), ")")
 		m := regexp.MustCompile(regexp.QuoteMeta(name) + `: (#[0-9a-f]+);`).FindStringSubmatch(theme)
 		if m == nil {
-			t.Fatalf("theme.css has no colour %s", name)
+			t.Fatalf("tokens.css has no colour %s", name)
 		}
 		return m[1]
 	})
