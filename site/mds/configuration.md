@@ -31,6 +31,7 @@ agent = 2
 - If you ran `--web` before, you now land on the Simple page. `looprail config set web.first_page expert` keeps the Expert page first.
 - `web.theme_mode`, `web.theme_style` and `web.color_vision` are the look of the run pages, which their [Theme dialog](looprail-page.md#the-views) sets as you pick. `theme_mode` takes `auto`, which follows the device, `light` or `dark`. `theme_style` takes `autumn`, `hearth`, `oat`, `ink-and-cream`, `clay`, `moss`, `plum`, `harbour`, `tidewater`, `kingfisher` or `letterpress`. `color_vision` takes `none`, `protanopia`, `deuteranopia` or `tritanopia`. Any other value is refused, with an error that names the ones it takes. The dialog unsets a key you set back to its default.
 - `tui.emoji` takes `auto`, `on` or `off`: whether the terminal screen and the commands mark states and step kinds with emoji, as [Colour and emoji](#colour-and-emoji) says.
+- `install.auto_update` keeps outdated global and project installs updated automatically; `looprail install --auto-update on|off` sets it. `install.harnesses` is `all` or a comma-separated list of `<id>` or `<id>:<mode>` entries (such as `claude:mcp,codex`) that `looprail install`, `--check`, `doctor`, and auto-update manage.
 - `gen.*` are the settings of the [Gen view](progress-reports.md#when-the-operator-writes-one), used while `features.gen` is on, as [The Gen view](#the-gen-view) says.
 
 ## Every setting
@@ -43,6 +44,8 @@ agent = 2
 | `notify.detail` | none | none | `false` |
 | `notify.command` | `--notify-command` | `LOOPRAIL_NOTIFY_COMMAND` | none |
 | `update.check` | none | `LOOPRAIL_UPDATE_CHECK`, `DO_NOT_TRACK=1` | `true` |
+| `install.auto_update` | `--auto-update` | none | `false` |
+| `install.harnesses` | `--harnesses` | none | `all` |
 | `run.dir` | none | `LOOPRAIL_RUN_DIR` | each project's own runs folder |
 | `web.first_page` | none | `LOOPRAIL_WEB_FIRST_PAGE` | `simple` |
 | `tui.emoji` | none | `LOOPRAIL_EMOJI=1` or `0` | `auto` |
@@ -215,9 +218,10 @@ Some commands and flags were renamed. The old names still work for a time, and p
 
 ## Moving the older files
 
-looprail kept these settings in `~/.looprail/telemetry/config.json` and `~/.looprail/notify/config.json` before. The first command that loads settings moves them into `~/.looprail/config.toml`, under the lock, before any setting is read. It needs no command and no flag, and says once on stderr which files it read, the keys it wrote and what it kept.
+looprail kept these settings in `~/.looprail/telemetry/config.json`, `~/.looprail/notify/config.json` and `~/.looprail/install/config.json` before. The first command that loads settings moves them into `~/.looprail/config.toml`, under the lock, before any setting is read. It needs no command and no flag, and says once on stderr which files it read, the keys it wrote and what it kept.
 
 - Telemetry: `off: true` becomes `telemetry.enabled = false`, and the file is marked `"migrated": true`. It stays as telemetry's state, so the notice never shows again, and keeps `off` up to date for an older looprail.
 - Notify: `off`, `events`, `detail` and `command` become the `notify` keys, and the file is renamed `config.json.migrated`, kept and never read. An `events` value that is not valid is not copied: as before, it keeps notifications off unless `config.toml` sets its own `notify.events`, so the move writes `notify.enabled = false` and says so. One that is a link, another user's or open to others is not moved, and is ignored with a warning.
+- Install: `auto_update: true` becomes `install.auto_update = true`, and `~/.looprail/install/config.json` is renamed `config.json.migrated`, kept and never read.
 - A key already in `config.toml` wins, but an older telemetry `off` beats `enabled = true`. Each such choice prints one line.
 - Until a file is moved, its values count as the config file's, so nothing changes when the move cannot be written: a read-only home, a managed config file or one that does not parse. It is safe to stop at any point, and to run twice.

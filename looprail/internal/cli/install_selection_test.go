@@ -1,0 +1,330 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
+	"github.com/SkyG-Org/Looprail/looprail/internal/install"
+	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
+)
+
+// Acceptance criteria 1 & 2: --harnesses claude:mcp,codex --json writes only
+// those harnesses/modes, populates selected and deselected, persists to
+// ~/.looprail/config.toml, and an immediate --check --json exits 0 with
+// outdated: false even when pi is on PATH.
+func TestInstallHarnessesFlagAndCheck(t *testing.T) {
+	f := newInstallFixture(t)
+	r := f.install(t, "--global", "--harnesses", "claude:mcp,codex")
+	wantSelected := []install.SelectedHarness{
+		{ID: "claude", Name: "Claude Code", Mode: install.ModeMCP},
+		{ID: "codex", Name: "Codex", Mode: install.ModeMCP},
+	}
+	if !slices.Equal(r.Selected, wantSelected) {
+		t.Errorf("selected = %+v, want %+v", r.Selected, wantSelected)
+	}
+	if wantDeselected := []string{"Grok", "goose", "pi"}; !slices.Equal(r.Deselected, wantDeselected) {
+		t.Errorf("deselected = %v, want %v", r.Deselected, wantDeselected)
+	}
+	h := func(rel string) string { return filepath.Join(f.home, rel) }
+	gotFiles := statuses(r)
+	wantFiles := map[string]string{
+		h(".claude.json"):                     "created mcp Claude Code",
+		h(".codex/config.toml"):               "created mcp Codex",
+		h(".claude/skills/looprail/SKILL.md"): "created skill Claude Code",
+		h(".agents/skills/looprail/SKILL.md"): "created skill Codex",
+	}
+	if len(gotFiles) != len(wantFiles) {
+		t.Errorf("files = %v, want %v", gotFiles, wantFiles)
+	}
+	for path, want := range wantFiles {
+		if gotFiles[path] != want {
+			t.Errorf("%s = %q, want %q", path, gotFiles[path], want)
+		}
+	}
+	for _, absent := range []string{".claude/settings.json", ".grok/config.toml", ".config/goose/config.yaml", ".pi/agent/mcp.json"} {
+		if _, err := os.Stat(h(absent)); !os.IsNotExist(err) {
+			t.Errorf("%s should not have been created: %v", absent, err)
+		}
+	}
+	cfgText := string(readBytes(t, userconfig.Path(f.home)))
+	if !strings.Contains(cfgText, "[install]") || !strings.Contains(cfgText, `harnesses = "claude:mcp,codex"`) {
+		t.Errorf("config.toml:\n%s", cfgText)
+	}
+
+	// Criterion 2: immediate --check --json exits 0 with outdated: false.
+	var out, errOut bytes.Buffer
+	code := runInstall([]string{"--global", "--check", "--json"}, nil, &out, &errOut, selfCommand(t), selfCommand(t))
+	if code != 0 {
+		t.Fatalf("--check exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	var checkRep install.Report
+	if err := json.Unmarshal(out.Bytes(), &checkRep); err != nil {
+		t.Fatalf("unmarshal --check: %v\n%s", err, out.String())
+	}
+	if checkRep.Installed == nil || !*checkRep.Installed || checkRep.Outdated == nil || *checkRep.Outdated {
+		t.Errorf("--check: installed=%v outdated=%v files=%+v", checkRep.Installed, checkRep.Outdated, checkRep.Files)
+	}
+	if !slices.Equal(checkRep.Selected, wantSelected) {
+		t.Errorf("--check selected = %+v", checkRep.Selected)
+	}
+}
+
+// Acceptance criterion 3: switching pi:full to pi:mcp removes managed
+// extension files and reports them with status: "removed".
+func TestInstallPiFullToMCPRemovesExtension(t *testing.T) {
+	f := newInstallFixture(t)
+	f.install(t, "--global", "--harnesses", "pi:full")
+	extDir := filepath.Join(f.home, ".pi/agent/extensions/looprail")
+	indexPath := filepath.Join(extDir, "index.ts")
+	pkgPath := filepath.Join(extDir, "package.json")
+	for _, p := range []string{indexPath, pkgPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("pi:full did not write %s: %v", p, err)
+		}
+	}
+	r := f.install(t, "--global", "--harnesses", "pi:mcp")
+	got := statuses(r)
+	if got[indexPath] != "removed extension pi" || got[pkgPath] != "removed extension pi" {
+		t.Errorf("pi:mcp files = %v", got)
+	}
+	for _, p := range []string{indexPath, pkgPath} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still exists after pi:mcp", p)
+		}
+	}
+}
+
+// Acceptance criterion 4: --auto-update on writes auto_update = true under
+// [install] in ~/.looprail/config.toml and subsequent auto-update updates
+// only the saved harnesses and modes.
+func TestInstallAutoUpdateRespectsSavedHarnesses(t *testing.T) {
+	f := newNoticeFixture(t)
+	global, project, err := installCommands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := runInstall([]string{"--global", "--harnesses", "claude:mcp,codex"}, nil, &out, &errOut, global, project); code != 0 {
+		t.Fatalf("install --harnesses exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := runInstall([]string{"--auto-update", "on", "--project", f.project}, nil, &out, &errOut, global, project); code != 0 {
+		t.Fatalf("--auto-update on exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	cfgText := string(readBytes(t, userconfig.Path(f.home)))
+	if !strings.Contains(cfgText, "[install]") || !strings.Contains(cfgText, "auto_update = true") || !strings.Contains(cfgText, `harnesses = "claude:mcp,codex"`) {
+		t.Errorf("config.toml:\n%s", cfgText)
+	}
+
+	// Make the global claude.json outdated and trigger CLI auto-update.
+	claudePath := filepath.Join(f.home, ".claude.json")
+	writeFile(t, claudePath, `{"mcpServers": {"looprail": {"command": "/old/looprail", "args": ["mcp", "--global"]}}}`)
+	f.forgetNotices(t)
+	if _, got := f.run(t, "version"); !strings.Contains(got, "Updated the global looprail install") {
+		t.Errorf("auto-update notice: %q", got)
+	}
+	if e := jsonEntry(t, claudePath); e.Command != global[0] {
+		t.Errorf("claude.json not updated: %+v", e)
+	}
+	for _, absent := range []string{".claude/settings.json", ".pi/agent/mcp.json", ".config/goose/config.yaml", ".grok/config.toml"} {
+		if _, err := os.Stat(filepath.Join(f.home, absent)); !os.IsNotExist(err) {
+			t.Errorf("auto-update wrote unselected file %s", absent)
+		}
+	}
+
+	// Also verify mcpInstallNotice uses the persisted install.harnesses.
+	writeFile(t, claudePath, `{"mcpServers": {"looprail": {"command": "/old/looprail", "args": ["mcp", "--global"]}}}`)
+	f.forgetNotices(t)
+	env := environ{vars: os.Environ(), wd: f.project}
+	if got := mcpInstallNotice(context.Background(), env, f.project); !strings.Contains(got, "Updated the global looprail install") {
+		t.Errorf("mcp auto-update: %q", got)
+	}
+	for _, absent := range []string{".claude/settings.json", ".pi/agent/mcp.json"} {
+		if _, err := os.Stat(filepath.Join(f.home, absent)); !os.IsNotExist(err) {
+			t.Errorf("mcp auto-update wrote unselected file %s", absent)
+		}
+	}
+}
+
+// Acceptance criterion 5: legacy ~/.looprail/install/config.json is
+// automatically migrated to ~/.looprail/config.toml and renamed to
+// config.json.migrated.
+func TestInstallMigratesLegacyConfigJSON(t *testing.T) {
+	f := newBareInstallFixture(t)
+	legacy := filepath.Join(install.StateDir(f.home), "config.json")
+	writeFile(t, legacy, `{"auto_update": true}`+"\n")
+	code, out, errOut := runConfig(t, f.home, nil, "config", "get", "install.auto_update")
+	if code != 0 || out != "true\n" {
+		t.Fatalf("config get install.auto_update: exit %d, out=%q, err=%q", code, out, errOut)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Error("legacy install/config.json was not renamed")
+	}
+	if _, err := os.Stat(legacy + userconfig.MovedSuffix); err != nil {
+		t.Errorf("legacy install/config.json.migrated missing: %v", err)
+	}
+	cfgText := string(readBytes(t, userconfig.Path(f.home)))
+	if !strings.Contains(cfgText, "[install]") || !strings.Contains(cfgText, "auto_update = true") {
+		t.Errorf("config.toml:\n%s", cfgText)
+	}
+}
+
+// Acceptance criterion 7: invalid --harnesses values or incompatible flags
+// exit 2 with an error listing valid harness IDs and modes, and write nothing.
+func TestInstallInvalidHarnessesExits2AndWritesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"unknown harness", []string{"--global", "--harnesses", "unknown"}, []string{"unknown", "claude", "codex", "grok", "goose", "pi", "full", "mcp"}},
+		{"invalid mode", []string{"--global", "--harnesses", "codex:invalid"}, []string{"invalid", "codex", "mcp", "claude", "pi"}},
+		{"empty harnesses", []string{"--global", "--harnesses", ""}, []string{"empty", "claude", "codex"}},
+		{"with check", []string{"--global", "--harnesses", "codex", "--check"}, []string{"--check"}},
+		{"with auto-update", []string{"--harnesses", "codex", "--auto-update", "on"}, []string{"--auto-update"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t)
+			var out, errOut bytes.Buffer
+			code := runInstall(append(tc.args, "--project", f.project), nil, &out, &errOut, selfCommand(t), selfCommand(t))
+			if code != 2 {
+				t.Fatalf("exit %d, want 2; out=%q err=%q", code, out.String(), errOut.String())
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(errOut.String(), w) {
+					t.Errorf("stderr %q does not contain %q", errOut.String(), w)
+				}
+			}
+			if got := tree(t, f.home); len(got) != 0 {
+				t.Errorf("wrote files in home: %v", got)
+			}
+			if got := tree(t, f.project); len(got) != 0 {
+				t.Errorf("wrote files in project: %v", got)
+			}
+		})
+	}
+}
+
+// Acceptance criterion 8: config list --json and config get install.harnesses
+// report the saved value and its source (default or file).
+func TestConfigReportsInstallHarnessesAndSource(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	code, out, errOut := runConfig(t, home, nil, "config", "get", "install.harnesses")
+	if code != 0 || out != "all\n" {
+		t.Fatalf("default get: exit %d, out=%q, err=%q", code, out, errOut)
+	}
+	code, out, errOut = runConfig(t, home, nil, "config", "list", "--json")
+	if code != 0 {
+		t.Fatalf("default list --json: exit %d, err=%q", code, errOut)
+	}
+	var rep configReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rep.Settings, func(s configSetting) bool { return s.Key == "install.harnesses" })
+	if idx < 0 || rep.Settings[idx].Text != "all" || rep.Settings[idx].Source.Kind != userconfig.SourceDefault {
+		t.Fatalf("default install.harnesses setting = %+v", rep.Settings)
+	}
+
+	if code, _, errOut := runConfig(t, home, nil, "config", "set", "install.harnesses", "claude:mcp,codex"); code != 0 {
+		t.Fatalf("config set: exit %d, err=%q", code, errOut)
+	}
+	code, out, errOut = runConfig(t, home, nil, "config", "get", "install.harnesses")
+	if code != 0 || out != "claude:mcp,codex\n" {
+		t.Fatalf("saved get: exit %d, out=%q, err=%q", code, out, errOut)
+	}
+	code, out, errOut = runConfig(t, home, nil, "config", "list", "--json")
+	if code != 0 {
+		t.Fatalf("saved list --json: exit %d, err=%q", code, errOut)
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	idx = slices.IndexFunc(rep.Settings, func(s configSetting) bool { return s.Key == "install.harnesses" })
+	if idx < 0 || rep.Settings[idx].Value != "claude:mcp,codex" || rep.Settings[idx].Source.Kind != userconfig.SourceFile {
+		t.Errorf("saved install.harnesses setting = %+v", rep.Settings[idx])
+	}
+}
+
+func pressInstallKeys(p installPicker, ks ...string) installPicker {
+	for _, k := range ks {
+		var msg tea.KeyMsg
+		switch k {
+		case "up":
+			msg = tea.KeyMsg{Type: tea.KeyUp}
+		case "down":
+			msg = tea.KeyMsg{Type: tea.KeyDown}
+		case "left":
+			msg = tea.KeyMsg{Type: tea.KeyLeft}
+		case "right":
+			msg = tea.KeyMsg{Type: tea.KeyRight}
+		case "space":
+			msg = tea.KeyMsg{Type: tea.KeySpace}
+		case "enter":
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		default:
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		}
+		m, _ := p.Update(msg)
+		p = m.(installPicker)
+	}
+	return p
+}
+
+func TestInstallPickerModel(t *testing.T) {
+	f := newBareInstallFixture(t)
+	opts := install.Options{Dir: f.project, Home: f.home, Global: true, Path: os.Getenv("PATH"), Getenv: os.Getenv}
+	p := newInstallPicker(opts, install.Selection{}, ui.Decision{})
+	view := p.View()
+	for _, want := range []string{
+		"Select harnesses to install",
+		"[x] Claude Code",
+		"mode: full (MCP, skill, hook, status line)",
+		"<full | mcp>",
+		"[x] Codex",
+		"mode: mcp (MCP, skill)",
+		"-   Grok",
+		"-   pi",
+		"not found",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("initial picker view lacks %q:\n%s", want, view)
+		}
+	}
+	// Cycle Claude Code mode to mcp, uncheck goose, confirm.
+	p = pressInstallKeys(p, "right", "down", "down", "space", "enter")
+	if !p.confirmed || p.spec() != "claude:mcp,codex" {
+		t.Errorf("confirmed=%v spec=%q, want claude:mcp,codex", p.confirmed, p.spec())
+	}
+
+	// Pre-populate from saved selection.
+	saved, _ := install.ParseSelection("claude:mcp,codex")
+	p2 := newInstallPicker(opts, saved, ui.Decision{})
+	v2 := p2.View()
+	if !strings.Contains(v2, "mode: mcp (MCP, skill)") || !strings.Contains(v2, "[ ] goose") {
+		t.Errorf("pre-populated view:\n%s", v2)
+	}
+
+	// Unchecking all refuses enter with a note, then Esc cancels.
+	p2 = pressInstallKeys(p2, "space", "down", "space", "enter")
+	if p2.confirmed || !strings.Contains(p2.note, "Select at least one harness") {
+		t.Errorf("empty selection: confirmed=%v note=%q", p2.confirmed, p2.note)
+	}
+	p2 = pressInstallKeys(p2, "esc")
+	if !p2.cancelled || p2.confirmed {
+		t.Errorf("esc: cancelled=%v confirmed=%v", p2.cancelled, p2.confirmed)
+	}
+}

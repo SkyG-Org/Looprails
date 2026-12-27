@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/fsx"
+	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
-// StateDir is the folder in the home directory that holds the manifest,
-// the auto-update setting and when the notice was last shown.
+// StateDir is the folder in the home directory that holds the manifest and
+// when the notice was last shown.
 func StateDir(home string) string { return filepath.Join(home, ".looprail", "install") }
 
 // ManifestEntry is one file install wrote, in the manifest.
@@ -74,34 +75,61 @@ func saveManifest(home string, change func(Manifest)) error {
 	return fsx.Replace(manifestPath(home), append(data, '\n'), fsx.Options{DirMode: 0o700})
 }
 
-// Settings is ~/.looprail/install/config.json.
+// Settings is the [install] table in ~/.looprail/config.toml.
 type Settings struct {
 	// AutoUpdate has any command that finds the install outdated update it
 	// instead of saying so.
 	AutoUpdate bool `json:"auto_update"`
+	// Harnesses is the persisted harness/mode selection ("all" or
+	// comma-separated <id> or <id>:<mode> entries).
+	Harnesses string `json:"harnesses,omitempty"`
 }
 
-// SettingsPath is the file that holds the settings.
-func SettingsPath(home string) string { return filepath.Join(StateDir(home), "config.json") }
+// SettingsPath is the file that holds the settings, ~/.looprail/config.toml.
+func SettingsPath(home string) string { return userconfig.Path(home) }
 
-// LoadSettings reads the settings; a missing or corrupt file is the
-// default, auto-update off.
+// LoadSettings reads the [install] settings from ~/.looprail/config.toml
+// (or an unmigrated legacy install/config.json); a missing or unreadable
+// file is the default, auto-update off and all harnesses.
 func LoadSettings(home string) Settings {
-	var s Settings
-	data, err := os.ReadFile(SettingsPath(home))
-	if err != nil || json.Unmarshal(data, &s) != nil {
-		return Settings{}
+	f, err := userconfig.Load(home)
+	if err != nil {
+		return Settings{Harnesses: userconfig.DefaultInstallHarnesses}
 	}
-	return s
+	return Settings{
+		AutoUpdate: f.InstallAutoUpdate(),
+		Harnesses:  f.InstallHarnesses(),
+	}
 }
 
-// SaveSettings writes the settings.
+// SaveSettings writes install.auto_update (and install.harnesses when
+// non-empty) to ~/.looprail/config.toml.
 func SaveSettings(home string, s Settings) error {
-	data, err := json.MarshalIndent(s, "", "  ")
+	_, err := userconfig.Update(home, func(e *userconfig.Editor) error {
+		if err := e.Set(userconfig.KeyInstallAutoUpdate, s.AutoUpdate); err != nil {
+			return err
+		}
+		if s.Harnesses != "" {
+			if err := e.Set(userconfig.KeyInstallHarnesses, s.Harnesses); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return err
+}
+
+// SaveHarnesses validates and writes install.harnesses in
+// ~/.looprail/config.toml without modifying other settings.
+func SaveHarnesses(home, spec string) error {
+	norm, err := userconfig.NormalizeInstallHarnesses(spec)
 	if err != nil {
 		return err
 	}
-	return fsx.Replace(SettingsPath(home), append(data, '\n'), fsx.Options{DirMode: 0o700})
+	_, err = userconfig.Update(home, func(e *userconfig.Editor) error {
+		return e.Set(userconfig.KeyInstallHarnesses, norm)
+	})
+	return err
 }
 
 // noticeEvery is how often the notice about one install is shown.

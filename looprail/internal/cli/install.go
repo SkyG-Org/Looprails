@@ -14,6 +14,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/install"
 	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 	"github.com/SkyG-Org/Looprail/looprail/internal/update"
+	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
 func init() {
@@ -21,19 +22,27 @@ func init() {
 		name: "install", group: "Setup", position: 10,
 		summary: "Add looprail to your agents, and its schema to your editor", example: "looprail install --global",
 		details: []string{
-			"Registers looprail mcp for Claude Code, Codex, Grok and goose, in the project or, with --global, in your home, and for Claude Code the progress hook and, when none is set, the status line.",
+			"Registers looprail mcp and writes the looprail skill for the selected harnesses (Claude Code, Codex, Grok and goose), in the project or, with --global, in your home. In full mode, Claude Code also gets the progress hook and, when none is set, the status line.",
+			"At an interactive terminal without --harnesses, --yes, --json, --check or --auto-update, displays a picker pre-populated from install.harnesses in ~/.looprail/config.toml and saves the confirmed choice.",
+			"--harnesses applies and saves a comma-separated list of <id> or <id>:<mode> entries, or all, without prompting. --yes skips interactive prompts and uses the saved selection.",
 			"In a project at a terminal it offers to add the JSON Schema to tombi.toml, for completion, field docs on hover and checks as you type; --tombi answers without asking.",
-			"Each file carries a looprail-install marker with its checksum, or for JSON and tombi.toml an entry in ~/.looprail/install/manifest.json. A marked file this build no longer writes is removed.",
-			"--check writes nothing: it lists the files that differ, exits 1 when the install is outdated, and names a config an older build wrote that this one no longer writes, whether current or not.",
+			"Each file carries a looprail-install marker with its checksum, or for JSON and tombi.toml an entry in ~/.looprail/install/manifest.json. A marked file this build or selection no longer writes is removed.",
+			"--check writes nothing: it lists the files that differ for the saved selection, exits 1 when the install is outdated, and names a config an older build or deselected harness left behind, whether current or not.",
 			"Every other command says so on stderr at a terminal, at most once a day per build: a newer build, or the same version at another path, checks again at once.",
-			"--auto-update on has those commands update an outdated global or project install instead, and updates it now; off, the default, stops that. LOOPRAIL_UPDATE_CHECK=off or DO_NOT_TRACK=1 stops the check.",
+			"--auto-update on saves install.auto_update = true in ~/.looprail/config.toml, has those commands update an outdated global or project install for the saved selection instead, and updates it now; off, the default, stops that. LOOPRAIL_UPDATE_CHECK=off or DO_NOT_TRACK=1 stops the check.",
 		},
-		values:     map[string]value{"project": {complete: completeFolder}, "dir": {complete: completeFolder}, "auto-update": {complete: completeChoices, choices: []string{"on", "off"}}, "tombi": {complete: completeChoices, choices: []string{"yes", "no"}}},
+		values: map[string]value{
+			"project":     {complete: completeFolder},
+			"dir":         {complete: completeFolder},
+			"auto-update": {complete: completeChoices, choices: []string{"on", "off"}},
+			"tombi":       {complete: completeChoices, choices: []string{"yes", "no"}},
+			"harnesses":   {complete: completeNone},
+		},
 		deprecated: []string{"dir"},
 		exits: []exitCode{
-			{0, "Every file was written or already right; with --check, the install is current or there is none."},
+			{0, "Every file was written or already right, or interactive selection was cancelled; with --check, the install is current or there is none."},
 			{1, "A file could not be merged or removed; with --check, the install is outdated."},
-			{2, "The invocation was wrong."},
+			{2, "The invocation was wrong, or the config file cannot be used."},
 		},
 		output: outputOf[install.Report],
 		flags:  installFlags,
@@ -43,8 +52,10 @@ func init() {
 
 // installOptions are the flags of install.
 type installOptions struct {
-	asJSON, global, check bool
-	dir, auto, tombi      string
+	asJSON, global, check, yes bool
+	dir, auto, tombi           string
+	harnesses                  string
+	harnessesSet               bool
 	// oldDir says --dir, the old name of --project, was given.
 	oldDir bool
 }
@@ -60,6 +71,8 @@ func installFlags(fs *flag.FlagSet) any {
 	fs.BoolVar(&o.check, "check", false, "write nothing: list the files that differ from what this looprail writes, name a config an older build wrote that this one no longer writes, and exit 1 when the install is outdated")
 	fs.StringVar(&o.auto, "auto-update", "", "`on|off` have any command that finds the global or the project install outdated update it, instead of saying so; not with --check or --json")
 	fs.StringVar(&o.tombi, "tombi", "", "`yes|no` add, or not, the JSON Schema's entry to the project's tombi.toml, without asking. With neither, no terminal or --json, install asks nothing and keeps only an entry you said yes to. Not with --global, --check or --auto-update")
+	fs.Var(oldName{&o.harnesses, &o.harnessesSet}, "harnesses", "`spec` comma-separated <id> or <id>:<mode> harnesses to install, or all, saved to ~/.looprail/config.toml; not with --check or --auto-update")
+	fs.BoolVar(&o.yes, "yes", false, "skip interactive prompts at a terminal and use the saved harness selection (or all when unset)")
 	return o
 }
 
@@ -143,6 +156,19 @@ func installRun(c *call, global, project []string) int {
 		errs.Error("install --tombi is for a project install: it takes neither --global, --check nor --auto-update")
 		return 2
 	}
+	if o.harnessesSet && (o.check || o.auto != "") {
+		errs.Error("install --harnesses takes neither --check nor --auto-update")
+		return 2
+	}
+	var flagSel install.Selection
+	if o.harnessesSet {
+		var err error
+		flagSel, err = install.ParseSelection(o.harnesses)
+		if err != nil {
+			errs.Error(err.Error())
+			return 2
+		}
+	}
 	warnOldDir(errs, o.oldDir)
 	abs, err := filepath.Abs(o.dir)
 	if err != nil {
@@ -154,12 +180,31 @@ func installRun(c *call, global, project []string) int {
 		errs.Error(err.Error())
 		return 2
 	}
+	var cfg *userconfig.File
+	if o.check {
+		cfg, err = userconfig.Load(home)
+		if err != nil {
+			printSettingsError(stderr, err)
+			return 2
+		}
+	} else {
+		var ok bool
+		cfg, ok = loadSettings(home, os.Getenv, stderr)
+		if !ok {
+			return 2
+		}
+	}
+	savedSel, err := install.ParseSelection(cfg.InstallHarnesses())
+	if err != nil {
+		errs.Error(err.Error())
+		return 2
+	}
 	options := func(asGlobal bool) install.Options {
 		command := project
 		if asGlobal {
 			command = global
 		}
-		return install.Options{Dir: abs, Home: home, Global: asGlobal, Path: os.Getenv("PATH"), Getenv: os.Getenv, Command: command}
+		return install.Options{Dir: abs, Home: home, Global: asGlobal, Path: os.Getenv("PATH"), Getenv: os.Getenv, Command: command, Selection: savedSel}
 	}
 	out := ui.New(stdout, os.Getenv)
 	if o.check {
@@ -172,10 +217,40 @@ func installRun(c *call, global, project []string) int {
 		}
 		return setAutoUpdate(home, o.auto == "on", scopes, out, errs)
 	}
-	update.Start()
 	opts := options(o.global)
 	opts.Tombi = install.Tombi(o.tombi)
-	if !o.global && !o.asJSON && opts.Tombi == install.TombiKeep && promptTerminals(stdin, stdout) {
+	switch {
+	case o.harnessesSet:
+		opts.Selection = flagSel
+		if err := install.SaveHarnesses(home, o.harnesses); err != nil {
+			printSettingsError(stderr, err)
+			return settingsExit(err)
+		}
+	case !o.yes && !o.asJSON:
+		if in, termOut, ok := terminals(stdin, stdout); ok {
+			spec, confirmed, err := pickHarnessesOnScreen(opts, savedSel, ui.NewScreen(termOut, os.Getenv).Look(), in, termOut)
+			if err != nil {
+				errs.Error(err.Error())
+				return 1
+			}
+			if !confirmed {
+				out.Line("Install cancelled.")
+				return 0
+			}
+			sel, err := install.ParseSelection(spec)
+			if err != nil {
+				errs.Error(err.Error())
+				return 2
+			}
+			if err := install.SaveHarnesses(home, spec); err != nil {
+				printSettingsError(stderr, err)
+				return settingsExit(err)
+			}
+			opts.Selection = sel
+		}
+	}
+	update.Start()
+	if !o.global && !o.asJSON && !o.yes && opts.Tombi == install.TombiKeep && promptTerminals(stdin, stdout) {
 		opts.Tombi = askTombi(stdin, out, opts)
 	}
 	r := install.Install(opts)
@@ -205,6 +280,16 @@ func writeInstall(o *ui.Out, r install.Report) {
 		{Key: "scope", Value: r.Scope},
 		{Key: "dir", Value: r.Dir},
 		{Key: "command", Value: strings.Join(append([]string{r.Command}, r.Args...), " ")},
+	}
+	if len(r.Selected) > 0 {
+		parts := make([]string, len(r.Selected))
+		for i, h := range r.Selected {
+			parts[i] = h.Name + " (" + h.Mode + ")"
+		}
+		kvs = append(kvs, ui.KV{Key: "selected", Value: strings.Join(parts, ", ")})
+	}
+	if len(r.Deselected) > 0 {
+		kvs = append(kvs, ui.KV{Key: "deselected", Value: strings.Join(r.Deselected, ", ")})
 	}
 	if len(r.Skipped) > 0 {
 		kvs = append(kvs, ui.KV{Key: "skipped", Value: strings.Join(r.Skipped, ", ") + ": not found"})
@@ -292,7 +377,7 @@ func capitalize(s string) string {
 func setAutoUpdate(home string, on bool, scopes []install.Options, out, errs *ui.Out) int {
 	if err := install.SaveSettings(home, install.Settings{AutoUpdate: on}); err != nil {
 		errs.Error(fmt.Sprintf("could not save the auto-update setting: %v", err))
-		return 1
+		return settingsExit(err)
 	}
 	failed := false
 	for _, o := range scopes {

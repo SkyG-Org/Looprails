@@ -727,3 +727,93 @@ func TestFirstPageIsSimpleOrExpert(t *testing.T) {
 		t.Errorf("fancy in the environment: %v", err)
 	}
 }
+
+func TestInstallSettingsAndValidation(t *testing.T) {
+	kAuto, ok := Lookup(KeyInstallAutoUpdate)
+	if !ok || kAuto.Type != Bool || kAuto.Default != "false" {
+		t.Fatalf("install.auto_update = %+v, %v", kAuto, ok)
+	}
+	kHarnesses, ok := Lookup(KeyInstallHarnesses)
+	if !ok || kHarnesses.Type != String || kHarnesses.Default != DefaultInstallHarnesses {
+		t.Fatalf("install.harnesses = %+v, %v", kHarnesses, ok)
+	}
+	for _, valid := range []string{"all", "claude", "claude:mcp", "claude:full,codex,pi:mcp", " claude:mcp , codex "} {
+		if _, err := kHarnesses.Parse(valid); err != nil {
+			t.Errorf("%q: %v", valid, err)
+		}
+	}
+	for _, tc := range []struct {
+		spec, want string
+	}{
+		{"", "harness selection is empty"},
+		{"unknown", `unknown harness "unknown"`},
+		{"codex:invalid", `unknown mode "invalid" for harness "codex"`},
+		{"claude:", `invalid harness mode "claude:"`},
+		{"all,codex", `"all" cannot be combined`},
+		{"claude:full,claude:mcp", `duplicate harness "claude"`},
+	} {
+		_, err := kHarnesses.Parse(tc.spec)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: err = %v, want %q", tc.spec, err, tc.want)
+		}
+		if err != nil && tc.spec != "claude:full,claude:mcp" {
+			for _, id := range []string{"claude", "codex", "grok", "goose", "pi"} {
+				if !strings.Contains(err.Error(), id) {
+					t.Errorf("%q: err %q does not list harness %q", tc.spec, err.Error(), id)
+				}
+			}
+		}
+	}
+}
+
+func TestMoveInstall(t *testing.T) {
+	home := t.TempDir()
+	writeLegacy(t, installJSON(home), `{"auto_update": true}`+"\n", 0o600)
+	f, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, src, ok := f.Value(KeyInstallAutoUpdate); !ok || v != true || src.Kind != SourceLegacy {
+		t.Fatalf("before Open: %v from %s, ok=%v", v, src, ok)
+	}
+	var errOut bytes.Buffer
+	f, err = Open(home, &errOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, src, ok := f.Value(KeyInstallAutoUpdate); !ok || v != true || src.Kind != SourceFile {
+		t.Errorf("after Open: %v from %s, ok=%v", v, src, ok)
+	}
+	if _, err := os.Stat(installJSON(home)); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("install/config.json is still present")
+	}
+	if _, err := os.Stat(installJSON(home) + MovedSuffix); err != nil {
+		t.Errorf("install/config.json.migrated missing: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "install.auto_update = true") {
+		t.Errorf("stderr %q", errOut.String())
+	}
+	errOut.Reset()
+	if _, err := Open(home, &errOut); err != nil || errOut.Len() != 0 {
+		t.Errorf("second Open: %v, %q", err, errOut.String())
+	}
+
+	// Conflict: config.toml wins over legacy install/config.json.
+	home = t.TempDir()
+	writeLegacy(t, installJSON(home), `{"auto_update": true}`, 0o600)
+	writeConfig(t, home, "[install]\nauto_update = false\n", 0o600)
+	errOut.Reset()
+	f, err = Open(home, &errOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, ok := f.Bool(KeyInstallAutoUpdate); !ok || b {
+		t.Errorf("config.toml lost to legacy: %v, %v", b, ok)
+	}
+	if _, err := os.Stat(installJSON(home) + MovedSuffix); err != nil {
+		t.Errorf("conflict did not rename legacy file: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "kept install.auto_update = false") {
+		t.Errorf("stderr %q", errOut.String())
+	}
+}

@@ -19,10 +19,25 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/fsx"
 	"github.com/SkyG-Org/Looprail/looprail/internal/install/pi"
+	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
 // ServerName is the name the MCP server and the skill are registered under.
 const ServerName = "looprail"
+
+// The integration mode IDs harnesses offer.
+const (
+	ModeFull = "full"
+	ModeMCP  = "mcp"
+)
+
+// Mode is one integration tier a harness offers.
+type Mode struct {
+	ID          string
+	Label       string
+	Description string
+	Default     bool
+}
 
 // Harness is where one harness reads MCP servers, skills and extensions.
 // Project paths and Skills are relative to the project folder or the home
@@ -30,7 +45,9 @@ const ServerName = "looprail"
 // harness's own folder. An empty ProjectConfig means the harness has no
 // project config file.
 type Harness struct {
+	ID            string
 	Name          string
+	Modes         []Mode
 	ProjectConfig string
 	// GlobalDir is the harness's folder, relative to the home directory.
 	// HomeEnv, when it is set, is the variable that names it instead.
@@ -58,16 +75,140 @@ type Harness struct {
 	Found func(o Options, h Harness) bool
 }
 
+// DefaultMode is the harness's default integration mode.
+func (h Harness) DefaultMode() Mode {
+	for _, m := range h.Modes {
+		if m.Default {
+			return m
+		}
+	}
+	if len(h.Modes) > 0 {
+		return h.Modes[0]
+	}
+	return Mode{ID: ModeMCP, Label: ModeMCP}
+}
+
+// ModeByID returns the mode with id, if the harness offers it.
+func (h Harness) ModeByID(id string) (Mode, bool) {
+	for _, m := range h.Modes {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return Mode{}, false
+}
+
+// IsFound says whether the harness is detected under o.
+func (h Harness) IsFound(o Options) bool {
+	return h.Found == nil || h.Found(o, h)
+}
+
+func harnessIDByName(name string) (string, bool) {
+	for _, h := range Harnesses {
+		if h.Name == name {
+			return h.ID, true
+		}
+	}
+	return "", false
+}
+
 // Harnesses is every harness install writes for. A new harness is one entry.
 var Harnesses = []Harness{
-	{Name: "Claude Code", ProjectConfig: ".mcp.json", GlobalConfig: ".claude.json", Format: mcpServersFormat, Skills: ".claude/skills",
-		Settings: ".claude/settings.json", SettingsFormat: ClaudeSettings},
-	{Name: "Codex", ProjectConfig: ".codex/config.toml", GlobalDir: ".codex", HomeEnv: "CODEX_HOME", GlobalConfig: "config.toml", Format: codexFormat, Skills: ".agents/skills"},
-	{Name: "Grok", ProjectConfig: ".grok/config.toml", GlobalDir: ".grok", HomeEnv: "GROK_HOME", GlobalConfig: "config.toml", Format: codexFormat,
-		Skills: ".grok/skills", GlobalSkills: "skills", Found: foundAs("grok")},
-	{Name: "goose", GlobalDir: ".config/goose", GlobalConfig: "config.yaml", Format: gooseFormat, Skills: ".agents/skills"},
-	{Name: "pi", ProjectConfig: ".pi/mcp.json", GlobalDir: ".pi/agent", HomeEnv: "PI_CODING_AGENT_DIR", GlobalConfig: "mcp.json", Format: piMCPFormat, Skills: ".agents/skills",
-		Extension: pi.Files, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi")},
+	{
+		ID: "claude", Name: "Claude Code",
+		Modes: []Mode{
+			{ID: ModeFull, Label: "full", Description: "MCP, skill, hook, status line", Default: true},
+			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill"},
+		},
+		ProjectConfig: ".mcp.json", GlobalConfig: ".claude.json", Format: mcpServersFormat, Skills: ".claude/skills",
+		Settings: ".claude/settings.json", SettingsFormat: ClaudeSettings,
+	},
+	{
+		ID: "codex", Name: "Codex",
+		Modes: []Mode{
+			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill", Default: true},
+		},
+		ProjectConfig: ".codex/config.toml", GlobalDir: ".codex", HomeEnv: "CODEX_HOME", GlobalConfig: "config.toml", Format: codexFormat, Skills: ".agents/skills",
+	},
+	{
+		ID: "grok", Name: "Grok",
+		Modes: []Mode{
+			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill", Default: true},
+		},
+		ProjectConfig: ".grok/config.toml", GlobalDir: ".grok", HomeEnv: "GROK_HOME", GlobalConfig: "config.toml", Format: codexFormat,
+		Skills: ".grok/skills", GlobalSkills: "skills", Found: foundAs("grok"),
+	},
+	{
+		ID: "goose", Name: "goose",
+		Modes: []Mode{
+			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill", Default: true},
+		},
+		GlobalDir: ".config/goose", GlobalConfig: "config.yaml", Format: gooseFormat, Skills: ".agents/skills",
+	},
+	{
+		ID: "pi", Name: "pi",
+		Modes: []Mode{
+			{ID: ModeFull, Label: "full", Description: "MCP, skill, extension", Default: true},
+			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill"},
+		},
+		ProjectConfig: ".pi/mcp.json", GlobalDir: ".pi/agent", HomeEnv: "PI_CODING_AGENT_DIR", GlobalConfig: "mcp.json", Format: piMCPFormat, Skills: ".agents/skills",
+		Extension: pi.Files, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi"),
+	},
+}
+
+// Selection says which harnesses install configures and in which mode.
+// The zero value selects every detected harness in its default mode ("all").
+type Selection struct {
+	Explicit bool
+	Modes    map[string]string
+}
+
+// ParseSelection parses spec ("all" or comma-separated <id> / <id>:<mode>
+// entries) into a Selection.
+func ParseSelection(spec string) (Selection, error) {
+	all, modes, err := userconfig.ParseInstallHarnesses(spec)
+	if err != nil {
+		return Selection{}, err
+	}
+	if all {
+		return Selection{}, nil
+	}
+	return Selection{Explicit: true, Modes: modes}, nil
+}
+
+// ModeFor returns the selected mode ID for h, or false when h is excluded.
+func (s Selection) ModeFor(h Harness) (string, bool) {
+	if !s.Explicit {
+		return h.DefaultMode().ID, true
+	}
+	m, ok := s.Modes[h.ID]
+	if !ok {
+		return "", false
+	}
+	if m == "" {
+		return h.DefaultMode().ID, true
+	}
+	return m, true
+}
+
+// String formats s in the canonical install.harnesses syntax.
+func (s Selection) String() string {
+	if !s.Explicit {
+		return userconfig.DefaultInstallHarnesses
+	}
+	var parts []string
+	for _, h := range Harnesses {
+		m, ok := s.Modes[h.ID]
+		if !ok {
+			continue
+		}
+		if len(h.Modes) > 1 {
+			parts = append(parts, h.ID+":"+m)
+		} else {
+			parts = append(parts, h.ID)
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // foundAs finds a harness by its command on PATH, or by its folder.
@@ -217,6 +358,17 @@ type Options struct {
 	// Tombi is whether a project install writes the [[schemas]] entry for
 	// the looprail schema into tombi.toml. A global install never does.
 	Tombi Tombi
+	// Selection filters which detected harnesses and integration modes
+	// install plans. The zero value selects every detected harness in its
+	// default mode.
+	Selection Selection
+}
+
+// SelectedHarness is one detected harness selected for install and its mode.
+type SelectedHarness struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Mode string `json:"mode"`
 }
 
 // File is one file install wrote or left as it was, or with --check one
@@ -237,9 +389,14 @@ type Report struct {
 	Dir     string   `json:"dir"`
 	Command string   `json:"command"`
 	Args    []string `json:"args"`
-	Files   []File   `json:"files"`
+	// Selected is the detected harnesses included by the selection and the
+	// mode used for each.
+	Selected []SelectedHarness `json:"selected"`
+	// Deselected is the detected harnesses excluded by the user's selection.
+	Deselected []string `json:"deselected"`
 	// Skipped is the harnesses install did not find, and wrote nothing for.
 	Skipped []string `json:"skipped"`
+	Files   []File   `json:"files"`
 	Notes   []string `json:"notes"`
 	// Installed, with --check, says a harness config registers looprail
 	// here or the manifest lists files install wrote here.
@@ -389,7 +546,10 @@ func newPlan(o Options) *plan {
 	if o.Global {
 		e.Args = append(e.Args, "--global")
 	}
-	p := &plan{o: o, scope: o.Dir, report: Report{Scope: scope, Dir: base, Command: e.Command, Args: e.Args, Skipped: []string{}, Notes: []string{}}}
+	p := &plan{o: o, scope: o.Dir, report: Report{
+		Scope: scope, Dir: base, Command: e.Command, Args: e.Args,
+		Selected: []SelectedHarness{}, Deselected: []string{}, Skipped: []string{}, Files: []File{}, Notes: []string{},
+	}}
 	if o.Global {
 		p.scope = "global"
 	}
@@ -408,15 +568,26 @@ func newPlan(o Options) *plan {
 			p.dirs = append(p.dirs, dir)
 		}
 	}
-	var found []Harness
+	type chosenHarness struct {
+		harness Harness
+		mode    string
+	}
+	var chosen []chosenHarness
 	for _, h := range Harnesses {
-		if h.Found != nil && !h.Found(o, h) {
+		if !h.IsFound(o) {
 			p.report.Skipped = append(p.report.Skipped, h.Name)
 			continue
 		}
-		found = append(found, h)
+		mode, ok := o.Selection.ModeFor(h)
+		if !ok {
+			p.report.Deselected = append(p.report.Deselected, h.Name)
+			continue
+		}
+		p.report.Selected = append(p.report.Selected, SelectedHarness{ID: h.ID, Name: h.Name, Mode: mode})
+		chosen = append(chosen, chosenHarness{harness: h, mode: mode})
 	}
-	for _, h := range found {
+	for _, c := range chosen {
+		h := c.harness
 		global := filepath.Join(o.globalDir(h), h.GlobalConfig)
 		path := global
 		if !o.Global {
@@ -432,7 +603,8 @@ func newPlan(o Options) *plan {
 		}
 		add(h.Name, configItem(path, h.Format, e))
 	}
-	for _, h := range found {
+	for _, c := range chosen {
+		h := c.harness
 		dir := filepath.Join(base, h.Skills)
 		if o.Global && h.GlobalSkills != "" {
 			dir = filepath.Join(o.globalDir(h), h.GlobalSkills)
@@ -440,8 +612,9 @@ func newPlan(o Options) *plan {
 		addDir(filepath.Join(dir, ServerName))
 		add(h.Name, textItem(filepath.Join(dir, ServerName, "SKILL.md"), KindSkill, []byte(Skill)))
 	}
-	for _, h := range found {
-		if h.Extension == nil {
+	for _, c := range chosen {
+		h := c.harness
+		if h.Extension == nil || c.mode != ModeFull {
 			continue
 		}
 		dir := filepath.Join(o.globalDir(h), h.GlobalExtensions)
@@ -467,8 +640,9 @@ func newPlan(o Options) *plan {
 	if !o.Global && (o.Tombi == TombiYes || o.Tombi == TombiKeep && TombiOptedIn(o)) {
 		p.items = append(p.items, tombiItem(o))
 	}
-	for _, h := range found {
-		if h.Settings == "" {
+	for _, c := range chosen {
+		h := c.harness
+		if h.Settings == "" || c.mode != ModeFull {
 			continue
 		}
 		global := filepath.Join(o.globalDir(h), h.Settings)

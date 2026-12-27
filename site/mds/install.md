@@ -45,20 +45,22 @@ looprail install            # this project
 looprail install --global   # your home folder
 ```
 
-`install` registers looprail's [MCP](../guide/#glossary-mcp) server and writes the `looprail` skill for each harness below. In a project it also offers to [set up your editor](#set-up-your-editor). Restart the harness session afterwards.
+`install` registers looprail's [MCP](../guide/#glossary-mcp) server and writes the `looprail` skill for the selected harnesses below. In a project it also offers to [set up your editor](#set-up-your-editor). Restart the harness session afterwards.
 
-- `--project <path>` installs into another project, and `--json` prints what was written.
+- At an interactive terminal, `install` opens a picker pre-populated from `install.harnesses` in `~/.looprail/config.toml` (defaulting to every detected harness in its default mode) so you can toggle harnesses and cycle integration modes (`full` vs `mcp`). Pressing `Esc` cancels without writing any files.
+- `--harnesses <spec>` applies and saves a selection without prompting: `all`, or comma-separated `<id>` or `<id>:<mode>` entries (`claude`, `codex`, `grok`, `goose`), such as `--harnesses claude:mcp,codex`. `--yes` skips interactive prompts and uses the saved selection.
+- `--project <path>` installs into another project, and `--json` prints what was written (non-interactive, using the saved selection).
 - A project install runs `looprail` from `PATH`, so start the harness from the project's root. A global install runs the binary you installed with, so run it again after you move or upgrade that binary.
-- Existing files are merged: other servers, keys and comments stay.
+- Existing files are merged: other servers, keys and comments stay. Deselecting a harness or switching it to a narrower mode removes managed files it no longer needs while keeping user-owned keys in shared config files.
 - `install` records an anonymous `install` event, and prints the telemetry notice on stderr.
 
 [`looprail install`](../guide/#command-install-details) in the spec says how `install` marks each file it writes, and when it removes one.
 
 #### Claude Code
 
+- Modes: `full` (default: MCP, skill, progress hook, status line) and `mcp` (MCP and skill only).
 - The server goes in `.mcp.json`, or `~/.claude.json` with `--global`, and the skill in `.claude/skills/`.
-- `.claude/settings.json`, or `~/.claude/settings.json`, gets a hook that shows a run's steps after each looprail tool call.
-- It also gets a status line, `looprail statusline`, that shows the active runs under the prompt, unless you already set one.
+- In `full` mode, `.claude/settings.json`, or `~/.claude/settings.json`, gets a hook that shows a run's steps after each looprail tool call and a status line, `looprail statusline`, that shows the active runs under the prompt unless you already set one.
 - [Claude](../guide/#agent-setup-claude) in the spec says what the `claude` provider starts, and [Pick a harness](#harness) how to install it.
 
 #### Codex
@@ -92,6 +94,6 @@ In a project at a terminal, `looprail install` asks whether to set up `tombi.tom
 - A stable release comes at most once a day, and its GitHub release is marked latest. Its version, such as `2026.12.2+e67c989`, is the commit's date and short commit.
 - A stable build asks GitHub for the latest release at most once a day, in the background, and says when it is older. `LOOPRAIL_UPDATE_CHECK=off` or `DO_NOT_TRACK=1` turns that off.
 - To update, run the installer again. There is no command that updates looprail itself.
-- A newer looprail can write a different skill or registration. `looprail install --check` says whether the install is current, and `looprail install --auto-update on` keeps it so.
+- A newer looprail can write a different skill or registration. `looprail install --check` checks the harnesses and modes saved in `install.harnesses`, and `looprail install --auto-update on` saves `install.auto_update = true` in `~/.looprail/config.toml` and keeps only the saved selection current.
 
 [`looprail version`](../guide/#command-version-details) in the spec covers when the update check asks GitHub, and [`looprail install`](../guide/#command-install-details) how `install` keeps its files current.

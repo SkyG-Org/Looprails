@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
 // checkFixture is a project and a home with every harness found, pi and
@@ -385,5 +387,132 @@ func TestCheckReadsOnly(t *testing.T) {
 	home, _ := os.ReadDir(f.home)
 	if len(entries) != 1 || len(home) != 0 {
 		t.Errorf("check wrote files: %v %v", entries, home)
+	}
+}
+
+func TestUserconfigMatchesHarnesses(t *testing.T) {
+	if len(userconfig.InstallHarnessSpecs) != len(Harnesses) {
+		t.Fatalf("userconfig has %d harnesses, install has %d", len(userconfig.InstallHarnessSpecs), len(Harnesses))
+	}
+	for i, h := range Harnesses {
+		spec := userconfig.InstallHarnessSpecs[i]
+		if spec.ID != h.ID {
+			t.Errorf("harness %d: userconfig ID %q, install ID %q", i, spec.ID, h.ID)
+		}
+		var wantModes []string
+		for _, m := range h.Modes {
+			wantModes = append(wantModes, m.ID)
+		}
+		if !slices.Equal(spec.Modes, wantModes) {
+			t.Errorf("harness %s: userconfig modes %v, install modes %v", h.ID, spec.Modes, wantModes)
+		}
+		if len(h.Modes) == 0 || !h.Modes[0].Default {
+			t.Errorf("harness %s: default mode must be first: %+v", h.ID, h.Modes)
+		}
+	}
+}
+
+func TestSelectionModesAndCleanup(t *testing.T) {
+	f := newCheckFixture(t)
+	sel, err := ParseSelection("claude:mcp,codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := f.options(true)
+	o.Selection = sel
+	r := Install(o)
+	if r.Failed() {
+		t.Fatalf("install failed: %+v", r.Files)
+	}
+	wantSelected := []SelectedHarness{
+		{ID: "claude", Name: "Claude Code", Mode: ModeMCP},
+		{ID: "codex", Name: "Codex", Mode: ModeMCP},
+	}
+	if !slices.Equal(r.Selected, wantSelected) {
+		t.Errorf("selected = %+v, want %+v", r.Selected, wantSelected)
+	}
+	if wantDeselected := []string{"Grok", "goose", "pi"}; !slices.Equal(r.Deselected, wantDeselected) {
+		t.Errorf("deselected = %v, want %v", r.Deselected, wantDeselected)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".claude/settings.json")); !os.IsNotExist(err) {
+		t.Errorf("claude:mcp wrote .claude/settings.json: %v", err)
+	}
+	wantCurrent(t, "claude:mcp,codex", o)
+
+	// Narrowing pi:full to pi:mcp reports extension files as to remove on Check
+	// and deletes them on Install.
+	f2 := newCheckFixture(t)
+	piFull, err := ParseSelection("pi:full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oFull := f2.options(true)
+	oFull.Selection = piFull
+	f2.install(t, oFull)
+
+	piMCP, err := ParseSelection("pi:mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oMCP := f2.options(true)
+	oMCP.Selection = piMCP
+	files, checkRep := outdated(t, oMCP)
+	if !*checkRep.Outdated {
+		t.Fatalf("pi:full -> pi:mcp Check not outdated: %+v", checkRep)
+	}
+	indexPath := filepath.Join(f2.home, ".pi/agent/extensions/looprail/index.ts")
+	pkgPath := filepath.Join(f2.home, ".pi/agent/extensions/looprail/package.json")
+	if files[indexPath] != ToRemove || files[pkgPath] != ToRemove {
+		t.Errorf("pi:mcp Check files = %v", files)
+	}
+	r = Install(oMCP)
+	removed := map[string]bool{}
+	for _, file := range r.Files {
+		if file.Status == Removed {
+			removed[file.Path] = true
+		}
+	}
+	if !removed[indexPath] || !removed[pkgPath] {
+		t.Errorf("pi:mcp Install did not remove extension files: %+v", r.Files)
+	}
+	for _, p := range []string{indexPath, pkgPath} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still exists after removal", p)
+		}
+	}
+	wantCurrent(t, "after pi:mcp", oMCP)
+
+	// Narrowing claude:full to claude:mcp preserves user-owned keys in settings.json.
+	f3 := newCheckFixture(t)
+	settingsPath := filepath.Join(f3.home, ".claude/settings.json")
+	put(t, settingsPath, `{"theme": "dark"}`+"\n")
+	cFull, _ := ParseSelection("claude:full")
+	oCFull := f3.options(true)
+	oCFull.Selection = cFull
+	f3.install(t, oCFull)
+	cMCP, _ := ParseSelection("claude:mcp")
+	oCMCP := f3.options(true)
+	oCMCP.Selection = cMCP
+	Install(oCMCP)
+	if got := read(t, settingsPath); !strings.Contains(got, `"theme"`) {
+		t.Errorf("claude:mcp lost user-owned key in settings.json: %s", got)
+	}
+	wantCurrent(t, "after claude:mcp", oCMCP)
+}
+
+func TestSettingsBackedByUserconfig(t *testing.T) {
+	home := t.TempDir()
+	if s := LoadSettings(home); s.AutoUpdate || s.Harnesses != "all" {
+		t.Fatalf("default settings = %+v", s)
+	}
+	if err := SaveHarnesses(home, "claude:mcp,codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSettings(home, Settings{AutoUpdate: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := LoadSettings(home)
+	if !s.AutoUpdate || s.Harnesses != "claude:mcp,codex" {
+		t.Errorf("settings = %+v, want AutoUpdate=true and Harnesses=claude:mcp,codex", s)
 	}
 }
