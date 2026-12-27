@@ -31,7 +31,7 @@ button#lm-name, #lm-picker button { display: flex; gap: .6rem; align-items: cent
 button#lm-name { max-width: 100%; padding: .25rem .6rem; letter-spacing: -.03em }
 button#lm-name::after { content: ""; flex: none; width: .45em; height: .45em; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-.1em) rotate(45deg) }
 html:has(#lm-picker[open]) { overflow: hidden }
-#lm-picker { position: fixed; inset: var(--top) auto auto var(--left); margin: 0; width: min(420px, 92vw); max-width: none; max-height: min(80dvh, 100dvh - var(--top) - 8px); padding: 14px; border: 1px solid var(--line); border-radius: 16px; color: var(--fg); background: var(--panel); box-shadow: 0 16px 60px color-mix(in srgb, var(--fg) 18%, transparent) }
+#lm-picker { position: fixed; inset: var(--top) auto auto var(--left); margin: 0; width: min(420px, 92vw); max-width: none; max-height: min(80dvh, var(--space-below)); padding: 14px; border: 1px solid var(--line); border-radius: 16px; color: var(--fg); background: var(--panel); box-shadow: 0 16px 60px color-mix(in srgb, var(--fg) 18%, transparent) }
 #lm-picker[open] { display: flex; flex-direction: column; gap: 10px }
 #lm-picker::backdrop { background: color-mix(in srgb, var(--fg) 12%, transparent) }
 #lm-picker > div:first-child { display: flex; align-items: center; justify-content: space-between; font-size: 1rem }

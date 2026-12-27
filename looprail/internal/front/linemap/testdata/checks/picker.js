@@ -21,8 +21,20 @@ addEventListener('load', async () => {
   };
 
   try {
-    const initial = '#map&file=noinput.toml&sel=make&card=1';
-    trigger.click();
+    const atTitle = () => {
+      trigger.scrollIntoView({ block: 'nearest' });
+      const rect = trigger.getBoundingClientRect();
+      return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    };
+    const selected = '#map&file=noinput.toml&sel=make';
+    const initial = innerWidth < 900 ? selected : selected + '&card=1';
+    if (innerWidth < 900) {
+      check(atTitle() === $('#lm-scrim'), 'expected the open card to cover the title');
+      atTitle().click();
+      check($('#lm-scrim').hidden && location.hash === selected, 'closing the card lost the selected step');
+    }
+    check(atTitle() === trigger, 'title is not tappable');
+    atTitle().click();
     check(dialog.open && trigger.getAttribute('aria-expanded') === 'true', 'picker did not open');
     const r = dialog.getBoundingClientRect();
     const title = trigger.getBoundingClientRect();
@@ -39,31 +51,30 @@ addEventListener('load', async () => {
     // Model a keyboard that reduces the visible height and then pans the
     // viewport while the layout viewport stays the same size.
     const viewport = window.visualViewport;
-    if (innerWidth <= 900) {
-      search.focus();
-      Object.defineProperty(viewport, 'height', { configurable: true, value: 340 });
-      viewport.dispatchEvent(new Event('resize'));
-      filter('');
-      check(dialog.getBoundingClientRect().top >= 0 && dialog.getBoundingClientRect().bottom <= 340, 'keyboard covers list');
-      Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 50 });
-      viewport.dispatchEvent(new Event('scroll'));
-    }
+    search.focus();
+    Object.defineProperty(viewport, 'height', { configurable: true, value: 340 });
+    viewport.dispatchEvent(new Event('resize'));
+    filter('');
+    check(dialog.getBoundingClientRect().top >= 0 && dialog.getBoundingClientRect().bottom <= 340, 'keyboard covers list');
+    Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: 100 });
+    viewport.dispatchEvent(new Event('scroll'));
     filter('NOTHING BACK');
     check(rows().length === 1 && rows()[0].textContent.includes('No output'), 'description search');
     const visible = (el) => {
       const rect = el.getBoundingClientRect();
       return rect.top >= viewport.offsetTop && rect.bottom <= viewport.offsetTop + viewport.height;
     };
-    check(visible(rows()[0]) && visible(search), 'keyboard covers filtered result');
+    check(visible(dialog) && visible(rows()[0]) && visible(search), 'keyboard covers filtered result');
+    const status = $('#lm-picker [role=status]');
+    check(status.getClientRects().length && !status.textContent, 'empty status must already be present');
     filter('not found');
-    check(!rows().length && $('#lm-picker [role=status]').offsetHeight, 'missing empty result');
-    check(visible($('#lm-picker [role=status]')), 'keyboard covers empty result');
-    if (innerWidth <= 900) {
-      delete viewport.height;
-      delete viewport.offsetTop;
-      viewport.dispatchEvent(new Event('resize'));
-    }
+    check(!rows().length && status.textContent === 'No matching looprails' && status.offsetHeight, 'missing empty result');
+    check(visible(status) && document.activeElement === search, 'empty result obscured or search lost focus');
+    delete viewport.height;
+    delete viewport.offsetTop;
+    viewport.dispatchEvent(new Event('resize'));
     filter('');
+    check(!status.textContent, 'empty result message remained after clearing search');
     check(rows().length === 14, 'clear did not restore all files');
     for (const dismiss of [() => key('Escape'), () => $('#lm-picker [aria-label=Close]').click(), () => dialog.dispatchEvent(new MouseEvent('click', { clientX: 1, clientY: 1 }))]) {
       dismiss();
@@ -86,6 +97,7 @@ addEventListener('load', async () => {
       showing(page, 'No output', after);
       await travel(-1);
       showing(page, 'No input', before);
+      if (page === 'map') check(before === initial && $('.st.stop.sel[data-step="make"]'), 'Back did not restore the selected step');
       await travel(1);
       showing(page, 'No output', after);
       trigger.click();

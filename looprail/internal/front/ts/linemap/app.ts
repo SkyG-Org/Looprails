@@ -365,7 +365,7 @@ namespace looprail.linemap.app {
 
     const search = dialog.querySelector('input')!;
     const results = document.getElementById('lm-results')!;
-    const empty = dialog.querySelector('p')!;
+    const status = results.querySelector('[role=status]')!;
     const { open, close } = looprail.kit.headerDialog(trigger, dialog);
     const names = new Set<string>();
     const repeated = new Set<string>();
@@ -401,22 +401,23 @@ namespace looprail.linemap.app {
     const filter = (): void => {
       const query = search.value.trim().toLowerCase();
       for (const { row, text } of rows) row.hidden = !text.includes(query);
-      empty.hidden = rows.some(({ row }) => !row.hidden);
+      const message = rows.some(({ row }) => !row.hidden) ? '' : 'No matching looprails';
+      if (status.textContent !== message) status.textContent = message;
       results.scrollTop = 0;
     };
-    // A phone keyboard can shrink and pan the visual viewport without
-    // resizing the layout viewport that positions the fixed sheet.
+    // The keyboard can shrink and pan the visual viewport without
+    // resizing the layout viewport that positions the fixed dialog.
     const viewport = window.visualViewport;
-    const fitSheet = (): void => {
-      if (!viewport) return;
-      dialog.style.setProperty('--visible-height', viewport.height + 'px');
-      dialog.style.setProperty('--bottom', Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) + 'px');
-    };
     const position = (): void => {
-      fitSheet();
       const rect = trigger.getBoundingClientRect();
+      const offset = viewport?.offsetTop ?? 0;
+      const height = viewport?.height ?? window.innerHeight;
+      const top = Math.max(rect.bottom, offset) + 8;
       dialog.style.setProperty('--left', rect.left + 'px');
-      dialog.style.setProperty('--top', rect.bottom + 8 + 'px');
+      dialog.style.setProperty('--top', top + 'px');
+      dialog.style.setProperty('--space-below', offset + height - top - 8 + 'px');
+      dialog.style.setProperty('--visible-height', height + 'px');
+      dialog.style.setProperty('--bottom', Math.max(0, window.innerHeight - height - offset) + 'px');
     };
     trigger.addEventListener('click', () => {
       search.value = '';
@@ -427,11 +428,12 @@ namespace looprail.linemap.app {
       results.scrollTop = 0;
       if (matchMedia('(width > 900px)').matches) search.focus();
     });
-    window.addEventListener('resize', () => {
+    const reposition = (): void => {
       if (dialog.open) position();
-    });
-    viewport?.addEventListener('resize', fitSheet);
-    viewport?.addEventListener('scroll', fitSheet);
+    };
+    window.addEventListener('resize', reposition);
+    viewport?.addEventListener('resize', reposition);
+    viewport?.addEventListener('scroll', reposition);
     window.addEventListener('popstate', () => {
       if (dialog.open) close();
     });
