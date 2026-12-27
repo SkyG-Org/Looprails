@@ -1,6 +1,6 @@
 # The pages' TypeScript
 
-This folder holds the TypeScript of the two web pages `--web` serves, the Simple page and the Expert page, which `looprail render` draws too, of the line map page `looprail render` draws in its place while the feature flag `enable_new_render` is on, and of the MCP app (`ui://looprail/runs` and `ui://looprail/run`). It says how the scripts are laid out, built and tested. Plain `tsc` compiles it in strict mode, with no bundler, and Git tracks no compiled script.
+This folder holds the TypeScript of the two web pages `--web` serves (the Simple and Expert pages, which `looprail render` draws too), of the line map page behind `enable_new_render`, of the MCP app (`ui://looprail/runs` and `ui://looprail/run`), and of the browser checks' shared testkit (`testkit/`). It says how the scripts are laid out, built and tested. Plain `tsc` compiles them in strict mode, with no bundler, and Git tracks no compiled script.
 
 ## The tree
 
@@ -13,10 +13,11 @@ This folder holds the TypeScript of the two web pages `--web` serves, the Simple
 | `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. |
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
+| `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled on demand into temp folders by `internal/browsertest` rather than stamped into page packs. |
 | `load.js` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
 | `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
 
-Each tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`. A new file needs no change to a tsconfig.
+Each page's tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, so a new file needs no change to it. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
@@ -30,7 +31,7 @@ The types several scripts read are hand-written `.d.ts` files beside them, which
 
 ## The shape
 
-Each file is a script, not a module, and puts what it exports in a namespace under one root, `looprail`: `looprail.format`, `looprail.lineFit`. A page carries its scripts one after another, and each adds its namespace to the one `looprail` global.
+Each page file is a script, not a module, and puts what it exports in a namespace under one root, `looprail`: `looprail.format`, `looprail.lineFit`. A page carries its scripts one after another, and each adds its namespace to the one `looprail` global. Browser check helpers in `testkit/` use their own `looprailTest` namespace so they never clash with `looprail`.
 
 - `tsc` 7, which the dev shell pins at 7.0.2, has no `amd` or `system` for `--module`, so the files cannot be modules joined by a loader.
 - It removed `outFile`: a tsconfig that sets it fails with TS5102. So no page is built as one file, and each page joins its compiled files in Go.
