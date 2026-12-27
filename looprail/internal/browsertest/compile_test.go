@@ -103,14 +103,37 @@ func TestTestkitHelpersInNode(t *testing.T) {
 	kitFile := filepath.Join(dir, "testkit.js")
 	writeTestFile(t, kitFile, js)
 
-	specFile := filepath.Join(dir, "testkit.test.js")
-	writeTestFile(t, specFile, testkitNodeSpec)
+	t.Run("pure", func(t *testing.T) {
+		t.Parallel()
+		specFile := filepath.Join(dir, "testkit-pure.test.js")
+		writeTestFile(t, specFile, testkitNodeSpec)
+		cmd := exec.CommandContext(t.Context(), node, "--no-global-search-paths", "--test", specFile)
+		cmd.Env = append(os.Environ(), "LOOPRAIL_TESTKIT_JS="+kitFile)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node --test on compiled testkit: %v\n%s", err, out)
+		}
+	})
 
-	cmd := exec.CommandContext(t.Context(), node, "--test", specFile)
-	cmd.Env = append(os.Environ(), "LOOPRAIL_TESTKIT_JS="+kitFile)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("node --test on compiled testkit: %v\n%s", err, out)
-	}
+	t.Run("jsdom", func(t *testing.T) {
+		t.Parallel()
+		modules := os.Getenv("LOOPRAIL_PAGE_MODULES")
+		if modules == "" {
+			if os.Getenv("CI") != "" {
+				t.Fatal("LOOPRAIL_PAGE_MODULES required; enter nix develop")
+			}
+			t.Skip("enter nix develop for jsdom")
+		}
+		if !filepath.IsAbs(modules) {
+			t.Fatalf("LOOPRAIL_PAGE_MODULES must be an absolute directory, got %q", modules)
+		}
+		specFile := filepath.Join(dir, "testkit-jsdom.test.js")
+		writeTestFile(t, specFile, testkitJSDOMSpec)
+		cmd := exec.CommandContext(t.Context(), node, "--no-global-search-paths", "--test", specFile)
+		cmd.Env = append(os.Environ(), "LOOPRAIL_TESTKIT_JS="+kitFile)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node --test on compiled testkit (jsdom): %v\n%s", err, out)
+		}
+	})
 }
 
 func writeTestFile(t *testing.T, path, content string) {
@@ -124,7 +147,6 @@ const testkitNodeSpec = `'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
 const kitSource = fs.readFileSync(process.env.LOOPRAIL_TESTKIT_JS, 'utf8');
@@ -206,14 +228,26 @@ test('formatError normalizes errors, objects, and primitives', () => {
   assert.equal(kit.formatError('plain'), 'plain');
   assert.equal(kit.formatError(42), '42');
 });
+`
 
-test('dom and guard helpers work in jsdom', async (t) => {
-  const modules = process.env.LOOPRAIL_PAGE_MODULES;
-  if (!modules) {
-    t.skip('LOOPRAIL_PAGE_MODULES not set');
-    return;
-  }
-  const { JSDOM } = require(path.join(modules, 'jsdom'));
+const testkitJSDOMSpec = `'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const modules = process.env.LOOPRAIL_PAGE_MODULES;
+if (!modules || !path.isAbsolute(modules)) {
+  throw new Error('LOOPRAIL_PAGE_MODULES must be an absolute directory');
+}
+const { JSDOM } = require(path.join(modules, 'jsdom'));
+
+const kitSource = fs.readFileSync(process.env.LOOPRAIL_TESTKIT_JS, 'utf8');
+vm.runInThisContext(kitSource, { filename: 'testkit.js' });
+const kit = globalThis.looprailTest;
+
+test('dom and guard helpers work in jsdom', async () => {
   const dom = new JSDOM(
     '<!doctype html><html><body>' +
       '<div data-el="panel"><button class="go">  Ship it  </button><span class="item">a</span><span class="item">b</span></div>' +

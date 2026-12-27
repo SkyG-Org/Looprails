@@ -137,10 +137,11 @@ web = [
     run = "^TestTheWalkHoldsStillUnderReducedMotion$",
     packages = ["./internal/front/linemap"]
   },
+  { packages = ["./internal/browsertest"] },
   { packages = ["./internal/front/progress"] },
   { packages = ["./internal/front/web/simple"] },
   {
-    run = "^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes)",
+    run = "^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck)",
     packages = ["./internal/cli"]
   },
   { packages = ["./sitegen/..."] },
@@ -153,6 +154,7 @@ structure-vocabulary = [
 # for looprail-dev test affected. A key ending in / covers everything below it.
 [read_by_tests]
 "nix/dev/page-tests/" = [
+  "looprail/internal/browsertest",
   "looprail/internal/front/linemap",
   "looprail/internal/front/render",
   "looprail/internal/front/web/simple"
@@ -180,6 +182,7 @@ structure-vocabulary = [
 "looprail/internal/front/web/simple/" = ["looprail/internal/tmplgen"]
 "looprail/internal/docgen/specdoc/" = ["looprail/internal/tmplgen"]
 "looprail/internal/front/ts/" = [
+  "looprail/internal/browsertest",
   "looprail/internal/front/linemap",
   "looprail/internal/front/parity",
   "looprail/internal/front/render",
