@@ -225,7 +225,7 @@ func installRun(c *call, global, project []string) int {
 			printSettingsError(stderr, err)
 			return settingsExit(err)
 		}
-	case !o.yes && !o.asJSON && !cfg.Managed:
+	case wantsHarnessPicker(o, cfg.Managed):
 		if in, termOut, ok := terminals(stdin, stdout); ok {
 			spec, confirmed, err := pickHarnessesOnScreen(opts, savedSel, ui.NewScreen(termOut, os.Getenv).Look(), in, termOut)
 			if err != nil {
@@ -270,6 +270,13 @@ func installRun(c *call, global, project []string) int {
 		return 1
 	}
 	return 0
+}
+
+// wantsHarnessPicker says whether install should open the interactive
+// harness/mode picker at a terminal. A managed read-only config file cannot
+// save picker changes, so it skips the picker and uses the managed selection.
+func wantsHarnessPicker(o *installOptions, managed bool) bool {
+	return !o.harnessesSet && !o.yes && !o.asJSON && !managed
 }
 
 // writeInstall draws what install did: where, for which command, the

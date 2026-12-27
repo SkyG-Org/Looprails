@@ -364,3 +364,23 @@ func TestInstallSetAutoUpdateShowsUserconfigFix(t *testing.T) {
 		t.Errorf("open .looprail dir: exit %d, stderr=%q", code, errOut.String())
 	}
 }
+
+func TestWantsHarnessPickerOnManagedConfig(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		opts    installOptions
+		managed bool
+		want    bool
+	}{
+		{"interactive unmanaged", installOptions{}, false, true},
+		{"interactive managed", installOptions{}, true, false},
+		{"with --yes", installOptions{yes: true}, false, false},
+		{"with --json", installOptions{asJSON: true}, false, false},
+		{"with --harnesses", installOptions{harnessesSet: true, harnesses: "codex"}, false, false},
+	} {
+		if got := wantsHarnessPicker(&tc.opts, tc.managed); got != tc.want {
+			t.Errorf("%s: wantsHarnessPicker = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

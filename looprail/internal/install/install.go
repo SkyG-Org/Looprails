@@ -197,6 +197,20 @@ func (s Selection) ModeFor(h Harness) (string, bool) {
 	return m, true
 }
 
+// ExcludesName says whether s explicitly excludes the known harness display
+// name.
+func (s Selection) ExcludesName(name string) bool {
+	if !s.Explicit {
+		return false
+	}
+	id, ok := HarnessID(name)
+	if !ok {
+		return false
+	}
+	_, selected := s.Modes[id]
+	return !selected
+}
+
 // String formats s in the canonical install.harnesses syntax.
 func (s Selection) String() string {
 	if !s.Explicit {
@@ -706,12 +720,8 @@ func (p *plan) notes() []string {
 		notes = append(notes, fmt.Sprintf("%s already sets a status line, so it was left as it is. To show the active looprail runs in it, have your status line script pass the JSON it reads on stdin to `%s statusline` too and print that line after its own, for example: input=$(cat); echo \"$(printf '%%s' \"$input\" | your-script) $(printf '%%s' \"$input\" | %s statusline)\"", p.keptLine[len(p.keptLine)-1], ShellCommand(o.Command), ShellCommand(o.Command)))
 	}
 	for _, name := range p.report.Skipped {
-		if o.Selection.Explicit {
-			if id, ok := HarnessID(name); ok {
-				if _, selected := o.Selection.Modes[id]; !selected {
-					continue
-				}
-			}
+		if o.Selection.ExcludesName(name) {
+			continue
 		}
 		notes = append(notes, name+" not found, skipped. Install it, then run looprail install again.")
 	}
@@ -878,12 +888,22 @@ func sameStat(path string, before fs.FileInfo) bool {
 }
 
 // cleanSettings removes looprail's hook and status line from a retired
-// settings file, deleting the file if no other keys remain.
+// settings file, deleting a regular file if no other keys remain while
+// preserving symlinks by writing an empty object to their target.
 func cleanSettings(path, command string) (string, string) {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
+	linfo, lerr := os.Lstat(path)
+	if errors.Is(lerr, fs.ErrNotExist) {
+		return Removed, ""
 	}
-	data, err := os.ReadFile(path)
+	if lerr != nil {
+		return Failed, lerr.Error()
+	}
+	isSymlink := linfo.Mode()&fs.ModeSymlink != 0
+	target := path
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		target = real
+	}
+	data, err := os.ReadFile(target)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Removed, ""
 	}
@@ -897,7 +917,7 @@ func cleanSettings(path, command string) (string, string) {
 	if !changed {
 		return Unchanged, ""
 	}
-	if out == nil {
+	if out == nil && !isSymlink {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return Failed, err.Error()
 		}

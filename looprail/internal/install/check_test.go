@@ -563,6 +563,92 @@ func TestSelectionModesAndCleanup(t *testing.T) {
 	if _, err := os.Stat(skillPath); err != nil {
 		t.Errorf("shared SKILL.md deleted while pi is selected and skipped: %v", err)
 	}
+
+	// Malformed retired .claude/settings.json is reported outdated by Check,
+	// fails Install without being forgotten from the manifest, and cleans up
+	// once fixed.
+	f7 := newCheckFixture(t)
+	badSettings := filepath.Join(f7.home, ".claude/settings.json")
+	o7Full := f7.options(true)
+	o7Full.Selection = cFull
+	f7.install(t, o7Full)
+	put(t, badSettings, "{broken json")
+	o7MCP := f7.options(true)
+	o7MCP.Selection = cMCP
+	files, checkRep = outdated(t, o7MCP)
+	if !*checkRep.Outdated || !strings.HasPrefix(files[badSettings], Outdated+" ") {
+		t.Fatalf("malformed retired settings Check: outdated=%v files=%v", *checkRep.Outdated, files)
+	}
+	r = Install(o7MCP)
+	if !r.Failed() {
+		t.Fatalf("malformed retired settings Install did not fail: %+v", r.Files)
+	}
+	if _, ok := readManifest(f7.home).Files[badSettings]; !ok {
+		t.Errorf("malformed retired settings was forgotten from manifest")
+	}
+	// Fix syntax back to valid JSON containing looprail's hook; next Install cleans it.
+	put(t, badSettings, `{"theme": "dark", "statusLine": {"type": "command", "command": "/opt/bin/looprail statusline"}}`+"\n")
+	r = Install(o7MCP)
+	if r.Failed() {
+		t.Fatalf("fixed retired settings Install failed: %+v", r.Files)
+	}
+	if got := read(t, badSettings); !strings.Contains(got, `"theme"`) || strings.Contains(got, "statusline") {
+		t.Errorf("fixed retired settings not cleaned: %s", got)
+	}
+	wantCurrent(t, "after fixing malformed retired settings", o7MCP)
+
+	// Symlinked .claude/settings.json whose only keys were looprail's keeps
+	// the symlink intact and writes {} to its target instead of deleting it.
+	f8 := newCheckFixture(t)
+	dotfile := filepath.Join(t.TempDir(), "claude-settings.json")
+	put(t, dotfile, "{}\n")
+	linkPath := filepath.Join(f8.home, ".claude/settings.json")
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dotfile, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	o8Full := f8.options(true)
+	o8Full.Selection = cFull
+	f8.install(t, o8Full)
+	o8MCP := f8.options(true)
+	o8MCP.Selection = cMCP
+	r = Install(o8MCP)
+	if r.Failed() {
+		t.Fatalf("symlink settings cleanup failed: %+v", r.Files)
+	}
+	if fi, err := os.Lstat(linkPath); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was removed or replaced: %v", err)
+	}
+	if got := read(t, dotfile); got != "{}\n" {
+		t.Errorf("symlink target = %q, want {}\n", got)
+	}
+	wantCurrent(t, "after symlink settings cleanup", o8MCP)
+
+	// Moving CODEX_HOME while codex is still selected does not falsely blame
+	// the user's harness selection in leftNotes.
+	f9 := newCheckFixture(t)
+	oldCodexHome := t.TempDir()
+	newCodexHome := t.TempDir()
+	codexEnv := oldCodexHome
+	o9 := f9.options(true)
+	o9.Getenv = func(k string) string {
+		if k == "CODEX_HOME" {
+			return codexEnv
+		}
+		return ""
+	}
+	f9.install(t, o9)
+	codexEnv = newCodexHome
+	r = Install(o9)
+	notes9 := strings.Join(r.Notes, "\n")
+	if strings.Contains(notes9, "no longer managed by your harness selection") {
+		t.Errorf("still-selected moved CODEX_HOME blamed selection:\n%s", notes9)
+	}
+	if !strings.Contains(notes9, filepath.Join(oldCodexHome, "config.toml")+" was written by an older looprail install") {
+		t.Errorf("still-selected moved CODEX_HOME missing older-install note:\n%s", notes9)
+	}
 }
 
 func TestSettingsBackedByUserconfig(t *testing.T) {

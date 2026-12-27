@@ -37,10 +37,7 @@ func Check(o Options) Report {
 			r.Files = append(r.Files, f)
 		}
 	}
-	for _, f := range p.retiredSettings(m) {
-		f.Status = ToRemove
-		r.Files = append(r.Files, f)
-	}
+	r.Files = append(r.Files, p.retiredSettings(m)...)
 	for _, f := range p.stale(m) {
 		f.Status = ToRemove
 		r.Files = append(r.Files, f)
@@ -126,17 +123,7 @@ func (p *plan) planned() map[string]bool {
 func (p *plan) retired(m Manifest) map[string]ManifestEntry {
 	planned := p.planned()
 	keepHarness := func(h string) bool {
-		if !slices.Contains(p.report.Skipped, h) {
-			return false
-		}
-		if p.o.Selection.Explicit {
-			if id, ok := HarnessID(h); ok {
-				if _, selected := p.o.Selection.Modes[id]; !selected {
-					return false
-				}
-			}
-		}
-		return true
+		return slices.Contains(p.report.Skipped, h) && !p.o.Selection.ExcludesName(h)
 	}
 	out := map[string]ManifestEntry{}
 	for path, e := range m.Files {
@@ -157,8 +144,9 @@ func (p *plan) retired(m Manifest) map[string]ManifestEntry {
 func wholeFile(kind string) bool { return kind == KindSkill || kind == KindExtension }
 
 // retiredSettings is the retired settings files that still contain
-// looprail's hook or status line, so --check reports them as to remove and
-// Install strips looprail's entries while preserving user-owned keys.
+// looprail's hook or status line (reported as to remove), or that cannot be
+// read or parsed (reported as outdated so --check and Install surface the
+// error instead of silently forgetting the manifest entry).
 func (p *plan) retiredSettings(m Manifest) []File {
 	retired := p.retired(m)
 	command := ShellCommand(p.o.Command)
@@ -169,11 +157,20 @@ func (p *plan) retiredSettings(m Manifest) []File {
 			continue
 		}
 		data, err := os.ReadFile(path)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if _, found, err := settingsPart(data, command); err == nil && found {
-			out = append(out, File{Path: path, Kind: e.Kind, Harnesses: slices.Clone(e.Harnesses)})
+		if err != nil {
+			out = append(out, File{Path: path, Kind: e.Kind, Harnesses: slices.Clone(e.Harnesses), Status: Outdated, Reason: err.Error()})
+			continue
+		}
+		_, found, err := settingsPart(data, command)
+		if err != nil {
+			out = append(out, File{Path: path, Kind: e.Kind, Harnesses: slices.Clone(e.Harnesses), Status: Outdated, Reason: err.Error()})
+			continue
+		}
+		if found {
+			out = append(out, File{Path: path, Kind: e.Kind, Harnesses: slices.Clone(e.Harnesses), Status: ToRemove})
 		}
 	}
 	return out
@@ -196,7 +193,7 @@ func (p *plan) leftConfigs(m Manifest) []leftConfig {
 		if _, err := os.Lstat(path); err == nil {
 			deselected := len(e.Harnesses) > 0
 			for _, h := range e.Harnesses {
-				if _, ok := HarnessID(h); !ok {
+				if !p.o.Selection.ExcludesName(h) {
 					deselected = false
 					break
 				}
