@@ -827,30 +827,14 @@ func TestTheGenViewAtAPhonesWidthInEachTheme(t *testing.T) {
 	for _, name := range []string{"gen_ci_fix", "gen_file_issue"} {
 		views = append(views, replayRun(t, name, atLine(1000)).view(Input{View: ViewGen, Gen: true}))
 	}
-	probe := `<script>window.EventSource = class { close() {} };
-document.addEventListener('DOMContentLoaded', function () { setTimeout(function () {
-  var fail = function (why) { if (!document.body.dataset.failure) document.body.dataset.failure = why; };
-  var w = document.documentElement.clientWidth, h = window.innerHeight;
-  ['.gen', '.gn-chips'].forEach(function (s) { if (!document.querySelector(s)) fail('no ' + s); });
-  if (document.documentElement.scrollWidth > w) { var wide = Array.from(document.querySelectorAll('body *')).filter(function (e) { return e.getBoundingClientRect().right > w + 1; }).slice(0, 4).map(function (e) { return e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right); }); fail('the page is ' + document.documentElement.scrollWidth + 'px wide in ' + w + ': ' + wide.join(', ')); }
-  var gen = document.querySelector('.gen'), foot = document.querySelector('.gn-chips');
-  if (gen && foot) { var tall = foot.getBoundingClientRect().bottom - gen.getBoundingClientRect().top, screens = w < 600 ? 2 : 1; if (tall > screens * h) fail('the view is ' + Math.round(tall) + 'px tall, over ' + screens + ' screens of ' + h); }
-  if (!document.body.dataset.failure) document.body.dataset.test = 'passed';
-}, 0); });</script>`
+	probe := checkHead(t, nil, "gen-view.ts")
 	// Each view at each size is a frame of one page, which loads once in
 	// each theme, rather than a page in a window of that size: a frame's
 	// viewport is its own, as a window's is.
 	var host strings.Builder
-	host.WriteString(`<!doctype html><html><head><meta charset="utf-8"><script>
-addEventListener('load', function () { setTimeout(function () {
-  var bad = [];
-  document.querySelectorAll('iframe').forEach(function (f) {
-    var b = f.contentDocument && f.contentDocument.body;
-    if (!b || b.dataset.test !== 'passed') bad.push(f.title + ': ' + ((b && b.dataset.failure) || 'the checks did not finish'));
-  });
-  if (bad.length) document.body.dataset.failure = bad.join('; '); else document.body.dataset.test = 'passed';
-}, 100); });
-</script></head><body style="margin:0">`)
+	host.WriteString(`<!doctype html><html><head><meta charset="utf-8">`)
+	host.WriteString(checkHead(t, nil, "gen-host.ts"))
+	host.WriteString(`</head><body style="margin:0">`)
 	for i, v := range views {
 		b, err := Page(v)
 		if err != nil {

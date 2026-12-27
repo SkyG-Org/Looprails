@@ -1,7 +1,6 @@
 package simple
 
 import (
-	"encoding/json"
 	"flag"
 	"os"
 	"path/filepath"
@@ -331,94 +330,9 @@ func TestTheOperatorsControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const script = `<script>
-window.streams = [];
-window.EventSource = class { constructor(url) { this.url = url; window.streams.push(this); } close() {} };
-function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-function view() { return window.streams.filter(function (s) { return /^view/.test(s.url); }).pop(); }
-// went is whether a click on the selector's Expert went on to the Expert
-// page: the page left it as a link, and this stops it there.
-window.went = null;
-window.addEventListener('click', function (e) {
-  if (!e.target.closest('.pageswitch a[data-to="expert"]')) return;
-  window.went = !e.defaultPrevented;
-  e.preventDefault();
-});
-document.addEventListener('DOMContentLoaded', function () { setTimeout(async function () {
-  var fail = function (why) { document.body.dataset.failure = why; };
-  try {
-    var ctl = document.querySelector('[data-op-open]');
-    var simple = document.querySelector('.pageswitch a[data-to="simple"]');
-    var expert = document.querySelector('.pageswitch a[data-to="expert"]');
-    var cta = function () { return document.querySelector('[data-op-open] .opcta').textContent; };
-    var shown = function () { return document.body.dataset.mode === 'operator' && location.hash === '#operator'; };
-    var current = function (a) { return a.getAttribute('aria-current') === 'page'; };
-    if (!(ctl instanceof HTMLButtonElement) || ctl.type !== 'button' || ctl.tabIndex < 0) return fail('the control is no button a key reaches');
-    if (ctl.hasAttribute('aria-pressed') || ctl.hasAttribute('aria-current')) return fail('the control says the view shows');
-    if (cta() !== 'Ask Operator') return fail('the control reads ' + cta());
-    if (!simple || !expert || !current(simple) || current(expert)) return fail('the selector does not mark Simple: ' + document.querySelector('.pageswitch').outerHTML);
-    if (document.querySelector('dialog:not(#theme-dialog)')) return fail('the page holds a dialog but the Theme dialog');
-    if (!window.streams.some(function (s) { return s.url === 'events'; })) return fail('the page does not follow the run\'s events');
-    var badge = ctl.querySelector('[data-op-new]');
-    if (badge.hidden || badge.textContent !== '1 new') return fail('the badge says ' + badge.textContent);
-    if (document.documentElement.scrollWidth > innerWidth) return fail('the page is ' + document.documentElement.scrollWidth + 'px wide');
-
-    // Simple, then Operator, then Close Operator.
-    ctl.focus();
-    ctl.click();
-    await wait(50);
-    if (!shown()) return fail('Ask Operator did not show the view: ' + document.body.dataset.mode + ' ' + location.hash);
-    if (ctl.getAttribute('aria-current') !== 'page' || cta() !== 'Close Operator') return fail('the control does not say the view shows: ' + cta());
-    if (current(simple) || current(expert)) return fail('the selector marks an entry on the view');
-    if (!badge.hidden) return fail('the badge stays once the view shows');
-    if (document.querySelector('[data-op-back]')) return fail('the view has an exit besides Close Operator');
-    var stack = document.querySelector('[data-part="stack"]');
-    if (stack.getClientRects().length !== 0) return fail('the run shows beside the view');
-    view().onmessage({ data: JSON.stringify(window.check.later) });
-    await wait(50);
-    ctl = document.querySelector('[data-op-open]');
-    badge = ctl.querySelector('[data-op-new]');
-    if (!badge.hidden) return fail('the badge counts an update the view shows: ' + badge.textContent);
-    if (ctl.getAttribute('aria-current') !== 'page' || cta() !== 'Close Operator') return fail('the control drawn again does not say the view shows: ' + cta());
-    var marks = ctl.dataset.updates.split(' ');
-    if (marks.length !== 3 || localStorage.getItem('looprail-operator-seen-n:' + ctl.dataset.run) !== marks[2]) return fail('the browser keeps ' + localStorage.getItem('looprail-operator-seen-n:' + ctl.dataset.run) + ' of ' + marks);
-    if (document.documentElement.scrollWidth > innerWidth) return fail('the view is ' + document.documentElement.scrollWidth + 'px wide');
-    ctl.click();
-    await wait(50);
-    if (document.body.dataset.mode || location.hash) return fail('Close Operator left the view for: ' + document.body.dataset.mode + ' ' + location.hash);
-    if (document.activeElement !== document.querySelector('[data-op-open]')) return fail('the focus went to ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 120)) + ', not back to the control');
-    if (cta() !== 'Ask Operator' || ctl.hasAttribute('aria-current') || !current(simple)) return fail('the run shows, and the control reads ' + cta());
-    if (stack.getClientRects().length === 0) return fail('the run does not show again');
-    if (localStorage.getItem('looprail-mode') !== 'simple') return fail('the mode last used is ' + localStorage.getItem('looprail-mode'));
-
-    // From the view, the selector's Simple shows the run.
-    ctl.click();
-    await wait(50);
-    if (!shown()) return fail('Ask Operator did not show the view again');
-    simple.click();
-    await wait(50);
-    if (document.body.dataset.mode || location.hash || !current(simple)) return fail('Simple left the view for: ' + document.body.dataset.mode + ' ' + location.hash);
-    simple.click();
-    await wait(50);
-    if (document.body.dataset.mode || location.hash) return fail('Simple on the run changed it: ' + document.body.dataset.mode + ' ' + location.hash);
-
-    // From the view, the selector's Expert leads to the Expert page, at its Line.
-    ctl.click();
-    await wait(50);
-    if (!shown()) return fail('Ask Operator did not show the view a third time');
-    expert.click();
-    await wait(50);
-    if (window.went !== true) return fail('Expert did not lead to the Expert page: ' + window.went);
-    if (expert.getAttribute('href') !== 'expert#overview~line') return fail('Expert leads to ' + expert.getAttribute('href'));
-    document.body.dataset.test = 'passed';
-  } catch (e) { fail(String(e)); }
-}, 0); });</script>`
-	check, err := json.Marshal(opCheck{Run: "smooth", Later: &laterUpdate})
-	if err != nil {
-		t.Fatal(err)
-	}
+	probe := checkHead(t, opCheck{Run: "smooth", Later: &laterUpdate}, "check-data.ts", "operator-control.ts")
 	file := filepath.Join(t.TempDir(), "page.html")
-	html := strings.Replace(string(smoothPage), "<head>", "<head><script>window.check = "+string(check)+";</script>"+script, 1)
+	html := strings.Replace(string(smoothPage), "<head>", "<head>"+probe, 1)
 	if err := os.WriteFile(file, []byte(html), 0o600); err != nil {
 		t.Fatal(err)
 	}

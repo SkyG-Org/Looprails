@@ -84,3 +84,47 @@ func TestThePageCarriesTheSharedModulesItCompiles(t *testing.T) {
 		}
 	}
 }
+
+var topLevelDecl = regexp.MustCompile(`(?m)^(?:var|let|const|function|class)\s+([A-Za-z_$][\w$]*)`)
+
+// The Simple page's own scripts put every declaration under the shared
+// looprail namespace and define no top-level global beside it.
+func TestSimpleScriptsDefineNoGlobalButTheRoot(t *testing.T) {
+	for _, name := range scripts {
+		src := built(name)
+		for _, m := range topLevelDecl.FindAllStringSubmatch(src, -1) {
+			if m[1] != "looprail" {
+				t.Errorf("%s defines top-level global %q outside looprail", name, m[1])
+			}
+		}
+		if !strings.Contains(src, "var looprail;") {
+			t.Errorf("%s does not attach to the root looprail namespace", name)
+		}
+	}
+}
+
+// page.css keeps only Simple-page-specific layout styles: shared resets,
+// Markdown prose, .lv-* detail styles, trail .lp and shared keyframes come
+// from render.BaseStyle and render.DetailStyle.
+func TestPageCSSDoesNotDuplicateRenderStyles(t *testing.T) {
+	css := string(pageCSS())
+	for _, forbidden := range []struct {
+		name string
+		re   *regexp.Regexp
+	}{
+		{"universal box-sizing reset", regexp.MustCompile(`(?m)^\*\s*\{\s*box-sizing:`)},
+		{"[hidden] reset", regexp.MustCompile(`(?m)^\[hidden\]\s*\{`)},
+		{"body reset", regexp.MustCompile(`(?m)^body\s*\{`)},
+		{"bare .sr utility", regexp.MustCompile(`(?m)^\.sr\s*\{`)},
+		{"bare .skip utility", regexp.MustCompile(`(?m)^\.skip\s*\{`)},
+		{"bare .md prose rule", regexp.MustCompile(`(?m)^\.md\b`)},
+		{"duplicated .lv-* rule", regexp.MustCompile(`(?m)^\.lv-`)},
+		{"bare .lp rule", regexp.MustCompile(`(?m)^\.lp\s*\{`)},
+		{"duplicated @keyframes live-pulse", regexp.MustCompile(`@keyframes\s+live-pulse\b`)},
+		{"duplicated @keyframes rl-pulse", regexp.MustCompile(`@keyframes\s+rl-pulse\b`)},
+	} {
+		if forbidden.re.MatchString(css) {
+			t.Errorf("assets/page.css duplicates %s from render", forbidden.name)
+		}
+	}
+}

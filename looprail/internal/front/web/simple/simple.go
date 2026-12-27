@@ -126,7 +126,7 @@ var assets = packfs.Open(builtPack)
 // draw its modals, render.SimpleScript, then its own.
 var (
 	common  = []string{"common/escape.js", "common/markup.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
-	scripts = []string{"simple/page.js"}
+	scripts = []string{"simple/model.js", "simple/page.js"}
 )
 
 func read(name string) string {
@@ -207,7 +207,17 @@ func Page(v View) ([]byte, error) {
 
 // pageDoc is what the whole page of v draws.
 func pageDoc(v View) doc {
-	return doc{View: v, Tokens: render.Tokens(), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), LiveCSS: render.SimpleStyle(), CSS: pageCSS(), JS: pageJS(), ThemeHead: render.ThemeHead(), Sprite: render.Sprite()}
+	return doc{
+		View:      v,
+		Tokens:    render.Tokens() + "\n" + htmlsafe.CSS(render.BaseStyle()),
+		JSONCSS:   render.JSONStyle(),
+		HeaderCSS: render.HeaderStyle(),
+		LiveCSS:   htmlsafe.CSS(render.DetailStyle()) + "\n" + render.SimpleStyle(),
+		CSS:       pageCSS(),
+		JS:        pageJS(),
+		ThemeHead: render.ThemeHead(),
+		Sprite:    render.Sprite(),
+	}
 }
 
 // Selector is the selector of the run's views, the views part, which the
