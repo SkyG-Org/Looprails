@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [
+    "load.ts",
+    "**/*.test.ts",
+    "common/**/*.d.ts",
+    "expert/**/*.d.ts",
+    "../render/assets/gen/common/**/*.d.ts",
+    "../render/assets/gen/expert/**/*.d.ts",
+    "../linemap/assets/gen/linemap/**/*.d.ts",
+    "../web/simple/assets/gen/simple/**/*.d.ts"
+  ]
+}

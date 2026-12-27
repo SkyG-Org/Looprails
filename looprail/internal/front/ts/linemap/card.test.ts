@@ -1,14 +1,30 @@
 // Tests of card.ts: the rows a card writes of the keys a step sets, in
 // their order, each value as written, and a masked value as the
 // placeholder with what it takes.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { card } = require('../load.js').load('common/escape', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/layout', 'linemap/words', 'common/kit', 'linemap/marks', 'linemap/card').linemap;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { card } = load('common/escape', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/layout', 'linemap/words', 'common/kit', 'linemap/marks', 'linemap/card').linemap;
+
+type StepDef = looprail.linemap.data.StepDef;
 
 const hidden = '‹hidden›';
-const step = (extra) => ({ name: 'x', kind: 'shell', number: 1, needs: [], gate: false, limit_keys: [], keys: [], reads: [], reads_state_file: false, outputs: [], state_update: [], ...extra });
-const text = (html) => html.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const step = (extra: Partial<StepDef>): StepDef => ({
+  name: 'x',
+  kind: 'shell',
+  number: 1,
+  needs: [],
+  gate: false,
+  limit_keys: [],
+  keys: [],
+  reads: [],
+  reads_state_file: false,
+  outputs: [],
+  state_update: [],
+  ...extra,
+});
+const text = (html: string): string => html.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
 test('a step with none of the keys has no remark', () => {
   assert.deepEqual(card.remarks(step({}), hidden), []);
@@ -16,7 +32,6 @@ test('a step with none of the keys has no remark', () => {
 
 test('each key the step sets is one row, in the card order, as written', () => {
   const s = step({
-    looprail: undefined,
     runs: { file: 'b.toml', path: 'sub/b.toml' },
     brief: { path: 'briefs/x.md', text: '' },
     agent: 'coder',

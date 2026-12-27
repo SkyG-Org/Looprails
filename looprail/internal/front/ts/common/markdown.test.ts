@@ -1,17 +1,27 @@
 // Tests of markdown.ts: how agent text and briefs render through the
 // vendored markdown-it.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { load } = require('../load.js');
+import * as assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { load } from '../load.ts';
 
+const require = createRequire(import.meta.url);
 const LIB = '../../render/assets/vendor/markdown-it.min.js';
+
+type MarkdownGlobal = {
+  markdownit?: unknown;
+  looprail: {
+    live?: { refs: () => (ref: string) => string | undefined | null };
+  };
+};
+
+const g = globalThis as unknown as MarkdownGlobal;
 
 // loaded is the wrapper as the page has it: after markdown-it, unless bare.
 // Each load runs the script again, so it reads the global anew.
-function loaded(bare) {
-  if (bare) delete globalThis.markdownit;
-  else globalThis.markdownit = require(LIB);
+function loaded(bare: boolean): typeof looprail.markdown {
+  if (bare) delete g.markdownit;
+  else g.markdownit = require(LIB) as unknown;
   return load('common/escape', 'common/markdown').markdown;
 }
 
@@ -28,7 +38,7 @@ test('Markdown renders as its elements', () => {
     { name: 'a heading two down', src: '# Title', want: '<h3>Title</h3>' },
   ];
   for (const c of cases) assert.equal(md.html(c.src), c.want, c.name);
-  assert.equal(md.html('# Title', { shift: 3 }), '<h4>Title</h4>', 'a brief\'s heading moves three');
+  assert.equal(md.html('# Title', { shift: 3 }), '<h4>Title</h4>', "a brief's heading moves three");
   assert.equal(md.html('###### Deep', { shift: 3 }), '<h6>Deep</h6>', 'a heading stops at h6');
 });
 
@@ -66,18 +76,19 @@ test('a reference is a placeholder only where refs says so', () => {
   assert.equal(md.html(src), '<p>Fix {{ steps.review.outputs.notes }} for {{ inputs.ticket }}.</p>', 'agent text keeps {{ }} as text');
   assert.equal(md.html(src, { refs: true }),
     '<p>Fix <span class="ph">{{ steps.review.outputs.notes }}</span> for <span class="ph">{{ inputs.ticket }}</span>.</p>', 'a brief with no run marks each');
-  const refs = (ref) => ({ 'steps.review.outputs.notes': '**two** <i>bugs</i>' })[ref];
+  const values: Record<string, string> = { 'steps.review.outputs.notes': '**two** <i>bugs</i>' };
+  const refs = (ref: string): string | undefined => values[ref];
   assert.equal(md.html(src, { refs }),
     '<p>Fix <strong>two</strong> &lt;i&gt;bugs&lt;/i&gt; for <span class="ph">{{ inputs.ticket }}</span>.</p>', 'a known value takes its place before rendering, escaped');
   assert.equal(md.html('[a]({{inputs.u}})', { refs: true }), '<p><a href="%7B%7Binputs.u%7D%7D" target="_blank" rel="noopener noreferrer">a</a></p>', 'in a link');
   assert.equal(md.hasPlaceholder(src), true);
   assert.equal(md.hasPlaceholder('none'), false);
-  globalThis.looprail.live = { refs: () => refs };
+  g.looprail.live = { refs: () => refs };
   try {
     assert.equal(md.hasPlaceholder(src, 'code'), true, 'a reference the run has no value for yet');
     assert.equal(md.hasPlaceholder('Fix {{ steps.review.outputs.notes }}.', 'code'), false, 'every reference has its value');
   } finally {
-    delete globalThis.looprail.live;
+    delete g.looprail.live;
   }
 });
 
@@ -85,7 +96,8 @@ test('a reference is a placeholder only where refs says so', () => {
 // mark around it, the mark's pattern is every number in the text.
 test('a reference holds its place in code, beside digits and in a link', () => {
   const tab = ' target="_blank" rel="noopener noreferrer"';
-  const refs = (ref) => ({ 'inputs.v': '**two** <i>bugs</i>' })[ref];
+  const values: Record<string, string> = { 'inputs.v': '**two** <i>bugs</i>' };
+  const refs = (ref: string): string | undefined => values[ref];
   const cases = [
     { name: 'with no value in inline code', src: '`{{ inputs.x }}`', want: '<p><code><span class="ph">{{ inputs.x }}</span></code></p>' },
     { name: 'with no value in a fence', src: '```\n{{ inputs.x }}\n```', want: '<pre><code><span class="ph">{{ inputs.x }}</span>\n</code></pre>' },
@@ -99,7 +111,7 @@ test('a reference holds its place in code, beside digits and in a link', () => {
 });
 
 test('prose is text to render, not data', () => {
-  const cases = [
+  const cases: { v: unknown; want: boolean }[] = [
     { v: 'Two **bugs** found.', want: true },
     { v: '{"a": 1}', want: false },
     { v: '[1, 2]', want: false },

@@ -1,9 +1,10 @@
 // Tests of live-trail-names.ts, run by TestPageModulesInNode with
 // node --test: how the trail's jump index says the item of an entry.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { named, entry, tail, cut, said, WIDE } = require('../../load.js').load('expert/model/live-loopback', 'expert/trail/live-trail-names').trailNames;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
+
+const { named, entry, tail, cut, said, WIDE } = load('expert/model/live-loopback', 'expert/trail/live-trail-names').trailNames;
 
 test('a JSON label says its step, else its branch, and keeps the raw value', () => {
   const branch = '{"against":"","base":"origin/main","branch":"bug/410/kill"}';
@@ -26,7 +27,7 @@ test('a plain label in brackets says itself', () => {
 });
 
 test('an entry is named by its lead, its item and its run, else by its run alone', () => {
-  const cases = [
+  const cases: { name: string; args: [string, string, string, number]; want: string }[] = [
     { name: 'an item and a run', args: ['', 'tls', 'r1', 1], want: 'tls r1' },
     { name: 'a lead and an item', args: ['probe', 'eu/b', '', 1], want: 'probe · eu/b' },
     { name: 'a lead, an item and a run', args: ['check', 'tls', 'r2', 2], want: 'check · tls r2' },
@@ -56,7 +57,7 @@ test('a long name is cut in its middle', () => {
 });
 
 test('an item episode is said by its title, unless the run cut an object or a list short', () => {
-  const cases = [
+  const cases: { name: string; raw: unknown; want: string }[] = [
     { name: 'no value', raw: undefined, want: 'title' },
     { name: 'a value that is not text', raw: 412, want: 'title' },
     { name: 'a valid JSON value', raw: '{"branch":"b"}', want: 'title' },

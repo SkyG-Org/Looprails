@@ -1,34 +1,39 @@
 // Tests of live-notes-model.ts, run by TestPageModulesInNode with
 // node --test: the rules of the margin notes with no page under them.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const model = require('../../load.js').load('expert/notes/live-notes-model').notesModel;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
 
-const at = s => new Date(Date.UTC(2026, 10, 12, 1, 0, 0) + s * 1000).toISOString();
+const model = load('expert/notes/live-notes-model').notesModel;
+
+const at = (s: number): string => new Date(Date.UTC(2026, 10, 12, 1, 0, 0) + s * 1000).toISOString();
 let seq = 0;
-const row = (key, kind, text, more) => Object.assign({ id: 'r' + ++seq, key, loop: 1, source: 'shell', kind, text, began: at(seq) }, more);
+const row = (key: string, kind: string, text: string, more?: Partial<looprail.notesModel.Row>): looprail.notesModel.Row =>
+  Object.assign({ id: 'r' + ++seq, key, loop: 1, source: 'shell', kind, text, began: at(seq) }, more);
 
 // A data layer over rows by key: a node's own rows, and the newest row
 // from inside it.
-const layer = (rows, summaries) => ({
-  rows: k => rows.filter(w => w.key === k),
-  latest: k => {
-    const inside = rows.filter(w => w.key.startsWith(k + '/') || w.key.startsWith(k + '['));
-    const w = inside.sort((a, b) => Date.parse(a.began) - Date.parse(b.began)).pop();
+const layer = (rows: looprail.notesModel.Row[], summaries?: Record<string, string>): looprail.notesModel.Env => ({
+  rows: (k) => rows.filter((w) => w.key === k),
+  latest: (k) => {
+    const inside = rows.filter((w) => w.key.startsWith(k + '/') || w.key.startsWith(k + '['));
+    const w = inside.sort((a, b) => Date.parse(a.began ?? '') - Date.parse(b.began ?? '')).pop();
     return w ? { row: w } : null;
   },
   crumbs: (key, base) => key.slice(base.length).replace(/^\//, '').split('/'),
-  parent: k => { const i = Math.max(k.lastIndexOf('/'), k.lastIndexOf('[')); return i > 0 ? k.slice(0, i) : ''; },
+  parent: (k) => {
+    const i = Math.max(k.lastIndexOf('/'), k.lastIndexOf('['));
+    return i > 0 ? k.slice(0, i) : '';
+  },
   summary: (k, loop) => (summaries || {})[k + ':' + loop] || '',
   within: (k, o) => o === k || o.startsWith(k + '/') || o.startsWith(k + '['),
-  short: path => path.join('/'),
-  esc: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
-  elapsed: () => '12s'
+  short: (path) => path.join('/'),
+  esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
+  elapsed: () => '12s',
 });
 
 test('layoutFor picks the mode by the pane, the window and the toggle', () => {
-  const cases = [
+  const cases: { name: string; pane: number; win: number; on: boolean; mode: 'margin' | 'under' | 'off'; nw?: number; cw?: number }[] = [
     { name: '899 px is under', pane: 899, win: 1440, on: true, mode: 'under' },
     { name: '900 px is the margin', pane: 900, win: 1440, on: true, mode: 'margin' },
     { name: 'a pane wide but the window narrow is under', pane: 1000, win: 899, on: true, mode: 'under' },
@@ -45,7 +50,7 @@ test('layoutFor picks the mode by the pane, the window and the toggle', () => {
 });
 
 test('layoutFor sizes the column and the note of the margin', () => {
-  const cases = [
+  const cases: { pane: number; cw: number; nw: number; cl?: number }[] = [
     { pane: 1000, cw: 646, nw: 300 },
     { pane: 1440, cw: 720, nw: 440, cl: 16 + Math.floor((1440 - 54 - 720 - 440) / 2) },
     { pane: 900, cw: 600, nw: 246, cl: 16 },
@@ -61,7 +66,15 @@ test('layoutFor sizes the column and the note of the margin', () => {
 });
 
 test('the toggle is on unless a stored 0 says it is off', () => {
-  const fake = value => ({ items: value === undefined ? {} : { 'looprail-notes': value }, getItem(k) { return k in this.items ? this.items[k] : null; }, setItem(k, v) { this.items[k] = v; } });
+  const fake = (value?: string): looprail.notesModel.Storage & { items: Record<string, string> } => ({
+    items: value === undefined ? {} : { 'looprail-notes': value },
+    getItem(k: string) {
+      return k in this.items ? this.items[k] : null;
+    },
+    setItem(k: string, v: string) {
+      this.items[k] = v;
+    },
+  });
   assert.equal(model.readToggle(fake()), true);
   assert.equal(model.readToggle(fake('1')), true);
   assert.equal(model.readToggle(fake('0')), false);
@@ -71,7 +84,14 @@ test('the toggle is on unless a stored 0 says it is off', () => {
   assert.equal(model.readToggle(s), false);
   model.writeToggle(s, true);
   assert.equal(s.items['looprail-notes'], '1');
-  const refusing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  const refusing: looprail.notesModel.Storage = {
+    getItem() {
+      throw new Error('denied');
+    },
+    setItem() {
+      throw new Error('denied');
+    },
+  };
   assert.equal(model.readToggle(refusing), true);
   model.writeToggle(refusing, false);
 });
@@ -114,12 +134,14 @@ test('a parent rolls up the newest row from inside it, with its short path', () 
   const m = model.forData(layer(rows));
   const got = m.content({ key: 'region', keys: ['region'], loop: 1, max: 3, state: 'running' });
   assert.equal(got.length, 1);
+  assert.ok('w' in got[0]);
   assert.equal(got[0].w, rows[1]);
   assert.equal(got[0].path, 'zone/canary');
   const html = m.lineHTML(got[0], 0, 40);
   assert.match(html, /<span class="ln-path">zone\/canary<\/span>/);
   // A row of the node itself has no path.
   const own = model.forData(layer([row('plan', 'call', 'sh plan.sh')])).content({ key: 'plan', keys: ['plan'], loop: 1, max: 3, state: 'running' });
+  assert.ok('w' in own[0]);
   assert.equal(own[0].path, '');
 });
 
@@ -127,8 +149,12 @@ test('a settled node says its summary, a running one its rows', () => {
   const m = model.forData(layer([row('plan', 'call', 'sh plan.sh')], { 'plan:1': '✓ planned 3 steps' }));
   const base = { key: 'plan', keys: ['plan'], loop: 1, max: 3 };
   assert.deepEqual(m.content(Object.assign({ state: 'passed' }, base)), [{ sum: '✓ planned 3 steps' }]);
-  assert.equal(m.content(Object.assign({ state: 'skipped' }, base))[0].sum, '✓ planned 3 steps');
-  assert.equal(m.content(Object.assign({ state: 'running' }, base))[0].w.text, 'sh plan.sh');
+  const skipped = m.content(Object.assign({ state: 'skipped' }, base))[0];
+  assert.ok('sum' in skipped);
+  assert.equal(skipped.sum, '✓ planned 3 steps');
+  const running = m.content(Object.assign({ state: 'running' }, base))[0];
+  assert.ok('w' in running);
+  assert.equal(running.w.text, 'sh plan.sh');
   assert.equal(m.content(Object.assign({ state: 'passed' }, base, { loop: 2 })).length, 1, 'with no summary of that run it falls back to the rows');
   const html = m.lineHTML({ sum: '✓ planned <3>', key: 'plan', loop: 1 }, 0, 40);
   assert.match(html, /class="ln-l is-sum"/);
@@ -141,6 +167,7 @@ test('the fold of 300 items rolls up only what it hides', () => {
   const hidden = Array.from({ length: 6 }, (_, i) => 'check[' + (290 + i) + ']');
   const got = m.content({ key: null, keys: hidden, loop: 1, max: 1, fold: true, state: 'passed' });
   assert.equal(got.length, 1);
+  assert.ok('w' in got[0]);
   assert.equal(got[0].w.text, 'echo c295');
   assert.equal(got[0].path, '[295]');
   assert.equal(m.newest(['check[0]'], 'check', 5).length, 1);

@@ -4,6 +4,7 @@
   "private": true,
   "dependencies": {
     "@sinonjs/fake-timers": "15.0.0",
+    "@types/node": "24.19.5",
     "css.escape": "1.5.1",
     "jsdom": "26.1.0"
   }

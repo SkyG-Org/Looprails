@@ -1,22 +1,68 @@
 // Tests of address.ts: the page's address, read against the definition
 // document and written back.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { address } = require('../load.js').load('linemap/data', 'linemap/address').linemap;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
 
-const step = (name, extra) => ({ name, kind: 'shell', number: 1, needs: [], gate: false, limit_keys: [], keys: [], reads: [], reads_state_file: false, outputs: [], state_update: [], ...extra });
-const file = (path, steps, extra) => ({ path, name: path, spec_version: '1.3.0', format: 'toml', source: '', steps, ...extra });
-const doc = {
+const { address } = load('linemap/data', 'linemap/address').linemap;
+
+type StepDef = looprail.linemap.data.StepDef;
+type FileDef = looprail.linemap.data.FileDef;
+type StateDef = looprail.linemap.data.StateDef;
+type Definition = looprail.linemap.data.Definition;
+
+const stateDef = (name: string): StateDef => ({ name, set_by: [], appended_by: [], read_by: [], file_read_by: [], outputs: [] });
+const step = (name: string, extra?: Partial<StepDef>): StepDef => ({
+  name,
+  kind: 'shell',
+  number: 1,
+  needs: [],
+  gate: false,
+  limit_keys: [],
+  keys: [],
+  reads: [],
+  reads_state_file: false,
+  outputs: [],
+  state_update: [],
+  ...extra,
+});
+const file = (path: string, steps: StepDef[], extra?: Partial<FileDef>): FileDef => ({
+  path,
+  name: path,
+  spec_version: '1.3.0',
+  format: 'toml',
+  source: '',
+  steps,
+  ...extra,
+});
+const doc: Definition = {
   version: 'dev',
   root: 'a.toml',
   hidden: '‹hidden›',
   files: {
-    'a.toml': file('a.toml', [step('list'), step('each', { kind: 'looprail', runs: { file: 'b.toml', path: 'b.toml' } })], { state: [{ name: 'seen' }], config: [{ key: 'enable_nix', value: true }], tables: [{ name: 'config', source_span: { start: 1, end: 2 } }, { name: 'mcp-servers.tracker', source_span: { start: 3, end: 4 } }] }),
-    'b.toml': file('b.toml', [step('work')], { state: [{ name: 'done' }] }),
+    'a.toml': file(
+      'a.toml',
+      [step('list'), step('each', { kind: 'looprail', runs: { file: 'b.toml', path: 'b.toml' } })],
+      {
+        state: [stateDef('seen')],
+        config: [{ key: 'enable_nix', value: true }],
+        tables: [
+          { name: 'config', source_span: { start: 1, end: 2 } },
+          { name: 'mcp-servers.tracker', source_span: { start: 3, end: 4 } },
+        ],
+      },
+    ),
+    'b.toml': file('b.toml', [step('work')], { state: [stateDef('done')] }),
   },
 };
-const folder = { ...doc, root: '', folder: { path: 'dir', entries: [{ path: 'bad.toml', errors: 'no' }, { key: 'a.toml', path: 'a.toml' }, { key: 'b.toml', path: 'b.toml' }] } };
+const folder: Definition = {
+  ...doc,
+  root: '',
+  folder: {
+    path: 'dir',
+    entries: [{ path: 'bad.toml', errors: 'no' }, { key: 'a.toml', path: 'a.toml' }, { key: 'b.toml', path: 'b.toml' }],
+  },
+};
 
 test('a page with no address shows the Line map of the root', () => {
   const p = address.read('', doc);
@@ -96,7 +142,7 @@ test('block names a block of the Setup page of the looprail shown', () => {
 });
 
 test('each address the shell can open shows its page and writes itself back', () => {
-  const cases = [
+  const cases: [string, string, looprail.linemap.address.Page, string][] = [
     ['map', '#map', 'map', '#map'],
     ['state', '#state', 'state', '#state'],
     ['setup', '#setup', 'setup', '#setup'],

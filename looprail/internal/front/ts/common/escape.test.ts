@@ -1,8 +1,9 @@
 // Tests of escape.ts: the escape of text the pages write into their HTML.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { esc } = require('../load.js').load('common/escape').escape;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { esc } = load('common/escape').escape;
 
 test('esc writes & < > and " as their entities, and leaves the rest', () => {
   assert.equal(esc(`<a href="x">Tom & Jerry's</a>`), '&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry\'s&lt;/a&gt;');

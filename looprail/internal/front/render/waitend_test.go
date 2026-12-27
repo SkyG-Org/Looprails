@@ -22,7 +22,7 @@ func TestTheExpertPageSaysHowAWaitEndedAsTheModelDoes(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
-	load, err := filepath.Abs(filepath.Join("..", "ts", "load.js"))
+	load, err := filepath.Abs(filepath.Join("..", "ts", "load.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

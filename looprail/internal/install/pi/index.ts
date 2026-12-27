@@ -185,12 +185,12 @@ export default function looprailExtension(pi: ExtensionAPI) {
 		const file = path.join(r.dir, "state.json");
 		r.readAt = mtime(file);
 		r.logAt = logTime(r.dir);
-		const st = readJSON(file);
+		const st = asStateRecord(readJSON(file));
 		if (!st) return;
-		r.looprail = st.loop || r.looprail;
-		r.steps = Array.isArray(st.steps) ? st.steps : r.steps;
-		r.started = st.started ? Date.parse(st.started) : r.started;
-		r.finished = st.finished ? Date.parse(st.finished) : undefined;
+		if (typeof st.loop === "string" && st.loop) r.looprail = st.loop;
+		if (Array.isArray(st.steps)) r.steps = st.steps as Step[];
+		r.started = typeof st.started === "string" && st.started ? Date.parse(st.started) : r.started;
+		r.finished = typeof st.finished === "string" && st.finished ? Date.parse(st.finished) : undefined;
 		const before = r.state;
 		if (typeof st.exit === "number") {
 			if (r.state !== "cancelled") r.state = st.exit === 0 ? "passed" : "failed";
@@ -337,9 +337,9 @@ export default function looprailExtension(pi: ExtensionAPI) {
 				// so it counts as active however old its question, while the
 				// looprail running it lives.
 				if (now - Math.max(changedAt, logTime(dir)) > STALE_MS && !(alive(dir) && openQuestion(dir))) continue;
-				const st = readJSON(stateFile);
+				const st = asStateRecord(readJSON(stateFile));
 				// The home folder holds a global server's runs of every project.
-				if (!st || typeof st.exit === "number" || (root !== runsDir() && !inProject(st.file))) continue;
+				if (!st || typeof st.exit === "number" || (root !== runsDir() && !inProject(typeof st.file === "string" ? st.file : undefined))) continue;
 				track(name, dir, false);
 			}
 		}
@@ -1081,12 +1081,25 @@ function logTail(dir: string, step: string): string[] {
 	return found.slice(-LOG_TAIL).map((r) => r.text ?? "");
 }
 
-function readJSON(file: string): any {
+function readJSON(file: string): unknown {
 	try {
 		return JSON.parse(fs.readFileSync(file, "utf8"));
 	} catch {
 		return undefined;
 	}
+}
+
+type StateRecord = {
+	loop?: unknown;
+	file?: unknown;
+	steps?: unknown;
+	started?: unknown;
+	finished?: unknown;
+	exit?: unknown;
+};
+
+function asStateRecord(v: unknown): StateRecord | undefined {
+	return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as StateRecord) : undefined;
 }
 
 function mtime(file: string): number {

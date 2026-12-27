@@ -1,14 +1,40 @@
 // Tests of layout.ts and words.ts: the stages, the needs drawn, the tracks,
 // the lanes, the fan count and the glance, from a definition document.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { layout, words } = require('../load.js').load('linemap/data', 'linemap/layout', 'linemap/words').linemap;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { layout, words } = load('linemap/data', 'linemap/layout', 'linemap/words').linemap;
+
+type StepDef = looprail.linemap.data.StepDef;
+type FileDef = looprail.linemap.data.FileDef;
+type AgentDef = looprail.linemap.data.AgentDef;
 
 let n = 0;
-const step = (name, extra) => ({ name, kind: 'shell', number: ++n, needs: [], gate: false, limit_keys: [], keys: [], reads: [], reads_state_file: false, outputs: [], state_update: [], ...extra });
-const file = (steps, extra) => ({ path: 'a.toml', name: 'A', spec_version: '1.3.0', format: 'toml', source: '', steps, ...extra });
-const tracks = (f) => [...new Set(layout.edges(f).map((e) => e.of.join('>')))].sort();
+const step = (name: string, extra?: Partial<StepDef>): StepDef => ({
+  name,
+  kind: 'shell',
+  number: ++n,
+  needs: [],
+  gate: false,
+  limit_keys: [],
+  keys: [],
+  reads: [],
+  reads_state_file: false,
+  outputs: [],
+  state_update: [],
+  ...extra,
+});
+const file = (steps: StepDef[], extra?: Partial<FileDef>): FileDef => ({
+  path: 'a.toml',
+  name: 'A',
+  spec_version: '1.3.0',
+  format: 'toml',
+  source: '',
+  steps,
+  ...extra,
+});
+const tracks = (f: FileDef): string[] => [...new Set(layout.edges(f).map((e) => e.of.join('>')))].sort();
 
 test('a step sits one stage past the last of its needs', () => {
   const f = file([step('a'), step('b', { needs: ['a'] }), step('c', { needs: ['a', 'b'] }), step('d')]);
@@ -28,16 +54,16 @@ test('every step no step needs is joined to outputs, over lanes of its own', () 
   const L = layout.of(f);
   const pieces = L.edges.filter((e) => e.of.join('>') === 'side>outputs');
   assert.equal(pieces.length, 2, 'side is in stage 2 and outputs in stage 4, a lane of its own in stage 3 between');
-  assert.ok(pieces.slice(1).every((e) => !L.nodes.get(e.a).real));
-  assert.equal(L.nodes.get('a').outs, 2);
-  assert.equal(L.nodes.get('outputs').ins, 2);
+  assert.ok(pieces.slice(1).every((e) => !L.nodes.get(e.a)?.real));
+  assert.equal(L.nodes.get('a')?.outs, 2);
+  assert.equal(L.nodes.get('outputs')?.ins, 2);
 });
 
 test('the line runs stage by stage, lane by lane, its stages centred', () => {
   const f = file([step('a'), step('b', { needs: ['a'] }), step('c', { needs: ['a'] }), step('d', { needs: ['b', 'c'] })]);
   const L = layout.of(f);
   assert.deepEqual(L.order, ['inputs', 'a', 'b', 'c', 'd', 'outputs']);
-  assert.deepEqual([L.nodes.get('b').pos, L.nodes.get('c').pos], [-0.5, 0.5]);
+  assert.deepEqual([L.nodes.get('b')?.pos, L.nodes.get('c')?.pos], [-0.5, 0.5]);
 });
 
 test('a looprail with no step joins its termini', () => {
@@ -52,8 +78,8 @@ test('the layout ends on a cycle of needs', () => {
 
 test('a for_each fans into what the file allows at once, or three', () => {
   const limits = [{ key: 'shell', max_parallel: 4, steps: [] }, { key: 'free', max_parallel: 0, steps: [] }];
-  const each = (extra) => step('x', { for_each: { text: '{{ inputs.items }}' }, ...extra });
-  const fan = (s, extra) => layout.fanCount(file([s], { limits, ...extra }), s);
+  const each = (extra: Partial<StepDef>): StepDef => step('x', { for_each: { text: '{{ inputs.items }}' }, ...extra });
+  const fan = (s: StepDef, extra?: Partial<FileDef>): number => layout.fanCount(file([s], { limits, ...extra }), s);
   assert.equal(fan(each({ limit_keys: ['shell'] })), 4);
   assert.equal(fan(each({ limit_keys: ['shell'], for_each: { text: '', max_items: 2 } })), 2);
   assert.equal(fan(each({ limit_keys: ['free'] })), 3, 'a max_parallel of 0 caps nothing');
@@ -92,8 +118,8 @@ test('the glance leaves out what is zero, and states no number the file does not
 });
 
 test('an output travels when steps of two or more later stages read it', () => {
-  const reads = (from, name, key) => [{ scope: 'steps', step: from, field: 'outputs', name, in: [key] }];
-  const out = (name, read_by) => ({ name, own: true, read_by });
+  const reads = (from: string, name: string, key: string): StepDef['reads'] => [{ scope: 'steps', step: from, field: 'outputs', name, in: [key] }];
+  const out = (name: string, read_by: string[]): StepDef['outputs'][number] => ({ name, own: true, read_by });
   const f = file([
     step('make', { outputs: [out('plan', ['near', 'far']), out('note', ['near', 'twin'])] }),
     step('near', { needs: ['make'], reads: [...reads('make', 'plan', 'brief'), ...reads('make', 'note', 'ask')] }),
@@ -110,7 +136,7 @@ test('an output travels when steps of two or more later stages read it', () => {
 });
 
 test('the temp folders and each agent a step uses or the operator is live across the line', () => {
-  const agent = (name, lifetime, operator = false) => ({ name, lifetime, llm: [], steps: [], operator });
+  const agent = (name: string, lifetime: string, operator = false): AgentDef => ({ name, lifetime, llm: [], steps: [], operator });
   const f = file([step('a', { agent: 'once' }), step('b', { needs: ['a'], agent: 'each' }), step('c', { needs: ['b'], agent: 'odd' })], {
     tmpdirs: ['SCRATCH', 'CACHE'],
     agents: [agent('once', 'run'), agent('each', 'item'), agent('odd', 'forever'), agent('idle', 'step'), agent('boss', 'run', true)],
@@ -127,8 +153,9 @@ test('the temp folders and each agent a step uses or the operator is live across
 });
 
 test('the zones of the Conditions layer', () => {
-  const when = (w, extra) => ({ needs: ['a'], when: w, ...extra });
-  const zones = (f) => layout.groups(f).map((g) => [g.stage, g.steps.join(), g.fan, g.top, g.bottom, g.skip && g.skip.join('>')]);
+  const when = (w: string, extra?: Partial<StepDef>): Partial<StepDef> => ({ needs: ['a'], when: w, ...extra });
+  const zones = (f: FileDef): [number, string, string | null, string, string, string | null][] =>
+    layout.groups(f).map((g) => [g.stage, g.steps.join(), g.fan, g.top, g.bottom, g.skip && g.skip.join('>')]);
   const shared = file([step('a'), step('b', when('{{ inputs.mode == "x" }}')), step('c', when('{{ inputs.mode == "x" }}')), step('d', { needs: ['b', 'c'] })]);
   assert.deepEqual(zones(shared), [[2, 'b,c', null, 'when mode = "x" · 2 at once', 'all 2 join · or all skipped', 'a>d']]);
   const free = file([step('a'), step('b', { needs: ['a'] }), step('c', { needs: ['a'] }), step('d', { needs: ['b'] })]);
@@ -161,6 +188,7 @@ test('a when in a few words', () => {
 });
 
 test('the short facts of a stop', () => {
+  const out = (name: string): StepDef['outputs'][number] => ({ name, own: true, read_by: [] });
   const f = file(
     [
       step('wait', { kind: 'wait', until: { condition: 'signal', text: '' }, timeout: '1h' }),
@@ -169,10 +197,10 @@ test('the short facts of a stop', () => {
       step('code', { kind: 'agent', agent: 'coder', brief: { path: 'briefs/code.md', text: '' }, for_each: { text: '', max_items: 1 } }),
       step('sort', { kind: 'decision-model', keys: [{ key: 'decision-model', role: 'toml', text: 'decision-model = { name = "sorter" }' }] }),
       step('post', { kind: 'api', keys: [{ key: 'method', role: 'template', text: 'POST' }] }),
-      step('make', { outputs: [{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }] }),
+      step('make', { outputs: [out('a'), out('b'), out('c'), out('d')] }),
       step('quiet'),
     ],
-    { inputs: [{ name: 'x' }], outputs: [] },
+    { inputs: [{ name: 'x', group: '', read_by: [] }], outputs: [] },
   );
   const facts = Object.fromEntries(['inputs', 'outputs', ...f.steps.map((s) => s.name)].map((id) => [id, words.facts(f, id)]));
   assert.deepEqual(facts, {

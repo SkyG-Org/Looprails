@@ -29,7 +29,7 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 	}
 	// The Go test cache sees the globbed directories but cannot see
 	// which files the Node child opens. Track their metadata here.
-	for _, path := range append(tests, filepath.Join(root, "dom.js"), filepath.Join(root, "load.js")) {
+	for _, path := range append(tests, filepath.Join(root, "dom.js"), filepath.Join(root, "load.ts")) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}

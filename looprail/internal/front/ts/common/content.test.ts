@@ -1,8 +1,9 @@
 // Tests of content.ts: the addresses of the server's content route.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { url, output } = require('../load.js').load('common/content').content;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { url, output } = load('common/content').content;
 
 test('url names the kind first and leaves out the params that are not given', () => {
   assert.equal(url('note', { step: 'build' }), 'content?of=note&step=build');

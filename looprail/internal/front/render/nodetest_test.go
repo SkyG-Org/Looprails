@@ -14,7 +14,7 @@ import (
 // The page modules that decide with no page under them run under node
 // --test, by their compiled scripts: the shared and pure TypeScript
 // modules of ../ts/, such as format, markdown, live-notes-model and
-// live-trail-names. The tests are every *.test.js under ../ts/, beside the
+// live-trail-names. The tests are every *.test.ts under ../ts/, beside the
 // module each tests, and a browser test of the same rules would only be
 // slower and flakier.
 func TestPageModulesInNode(t *testing.T) {
@@ -25,12 +25,22 @@ func TestPageModulesInNode(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
-	if _, err := os.Stat("../ts/load.js"); err != nil {
+	if _, err := os.Stat("../ts/load.ts"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat("../ts/load.js"); err == nil {
+		t.Fatal("../ts/load.js must be removed; use load.ts")
 	}
 	var tests []string
 	err = filepath.WalkDir(filepath.Join("..", "ts"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".test.js") {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.HasSuffix(p, ".test.js") {
+			t.Errorf("%s: unit tests under front/ts/ must be TypeScript (*.test.ts)", p)
+			return nil
+		}
+		if strings.HasSuffix(p, ".test.ts") {
 			tests = append(tests, p)
 			_, err = os.Stat(p)
 		}
@@ -38,6 +48,9 @@ func TestPageModulesInNode(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(tests) == 0 {
+		t.Fatal("no *.test.ts found under ../ts")
 	}
 	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)

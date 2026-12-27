@@ -6,6 +6,7 @@
     "types": [],
     "rootDir": "..",
     "outDir": "../../linemap/assets/gen",
+    "declaration": true,
     "newLine": "lf",
     "removeComments": true,
     "noEmitOnError": true,
@@ -14,5 +15,6 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["**/*.ts", "../common/**/*.ts"]
+  "include": ["**/*.ts", "../common/**/*.ts"],
+  "exclude": ["**/*.test.ts", "../common/**/*.test.ts"]
 }

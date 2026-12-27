@@ -256,6 +256,14 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 func TestPageScriptsTypeCheck(t *testing.T) {
 	tsc := lookTSC(t)
 	decls := declarations(t, tsc)
+	t.Run("tsconfig.test.json", func(t *testing.T) {
+		t.Parallel()
+		typesDir := nodeTypes(t)
+		out, err := exec.Command(tsc, "-p", filepath.Join("..", "ts", "tsconfig.test.json"), "--noEmit", "--typeRoots", typesDir).CombinedOutput()
+		if err != nil {
+			t.Errorf("tsc on tsconfig.test.json: %v\n%s", err, out)
+		}
+	})
 	for _, test := range pageTestScripts(t) {
 		name := filepath.Base(test)
 		if name == "live-prelude.js" {
@@ -354,6 +362,41 @@ func lookTSC(t *testing.T) string {
 		t.Skip("tsc not found; run the test in nix develop")
 	}
 	return tsc
+}
+
+// nodeTypes is the @types directory holding @types/node, exposed by nix develop
+// via LOOPRAIL_NODE_TYPES (from nix/dev/page-tests). Outside CI, an older dev
+// shell that predates LOOPRAIL_NODE_TYPES falls back to the @types shipped with
+// pi on PATH so the check still runs instead of skipping.
+func nodeTypes(t *testing.T) string {
+	t.Helper()
+	if dir := os.Getenv("LOOPRAIL_NODE_TYPES"); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, "node", "index.d.ts")); err != nil {
+			t.Fatalf("LOOPRAIL_NODE_TYPES=%s has no node declarations: %v", dir, err)
+		}
+		return dir
+	}
+	if mods := os.Getenv("LOOPRAIL_PAGE_MODULES"); mods != "" {
+		dir := filepath.Join(mods, "@types")
+		if _, err := os.Stat(filepath.Join(dir, "node", "index.d.ts")); err == nil {
+			return dir
+		}
+	}
+	if os.Getenv("CI") == "" {
+		if bin, err := exec.LookPath("pi"); err == nil {
+			if real, err := filepath.EvalSymlinks(bin); err == nil {
+				dir := filepath.Join(filepath.Dir(filepath.Dir(real)), "lib", "node_modules", "pi-monorepo", "node_modules", "@types")
+				if _, err := os.Stat(filepath.Join(dir, "node", "index.d.ts")); err == nil {
+					return dir
+				}
+			}
+		}
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatal("LOOPRAIL_NODE_TYPES not set; nix develop provides it")
+	}
+	t.Skip("LOOPRAIL_NODE_TYPES not set; run the test in nix develop")
+	return ""
 }
 
 // typeCheck runs tsc on files as one program of browser scripts. Strict

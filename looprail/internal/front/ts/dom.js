@@ -8,7 +8,7 @@ if (!modules || !path.isAbsolute(modules)) throw Error('LOOPRAIL_PAGE_MODULES mu
 const { JSDOM, VirtualConsole } = require(path.join(modules, 'jsdom'));
 const timers = require(path.join(modules, '@sinonjs/fake-timers'));
 const escape = require(path.join(modules, 'css.escape'));
-const { loadPage } = require('./load');
+const { loadPage } = require('./load.ts');
 
 const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES, 'utf8'));
 

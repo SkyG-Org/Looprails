@@ -1,8 +1,9 @@
 // Tests of line-fit.ts: when the Line draws its rows anew for a new width.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { redraws } = require('../../load.js').load('expert/page/line-fit').lineFit;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
+
+const { redraws } = load('expert/page/line-fit').lineFit;
 
 test('the rows are drawn anew only for a change of more than 40 px', () => {
   const cases = [
@@ -24,8 +25,9 @@ test('a toggle redraws on its own change, whatever the fits before it', () => {
 });
 
 test('a slow drag redraws once it has drifted over 40 px from the last render', () => {
-  let fitted = 600, rendered = 600;
-  const fit = w => {
+  let fitted = 600;
+  let rendered = 600;
+  const fit = (w: number): boolean => {
     const again = redraws(w, fitted, rendered);
     fitted = w;
     if (again) rendered = w;

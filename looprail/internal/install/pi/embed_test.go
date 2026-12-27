@@ -160,6 +160,42 @@ func TestExtensionTypeChecks(t *testing.T) {
 	}
 }
 
+// TestExtensionLint lints index.ts with biome using the linter rules from
+// internal/front/biome.json so explicit any, unused bindings, and floating
+// promises are caught here too.
+func TestExtensionLint(t *testing.T) {
+	biome, err := exec.LookPath("biome")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("biome not found; nix develop provides it")
+		}
+		t.Skip("biome not found; run the test in nix develop")
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "front", "biome.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	config["vcs"] = map[string]any{"enabled": false}
+	delete(config, "files")
+	delete(config, "plugins")
+	b, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "biome.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(biome, "lint", "--config-path", dir, "--colors=off", "--max-diagnostics=none", "--error-on-warnings", "index.ts").CombinedOutput()
+	if err != nil {
+		t.Fatalf("biome on pi/index.ts: %v\n%s", err, out)
+	}
+}
+
 // nodePath is node from PATH, which strips the types of a .ts file itself.
 func nodePath(t *testing.T) string {
 	t.Helper()
