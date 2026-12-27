@@ -86,6 +86,7 @@ max_parallel = 4
 [agents.scoper]
 lifetime = "item"
 llm = [
+  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
   { provider = "claude", model = "fable", config = { effort = "high" } },
   {
     provider = "codex",
@@ -102,12 +103,17 @@ llm = [
 [agents.recorder]
 lifetime = "step"
 llm = [
+  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
   { provider = "claude", model = "sonnet" },
   { provider = "grok", model = "grok-4.7" },
 ]
 
 [agents.operator]
 lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["opencode", "acp"]
+model = "opencode-go/glm-5.3-flash"
 
 [[agents.operator.llm]]
 command = ["cmd", "acp"]
