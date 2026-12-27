@@ -48,7 +48,7 @@ looprail install --global   # your home folder
 `install` registers looprail's [MCP](../guide/#glossary-mcp) server and writes the `looprail` skill for the selected harnesses below. In a project it also offers to [set up your editor](#set-up-your-editor). Restart the harness session afterwards.
 
 - At an interactive terminal, `install` opens a picker pre-populated from `install.harnesses` in `~/.looprail/config.toml` (defaulting to every detected harness in its default mode) so you can toggle harnesses and cycle integration modes (`full` vs `mcp`). Pressing `Esc` cancels without writing any files.
-- `--harnesses <spec>` applies and saves a selection without prompting: `all`, or comma-separated `<id>` or `<id>:<mode>` entries (`claude`, `codex`, `grok`, `goose`), such as `--harnesses claude:mcp,codex`. `--yes` skips interactive prompts and uses the saved selection.
+- `--harnesses <spec>` applies and saves a selection without prompting: `all`, or comma-separated `<id>` or `<id>:<mode>` entries (`claude`, `codex`, `grok`, `goose`, `pi`), such as `--harnesses claude:mcp,codex`. `--yes` skips interactive prompts and uses the saved selection.
 - `--project <path>` installs into another project, and `--json` prints what was written (non-interactive, using the saved selection).
 - A project install runs `looprail` from `PATH`, so start the harness from the project's root. A global install runs the binary you installed with, so run it again after you move or upgrade that binary.
 - Existing files are merged: other servers, keys and comments stay. Deselecting a harness or switching it to a narrower mode removes managed files it no longer needs while keeping user-owned keys in shared config files.
@@ -80,11 +80,18 @@ looprail install --global   # your home folder
 - A new entry gets `enabled: true` and `timeout: 300`. An existing entry keeps its own.
 - [goose](../guide/#agent-setup-goose) in the spec sets up the harness.
 
+#### pi
+
+- `install` writes for pi only when it finds `pi` on `PATH`, or `$PI_CODING_AGENT_DIR` or `~/.pi/agent/`.
+- Modes: `full` (default: MCP, skill, extension) and `mcp` (MCP and skill only).
+- The server goes in `.pi/mcp.json`, or `$PI_CODING_AGENT_DIR/mcp.json` with `--global`, and the skill in `.agents/skills/`. `$PI_CODING_AGENT_DIR` is `~/.pi/agent` when unset.
+- In `full` mode, the extension goes in `.pi/extensions/looprail/`, or `$PI_CODING_AGENT_DIR/extensions/looprail/` with `--global`. Switching to `mcp` mode drops the extension and removes those managed files on the next install.
+
 ### Set up your editor
 
 In a project at a terminal, `looprail install` asks whether to set up `tombi.toml`. Yes adds a `[[schemas]]` entry that gives the project's looprail files the JSON Schema. Most IDEs then give tab completion, field descriptions on hover and checks as you type.
 
-- `--tombi=yes` or `--tombi=no` answers without asking, for scripts and CI. With neither, with no terminal or with `--json`, `install` asks nothing.
+- `--tombi=yes` or `--tombi=no` answers without asking, for scripts and CI. With neither, with no terminal, with `--yes` or with `--json`, `install` asks nothing.
 - An existing `tombi.toml` keeps its other keys and comments. Once you say yes, each later `install` keeps the entry current, and `--check` reports it.
 - A global install neither asks nor writes it.
 - [The JSON Schema](../guide/#format-the-json-schema) in the spec says how to add the entry by hand, and that tombi is the preferred formatter and linter for looprail files.
