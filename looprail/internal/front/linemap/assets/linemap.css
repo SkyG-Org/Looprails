@@ -26,6 +26,29 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 .lm-btn { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; cursor: pointer }
 .lm-btn:hover { border-color: var(--edge) }
 
+button#lm-name, #lm-picker button, #lm-picker input { min-height: 44px; min-width: 44px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: inherit; font: inherit; overflow-wrap: anywhere }
+button#lm-name, #lm-picker button { display: flex; gap: .6rem; align-items: center; text-align: left; cursor: pointer }
+button#lm-name { max-width: 100%; padding: .25rem .6rem; letter-spacing: -.03em }
+button#lm-name::after { content: ""; flex: none; width: .45em; height: .45em; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-.1em) rotate(45deg) }
+html:has(#lm-picker[open]) { overflow: hidden }
+#lm-picker { position: fixed; inset: var(--top) auto auto var(--left); margin: 0; width: min(420px, 92vw); max-width: none; max-height: min(80dvh, var(--space-below)); padding: 14px; border: 1px solid var(--line); border-radius: 16px; color: var(--fg); background: var(--panel); box-shadow: 0 16px 60px color-mix(in srgb, var(--fg) 18%, transparent) }
+#lm-picker[open] { display: flex; flex-direction: column; gap: 10px }
+#lm-picker::backdrop { background: color-mix(in srgb, var(--fg) 12%, transparent) }
+#lm-picker > div:first-child { display: flex; align-items: center; justify-content: space-between; font-size: 1rem }
+#lm-picker [aria-label="Close"] { justify-content: center; font-size: 1.4rem }
+#lm-picker input { padding: .5rem .9rem; background: var(--card); border-color: var(--line); font-size: 1rem }
+#lm-picker input:focus-visible { outline: 2px solid var(--accent) }
+#lm-results { overflow: auto; overscroll-behavior: contain }
+#lm-results button { width: 100%; justify-content: space-between; padding: .6rem .75rem; font-weight: 700; outline-offset: -2px }
+#lm-results small, #lm-results code { display: block; font-size: .82rem; font-weight: 400; color: var(--muted) }
+button#lm-name, #lm-picker button:hover, #lm-results button[aria-current="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)) }
+button#lm-name:hover, #lm-results button[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)) }
+#lm-results button[aria-current="true"]::after { content: "✓" }
+@media (max-width: 900px) {
+  #lm-picker { inset: auto 0 var(--bottom, 0px); width: 100%; max-height: min(80dvh, var(--visible-height, 100dvh)); border-radius: 20px 20px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)) }
+  #lm-picker::backdrop { background: color-mix(in srgb, var(--fg) 40%, transparent) }
+}
+
 /* The pages under the header */
 .lm-main { padding: 1rem 1.25rem; min-width: 0 }
 .lm-page { min-width: 0 }

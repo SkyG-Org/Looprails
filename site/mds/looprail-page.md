@@ -37,6 +37,8 @@ The feature flag [`features.enable_new_render`](configuration.md#feature-flags),
 
 - Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
 - It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, the bar of a dive, below, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
+- When a folder has more than one looprail that loads, select the name in the header to switch files. Search by name or description. A check marks the current file, and paths distinguish looprails with the same name.
+  - Switching keeps you on Line map, State or Setup and clears the selected step. Back and Forward restore the file and page together.
 - The Line map draws the line from `inputs` to `outputs`, one stop per step, under a bar that sums it up, as "8 steps in 6 stages · up to 4 at once · 2 gates". A folded Key to the map under it names each shape and mark.
   - It runs left to right when it fits its box, and top to bottom when it does not, such as on a phone. The page itself never scrolls sideways.
   - Steps that run at once sit side by side, a [gate](glossary.md#gate) has a bar across the line, and a step with a [`when`](glossary.md#when) a dashed ring. A dashed arrow goes back to the step its [`on_fail`](glossary.md#on_fail) names.

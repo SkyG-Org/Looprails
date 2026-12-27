@@ -342,9 +342,126 @@ namespace looprail.linemap.app {
     settle(was !== place.page + '|' + place.file + '|' + place.at.join('/'));
   }
 
+  function switchFile(file: string): void {
+    if (file === place.file) return;
+    place = { ...address.start(data.doc()), file, page: place.page, layers: place.layers };
+    render(true);
+    write(true);
+    settle(true);
+  }
+
+  function picker(): void {
+    const d = data.doc();
+    const files = data.keys(d);
+    const dialog = document.querySelector<HTMLDialogElement>('#lm-picker')!;
+    if (files.length < 2) {
+      dialog.remove();
+      return;
+    }
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.id = 'lm-name';
+    document.getElementById('lm-name')!.replaceWith(trigger);
+
+    const search = dialog.querySelector('input')!;
+    const results = document.getElementById('lm-results')!;
+    const status = results.querySelector('[role=status]')!;
+    const { open, close } = looprail.kit.headerDialog(trigger, dialog);
+    const names = new Set<string>();
+    const repeated = new Set<string>();
+    for (const file of files) {
+      const name = d.files[file].name;
+      if (names.has(name)) repeated.add(name);
+      names.add(name);
+    }
+    const rows = files.map((file) => {
+      const f = d.files[file];
+      const row = document.createElement('button');
+      row.type = 'button';
+      const label = document.createElement('span');
+      label.textContent = f.name;
+      if (f.description) {
+        const description = document.createElement('small');
+        description.textContent = f.description;
+        label.append(description);
+      }
+      if (repeated.has(f.name)) {
+        const path = document.createElement('code');
+        path.textContent = f.path;
+        label.append(path);
+      }
+      row.append(label);
+      row.addEventListener('click', () => {
+        close();
+        switchFile(file);
+      });
+      results.append(row);
+      return { row, file, text: (f.name + ' ' + (f.description || '')).toLowerCase() };
+    });
+    const filter = (): void => {
+      const query = search.value.trim().toLowerCase();
+      for (const { row, text } of rows) row.hidden = !text.includes(query);
+      const message = rows.some(({ row }) => !row.hidden) ? '' : 'No matching looprails';
+      if (status.textContent !== message) status.textContent = message;
+      results.scrollTop = 0;
+    };
+    // The keyboard can shrink and pan the visual viewport without
+    // resizing the layout viewport that positions the fixed dialog.
+    const viewport = window.visualViewport;
+    const position = (): void => {
+      const rect = trigger.getBoundingClientRect();
+      const offset = viewport?.offsetTop ?? 0;
+      const height = viewport?.height ?? window.innerHeight;
+      const top = Math.max(rect.bottom, offset) + 8;
+      dialog.style.setProperty('--left', rect.left + 'px');
+      dialog.style.setProperty('--top', top + 'px');
+      dialog.style.setProperty('--space-below', offset + height - top - 8 + 'px');
+      dialog.style.setProperty('--visible-height', height + 'px');
+      dialog.style.setProperty('--bottom', Math.max(0, window.innerHeight - height - offset) + 'px');
+    };
+    trigger.addEventListener('click', () => {
+      search.value = '';
+      filter();
+      for (const { row, file } of rows) row.setAttribute('aria-current', String(file === place.file));
+      position();
+      open();
+      results.scrollTop = 0;
+      if (matchMedia('(width > 900px)').matches) search.focus();
+    });
+    const reposition = (): void => {
+      if (dialog.open) position();
+    };
+    window.addEventListener('resize', reposition);
+    viewport?.addEventListener('resize', reposition);
+    viewport?.addEventListener('scroll', reposition);
+    window.addEventListener('popstate', () => {
+      if (dialog.open) close();
+    });
+    search.addEventListener('input', filter);
+    dialog.querySelector('button')!.addEventListener('click', close);
+    dialog.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      const down = e.key === 'ArrowDown';
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      } else if (e.key === 'Enter' && e.target === search) {
+        rows.find(({ row }) => !row.hidden)?.row.click();
+      } else if (down || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const visible = rows.filter(({ row }) => !row.hidden);
+        const i = visible.findIndex(({ row }) => row === e.target);
+        const next = down ? i + 1 : i < 0 ? visible.length - 1 : i - 1;
+        (visible[next]?.row || search).focus();
+      }
+    });
+  }
+
   function start(): void {
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     looprail.linemap.syntax.hide(data.doc().hidden);
+    picker();
     place = address.read(location.hash, data.doc());
     render();
     settle(true);
