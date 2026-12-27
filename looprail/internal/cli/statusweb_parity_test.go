@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
 )
@@ -188,7 +189,7 @@ func jsonOf(v any) any {
 // records the trail and the notes are drawn from. Both read the run's
 // events and logs, so they differ only in what logs/ does not keep, the
 // text of a file an agent read or wrote, and when the page heard an item
-// start. It checks with testdata/status.js that the status page draws the
+// start. It checks with testdata/status.ts that the status page draws the
 // episodes, the notes, the for_each items by name and the question to
 // answer. The status page answers the question, which closes on the run
 // page, and the run goes on to its end.
@@ -213,7 +214,7 @@ func TestStatusWebShowsWhatRunWebShows(t *testing.T) {
 	if run, _ := statusSnap["run"].(map[string]any); run["controls"] != true {
 		t.Errorf("the status page offers no controls: %v", run)
 	}
-	drawStatusIn(t, p.status.url, "testdata/status.js")
+	drawStatusIn(t, p.status.url, "status.ts")
 
 	if code, body := (&webRun{t: t, url: p.status.url}).post(map[string]any{"id": reqs[0].(map[string]any)["id"], "text": "yes"}); code != http.StatusOK {
 		t.Fatalf("an answer posted to the status page: %d %v", code, body)
@@ -515,7 +516,7 @@ func differ(path string, a, b any, diffs *[]string) {
 // TestStatusWebShowsAFailureAsRunWebDoes follows a run that stops on a
 // failed step on both pages: the status page's failure question carries all
 // the run page's does, its error, the end of its output and its log
-// folder. It checks with testdata/status-failure.js that the failure shows
+// folder. It checks with testdata/status-failure.ts that the failure shows
 // in the failure bar and in the failure modal, whole and with the choices
 // that answer it, which the step's button opens too, and the status page
 // answers it.
@@ -531,7 +532,7 @@ func TestStatusWebShowsAFailureAsRunWebDoes(t *testing.T) {
 		t.Errorf("the status page's failure question %v", got)
 	}
 	agreed(t, "while the run asks", run.url, status.url, keptLines(searchRecords(t, run.url)))
-	drawStatusIn(t, status.url, "testdata/status-failure.js")
+	drawStatusIn(t, status.url, "status-failure.ts")
 	if code, body := (&webRun{t: t, url: status.url}).post(map[string]any{"id": got["id"], "action": "skip"}); code != http.StatusOK {
 		t.Fatalf("the status page's skip: %d %v", code, body)
 	}
@@ -578,14 +579,14 @@ func drawStatusAt(t *testing.T, url, sub, size, script string, opts ...browserte
 		t.Fatalf("GET the page: %s, %v", resp.Status, err)
 	}
 	fed, _ := json.Marshal(map[string]any{"snapshot": snap, "records": records, "views": viewsNow(t, url)})
-	scripts := "<script>window.statusFed = " + string(fed) + "; window.testDesign = window.statusFed.snapshot.design;</script>"
-	for _, path := range []string{"../front/render/testdata/live-prelude.js", script} {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		scripts += "<script>" + string(b) + "</script>"
+	prelude, err := os.ReadFile("../front/render/testdata/live-prelude.js")
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkJS := checkts.CompileChecks(t, "testdata", script)
+	scripts := "<script>window.statusFed = " + string(fed) + "; window.testDesign = window.statusFed.snapshot.design;</script>" +
+		"<script>" + string(prelude) + "</script>" +
+		"<script>" + checkJS + "</script>"
 	file := filepath.Join(t.TempDir(), "status.html")
 	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+scripts, 1)), 0o600); err != nil {
 		t.Fatal(err)
@@ -593,12 +594,24 @@ func drawStatusAt(t *testing.T, url, sub, size, script string, opts ...browserte
 	browsertest.Browse(t, 20*time.Second, size, "file://"+file, opts...)
 }
 
+// TestStatusWebCheckScriptsTypeCheck verifies that all TypeScript check
+// scripts in testdata/ compile cleanly under strict mode with the shared
+// testkit, even when Chromium tests are skipped.
+func TestStatusWebCheckScriptsTypeCheck(t *testing.T) {
+	t.Parallel()
+	for _, script := range []string{"status.ts", "status-simple-switch.ts", "status-failure.ts", "status-gone.ts"} {
+		if js := checkts.CompileChecks(t, "testdata", script); js == "" {
+			t.Errorf("%s compiled to empty output", script)
+		}
+	}
+}
+
 // TestStatusWebPageDrawsARunWhoseFileIsGone deletes a run's looprail file once
-// the run started, and checks with testdata/status-gone.js that the page
+// the run started, and checks with testdata/status-gone.ts that the page
 // status --web serves still draws the Line and the Setup, from the run's
 // design event. The Expert page it serves beside the Simple page, which
 // opens first, switches to the Simple page, as
-// testdata/status-simple-switch.js checks, from a header that fits a
+// testdata/status-simple-switch.ts checks, from a header that fits a
 // 390px window, light and dark.
 func TestStatusWebPageDrawsARunWhoseFileIsGone(t *testing.T) {
 	browsertest.Chromium(t)
@@ -630,13 +643,13 @@ ask = "Go on?"
 	}
 	status := startStatusWeb(t, nil, dir)
 	follow(t, status.url).findRequest(t, "question")
-	drawStatus(t, status.url, "testdata/status-gone.js")
+	drawStatus(t, status.url, "status-gone.ts")
 	if _, page := fetch(t, status.url); !strings.Contains(page, `href="expert#overview~line"`) {
 		t.Error("the status --web page does not open on the Simple page, with its selector's Expert")
 	}
 	for name, opts := range map[string][]browsertest.Option{"light": nil, "dark": {browsertest.Dark}} {
 		t.Run("the Expert page switches to the Simple page at 390px, "+name, func(t *testing.T) {
-			drawStatusAt(t, status.url, "expert?node=ask", "390,844", "testdata/status-simple-switch.js", opts...)
+			drawStatusAt(t, status.url, "expert?node=ask", "390,844", "status-simple-switch.ts", opts...)
 		})
 	}
 	run.post(map[string]any{"id": asked["id"], "text": "yes"})
