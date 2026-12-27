@@ -192,9 +192,8 @@ namespace looprail.markdown {
   // true on a page with no run: looprail.live, which only the live page
   // carries, so it is a check at run time.
   function briefRefs(path?: string): Refs | true {
-    const page = looprail as { live?: { refs?(path: string): Refs | null } };
-    const live = page.live;
-    return (live && live.refs && path && live.refs(path)) || true;
+    const live = looprail.live;
+    return (live && typeof live.refs === 'function' && path && live.refs(path)) || true;
   }
 
   // prose says whether a value reads as text to render, not as data: a

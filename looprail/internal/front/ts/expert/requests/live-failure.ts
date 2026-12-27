@@ -84,10 +84,10 @@ namespace looprail.failure {
   const had: Record<string, boolean> = {};
   let sig = { head: '', ev: '', foot: '' };
 
-  const req = looprail.requests;
-  const el = req.el;
-  const nameOf = req.nameOf;
-  const button = req.buttons('lrf');
+  const ans = looprail.answer;
+  const el = ans.el;
+  const nameOf = ans.nameOf;
+  const button = ans.buttons('lrf');
 
   export function isFailure(r: LooprailRequestView): boolean {
     return r.kind === 'question' && !r.about && !!r.failure;
@@ -175,7 +175,7 @@ namespace looprail.failure {
     if (v && v.started && v.finished) sub.push('ran ' + looprail.format.elapsed(v.started, v.finished));
     sub.push(r.elsewhere ? 'answered where the run was started' : 'the run waits for your answer');
     tt.append(title, el('p', 'lrq-sub', sub.join(' · ')));
-    const shut = req.closer(
+    const shut = ans.closer(
       'lrq-x',
       'lrf',
       r.elsewhere ? 'Close' : 'Answer later',
@@ -473,13 +473,13 @@ namespace looprail.failure {
     tell();
     if (shown === r.id && parts) parts.modal.busy(true);
     paint();
-    req.post(r.id, body, {
+    ans.post(r.id, body, {
       taken: () => {
         looprail.modal.toast('Sent: ' + what + '.');
         delete drafts[r.id];
         delete composer[r.id];
         delete fixes[r.id];
-        if (shown === r.id) req.moveOn(r.id);
+        if (shown === r.id) looprail.requests.moveOn(r.id);
       },
       refused: (_res, words) => {
         sent.delete(r.id);
@@ -487,7 +487,7 @@ namespace looprail.failure {
         if (shown !== r.id) return;
         paint();
         say(words);
-        if (parts) req.refocus(parts.sheet, first());
+        if (parts) ans.refocus(parts.sheet, first());
       },
     });
   }

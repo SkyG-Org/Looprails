@@ -846,7 +846,7 @@ namespace looprail.live {
     repaint,
     opTouch,
     moved(from, to) {
-      document.dispatchEvent(new CustomEvent('looprail-moved', { detail: { from, to } }));
+      looprail.dom.emit('looprail-moved', { from, to });
     },
     record(r) {
       hearers.forEach((fn) => safely(() => fn(r)));
@@ -1583,7 +1583,7 @@ namespace looprail.live {
   }
 
   export function answerAt(path: string, item?: number | null): boolean {
-    return !document.dispatchEvent(new CustomEvent('looprail-answer', { cancelable: true, detail: { path, item } }));
+    return !looprail.dom.emit('looprail-answer', { path, item }, { cancelable: true });
   }
 
   export function run(): LooprailRunView {

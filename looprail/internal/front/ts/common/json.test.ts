@@ -3,10 +3,12 @@
 // the helpers a line uses.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { load } from '../load.ts';
 
-const J = load('common/escape', 'common/kit', 'common/values', 'common/json').json;
+const J = load('common/escape', 'common/dom', 'common/kit', 'common/values', 'common/json').json;
 
 type JSONCase = {
   name: string;
@@ -146,4 +148,45 @@ test('a Trail input follows the 80-character rule: its line inline when it fits,
   const over = { s: 'x'.repeat(J.LINE - 7) };
   assert.equal(JSON.stringify(over).length, J.LINE + 1);
   assert.equal(J.value(over, { label: given }).startsWith('<button type="button" class="jv jv-chip"'), true);
+});
+
+test('valueEl and view construct identical DOM via looprail.dom for every shared case', () => {
+  const modules = process.env.LOOPRAIL_PAGE_MODULES;
+  if (!modules) throw new Error('LOOPRAIL_PAGE_MODULES is required to run json DOM tests');
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require(path.join(modules, 'jsdom')) as {
+    JSDOM: new (html: string) => {
+      window: {
+        document: Document;
+        Node: typeof Node;
+        Element: typeof Element;
+        HTMLElement: typeof HTMLElement;
+        HTMLInputElement: typeof HTMLInputElement;
+        HTMLButtonElement: typeof HTMLButtonElement;
+        HTMLSelectElement: typeof HTMLSelectElement;
+        HTMLTextAreaElement: typeof HTMLTextAreaElement;
+        HTMLDetailsElement: typeof HTMLDetailsElement;
+        HTMLOptionElement: typeof HTMLOptionElement;
+      };
+    };
+  };
+  const w = new JSDOM('<!doctype html><html><body></body></html>').window;
+  Object.assign(globalThis, {
+    document: w.document,
+    Node: w.Node,
+    Element: w.Element,
+    HTMLElement: w.HTMLElement,
+    HTMLInputElement: w.HTMLInputElement,
+    HTMLButtonElement: w.HTMLButtonElement,
+    HTMLSelectElement: w.HTMLSelectElement,
+    HTMLTextAreaElement: w.HTMLTextAreaElement,
+    HTMLDetailsElement: w.HTMLDetailsElement,
+    HTMLOptionElement: w.HTMLOptionElement,
+  });
+  for (const c of cases) {
+    const el = c.component ? J.valueEl(c.value, c.component) : J.view(c.value, c.opts);
+    const expected = new JSDOM('<!doctype html><html><body>' + c.html + '</body></html>').window.document.body.firstElementChild;
+    assert.ok(expected, c.name);
+    assert.equal(el.isEqualNode(expected), true, c.name + '\nactual:   ' + el.outerHTML + '\nexpected: ' + expected.outerHTML);
+  }
 });

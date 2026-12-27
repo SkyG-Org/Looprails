@@ -28,7 +28,7 @@
 // document, with { mode }, each time it drew the notes again, and
 // looprail-note, with { key, loop, record, note, line }, after a click on
 // a note line opened its node.
-namespace looprail.liveNotes {
+namespace looprail.notes {
   // A Drawn is a node drawn on the Line, with the element its note goes in
   // (host) and the one it goes before (at), if any.
   interface Drawn extends looprail.notesModel.Node {
@@ -43,7 +43,7 @@ namespace looprail.liveNotes {
     const N = looprail.nodes;
     const M = looprail.items;
     const X = looprail.notesModel;
-    const hasLine = looprail.line;
+    const hasLine = looprail.pageLine.line;
     const hasRoot = document.querySelector<HTMLElement>('.railhost .line');
     if (!hasLine || !hasRoot) return;
     const line: LooprailLine = hasLine;
@@ -199,7 +199,7 @@ namespace looprail.liveNotes {
         if (anchor) settle(anchor);
       }
       refocus();
-      document.dispatchEvent(new CustomEvent('looprail-notes', { detail: { mode } }));
+      looprail.dom.emit('looprail-notes', { mode });
     }
 
     function queue(): void {
@@ -239,8 +239,7 @@ namespace looprail.liveNotes {
       if (to) to.focus({ preventScroll: true });
     }
     root.addEventListener('focusin', (e) => {
-      const t = e.target as Element | null;
-      const b = t && t.closest ? t.closest<HTMLElement>('.ln-l') : null;
+      const b = looprail.dom.closestEl(e.target, '.ln-l');
       const note = b && noteOf(b);
       focused = b && note ? { note: note.dataset.noteKey || '', record: b.dataset.record || '' } : null;
     });
@@ -252,7 +251,8 @@ namespace looprail.liveNotes {
           (es) => {
             es.forEach((x) => {
               if (!x.isIntersecting) return;
-              const e = x.target as HTMLElement;
+              const e = looprail.dom.asElement(x.target);
+              if (!e) return;
               const ks = keysOf(e);
               if (seeing) seeing.unobserve(e);
               observed.delete(e);
@@ -358,8 +358,7 @@ namespace looprail.liveNotes {
     document.addEventListener(
       'click',
       (e) => {
-        const t = e.target as Element | null;
-        const b = t && t.closest ? t.closest<HTMLElement>('.railhost .line .ln-l') : null;
+        const b = looprail.dom.closestEl(e.target, '.railhost .line .ln-l');
         if (!b) return;
         e.stopPropagation();
         e.preventDefault();
@@ -370,7 +369,7 @@ namespace looprail.liveNotes {
         if (!N.open(k, loop, what, b.dataset.file) && note && note.dataset.noteKey && note.dataset.noteKey !== k) {
           N.open(note.dataset.noteKey, Number(note.dataset.noteLoop) || null, 'detail');
         }
-        document.dispatchEvent(new CustomEvent('looprail-note', { detail: { key: k, loop, record: b.dataset.record || '', note, line: b } }));
+        looprail.dom.emit('looprail-note', { key: k, loop, record: b.dataset.record || '', note, line: b });
       },
       true,
     );
@@ -400,8 +399,7 @@ namespace looprail.liveNotes {
     }
     root.addEventListener('animationend', (e) => {
       if (!/^ln-ping/.test(e.animationName)) return;
-      const t = e.target as Element | null;
-      const n = t && t.closest('.ln-ping');
+      const n = looprail.dom.closestEl(e.target, '.ln-ping');
       if (n) n.classList.remove('ln-ping');
     });
     L.onRecord((r) => {

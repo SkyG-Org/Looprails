@@ -226,7 +226,9 @@ namespace looprail.nodes {
 
   // line is the Line, which open makes sure is there before it routes.
   function line(): LooprailLine {
-    return looprail.line as LooprailLine;
+    const ln = looprail.pageLine.line;
+    if (!ln) throw new Error('missing pageLine');
+    return ln;
   }
 
   // stopOf is the drawn stop nearest the node k, and the key of the step
@@ -320,7 +322,7 @@ namespace looprail.nodes {
   export function open(k: string, loop?: number | null, what?: What, file?: string | null, quiet?: boolean): HTMLElement | null {
     const M = looprail.items;
     const L = looprail.live;
-    const ln = looprail.line;
+    const ln = looprail.pageLine.line;
     if (!M || !ln || !L || !host()) return null;
     const v = L.step(k.replace(/\[\d+\]$/, ''));
     if (!kept(v, loop)) return null;
@@ -365,8 +367,8 @@ namespace looprail.nodes {
   }
 
   function reopened(): void {
-    if (!opened || Date.now() > opened.until || !opened.to.isConnected || !looprail.line) return;
-    looprail.line.reveal(opened.to, true);
+    if (!opened || Date.now() > opened.until || !opened.to.isConnected || !looprail.pageLine.line) return;
+    looprail.pageLine.line.reveal(opened.to, true);
   }
 
   // ---- drawn again

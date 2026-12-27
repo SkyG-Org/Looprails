@@ -59,7 +59,7 @@
 namespace looprail.confirm {
   // Asked is the request c live-requests.js gives, with what this script
   // keeps on it: view, the parts it draws, and cf, what they hold.
-  export interface Asked extends looprail.requests.Answering {
+  export interface Asked extends looprail.answer.Answering {
     view?: { head: HTMLElement; body: HTMLElement; foot: HTMLElement };
     cf?: Form;
     close(): void;
@@ -150,7 +150,7 @@ namespace looprail.confirm {
     { key: 'limits', title: 'Limits' },
   ];
 
-  const req = looprail.requests;
+  const req = looprail.answer;
   const el = req.el;
   const button = req.buttons('lrc', 'btn');
 

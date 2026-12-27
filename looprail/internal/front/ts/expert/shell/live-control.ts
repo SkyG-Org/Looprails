@@ -12,7 +12,7 @@
 // marked aria-disabled, and takes no click. The modal closes itself when
 // the controls leave, as when the run ends. This script may load before
 // live-modal.js, so it makes the modal at ready time, never as it loads.
-namespace looprail.liveControl {
+namespace looprail.control {
   const ASK = 'Stop the run?';
   const KILL = 'Its running steps end at once, with no grace. The run keeps its checkpoint, so you can continue it later.';
 

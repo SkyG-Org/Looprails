@@ -137,8 +137,7 @@ namespace looprail.signal {
     if (!live) return;
     if (looprail.modal) make();
     document.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement | null;
-      const b = t && t.closest ? t.closest<HTMLElement>('button[data-signal]') : null;
+      const b = looprail.dom.closestEl(e.target, 'button[data-signal]');
       if (!b || !modal || !ui) return;
       e.preventDefault();
       ask(ui, b);

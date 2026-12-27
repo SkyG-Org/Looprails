@@ -12,12 +12,12 @@
 // step it stands for and the loop of the run it shows (data-node,
 // data-loop), or, standing for several executions, every one of their
 // keys (data-nodes), for live-nodes.
-namespace looprail.liveRuns {
+namespace looprail.runs {
   looprail.kit.ready(() => {
     const L = looprail.live;
     const D = looprail.detail;
     const M = looprail.items;
-    const hasLine = looprail.line;
+    const hasLine = looprail.pageLine.line;
     const hasRoot = document.querySelector('.railhost .line');
     if (!hasLine || !hasRoot) return;
     const line: LooprailLine = hasLine;
@@ -43,7 +43,9 @@ namespace looprail.liveRuns {
     }
     // runOf is the run of runs(v) that sel is; every kept run is one.
     function runOf(v: LooprailStepView, sel: number | null): looprail.items.RunRef {
-      return M.runs(v).filter((r) => r.sel === sel)[0] as looprail.items.RunRef;
+      const found = M.runs(v).find((r) => r.sel === sel);
+      if (!found) throw new Error('missing run for ' + (v.name ?? ''));
+      return found;
     }
 
     // reason is what failed in the run of a gate that sent its run back: its
@@ -94,7 +96,7 @@ namespace looprail.liveRuns {
         if (i === 1 && v.dropped) h += '<span class="rl-run-gap" title="The server keeps a step\'s first run and its latest only">' + E(v.dropped) + ' not kept</span>';
         const on = x.sel === chosen;
         // The server sends every run with its status.
-        const st = x.status as string;
+        const st = x.status ?? '';
         h +=
           '<button type="button" class="rl-run st-' +
           E(st) +
@@ -135,7 +137,7 @@ namespace looprail.liveRuns {
       said.className = 'rl-fe-was';
       said.textContent = cap(M.said(runOf(v, chosen))) + ', an earlier run, as it ended.';
       // The server sends every step view with its path.
-      p.replaceChildren(said, D.body(Object.assign({}, a, { name: v.name, path: v.path, kind: v.kind }), v.path as string));
+      p.replaceChildren(said, D.body(Object.assign({}, a, { name: v.name, path: v.path, kind: v.kind }), v.path ?? ''));
     }
 
     // repeats is whether a looprail step above the step s runs per item, so
@@ -164,10 +166,10 @@ namespace looprail.liveRuns {
     function paint(): void {
       let redraw = false;
       root.querySelectorAll<HTMLElement>('.rl-item[data-path]').forEach((it) => {
-        const x = L.executions(it.dataset.path as string);
-        const s = line.step(it.dataset.id as string);
+        const x = L.executions(it.dataset.path ?? '');
+        const s = line.step(it.dataset.id ?? '');
         // Every stop line.ts draws has its row and its text.
-        const tx = it.querySelector(':scope > .rl-row .rl-tx') as HTMLElement;
+        const tx = looprail.dom.must(':scope > .rl-row .rl-tx', it);
         const taken = s && s.onFail ? x.reduce((n, v) => n + M.backs(v).n, 0) : 0;
         if (String(taken || '') !== (it.dataset.taken || '')) {
           if (taken) it.dataset.taken = String(taken);
@@ -175,9 +177,9 @@ namespace looprail.liveRuns {
           redraw = true;
         }
         const v = x.length === 1 ? x[0] : null;
-        let chosen = v ? M.sel.get(v.name as string) : null;
+        let chosen = v ? M.sel.get(v.name ?? '') : null;
         if (v && chosen !== undefined && chosen !== null && !(v.attempts && v.attempts[chosen])) {
-          M.sel.delete(v.name as string);
+          M.sel.delete(v.name ?? '');
           chosen = null;
         }
         const pick = chosen === undefined ? null : chosen;
@@ -194,7 +196,7 @@ namespace looprail.liveRuns {
             box = document.createElement('div');
             box.className = 'rl-runbox';
             box.dataset.el = 'run-switcher';
-            (tx.querySelector('.rl-l1') as HTMLElement).after(box);
+            looprail.dom.must('.rl-l1', tx).after(box);
           }
           if (box.dataset.sig !== html) {
             box.dataset.sig = html;
@@ -214,14 +216,14 @@ namespace looprail.liveRuns {
     document.addEventListener(
       'click',
       (e) => {
-        const t = e.target as HTMLElement;
-        const b = t.closest ? t.closest<HTMLElement>('.railhost .line .rl-run') : null;
+        const b = looprail.dom.closestEl(e.target, '.railhost .line .rl-run');
         if (!b) return;
         e.stopPropagation();
-        const it = b.closest('.rl-item') as HTMLElement;
-        const x = L.executions(it.dataset.path as string);
+        const it = b.closest<HTMLElement>('.rl-item');
+        if (!it) return;
+        const x = L.executions(it.dataset.path ?? '');
         if (x.length !== 1) return;
-        const name = x[0].name as string;
+        const name = x[0].name ?? '';
         if (b.dataset.run === '') M.sel.delete(name);
         else M.sel.set(name, Number(b.dataset.run));
         document.dispatchEvent(new Event('looprail-rows'));

@@ -78,34 +78,93 @@ namespace looprail.theme {
   }
 
 
+  // Labels for each choice option, in the same order as values.
+  const modeOptions: readonly [string, string][] = [
+    ['auto', 'Auto — follow this device'],
+    ['light', 'Light'],
+    ['dark', 'Dark'],
+  ];
+  const styleOptions: readonly [string, string][] = [
+    ['autumn', 'Autumn — the default'],
+    ['hearth', 'Hearth — autumn, warmer'],
+    ['oat', 'Oat — autumn, softer'],
+    ['ink-and-cream', 'Ink & Cream — higher contrast'],
+    ['clay', 'Clay — terracotta'],
+    ['moss', 'Moss — olive'],
+    ['plum', 'Plum — dusty plum'],
+    ['harbour', 'Harbour — slate blue'],
+    ['tidewater', 'Tidewater — sea green'],
+    ['kingfisher', 'Kingfisher — warm page, cool controls'],
+    ['letterpress', 'Letterpress — neutral paper'],
+  ];
+  const visionOptions: readonly [string, string][] = [
+    ['none', 'Standard colours'],
+    ['protanopia', 'Protanopia — red-weak'],
+    ['deuteranopia', 'Deuteranopia — green-weak'],
+    ['tritanopia', 'Tritanopia — blue-weak'],
+  ];
+  const pageSwatches = ['--bg', '--panel', '--card', '--accent', '--fg'];
+  const kindSwatches = [
+    '--f-shell',
+    '--f-shell-gate',
+    '--f-agent',
+    '--f-agent-gate',
+    '--f-decision-model',
+    '--f-human',
+    '--f-api',
+    '--f-mcp',
+    '--f-looprail',
+    '--f-wait',
+    '--f-inputs',
+    '--f-script',
+  ];
+
   // start wires the page's Theme button, when it has one, to a dialog it
   // adds to the body.
   function start(): void {
+    const D = looprail.dom;
     const root = document.documentElement;
     const opener = document.getElementById('theme-open');
     if (!opener) return;
-    const dlg = document.createElement('dialog');
-    dlg.className = 'thm';
-    dlg.id = 'theme-dialog';
-    dlg.setAttribute('aria-labelledby', 'thm-title');
-    // Its options are the values above, in the same order.
-    dlg.innerHTML = `<div class="thm-head"><h2 id="thm-title">Theme</h2><button class="thm-x" type="button" data-thm-close aria-label="Close">×</button></div>
-<div class="thm-body">
-<div class="thm-row"><label for="thm-mode">Mode</label>
-<select id="thm-mode" data-thm="mode" aria-describedby="thm-mode-hint"><option value="auto">Auto — follow this device</option><option value="light">Light</option><option value="dark">Dark</option></select>
-<p class="thm-hint" id="thm-mode-hint" data-thm-device></p></div>
-<div class="thm-row"><label for="thm-style">Style</label>
-<select id="thm-style" data-thm="style"><option value="autumn">Autumn — the default</option><option value="hearth">Hearth — autumn, warmer</option><option value="oat">Oat — autumn, softer</option><option value="ink-and-cream">Ink &amp; Cream — higher contrast</option><option value="clay">Clay — terracotta</option><option value="moss">Moss — olive</option><option value="plum">Plum — dusty plum</option><option value="harbour">Harbour — slate blue</option><option value="tidewater">Tidewater — sea green</option><option value="kingfisher">Kingfisher — warm page, cool controls</option><option value="letterpress">Letterpress — neutral paper</option></select>
-<div class="thm-sw" aria-hidden="true"><i style="background:var(--bg)"></i><i style="background:var(--panel)"></i><i style="background:var(--card)"></i><i style="background:var(--accent)"></i><i style="background:var(--fg)"></i><span class="gap"></span><i class="k" style="background:var(--f-shell)"></i><i class="k" style="background:var(--f-shell-gate)"></i><i class="k" style="background:var(--f-agent)"></i><i class="k" style="background:var(--f-agent-gate)"></i><i class="k" style="background:var(--f-decision-model)"></i><i class="k" style="background:var(--f-human)"></i><i class="k" style="background:var(--f-api)"></i><i class="k" style="background:var(--f-mcp)"></i><i class="k" style="background:var(--f-looprail)"></i><i class="k" style="background:var(--f-wait)"></i><i class="k" style="background:var(--f-inputs)"></i><i class="k" style="background:var(--f-script)"></i></div></div>
-<div class="thm-row"><label for="thm-vision">Colour vision</label>
-<select id="thm-vision" data-thm="vision" aria-describedby="thm-vision-hint"><option value="none">Standard colours</option><option value="protanopia">Protanopia — red-weak</option><option value="deuteranopia">Deuteranopia — green-weak</option><option value="tritanopia">Tritanopia — blue-weak</option></select>
-<p class="thm-hint" id="thm-vision-hint">Moves the step-kind and state colours further apart. The page, text and buttons keep the style.</p></div>
-</div>
-<div class="thm-foot"><p class="thm-status" role="status" data-thm-status></p><button type="button" data-thm-reset>Reset</button><button type="button" data-thm-close>Done</button></div>`;;
+    const options = (list: readonly [string, string][]): HTMLOptionElement[] => list.map(([value, label]) => D.el('option', { value }, label));
+    const closeX = D.el('button', { class: 'thm-x', type: 'button', 'data-thm-close': true, 'aria-label': 'Close' }, '×');
+    const modeSel = D.el('select', { id: 'thm-mode', 'data-thm': 'mode', 'aria-describedby': 'thm-mode-hint' }, options(modeOptions));
+    const deviceHint = D.el('p', { class: 'thm-hint', id: 'thm-mode-hint', 'data-thm-device': true });
+    const styleSel = D.el('select', { id: 'thm-style', 'data-thm': 'style' }, options(styleOptions));
+    const swatches = D.el(
+      'div',
+      { class: 'thm-sw', 'aria-hidden': 'true' },
+      pageSwatches.map((v) => D.el('i', { style: 'background:var(' + v + ')' })),
+      D.el('span', { class: 'gap' }),
+      kindSwatches.map((v) => D.el('i', { class: 'k', style: 'background:var(' + v + ')' })),
+    );
+    const visionSel = D.el('select', { id: 'thm-vision', 'data-thm': 'vision', 'aria-describedby': 'thm-vision-hint' }, options(visionOptions));
+    const status = D.el('p', { class: 'thm-status', role: 'status', 'data-thm-status': true });
+    const resetBtn = D.el('button', { type: 'button', 'data-thm-reset': true }, 'Reset');
+    const doneBtn = D.el('button', { type: 'button', 'data-thm-close': true }, 'Done');
+    const dlg = D.el(
+      'dialog',
+      { class: 'thm', id: 'theme-dialog', 'aria-labelledby': 'thm-title' },
+      D.frag(
+        D.el('div', { class: 'thm-head' }, D.el('h2', { id: 'thm-title' }, 'Theme'), closeX),
+        D.el(
+          'div',
+          { class: 'thm-body' },
+          D.el('div', { class: 'thm-row' }, D.el('label', { for: 'thm-mode' }, 'Mode'), modeSel, deviceHint),
+          D.el('div', { class: 'thm-row' }, D.el('label', { for: 'thm-style' }, 'Style'), styleSel, swatches),
+          D.el(
+            'div',
+            { class: 'thm-row' },
+            D.el('label', { for: 'thm-vision' }, 'Colour vision'),
+            visionSel,
+            D.el('p', { class: 'thm-hint', id: 'thm-vision-hint' }, 'Moves the step-kind and state colours further apart. The page, text and buttons keep the style.'),
+          ),
+        ),
+        D.el('div', { class: 'thm-foot' }, status, resetBtn, doneBtn),
+      ),
+    );
     document.body.appendChild(dlg);
-    const sel = {} as Record<Choice, HTMLSelectElement>;
-    for (const c of choices) sel[c] = dlg.querySelector<HTMLSelectElement>('[data-thm="' + c + '"]')!;
-    const status = dlg.querySelector<HTMLElement>('[data-thm-status]')!;
+    const sel: Record<Choice, HTMLSelectElement> = { mode: modeSel, style: styleSel, vision: visionSel };
     const device = window.matchMedia('(prefers-color-scheme: dark)');
     const server = served(root);
     let look = read(root);
@@ -116,7 +175,7 @@ namespace looprail.theme {
     const paint = (): void => {
       apply(root, look);
       for (const c of choices) sel[c].value = look[c];
-      dlg.querySelector('[data-thm-device]')!.textContent = hint(look.mode, device.matches);
+      deviceHint.textContent = hint(look.mode, device.matches);
     };
     const say = (state: string, text: string): void => {
       status.dataset.state = state;
@@ -140,9 +199,10 @@ namespace looprail.theme {
     const post = async (sent: Look): Promise<void> => {
       try {
         const res = await fetch('reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply: 'theme', set: sent }) });
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        const raw: unknown = await res.json().catch(() => ({}));
+        const errText = D.isRecord(raw) && typeof raw.error === 'string' ? raw.error : '';
         if (res.ok) savedSay();
-        else say('error', refused(body.error || 'the server answered ' + res.status));
+        else say('error', refused(errText || 'the server answered ' + res.status));
       } catch {
         say('error', refused('the run’s server did not answer'));
       }
@@ -166,8 +226,8 @@ namespace looprail.theme {
       dialog.open();
       sel.mode.focus();
     });
-    for (const button of dlg.querySelectorAll('[data-thm-close]')) button.addEventListener('click', dialog.close);
-    dlg.querySelector('[data-thm-reset]')!.addEventListener('click', () => {
+    for (const button of [closeX, doneBtn]) button.addEventListener('click', dialog.close);
+    resetBtn.addEventListener('click', () => {
       look = { ...defaults };
       paint();
       save();
@@ -180,7 +240,7 @@ namespace looprail.theme {
       });
     }
     device.addEventListener('change', () => {
-      dlg.querySelector('[data-thm-device]')!.textContent = hint(look.mode, device.matches);
+      deviceHint.textContent = hint(look.mode, device.matches);
     });
     window.addEventListener('resize', () => {
       if (dlg.open) place();

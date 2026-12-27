@@ -58,7 +58,7 @@ namespace looprail.migrate {
   let offered: Offer | null = null;
   let seq = 0;
 
-  const req = looprail.requests;
+  const req = looprail.answer;
   const el = req.el;
   const button = req.buttons('lrm');
 

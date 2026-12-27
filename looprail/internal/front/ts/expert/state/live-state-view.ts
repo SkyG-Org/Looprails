@@ -249,7 +249,7 @@ namespace looprail.stateView {
       const tr = S().el('tr');
       keys.forEach((k) => {
         const td = S().el('td');
-        td.append(cell(it && typeof it === 'object' ? (it as Record<string, unknown>)[k] : k === keys[0] ? it : '', k));
+        td.append(cell(looprail.dom.isRecord(it) ? it[k] : k === keys[0] ? it : '', k));
         tr.append(td);
       });
       tb.append(tr);
@@ -595,7 +595,7 @@ namespace looprail.stateView {
   }
 
   function clicked(e: MouseEvent): void {
-    const b = (e.target as Element).closest<HTMLElement>('button');
+    const b = looprail.dom.closestEl(e.target, 'button');
     if (!b || !ui || !ui.view.contains(b)) return;
     const s = S();
     if (b.dataset.key !== undefined) {
@@ -621,7 +621,7 @@ namespace looprail.stateView {
   // selectors of a page looprail render wrote. A live page's is the
   // server's, which draws the count itself.
   function count(): void {
-    if ((looprail as { live?: unknown }).live) return;
+    if (looprail.live) return;
     let n = 0;
     S()
       .views()
@@ -641,8 +641,8 @@ namespace looprail.stateView {
   // focusOf and refocus keep the focus on the same control across a paint
   // that draws it anew.
   function focusOf(view: HTMLElement): string | null {
-    const a = document.activeElement;
-    return a && view.contains(a) ? (a as HTMLElement).dataset.focus || null : null;
+    const a = looprail.dom.asElement(document.activeElement);
+    return a && view.contains(a) ? a.dataset.focus || null : null;
   }
   function refocus(view: HTMLElement, f: string | null): void {
     if (!f || (document.activeElement && view.contains(document.activeElement) && document.activeElement !== document.body)) return;
@@ -874,9 +874,9 @@ namespace looprail.stateView {
       else count();
     });
     document.addEventListener('looprail-navigation', later);
-    document.addEventListener('looprail-state-open', (e) => {
-      const d = ((e as CustomEvent).detail || {}) as Partial<looprail.state.Target>;
-      aim = { key: d.key || '', entry: d.entry || '' };
+    looprail.dom.on('looprail-state-open', (e) => {
+      const d = e.detail;
+      aim = { key: d?.key || '', entry: d?.entry || '' };
       later();
     });
     paint();

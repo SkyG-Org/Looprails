@@ -125,7 +125,7 @@ namespace looprail.io {
       step: s,
       title: s.name,
       sub: '',
-      html: took(s, last ? (last.name as string) : path),
+      html: took(s, last ? (last.name ?? path) : path),
       state: s.path && state && state.stop ? state.stop(s, path) : null,
       live: !s.path
         ? null
@@ -149,7 +149,7 @@ namespace looprail.io {
       live: {
         sig: JSON.stringify(v) + '|' + (rec ? looprail.items.state(rec, name) : ''),
         // The server sends every step view with its path.
-        make: () => (v && rec ? looprail.detail.body(v, rec.v.path as string) : el('p', 'lv-more', s.name + ' has not run in this run.')),
+        make: () => (v && rec ? looprail.detail.body(v, rec.v.path ?? '') : el('p', 'lv-more', s.name + ' has not run in this run.')),
       },
     };
   }
@@ -199,7 +199,8 @@ namespace looprail.io {
   // buttons, and its links to other steps as plain names, as the modal is
   // the one place a step's details show.
   function copy(e: Element): HTMLElement {
-    const c = e.cloneNode(true) as HTMLElement;
+    const c = looprail.dom.asElement(e.cloneNode(true));
+    if (!c) throw new Error('clone is not an HTMLElement');
     c.querySelectorAll('button, .open, .lv').forEach((b) => {
       b.remove();
     });
@@ -251,8 +252,8 @@ namespace looprail.io {
   function config(card: Element, sec: Element, out: DocumentFragment): void {
     const rs: Row[] = [];
     sec.querySelectorAll(':scope > dl > dt').forEach((dt) => {
-      // A dt of the page's lists always has its dd after it.
-      rs.push({ label: txt(dt), dd: dt.nextElementSibling as Element });
+      const dd = dt.nextElementSibling;
+      if (dd) rs.push({ label: txt(dt), dd });
     });
     const scripts = rs.filter((r) => SCRIPT[r.label]);
     const rest = rs.filter((r) => !SCRIPT[r.label] && !MODEL[r.label]);
@@ -347,7 +348,8 @@ namespace looprail.io {
       // It shows before it is drawn, so a stream opens at its newest line,
       // and a view that cannot be drawn never leaves a half-drawn modal up.
       onOpen: () => {
-        const m = modal as LooprailModalPart;
+        if (!modal) return;
+        const m = modal;
         let ok = false;
         try {
           ok = draw(true);
@@ -381,11 +383,10 @@ namespace looprail.io {
     shut.type = 'button';
     modal.foot.append(shut);
     modal.ov.addEventListener('click', (e) => {
-      const t = e.target as Element;
-      if (t.closest('.lio-x, .lio-close')) close(true);
+      if (looprail.dom.closestEl(e.target, '.lio-x, .lio-close')) close(true);
       // An Answer in the modal gives way to the question it calls up: it
       // closes before the looprail-answer it sends is heard.
-      else if (t.closest('.lv-answer')) close(false);
+      else if (looprail.dom.closestEl(e.target, '.lv-answer')) close(false);
     });
     return modal;
   }
@@ -431,7 +432,7 @@ namespace looprail.io {
   // swap puts the part p in host, and keeps the focus on the button it
   // was on.
   function swap(host: HTMLElement, p: HTMLElement): void {
-    const a = document.activeElement as HTMLElement | null;
+    const a = looprail.dom.asElement(document.activeElement);
     const on = a && host.contains(a) && a.dataset.key ? a.dataset.key : null;
     host.replaceChildren(p);
     if (on === null) return;
@@ -463,7 +464,7 @@ namespace looprail.io {
         return null;
       }
       m.body.scrollTop = 0;
-      (m.sheet.querySelector('.lio-x') as HTMLElement).focus({ preventScroll: true });
+      looprail.dom.asElement(m.sheet.querySelector('.lio-x'))?.focus({ preventScroll: true });
     } else {
       if (looprail.modal.open()) return null;
       shown = key;
@@ -480,7 +481,7 @@ namespace looprail.io {
   // button, else focus goes nowhere.
   export function close(back: boolean): void {
     if (!modal || !isOpen()) return;
-    const a = document.activeElement as HTMLElement | null;
+    const a = looprail.dom.asElement(document.activeElement);
     if (!back && a && modal.sheet.contains(a)) a.blur();
     modal.close(!back);
   }
@@ -494,12 +495,11 @@ namespace looprail.io {
   document.addEventListener(
     'click',
     (e) => {
-      const t = e.target as HTMLElement;
-      const b = t.closest ? t.closest<HTMLElement>('.railhost .line [data-io]') : null;
+      const b = looprail.dom.closestEl(e.target, '.railhost .line [data-io]');
       if (!b) return;
       e.stopPropagation();
       e.preventDefault();
-      open(b.dataset.io as string);
+      open(b.dataset.io ?? '');
     },
     true,
   );
@@ -509,14 +509,14 @@ namespace looprail.io {
   looprail.kit.ready(() => {
     build();
     const root = document.querySelector('.railhost .line');
-    const line = looprail.line;
+    const line = looprail.pageLine.line;
     if (!root || !line) return;
     const paint = (): void => {
       root.querySelectorAll<HTMLElement>('.rl-item[data-id]').forEach((it) => {
         const path = it.dataset.path || '';
-        const id = it.dataset.id as string;
+        const id = it.dataset.id ?? '';
         // Every stop line.ts draws has its row and its text.
-        const tx = it.querySelector(':scope > .rl-row .rl-tx') as HTMLElement;
+        const tx = looprail.dom.must(':scope > .rl-row .rl-tx', it);
         if (tx.querySelector('.rl-iob') || !line.step(id)) return;
         let acts = tx.querySelector(':scope > .rl-acts');
         if (!acts) {

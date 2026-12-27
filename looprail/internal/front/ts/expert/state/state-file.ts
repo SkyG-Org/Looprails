@@ -31,7 +31,8 @@ namespace looprail.stateFile {
     const got = new Map<string, looprail.state.Design | null>();
     designs = got;
     document.querySelectorAll('.view[data-view] > script.statedata').forEach((el) => {
-      const v = el.parentNode as HTMLElement;
+      const v = looprail.dom.asElement(el.parentNode);
+      if (!v) return;
       try {
         got.set(v.dataset.view || '', JSON.parse(el.textContent || '') as looprail.state.Design | null);
       } catch (e) {

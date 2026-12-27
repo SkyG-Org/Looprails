@@ -61,12 +61,11 @@ namespace looprail.page {
     tab.lead = lead || '';
     tab.paint();
   }
-}
 
-// page.js routes between the views of a looprail: its Line, the detail of
-// one step beside the list of its steps, its Setup, its State when it
-// keeps state and, on a live page, its Ask Operator.
-namespace looprail.page {
+  // Routing between the views of a looprail: its Line, the detail of
+  // one step beside the list of its steps, its Setup, its State when it
+  // keeps state and, on a live page, its Ask Operator.
+
   // A view is one looprail of the page, with its cards and its step list.
   interface View {
     el: HTMLElement;
@@ -91,10 +90,10 @@ namespace looprail.page {
     const $ = (sel: string, root?: ParentNode | null): HTMLElement | null => (root || document).querySelector<HTMLElement>(sel);
     const $$ = (sel: string, root?: ParentNode | null): HTMLElement[] => Array.from((root || document).querySelectorAll<HTMLElement>(sel));
     // must is the element the template always puts there.
-    const must = (sel: string, root?: ParentNode | null): HTMLElement => $(sel, root) as HTMLElement;
+    const must = (sel: string, root?: ParentNode | null): HTMLElement => looprail.dom.must(sel, root || document);
 
     const index = document.getElementById('index');
-    const line = looprail.line;
+    const line = looprail.pageLine.line;
     let mode = 'line';
     // depth is how many history entries the detail is past the line it was
     // opened from, kept in each entry's state so the in-page Back can return
@@ -178,7 +177,7 @@ namespace looprail.page {
         el,
         id,
         name: el.dataset.name ?? '',
-        overview: document.getElementById(id) as HTMLElement,
+        overview: looprail.dom.mustById(id),
         cards: $$('.cards > .card', el),
         order: new Map(),
         items: new Map(),
@@ -187,7 +186,7 @@ namespace looprail.page {
         outline: must('.outline', el),
         detail: must('.detail', el),
         panel: must('.panel', el),
-        filter: must('.filter', el) as HTMLInputElement,
+        filter: looprail.dom.mustInput('.filter', el),
         tree: must('.tree', el),
         nomatch: must('.nomatch', el),
         text: new Map(),
@@ -250,9 +249,9 @@ namespace looprail.page {
     // page before the selector's State arrives, else as the selector of v
     // on a page looprail render wrote says.
     function offers(v: View, mode: string): boolean {
-      if (mode === 'operator') return !!(looprail as { live?: unknown }).live;
-      const st = (looprail as { state?: { any(): boolean } }).state;
-      if (mode === 'state' && (looprail as { live?: unknown }).live && st) return st.any();
+      if (mode === 'operator') return !!looprail.live;
+      const st = looprail.state;
+      if (mode === 'state' && looprail.live && st) return st.any();
       return $$('.top .pageswitch[data-view]').some((n) => n.dataset.view === v.id && !!$('[data-to="' + mode + '"]', n));
     }
 
@@ -506,7 +505,9 @@ namespace looprail.page {
     }
 
     function cardCopy(src: HTMLElement): HTMLElement {
-      const copy = src.cloneNode(true) as HTMLElement;
+      const cloned = src.cloneNode(true);
+      const copy = looprail.dom.asElement(cloned);
+      if (!copy) throw new Error('card clone is not an HTMLElement');
       copy.removeAttribute('id');
       const brief = $('.brieftext', copy);
       if (brief) {
@@ -520,17 +521,17 @@ namespace looprail.page {
 
     // cardShown tells the live page a copy of a card is showing, to paint it.
     function cardShown(el: HTMLElement): void {
-      document.dispatchEvent(new CustomEvent('looprail-card-shown', { detail: { el } }));
+      looprail.dom.emit('looprail-card-shown', { el });
     }
 
     function wire(v: View): void {
       must('.detail-back', v.el).addEventListener('click', back);
       // A step picked from the list on a phone closes the drawer it is in.
       v.tree.addEventListener('click', (e) => {
-        if (narrow.matches && (e.target as Element).closest('a.entry')) setPanel(false, false);
+        if (narrow.matches && looprail.dom.closestEl(e.target, 'a.entry')) setPanel(false, false);
       });
       v.panel.addEventListener('click', (e) => {
-        const b = (e.target as Element).closest<HTMLElement>('.chip');
+        const b = looprail.dom.closestEl(e.target, '.chip');
         if (!b) return;
         const input = b.dataset.input ?? null;
         cur.input = cur.input === input ? null : input;
@@ -559,7 +560,7 @@ namespace looprail.page {
     // On the live page a step's state, as its entry words it, matches too.
     function walk(v: View, ul: Element, q: string, all: boolean): boolean {
       let any = false;
-      Array.from(ul.children as HTMLCollectionOf<HTMLElement>).forEach((li) => {
+      looprail.dom.childrenOf(ul).forEach((li) => {
         const own = all || (v.text.get(li.dataset.id ?? '') ?? '').indexOf(q) >= 0 || (li.dataset.state || '').indexOf(q) >= 0;
         const sub = $(':scope > details > ul', li);
         const kids = sub ? walk(v, sub, q, own) : false;

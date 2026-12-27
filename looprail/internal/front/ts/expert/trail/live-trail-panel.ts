@@ -86,7 +86,7 @@ namespace looprail.panel {
     if (now === told) return;
     told = now;
     const detail: Detail = { width: size, collapsed: shut, sheet: state };
-    document.dispatchEvent(new CustomEvent('looprail-panel', { detail }));
+    looprail.dom.emit('looprail-panel', detail);
   }
 
   function paint(): void {
@@ -294,8 +294,9 @@ namespace looprail.panel {
       ></aside>`,
     );
     // The HTML just added holds every part, so none is missing.
-    const el = host.lastElementChild as HTMLElement;
-    const part = (sel: string): HTMLElement => el.querySelector(sel) as HTMLElement;
+    const el = looprail.dom.asElement(host.lastElementChild);
+    if (!el) return null;
+    const part = (sel: string): HTMLElement => looprail.dom.must(sel, el);
     const f: Frame = {
       host,
       el,

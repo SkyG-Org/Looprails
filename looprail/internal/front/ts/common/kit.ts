@@ -34,8 +34,7 @@ namespace looprail.kit {
   // live.js, so which page this is is a check at run time.
   if (typeof document !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
-      const page = looprail as { live?: unknown };
-      if (!page.live) start();
+      if (!looprail.live) start();
     });
   }
 
@@ -71,7 +70,7 @@ namespace looprail.kit {
     return { open, close };
   }
 
-  export const esc = looprail.escape.esc;
+  const esc = looprail.escape.esc;
 
   // mini is a small square picture of the kind, for lists, stops and chips,
   // in HTML or SVG, px wide and high, 28 by default. The kind is escaped
@@ -160,7 +159,7 @@ namespace looprail.kit {
   // field is the value of name in s when s is an object, and undefined
   // when it is not.
   function field(s: unknown, name: string): unknown {
-    return s !== null && typeof s === 'object' ? (s as Record<string, unknown>)[name] : undefined;
+    return isTable(s) ? s[name] : undefined;
   }
 
   // values is the schema's enum when it is an array.
@@ -233,7 +232,7 @@ namespace looprail.kit {
   function hasNull(v: unknown): boolean {
     if (v === null) return true;
     if (Array.isArray(v)) return v.some(hasNull);
-    if (typeof v === 'object') return Object.values(v as Record<string, unknown>).some(hasNull);
+    if (isTable(v)) return Object.values(v).some(hasNull);
     return false;
   }
 
@@ -626,9 +625,9 @@ namespace looprail.kit {
   // columns is each property of the items of an array of objects, or [].
   function columns(s: unknown): Column[] {
     const props = field(field(s, 'items'), 'properties');
-    if (!props || typeof props !== 'object') return [];
+    if (!isTable(props)) return [];
     return Object.keys(props).map((name) => {
-      const p = (props as Record<string, unknown>)[name] || {};
+      const p = props[name] || {};
       const description = field(p, 'description');
       return { name, words: typeWord(p), description: typeof description === 'string' ? description : '' };
     });

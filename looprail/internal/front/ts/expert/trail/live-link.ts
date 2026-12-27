@@ -19,7 +19,7 @@
 //
 // It reaches the trail only through looprail.trail and the marks every view
 // puts on its headers and rows: data-key, data-loop, data-id, data-ep.
-namespace looprail.liveLink {
+namespace looprail.link {
   // Hover is what the mouse is over: the node keys, the loop and the
   // record of a trail header or row, a note line, a note or a node.
   interface Hover {
@@ -34,7 +34,7 @@ namespace looprail.liveLink {
   interface Sel {
     record: string;
     key: string;
-    loop: number;
+    loop: number | null;
   }
 
   // Pin is what a tap on a phone pinned to the peek bar.
@@ -44,14 +44,6 @@ namespace looprail.liveLink {
     text: string;
     sheet: looprail.panel.Sheet;
     el?: HTMLElement;
-  }
-
-  // Note is the detail of looprail-note.
-  interface Note {
-    record: string;
-    key: string;
-    loop: number;
-    line?: Element | null;
   }
 
   looprail.kit.ready(() => {
@@ -98,7 +90,7 @@ namespace looprail.liveLink {
     // at is what the element t stands for: the node keys, the loop and the
     // record of a trail header or row, a note line, a note or a node.
     function at(target: EventTarget | null): Hover | null {
-      const t = target as Element | null;
+      const t = looprail.dom.asElement(target);
       if (!t || !t.closest) return null;
       const b = body();
       let x: HTMLElement | null;
@@ -206,7 +198,7 @@ namespace looprail.liveLink {
       if (hit) return;
       each(ls, (l) => {
         const d = l.dataset;
-        if (l.classList.contains('is-sum') && d.rowKey === s.key && +(d.rowLoop as string) === s.loop) on(l, 'lk-sel');
+        if (l.classList.contains('is-sum') && d.rowKey === s.key && Number(d.rowLoop) === s.loop) on(l, 'lk-sel');
       });
     }
 
@@ -224,7 +216,7 @@ namespace looprail.liveLink {
       if (pin && id !== pin.record && id !== pin.ep) pin = null;
     }
 
-    function find(d: { key: string; loop: number; record: string }): Promise<boolean> {
+    function find(d: { key: string; loop: number | null; record: string }): Promise<boolean> {
       const ep = d.key + '~' + d.loop;
       const got = d.record ? T.select(d.record).then((ok) => ok || T.reveal(ep)) : Promise.resolve(T.reveal(ep));
       return got.catch(() => false);
@@ -246,8 +238,8 @@ namespace looprail.liveLink {
       P.peek(span);
     }
 
-    document.addEventListener('looprail-note', (ev) => {
-      const d = ev.detail as Note;
+    looprail.dom.on('looprail-note', (ev) => {
+      const d = ev.detail;
       const tx = d.line && d.line.querySelector('.ln-tx');
       sel = { record: d.record, key: d.key, loop: d.loop };
       paint();
@@ -260,8 +252,8 @@ namespace looprail.liveLink {
     });
 
     // The sheet moved: the trail shows the selection a tap pinned.
-    document.addEventListener('looprail-panel', (ev) => {
-      const detail = ev.detail as looprail.panel.Detail | null;
+    looprail.dom.on('looprail-panel', (ev) => {
+      const detail = ev.detail;
       if (!pin || !detail || detail.sheet === pin.sheet) return;
       const d = { key: pin.ep.replace(/~\d+$/, ''), loop: +pin.ep.replace(/^.*~/, ''), record: pin.record };
       pin = null;
@@ -273,8 +265,7 @@ namespace looprail.liveLink {
     document.addEventListener(
       'click',
       (ev) => {
-        const t = ev.target as HTMLElement;
-        const b = t.closest ? t.closest<HTMLElement>('.railhost .line .ln-sc') : null;
+        const b = looprail.dom.closestEl(ev.target, '.railhost .line .ln-sc');
         if (!b) return;
         ev.stopPropagation();
         ev.preventDefault();

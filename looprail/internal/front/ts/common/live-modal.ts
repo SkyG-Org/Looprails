@@ -130,7 +130,7 @@ namespace looprail.modal {
   function around(): HTMLElement[] {
     const keep = document.querySelector(KEEP);
     const out: HTMLElement[] = [];
-    let kids = Array.from(document.body.children) as HTMLElement[];
+    let kids = looprail.dom.childrenOf(document.body);
     for (;;) {
       let down: HTMLElement | null = null;
       for (const e of kids) {
@@ -139,7 +139,7 @@ namespace looprail.modal {
         else out.push(e);
       }
       if (!down) return out;
-      kids = Array.from(down.children) as HTMLElement[];
+      kids = looprail.dom.childrenOf(down);
     }
   }
 
@@ -284,8 +284,7 @@ namespace looprail.modal {
     }
 
     function focusIn(): void {
-      // first may give any element; the callers give one that takes focus.
-      const f = ((o.first && o.first()) || closer() || focusables()[0] || null) as HTMLElement | null;
+      const f = looprail.dom.asElement((o.first && o.first()) || closer() || focusables()[0] || null);
       if (f) f.focus({ preventScroll: true });
     }
 
@@ -348,11 +347,9 @@ namespace looprail.modal {
       });
       inerted = [];
       enable();
-      // from and fallback may give any element; the callers give one that
-      // takes focus.
-      let back = opener as HTMLElement | null;
+      let back = looprail.dom.asElement(opener);
       opener = null;
-      if ((!back || !back.isConnected) && o.fallback) back = o.fallback() as HTMLElement | null;
+      if ((!back || !back.isConnected) && o.fallback) back = looprail.dom.asElement(o.fallback());
       if (back && back.isConnected && (!quiet || inside)) back.focus({ preventScroll: true });
     }
 
@@ -371,7 +368,7 @@ namespace looprail.modal {
       }
       sheet.setAttribute('aria-busy', 'true');
       const them = Array.from(sheet.querySelectorAll<HTMLButtonElement>(o.answers || '[data-answer]'));
-      const a = document.activeElement as HTMLButtonElement | null;
+      const a = looprail.dom.asButton(document.activeElement);
       const x = closer();
       if (x && (!sheet.contains(a) || (a && them.indexOf(a) >= 0) || (a && a.disabled))) x.focus({ preventScroll: true });
       them.forEach((b) => {
@@ -424,13 +421,13 @@ namespace looprail.modal {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (current && !current.ov.contains(e.target as Node | null) && !ephemeral()) current.key(e);
+      if (current && !current.ov.contains(looprail.dom.asNode(e.target)) && !ephemeral()) current.key(e);
     },
     true,
   );
 
   document.addEventListener('focusin', (e) => {
-    if (current && !current.ov.contains(e.target as Node | null) && !ephemeral() && !kept(e.target)) current.focusIn();
+    if (current && !current.ov.contains(looprail.dom.asNode(e.target)) && !ephemeral() && !kept(e.target)) current.focusIn();
   });
 
   // A section of the header folded or unfolded, or a part of it drawn

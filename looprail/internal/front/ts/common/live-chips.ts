@@ -156,7 +156,7 @@ namespace looprail.chips {
     });
     document.addEventListener('mouseout', (e) => {
       const c = chipOf(e.target);
-      if (!c || c.contains(e.relatedTarget as Node | null)) return;
+      if (!c || c.contains(looprail.dom.asNode(e.relatedTarget))) return;
       if (over === c) over = null;
       sync(boxOf(c));
     });

@@ -341,14 +341,14 @@ namespace looprail.trailFlat {
     });
 
     document.addEventListener('change', (e) => {
-      const t = e.target as HTMLInputElement;
-      if (!t.matches || !t.matches('.lp [data-fl="steps"]')) return;
+      const t = looprail.dom.asInput(e.target);
+      if (!t || !t.matches('.lp [data-fl="steps"]')) return;
       hide = t.checked;
       store(STEPS_KEY, hide ? '' : 'shown');
       T.repaint();
     });
-    document.addEventListener('looprail-trail', (e) => {
-      const d = e.detail as looprail.trail.Detail;
+    looprail.dom.on('looprail-trail', (e) => {
+      const d = e.detail;
       if (d.view !== view) {
         view = d.view;
         store(VIEW_KEY, view);

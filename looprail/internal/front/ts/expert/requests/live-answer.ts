@@ -1,8 +1,7 @@
 // live-answer.js holds what the scripts that answer the run's requests
 // share: live-requests.js, live-ask.js, live-confirm.js, live-failure.js
 // and live-migrate.js. It loads right after live.js, before each of them,
-// so they may read it as they load. It adds to looprail.requests, which
-// live-requests.js fills with the rest:
+// so they may read it as they load, under looprail.answer:
 //
 //   el(tag, cls, words)   An element of the tag, with the classes cls and
 //                         the text words.
@@ -40,7 +39,7 @@
 //                         settled.
 //   harnessActions(h)     The actions a person may take on the harness h,
 //                         as HarnessActions says in protocol/events.
-namespace looprail.requests {
+namespace looprail.answer {
   // Answering is the request c a drawer answers: what live-requests.js
   // gives it, as its header says.
   export interface Answering {
@@ -170,9 +169,7 @@ namespace looprail.requests {
       },
     });
   }
-}
 
-namespace looprail.requests {
   // SignIn is the server of the sign-in form the page shows, its index,
   // and how many servers the form has.
   export interface SignIn {

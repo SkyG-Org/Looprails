@@ -101,7 +101,7 @@ namespace looprail.requests {
 
   // Asked is the request c the three scripts share: what this script gives
   // every drawer, as the header says, and what each drawer keeps on it.
-  export interface Asked extends Answering {
+  export interface Asked extends looprail.answer.Answering {
     view?: View;
     busy: boolean;
     row: HTMLButtonElement;
@@ -134,6 +134,7 @@ namespace looprail.requests {
   type Answer = { continue: boolean } | { text: string } | { action: string; text?: string } | { authorize: { action: string; url?: string; method?: string; text?: string } };
 
   const live = looprail.live;
+  const { el, buttons, nameOf, later, setBusy, send, refocus, signIn, signInHarness, harnessActions } = looprail.answer;
   // reqs holds each open request that is no failure, by id; rows the
   // failure bar's rows. auto is every request queued once to open by
   // itself, waiting those still in the queue, and shut those the person
@@ -957,8 +958,8 @@ namespace looprail.requests {
   // looprail-answer for a path opens the modal of the request there, a
   // failure first, or, while any modal or dialog is open, puts it in the
   // queue, where it waits as its row.
-  function answerAt(e: CustomEvent): void {
-    const d: { path?: unknown; item?: unknown } = e.detail || {};
+  function answerAt(e: CustomEvent<LooprailEventDetail['looprail-answer']>): void {
+    const d = e.detail || { path: '' };
     const m = looprail.modal;
     const f = looprail.failure;
     const r = requestAt(d.path, d.item, isFailure) || requestAt(d.path, d.item, () => true);

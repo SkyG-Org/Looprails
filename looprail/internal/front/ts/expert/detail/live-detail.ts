@@ -458,7 +458,7 @@ namespace looprail.detail {
     for (let p = old.parentElement; p; p = p.parentElement) if (p.scrollTop) held.push([p, p.scrollTop]);
     const x = window.scrollX;
     const y = window.scrollY;
-    const a = document.activeElement as HTMLElement | null;
+    const a = looprail.dom.asElement(document.activeElement);
     let focus: string | null = null;
     $$('.lv-feed', old).forEach(saveFeed);
     const tree = looprail.json.held(old);
@@ -573,8 +573,8 @@ namespace looprail.detail {
       });
     });
 
-    document.addEventListener('looprail-card-shown', (e) => {
-      const c = e.detail && (e.detail.el as HTMLElement | undefined);
+    looprail.dom.on('looprail-card-shown', (e) => {
+      const c = e.detail?.el;
       if (c && c.classList && c.classList.contains('card')) paintCard(c, true);
     });
 
@@ -582,23 +582,22 @@ namespace looprail.detail {
     document.addEventListener(
       'toggle',
       (e) => {
-        const d = e.target as HTMLDetailsElement | null;
-        if (d && d.tagName === 'DETAILS' && d.dataset.k && d.closest('.lv')) opened.set(d.dataset.k, d.open);
+        const d = looprail.dom.asDetails(e.target);
+        if (d && d.dataset.k && d.closest('.lv')) opened.set(d.dataset.k, d.open);
       },
       true,
     );
     document.addEventListener(
       'scroll',
       (e) => {
-        const f = e.target as HTMLElement | null;
-        if (f && f.classList && f.classList.contains('lv-feed')) saveFeed(f);
+        const f = looprail.dom.asElement(e.target);
+        if (f && f.classList.contains('lv-feed')) saveFeed(f);
       },
       true,
     );
 
     document.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement;
-      const b = t.closest ? t.closest<HTMLElement>('.lv-answer') : null;
+      const b = looprail.dom.closestEl(e.target, '.lv-answer');
       if (!b) return;
       e.preventDefault();
       live.answerAt(b.dataset.path ?? '', b.dataset.item === undefined ? undefined : Number(b.dataset.item));

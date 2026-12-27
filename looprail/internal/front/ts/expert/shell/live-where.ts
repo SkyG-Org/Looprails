@@ -5,7 +5,7 @@
 // flashes "copied", which a screen reader hears. A click on the
 // description, or Enter or Space on it, opens it to its full text and
 // closes it again; its title keeps the full text too.
-namespace looprail.liveWhere {
+namespace looprail.where {
   looprail.chips.wire();
 
   function toggle(lead: HTMLElement): void {

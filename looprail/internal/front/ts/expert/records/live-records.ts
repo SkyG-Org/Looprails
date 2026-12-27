@@ -511,7 +511,7 @@ namespace looprail.records {
 
   function design(name: string): LooprailDesignStep | null {
     const v = looprail.live.step(name);
-    const line = looprail.line;
+    const line = looprail.pageLine.line;
     const at = v ? v.path : name.replace(/\[\d+\]/g, '');
     return line && given(at) ? line.stepAt(at) : null;
   }
@@ -801,8 +801,8 @@ namespace looprail.records {
   looprail.live.onRecord(take);
   // A step that moved to an earlier loop of its looprail step starts again
   // under its old name: what was held of it is that loop's.
-  document.addEventListener('looprail-moved', (e) => {
-    const k = (e as CustomEvent<{ from: string; to: string }>).detail.from;
+  looprail.dom.on('looprail-moved', (e) => {
+    const k = e.detail.from;
     const mine = (x: string): boolean => x === k || x.indexOf(k + '~') === 0 || x.indexOf(k + '[') === 0;
     [newest, up, steps, calls, counts].forEach((m: Map<string, unknown>) => {
       Array.from(m.keys()).forEach((x) => {

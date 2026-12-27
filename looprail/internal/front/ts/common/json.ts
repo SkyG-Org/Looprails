@@ -268,13 +268,14 @@ namespace looprail.json {
     if (v === undefined) return '';
     const o = opts || {};
     const c = ctx(o);
-    const named = o.name !== undefined && o.name !== '';
-    const masked = named && secret(o.name as string);
+    const name = o.name ?? '';
+    const named = name !== '';
+    const masked = named && secret(name);
     if (!masked && typeof v === 'string') return '<span class="jt jt-text">' + E(v) + '</span>';
     if (!masked && fits(v, 0)) return '<span class="jt jt-line">' + inline(v) + '</span>';
     const copy = o.copy !== false && !masked;
     let attrs = ' data-jt="' + E(c.id) + '" data-v="' + E(compact(v)) + '"';
-    if (named) attrs += ' data-name="' + E(o.name) + '"';
+    if (named) attrs += ' data-name="' + E(name) + '"';
     if (o.open !== undefined) attrs += ' data-open="' + c.open + '"';
     if (o.more !== undefined) attrs += ' data-more="' + c.more + '"';
     if (!copy) attrs += ' data-copy="0"';
@@ -282,8 +283,8 @@ namespace looprail.json {
       '<div class="jt jt-tree"' +
       attrs +
       '>' +
-      (copy ? '<button type="button" class="jt-copy" aria-label="Copy the value' + (named ? ' of ' + E(o.name) : '') + ' as JSON">Copy</button>' : '') +
-      (masked ? hidden(c, v, o.name as string, '', 0) : fold(c, v, '', '', 0)) +
+      (copy ? '<button type="button" class="jt-copy" aria-label="Copy the value' + (named ? ' of ' + E(name) : '') + ' as JSON">Copy</button>' : '') +
+      (masked ? hidden(c, v, name, '', 0) : fold(c, v, '', '', 0)) +
       '</div>'
     );
   }
@@ -484,12 +485,121 @@ namespace looprail.json {
 
   // ---- on a page ----
 
+  function punctEl(s: string): HTMLSpanElement {
+    return looprail.dom.el('span', { class: 'jt-p' }, s);
+  }
+
+  function inlineEl(v: unknown): looprail.dom.Child {
+    const D = looprail.dom;
+    if (v === null || v === undefined) return D.el('span', { class: 'jt-null' }, 'null');
+    if (typeof v === 'boolean') return D.el('span', { class: 'jt-bool' }, String(v));
+    if (typeof v === 'number') return D.el('span', { class: 'jt-num' }, compact(v));
+    if (typeof v === 'string') return D.el('span', { class: 'jt-str' }, JSON.stringify(v));
+    if (Array.isArray(v)) {
+      return D.frag(
+        punctEl('['),
+        v.map((x, i) => (i ? [punctEl(', '), inlineEl(x)] : inlineEl(x))),
+        punctEl(']'),
+      );
+    }
+    if (!isObject(v)) return D.el('span', { class: 'jt-null' }, 'null');
+    return D.frag(
+      punctEl('{'),
+      keys(v).map((k, i) => [i ? punctEl(', ') : null, D.el('span', { class: 'jt-key' }, JSON.stringify(k)), punctEl(': '), inlineEl(v[k])]),
+      punctEl('}'),
+    );
+  }
+
+  function labelEl(k: string | number): looprail.dom.Child {
+    const D = looprail.dom;
+    if (typeof k === 'number') return [D.el('span', { class: 'jt-idx' }, String(k)), punctEl(': ')];
+    return [D.el('span', { class: 'jt-key' }, JSON.stringify(k)), punctEl(': ')];
+  }
+
+  function nodeEl(c: Ctx, v: unknown, k: string | number, path: string, depth: number): HTMLElement {
+    const D = looprail.dom;
+    const head = labelEl(k);
+    if (typeof k === 'string' && secret(k)) return D.el('div', { class: 'jt-r' }, head, hiddenEl(c, v, k, path, depth));
+    if (fits(v, labelWidth(k))) return D.el('div', { class: 'jt-r' }, head, inlineEl(v));
+    return foldEl(c, v, head, path, depth);
+  }
+
+  function hiddenEl(c: Ctx, v: unknown, name: string, path: string, depth: number): HTMLElement {
+    const D = looprail.dom;
+    let body: looprail.dom.Child;
+    if (depth === 0 && typeof v === 'string') body = D.el('span', { class: 'jt-text' }, v);
+    else if (fits(v, 0)) body = inlineEl(v);
+    else body = foldEl(c, v, null, path, depth);
+    const jk = 's' + path;
+    return D.el(
+      'details',
+      { class: 'jt-sec', 'data-jk': jk, open: isOpen(c, jk, false) },
+      D.el(
+        'summary',
+        null,
+        D.el('span', { class: 'jt-mask', 'aria-hidden': 'true' }, looprail.values.mask),
+        D.el('span', { class: 'jt-rv' }, 'Reveal', D.el('span', { class: 'jt-sr' }, ' ' + name)),
+        D.el('span', { class: 'jt-hd' }, 'Hide', D.el('span', { class: 'jt-sr' }, ' ' + name)),
+      ),
+      body,
+    );
+  }
+
+  function foldEl(c: Ctx, v: unknown, head: looprail.dom.Child, path: string, depth: number): HTMLElement {
+    const D = looprail.dom;
+    const list = Array.isArray(v) ? v : null;
+    const o = isObject(v) ? v : {};
+    const ks = list ? [] : keys(o);
+    const n = list ? list.length : ks.length;
+    const shut = list ? ']' : '}';
+    const jk = 'f' + path;
+    const upto = Math.min(n, shown.get(c.id + '\nm' + path) ?? c.more);
+    const kids: looprail.dom.Child[] = [];
+    for (let i = 0; i < upto; i++) {
+      if (list) kids.push(nodeEl(c, list[i], i, path + '/' + i, depth + 1));
+      else kids.push(nodeEl(c, o[ks[i]], ks[i], path + '/' + seg(ks[i]), depth + 1));
+    }
+    if (upto < n) {
+      const left = n - upto;
+      const next = Math.min(c.more, left);
+      kids.push(D.el('button', { type: 'button', class: 'jt-more', 'data-jk': 'm' + path }, 'Show ' + next + ' more' + (left > next ? ' of ' + left : '')));
+    }
+    return D.el(
+      'details',
+      { class: 'jt-n', 'data-jk': jk, open: isOpen(c, jk, depth < c.open) },
+      D.el(
+        'summary',
+        null,
+        head,
+        punctEl(list ? '[' : '{'),
+        D.el('span', { class: 'jt-c' }, list ? count(n, 'item', 'items') : count(n, 'key', 'keys')),
+        D.el('span', { class: 'jt-p jt-shut' }, shut),
+      ),
+      D.el('div', { class: 'jt-kids' }, kids),
+      D.el('span', { class: 'jt-p jt-end' }, shut),
+    );
+  }
+
   // valueEl is v drawn as the value component, as an element.
   export function valueEl(v: unknown, opts?: ValueOpts): HTMLElement {
-    const box = document.createElement('span');
-    looprail.markup.put(box, value(v, opts));
-    const first = box.firstElementChild;
-    return first instanceof HTMLElement ? first : box;
+    const D = looprail.dom;
+    if (v === undefined) v = null;
+    const o = opts || {};
+    const line = lineOf(v, o.name, o.schema);
+    if (o.chip === undefined && !long(line, v, o.name)) return D.el('span', { class: 'jv jv-line' }, line);
+    const label = o.label || o.name || '';
+    const attrs: looprail.dom.Attrs = {
+      type: 'button',
+      class: 'jv jv-chip',
+      'data-v': viewed(v),
+      'aria-haspopup': 'dialog',
+      'aria-label': 'View ' + (label ? 'all of ' + label : 'the whole value'),
+    };
+    if (o.name) attrs['data-name'] = o.name;
+    if (label !== (o.name || '')) attrs['data-label'] = label;
+    if (bounds(v)) attrs['data-open'] = '1';
+    if (o.chip !== undefined) attrs.title = line;
+    return D.el('button', attrs, o.chip ?? line);
   }
 
   // dialogs counts the dialogs sheet made, so each heading has an id of
@@ -511,25 +621,12 @@ namespace looprail.json {
   // when a redraw took from off the page, on what again finds in its
   // place. extra are buttons its head shows before Close.
   export function sheet(title: string, from: Element | null, extra?: HTMLElement[], again?: () => Element | null, onClose?: () => void): Sheet {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'jv-dlg';
+    const D = looprail.dom;
     const id = 'jv-h-' + ++dialogs;
-    dlg.setAttribute('aria-labelledby', id);
-    const head = document.createElement('div');
-    head.className = 'jv-head';
-    const h = document.createElement('h2');
-    h.id = id;
-    h.textContent = title;
-    const sp = document.createElement('span');
-    sp.className = 'jv-sp';
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'btn primary jv-close';
-    close.textContent = 'Close';
-    head.append(h, sp, ...(extra || []), close);
-    const body = document.createElement('div');
-    body.className = 'jv-body';
-    dlg.append(head, body);
+    const close = D.el('button', { type: 'button', class: 'btn primary jv-close' }, 'Close');
+    const head = D.el('div', { class: 'jv-head' }, D.el('h2', { id }, title), D.el('span', { class: 'jv-sp' }), ...(extra || []), close);
+    const body = D.el('div', { class: 'jv-body' });
+    const dlg = D.el('dialog', { class: 'jv-dlg', 'aria-labelledby': id }, head, body);
     // done takes the dialog down once, as Close or its close event, which
     // Esc fires, says.
     let shut = false;
@@ -568,18 +665,13 @@ namespace looprail.json {
   // text, anything else as a tree with Expand all, its secrets masked
   // until revealed, and Copy, which copies it as the tree shows it.
   export function viewAll(b: HTMLElement): HTMLDialogElement {
+    const D = looprail.dom;
     const d = b.dataset;
     const v = parse(d.v || 'null');
     const name = d.name || '';
     forget(VIEWER);
-    const expand = document.createElement('button');
-    expand.type = 'button';
-    expand.className = 'btn jv-expand';
-    expand.textContent = 'Expand all';
-    const copyB = document.createElement('button');
-    copyB.type = 'button';
-    copyB.className = 'btn jv-copy';
-    copyB.textContent = 'Copy';
+    const expand = D.el('button', { type: 'button', class: 'btn jv-expand' }, 'Expand all');
+    const copyB = D.el('button', { type: 'button', class: 'btn jv-copy' }, 'Copy');
     // A chip drawn again in place of b, as a part of the Simple page swapped
     // in, takes the focus back: it shows the same value under the same name.
     const same = (): Element | null =>
@@ -592,12 +684,8 @@ namespace looprail.json {
     if (name) o.name = name;
     if (d.open !== undefined) o.open = +d.open;
     const masked = !!name && secret(name);
-    if (typeof v === 'string' && !masked) {
-      const pre = document.createElement('pre');
-      pre.className = 'jv-text';
-      pre.textContent = v;
-      s.body.append(pre);
-    } else s.body.append(view(v, o));
+    if (typeof v === 'string' && !masked) s.body.append(D.el('pre', { class: 'jv-text' }, v));
+    else s.body.append(view(v, o));
     const folds = (): HTMLDetailsElement[] => Array.from(s.body.querySelectorAll<HTMLDetailsElement>('details.jt-n'));
     expand.hidden = !folds().length;
     expand.addEventListener('click', () => {
@@ -629,10 +717,31 @@ namespace looprail.json {
   // view is v drawn as an element, its tree wired by keep.
   export function view(v: unknown, opts?: Opts): HTMLElement {
     keep(document);
-    const box = document.createElement('div');
-    looprail.markup.put(box, html(v, opts));
-    const first = box.firstElementChild;
-    return first instanceof HTMLElement ? first : box;
+    const D = looprail.dom;
+    if (v === undefined) return D.el('div');
+    const o = opts || {};
+    const c = ctx(o);
+    const name = o.name ?? '';
+    const named = name !== '';
+    const masked = named && secret(name);
+    if (!masked && typeof v === 'string') return D.el('span', { class: 'jt jt-text' }, v);
+    if (!masked && fits(v, 0)) return D.el('span', { class: 'jt jt-line' }, inlineEl(v));
+    const copy = o.copy !== false && !masked;
+    const attrs: looprail.dom.Attrs = {
+      class: 'jt jt-tree',
+      'data-jt': c.id,
+      'data-v': compact(v),
+    };
+    if (named) attrs['data-name'] = name;
+    if (o.open !== undefined) attrs['data-open'] = String(c.open);
+    if (o.more !== undefined) attrs['data-more'] = String(c.more);
+    if (!copy) attrs['data-copy'] = '0';
+    return D.el(
+      'div',
+      attrs,
+      copy ? D.el('button', { type: 'button', class: 'jt-copy', 'aria-label': 'Copy the value' + (named ? ' of ' + name : '') + ' as JSON' }, 'Copy') : null,
+      masked ? hiddenEl(c, v, name, '', 0) : foldEl(c, v, null, '', 0),
+    );
   }
 
   // optsOf are the options a tree on the page was drawn with.
@@ -647,8 +756,8 @@ namespace looprail.json {
   }
 
   function copyText(text: string): Promise<boolean> {
-    const K = (looprail as { kit?: typeof looprail.kit }).kit;
-    if (K && K.copy) return K.copy(text);
+    const K = looprail.kit;
+    if (K && typeof K.copy === 'function') return K.copy(text);
     try {
       return navigator.clipboard.writeText(text).then(
         () => true,

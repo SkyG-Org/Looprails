@@ -6,10 +6,10 @@
 // or how many executions it stands for; and a stop the run asks about, a question or a failure, has an Answer
 // button, or Show the question for one answered where the run was started. A gate that sent the run back gets is-back. line.ts draws the
 // track from these classes.
-namespace looprail.liveLine {
+namespace looprail.lineView {
   looprail.kit.ready(() => {
     const L = looprail.live;
-    const hasLine = looprail.line;
+    const hasLine = looprail.pageLine.line;
     const hasRoot = document.querySelector('.railhost .line');
     if (!hasLine || !hasRoot) return;
     const line: LooprailLine = hasLine;
@@ -103,7 +103,7 @@ namespace looprail.liveLine {
     // while it waits for its confirmation, waits, as the TUI says, until the
     // run is over.
     function paintItem(it: HTMLElement): boolean {
-      const path = it.dataset.path as string;
+      const path = it.dataset.path ?? '';
       const st = L.status(path) || (L.over() ? null : 'pending');
       const v = latest(path);
       const back = !!it.dataset.fail && sentBack(v);
@@ -120,9 +120,9 @@ namespace looprail.liveLine {
       it.dataset.live = sig;
       it.className = cls;
       // Every stop line.ts draws has its row, its first line and its text.
-      const row = it.querySelector(':scope > .rl-row') as HTMLElement;
-      const l1 = row.querySelector('.rl-l1') as HTMLElement;
-      const tx = row.querySelector('.rl-tx') as HTMLElement;
+      const row = looprail.dom.must(':scope > .rl-row', it);
+      const l1 = looprail.dom.must('.rl-l1', row);
+      const tx = looprail.dom.must('.rl-tx', row);
       let chip = l1.querySelector(':scope > .rl-st');
       if (chip) chip.remove();
       if (st) {
@@ -131,7 +131,7 @@ namespace looprail.liveLine {
         if (v && v.started && !v.finished) t.dataset.started = v.started;
         t.hidden = !time;
         chip.append(el('span', 'rl-stw', said), t);
-        (l1.querySelector('.rl-name') as HTMLElement).after(chip);
+        looprail.dom.must('.rl-name', l1).after(chip);
       }
       let p = tx.querySelector<HTMLElement>(':scope > .rl-live');
       if (note && !p) {
@@ -168,7 +168,7 @@ namespace looprail.liveLine {
     // paintCrumb marks a level of the crumbs with the state of its looprail
     // step: a dot, and the state in words for a screen reader.
     function paintCrumb(c: HTMLElement): void {
-      const st = L.status(c.dataset.path as string);
+      const st = L.status(c.dataset.path ?? '');
       c.className = c.className.replace(/\s*\bst-[a-z]+\b/g, '') + (st ? ' st-' + st : '');
       let w = c.querySelector('.rl-cst');
       if (!st) {
@@ -194,7 +194,7 @@ namespace looprail.liveLine {
       const asking = shown.filter((it) => it.classList.contains('st-asking'));
       const at = (asking.length ? asking : shown).pop();
       if (!at || at.dataset.path === followed) return;
-      followed = at.dataset.path as string;
+      followed = at.dataset.path ?? '';
       revealed = { it: at, until: Date.now() + 1000 };
       line.reveal(at, reduced.matches);
     }
@@ -220,11 +220,10 @@ namespace looprail.liveLine {
     document.addEventListener('looprail-line-drawn', paint);
     document.addEventListener('looprail-notes', refollow);
     document.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement;
-      const b = t.closest ? t.closest('.rl-answer') : null;
+      const b = looprail.dom.closestEl(e.target, '.rl-answer');
       const it = b ? b.closest<HTMLElement>('[data-path]') : null;
       if (!it) return;
-      const path = it.dataset.path as string;
+      const path = it.dataset.path ?? '';
       const r = request(path);
       L.answerAt(path, r && r.item != null ? r.item : null);
     });

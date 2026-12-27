@@ -95,7 +95,7 @@ namespace looprail.ask {
   // message that show.
   const kept: Record<string, Kept> = {};
 
-  const req = looprail.requests;
+  const req = looprail.answer;
   const el = req.el;
   const nameOf = req.nameOf;
   const make = req.buttons('lra', 'btn');
@@ -437,7 +437,7 @@ namespace looprail.ask {
       answer.append(choiceList(r, 'checkbox', picks(r)));
       acts.append(button('Send the answer', 'primary', 'submit'));
     } else if (k === 'form') {
-      const values = (def && typeof def === 'object' ? def : {}) as Record<string, unknown>;
+      const values = looprail.dom.isRecord(def) ? def : {};
       c.fields = (r.form || []).map((f) => formField(f, given(values[f.name]) ? values[f.name] : f.default, answer));
       acts.append(button('Send the answer', 'primary', 'submit'));
     } else {
@@ -483,12 +483,12 @@ namespace looprail.ask {
   }
 
   function paintUploads(c: Asked, box?: HTMLElement): void {
-    const list = (box || c.view?.body)?.querySelector('.lra-sent');
+    const list = (box || c.view?.body)?.querySelector<HTMLElement>('.lra-sent');
     const names = c.uploads || c.r.uploads || [];
     if (!list) return;
     list.replaceChildren(...names.map((n) => el('li', '', n)));
     list.setAttribute('aria-label', names.length ? 'Files sent with the answer' : '');
-    (list as HTMLElement).hidden = !names.length;
+    list.hidden = !names.length;
   }
 
   // say shows words in the foot's message, and keeps them for the request.

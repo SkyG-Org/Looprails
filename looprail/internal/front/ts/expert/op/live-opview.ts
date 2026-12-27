@@ -644,7 +644,7 @@ namespace looprail.opView {
   // viewId is the id of the view shown, as looprail.state.here says, on a
   // page that carries it.
   function viewId(): string {
-    const st = (looprail as { state?: { here(): string } }).state;
+    const st = looprail.state;
     return (st && st.here()) || 'overview';
   }
 

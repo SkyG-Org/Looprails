@@ -5,11 +5,11 @@ import * as fs from 'node:fs';
 import { test } from 'node:test';
 import { load } from '../load.ts';
 
-const lr = load('common/escape', 'common/kit');
+const lr = load('common/escape', 'common/dom', 'common/kit');
 const { mini, short, count, schema } = lr.kit;
 
-test('kit escapes with the one esc', () => {
-  assert.equal(lr.kit.esc, lr.escape.esc);
+test('kit does not re-export esc', () => {
+  assert.equal('esc' in lr.kit, false);
 });
 
 test('mini draws each kind in a square of its own class, 28 px by default', () => {
