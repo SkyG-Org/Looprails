@@ -42,8 +42,8 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, append([]string{"--test", "--test-isolation=none"}, tests...)...)
-	cmd.Env = append(os.Environ(), "NODE_PATH="+modules, "LOOPRAIL_FIXTURES="+file)
+	cmd := exec.CommandContext(t.Context(), node, append([]string{"--no-global-search-paths", "--test", "--test-isolation=none"}, tests...)...)
+	cmd.Env = append(os.Environ(), "LOOPRAIL_FIXTURES="+file)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}

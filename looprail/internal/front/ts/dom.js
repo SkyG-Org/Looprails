@@ -1,7 +1,13 @@
 'use strict';
-const { JSDOM, VirtualConsole } = require('jsdom');
-const timers = require('@sinonjs/fake-timers');
 const fs = require('node:fs');
+const path = require('node:path');
+
+// A bare import would prefer a checkout's node_modules to the shell's.
+const modules = process.env.LOOPRAIL_PAGE_MODULES;
+if (!modules || !path.isAbsolute(modules)) throw Error('LOOPRAIL_PAGE_MODULES must be an absolute directory');
+const { JSDOM, VirtualConsole } = require(path.join(modules, 'jsdom'));
+const timers = require(path.join(modules, '@sinonjs/fake-timers'));
+const escape = require(path.join(modules, 'css.escape'));
 const { loadPage } = require('./load');
 
 const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES, 'utf8'));
@@ -20,7 +26,7 @@ async function page(html, run, width = 1440, definition) {
   const blocked = () => { throw new Error('unexpected network request'); };
   w.fetch = blocked;
   w.XMLHttpRequest = w.WebSocket = class { constructor() { blocked(); } };
-  w.CSS = { escape: require('css.escape') };
+  w.CSS = { escape };
   w.innerWidth = width;
   w.innerHeight = width === 390 ? 844 : 1000;
   if (definition) {
@@ -82,7 +88,7 @@ function ship(run) {
       el.value = value;
       el.dispatchEvent(new w.Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
     };
-    await run({ $, button, edit, posts, send, answer, tick });
+    await run({ w, $, button, edit, posts, send, answer, tick });
   });
 }
 

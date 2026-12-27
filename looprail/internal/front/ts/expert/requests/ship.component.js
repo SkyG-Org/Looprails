@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ship } = require('../../dom');
 
-test('a refused reply belongs to its question and keeps its draft', () => ship(async ({ $, button, edit, posts, send, answer, tick }) => {
+test('a refused reply belongs to its question and keeps its draft', () => ship(async ({ w, $, button, edit, posts, send, answer, tick }) => {
   const box = () => $('.lrc-sheet textarea');
   const submit = () => button('Send the answer');
   await send({ type: 'snapshot', run: { state: 'running', loop: 'ship' }, steps: [
@@ -16,7 +16,11 @@ test('a refused reply belongs to its question and keeps its draft', () => ship(a
   await tick(1);
   assert.ok(submit().disabled);
   assert.equal($('.lrc-sheet').getAttribute('aria-busy'), 'true');
-  submit().click();
+  const retry = new w.KeyboardEvent('keydown', {
+    key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true,
+  });
+  box().dispatchEvent(retry);
+  assert.ok(retry.defaultPrevented);
   await tick(1);
   assert.deepEqual(posts, [{ reply: 'answer', id: 'q1', text: 'yes, ship it' }]);
   await answer(409, { error: 'the run no longer waits for this answer' });

@@ -40,9 +40,6 @@ function checkLayers(document, layout, f, selected) {
 }
 
 for (const size of fixtures.widths) {
-  // A shared child can occur in many documents. Walk every address,
-  // but redraw the same file's layer matrix once per width in this batch.
-  const drawn = new Set();
   for (const [name, d] of Object.entries(fixtures.definitions)) {
     test(name + ' at ' + size, () => page(html, async ({ w, document }) => {
       const { address, app, data, layout } = w.looprail.linemap;
@@ -51,8 +48,14 @@ for (const size of fixtures.widths) {
       stops()[0].click();
       await w.afterAny();
       assert.deepEqual([...address.layers], layers);
-      const seen = new Set();
+      const files = new Set();
+      const ancestors = new Set();
+      const visited = new Set();
       function visit(file, at) {
+        assert.ok(!ancestors.has(file), 'cycle at ' + at.join('/'));
+        ancestors.add(file);
+        files.add(file);
+        visited.add(at.join('/'));
         const f = d.files[file];
         assert.equal(app.shown().path, f.path);
         assert.deepEqual([...app.current().at], at);
@@ -78,15 +81,21 @@ for (const size of fixtures.widths) {
           press('Escape', order[1]);
           assert.equal(app.current().sel, null);
         }
-        const signature = JSON.stringify(f);
-        const draw = !drawn.has(signature);
-        drawn.add(signature);
+        const toggle = layer => document.querySelector('#lm-layers button[data-layer="' + layer + '"]').click();
+        const checkAddress = selected => {
+          const got = address.read(w.location.hash, d);
+          assert.deepEqual([...got.at], at, w.location.hash);
+          assert.deepEqual([...got.layers], selected, w.location.hash);
+          assert.equal(data.at(d, got.file, got.at), f);
+          assert.equal(w.location.hash, address.write({ ...address.start(d), at, layers: selected }, d));
+        };
         // Gray code changes a single layer per redraw.
         for (let i = 0; i < 16; i++) {
           const mask = i ^ (i >> 1);
           const selected = layers.filter((_, j) => mask & (1 << j));
-          if (draw && i) app.setLayer(layers[Math.log2(i & -i)]);
-          if (draw) checkLayers(document, layout, f, selected);
+          if (i) toggle(layers[Math.log2(i & -i)]);
+          checkAddress(selected);
+          checkLayers(document, layout, f, selected);
           for (const stop of order) {
             const sel = [...at, stop].join('/');
             const place = { ...address.start(d), at, layers: selected, sel };
@@ -97,9 +106,8 @@ for (const size of fixtures.widths) {
             assert.equal(data.at(d, got.file, got.at), f);
           }
         }
-        if (draw) app.setLayer('facts');
-        if (seen.has(file)) return;
-        seen.add(file);
+        toggle('facts');
+        checkAddress([]);
         for (const s of f.steps.filter(s => s.runs)) {
           const path = [...at, s.name];
           const chip = [...document.querySelectorAll('button.nest')].find(b => b.dataset.nest === path.join('/'));
@@ -109,10 +117,15 @@ for (const size of fixtures.widths) {
           document.querySelector('#lm-trail .lm-back').click();
           assert.deepEqual([...app.current().at], at);
           assert.equal(app.shown().path, f.path);
+          checkAddress([]);
         }
+        ancestors.delete(file);
       }
       visit(d.root, []);
-      assert.deepEqual([...seen].sort(), Object.keys(d.files).sort());
+      assert.deepEqual([...files].sort(), Object.keys(d.files).sort());
+      if (name === 'testdata/nested/root.toml') {
+        assert.ok(visited.has('one/down') && visited.has('two/down'), 'both routes to the shared leaf');
+      }
     }, Number(size.split(',')[0]), d));
   }
 }
