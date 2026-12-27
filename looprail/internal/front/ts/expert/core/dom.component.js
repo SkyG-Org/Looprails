@@ -20,9 +20,11 @@ test('classic scripts share only their own window and clock', async () => {
       assert.equal(w.count, 2);
       assert.throws(() => w.fetch('/'), /unexpected network/);
       assert.throws(() => new w.XMLHttpRequest(), /unexpected network/);
+      assert.throws(() => new w.WebSocket('ws://page.invalid/'), /unexpected network/);
     });
     assert.equal(previous.document, undefined);
   }
+  await assert.rejects(page('<script src="x.js"></script>', () => {}), /external script/);
   await assert.rejects(page('<script>throw Error("startup")</script>', () => {}), /startup/);
   await assert.rejects(page('<script>addEventListener("load", () => { throw Error("listener"); })</script>', () => {}), /listener/);
 });

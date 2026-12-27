@@ -40,6 +40,10 @@ function checkLayers(document, layout, f, selected) {
 }
 
 for (const size of fixtures.widths) {
+  // A shared child can occur at many nested paths and across documents.
+  // Visit every route and check every address, but render the full 16-layer
+  // DOM matrix once per distinct file definition at each width in this batch.
+  const drawn = new Set();
   for (const [name, d] of Object.entries(fixtures.definitions)) {
     test(name + ' at ' + size, () => page(html, async ({ w, document }) => {
       const { address, app, data, layout } = w.looprail.linemap;
@@ -51,6 +55,7 @@ for (const size of fixtures.widths) {
       const files = new Set();
       const ancestors = new Set();
       const visited = new Set();
+      let nestedToggled = false;
       function visit(file, at) {
         assert.ok(!ancestors.has(file), 'cycle at ' + at.join('/'));
         ancestors.add(file);
@@ -89,13 +94,34 @@ for (const size of fixtures.widths) {
           assert.equal(data.at(d, got.file, got.at), f);
           assert.equal(w.location.hash, address.write({ ...address.start(d), at, layers: selected }, d));
         };
-        // Gray code changes a single layer per redraw.
-        for (let i = 0; i < 16; i++) {
-          const mask = i ^ (i >> 1);
+        const signature = JSON.stringify(f);
+        const fullLayers = !drawn.has(signature);
+        drawn.add(signature);
+        if (fullLayers) {
+          if (at.length) nestedToggled = true;
+          // Gray code changes a single layer per redraw.
+          for (let i = 0; i < 16; i++) {
+            const mask = i ^ (i >> 1);
+            const selected = layers.filter((_, j) => mask & (1 << j));
+            if (i) toggle(layers[Math.log2(i & -i)]);
+            checkAddress(selected);
+            checkLayers(document, layout, f, selected);
+          }
+          toggle('facts');
+          checkAddress([]);
+        } else {
+          checkAddress([]);
+          checkLayers(document, layout, f, []);
+          if (at.length && !nestedToggled) {
+            nestedToggled = true;
+            toggle('cond');
+            checkAddress(['cond']);
+            toggle('cond');
+            checkAddress([]);
+          }
+        }
+        for (let mask = 0; mask < 16; mask++) {
           const selected = layers.filter((_, j) => mask & (1 << j));
-          if (i) toggle(layers[Math.log2(i & -i)]);
-          checkAddress(selected);
-          checkLayers(document, layout, f, selected);
           for (const stop of order) {
             const sel = [...at, stop].join('/');
             const place = { ...address.start(d), at, layers: selected, sel };
@@ -106,8 +132,6 @@ for (const size of fixtures.widths) {
             assert.equal(data.at(d, got.file, got.at), f);
           }
         }
-        toggle('facts');
-        checkAddress([]);
         for (const s of f.steps.filter(s => s.runs)) {
           const path = [...at, s.name];
           const chip = [...document.querySelectorAll('button.nest')].find(b => b.dataset.nest === path.join('/'));

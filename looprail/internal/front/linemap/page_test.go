@@ -282,7 +282,7 @@ func TestEachRowIsDrawn(t *testing.T) {
 	query := url.Values{}
 	for _, id := range rowIDs(t, "semantic") {
 		group := "map-rows"
-		if strings.HasPrefix(id, "SP") || strings.HasPrefix(id, "U") || strings.HasPrefix(id, "V") {
+		if strings.HasPrefix(id, "SP") || strings.HasPrefix(id, "U") || strings.HasPrefix(id, "P") || strings.HasPrefix(id, "K") || strings.HasPrefix(id, "V") {
 			group = "detail-rows"
 		}
 		if browsertest.Replay(group) && !slices.Contains(registered, id) {
