@@ -46,7 +46,11 @@ max_parallel = 6
 [agents.planner]
 lifetime = "step"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-neon",
+    config = { thought_level = "high" }
+  },
   { provider = "claude", model = "fable", config = { effort = "high" } },
   {
     provider = "codex",

@@ -34,7 +34,11 @@ since = {
 [agents.release-notes]
 lifetime = "step"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-carbon",
+    config = { thought_level = "medium" }
+  },
   {
     provider = "claude",
     model = "claude-sonnet-5-5",
