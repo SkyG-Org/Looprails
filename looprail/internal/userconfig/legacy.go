@@ -20,8 +20,10 @@ func telemetryJSON(home string) string {
 
 func notifyJSON(home string) string { return filepath.Join(home, dirName, "notify", "config.json") }
 
-// MovedSuffix ends the name of an older notify file once it is moved. It is
-// kept, and never read.
+func installJSON(home string) string { return filepath.Join(home, dirName, "install", "config.json") }
+
+// MovedSuffix ends the name of an older notify or install file once it is
+// moved. It is kept, and never read.
 const MovedSuffix = ".migrated"
 
 // legacyFiles are the older files that still have something to move.
@@ -31,6 +33,8 @@ type legacyFiles struct {
 	telemetry bool
 	// notify is notify/config.json, which passed its owner and mode check.
 	notify bool
+	// install is install/config.json, which parsed cleanly.
+	install bool
 	// badEvents is the events value of notify/config.json when it is not
 	// valid, and why. It is never copied: as before, it keeps notifications
 	// off.
@@ -38,13 +42,14 @@ type legacyFiles struct {
 	badEventsErr error
 }
 
-func (l legacyFiles) any() bool { return l.telemetry || l.notify }
+func (l legacyFiles) any() bool { return l.telemetry || l.notify || l.install }
 
 // readLegacy reads the older files. Until one is moved its values count as
 // the config file's, so nothing changes when the move cannot be written.
 func (f *File) readLegacy() {
 	f.readLegacyTelemetry()
 	f.readLegacyNotify()
+	f.readLegacyInstall()
 }
 
 func (f *File) readLegacyTelemetry() {
@@ -113,6 +118,25 @@ func (f *File) readLegacyNotify() {
 		f.legacy["notify.command"] = legacyValue{c.Command, shown}
 	}
 	f.pending.notify = true
+}
+
+func (f *File) readLegacyInstall() {
+	path := installJSON(f.Home)
+	shown := tilde(f.Home, path)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	var c struct {
+		AutoUpdate bool `json:"auto_update"`
+	}
+	if err != nil || json.Unmarshal(data, &c) != nil {
+		return
+	}
+	if c.AutoUpdate {
+		f.legacy[KeyInstallAutoUpdate] = legacyValue{true, shown}
+	}
+	f.pending.install = true
 }
 
 // insecureLegacyError is an older notify file that is ignored, as it could
@@ -230,6 +254,18 @@ func moveLegacy(home string, stderr io.Writer) bool {
 			}
 		}
 	}
+	if f.pending.install {
+		read = append(read, tilde(home, installJSON(home)))
+		if l, ok := f.legacy[KeyInstallAutoUpdate]; ok {
+			cur, has := f.values[KeyInstallAutoUpdate]
+			switch {
+			case !has:
+				changes[KeyInstallAutoUpdate] = l.value
+			case cur != l.value:
+				kept = append(kept, fmt.Sprintf("%s = %s from %s over %s from %s", KeyInstallAutoUpdate, quoted(cur), f.Shown, quoted(l.value), l.path))
+			}
+		}
+	}
 	err = update(home, func(e *Editor) error {
 		for _, k := range Keys {
 			if v, ok := changes[k.Name]; ok {
@@ -247,6 +283,9 @@ func moveLegacy(home string, stderr io.Writer) bool {
 		return false
 	}
 	if f.pending.notify && os.Rename(notifyJSON(home), notifyJSON(home)+MovedSuffix) != nil {
+		return false
+	}
+	if f.pending.install && os.Rename(installJSON(home), installJSON(home)+MovedSuffix) != nil {
 		return false
 	}
 	var wrote []string

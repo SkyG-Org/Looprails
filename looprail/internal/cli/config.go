@@ -32,7 +32,7 @@ func init() {
 			"With no action, it lists every setting as config list does. Its actions are commands of their own: list, get, set, unset, path and edit.",
 			"The order of every setting is flag, then environment variable, then the file, then the default. Telemetry is off when any source says off, and --kind-limit merges over [global_limits] kind by kind.",
 			"The file must be yours alone (mode 0600), or owned by root and writable by nobody else, which is read and never written. Any other file, or one that does not parse, stops the command with exit 2.",
-			"The first command that loads settings moves ~/.looprail/telemetry/config.json's off and ~/.looprail/notify/config.json into it, once, and says so on stderr.",
+			"The first command that loads settings moves ~/.looprail/telemetry/config.json's off, ~/.looprail/notify/config.json and ~/.looprail/install/config.json into it, once, and says so on stderr.",
 		},
 		exits:  []exitCode{{0, "Done."}, {2, "The invocation was wrong, or " + configFileExit + "."}},
 		output: outputOf[configReport],

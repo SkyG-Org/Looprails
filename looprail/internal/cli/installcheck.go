@@ -50,7 +50,11 @@ func installScopes(env environ, dir string) (string, []install.Options, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	base := install.Options{Dir: dir, Home: home, Path: env.get("PATH"), Getenv: env.get}
+	sel, err := install.ParseSelection(install.LoadSettings(home).Harnesses)
+	if err != nil {
+		sel = install.Selection{}
+	}
+	base := install.Options{Dir: dir, Home: home, Path: env.get("PATH"), Getenv: env.get, Selection: sel}
 	g := base
 	g.Global, g.Command = true, global
 	scopes := []install.Options{g}
@@ -187,7 +191,11 @@ func noticeKey(prefix string, o install.Options) (string, bool) {
 	if err != nil || self == "" {
 		return "", false
 	}
-	return prefix + installKey(o) + " " + version + " " + self, true
+	key := prefix + installKey(o) + " " + version + " " + self
+	if o.Selection.Explicit {
+		key += " " + o.Selection.String()
+	}
+	return key, true
 }
 
 // installExecutable is the path of the running looprail that keys the

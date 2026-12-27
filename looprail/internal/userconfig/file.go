@@ -272,6 +272,27 @@ func (f *File) RunDir() string {
 	return ExpandHome(f.Home, dir)
 }
 
+// InstallAutoUpdate says whether install.auto_update is enabled in the file.
+func (f *File) InstallAutoUpdate() bool {
+	if f == nil {
+		return false
+	}
+	on, _ := f.Bool(KeyInstallAutoUpdate)
+	return on
+}
+
+// InstallHarnesses is install.harnesses as the file sets it, or "all" when
+// unset.
+func (f *File) InstallHarnesses() string {
+	if f == nil {
+		return DefaultInstallHarnesses
+	}
+	if v, ok := f.String(KeyInstallHarnesses); ok && strings.TrimSpace(v) != "" {
+		return v
+	}
+	return DefaultInstallHarnesses
+}
+
 // ExpandHome is path with a leading ~ made home.
 func ExpandHome(home, path string) string {
 	if home == "" {
