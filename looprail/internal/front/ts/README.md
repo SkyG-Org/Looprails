@@ -12,7 +12,8 @@ This folder holds the TypeScript of the two web pages `--web` serves, the Simple
 | `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. |
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
-| `load.js` | What the unit tests load the compiled scripts with, from the `outDir` of each page's `tsconfig.json`. |
+| `load.js` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
+| `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
 
 Each tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`. A new file needs no change to a tsconfig.
 
