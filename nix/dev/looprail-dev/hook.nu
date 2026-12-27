@@ -1,7 +1,7 @@
 # The Git hooks, which .githooks/ calls: each runs one tier of the check registry.
 use cli.nu [no-command]
 use shared.nu *
-use check.nu [registry tier-checks run-checks]
+use check.nu [registry tier-checks selected-checks prepare-checks run-checks]
 use test.nu *
 
 # Each hook and the tier of checks it runs. pre-commit checks what is staged.
@@ -16,10 +16,18 @@ export def run-hook [top: path, hook: string, --registry: record, --tests: closu
   if $tier == null {
     error make --unspanned { msg: $"Unknown hook: ($hook). Use one of: ($hook_tiers | columns | str join ', ')." }
   }
-  let failed = run-checks $top (tier-checks $tier --registry $checks) --staged=($hook == "pre-commit") --registry $checks
+  let staged = $hook == "pre-commit"
+  let names = tier-checks $tier --registry $checks
+  let selected = if $registry == null {
+    let candidates = if $staged { $names | append security } else { $names }
+    selected-checks $top $candidates --staged=$staged
+  } else { $names }
+  let prepared = $registry == null and not $staged and (prepare-checks $top $selected)
+  let failed = run-checks $top $selected --staged=$staged --registry $checks --prepared=$prepared
   if $hook != "pre-push" { return $failed }
   # Not `default`: it would run the closure and hand back its result.
-  let tests = if $tests == null { {|| main test affected } } else { $tests }
+  let checked = $selected | where {|name| $name not-in $failed } | str join ","
+  let tests = if $tests == null { {|| main test affected --checked $checked --prepared=$prepared } } else { $tests }
   print "==> tests"
   let passed = try { do $tests; true } catch {|e| print --stderr $"tests: ($e.msg)"; false }
   if $passed { $failed } else { $failed ++ [tests] }

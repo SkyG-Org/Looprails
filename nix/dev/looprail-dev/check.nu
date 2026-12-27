@@ -32,6 +32,7 @@ def --wrapped logged [c: record, command: string, ...args: string] {
 # Compiles the pages' TypeScript in C's root, the checkout or its staged
 # copy, before a check builds its Go: Git tracks no compiled script.
 def go-generate-in [c: record] {
+  if $c.prepared { return }
   cd ($c.root | path join looprail)
   logged $c go generate ./... | ignore
 }
@@ -68,7 +69,20 @@ export def go-test-runs [top: path, name: string] {
 
 def go-tests [c: record, name: string] {
   go-generate-in $c
-  for args in (go-test-runs $c.root $name) { go-test $c ...$args }
+  let runs = go-test-runs $c.root $name
+  if $name == "web" {
+    parallel-runs $runs {|args| go-test $c ...$args }
+  } else {
+    for args in $runs { go-test $c ...$args }
+  }
+}
+
+# Join every worker before reporting failures or removing its working files.
+def parallel-runs [items: list, run: closure] {
+  let errors = $items | par-each --threads 3 {|item|
+    try { do $run $item; null } catch {|e| $e.msg }
+  } | compact
+  if ($errors | is-not-empty) { error make --unspanned { msg: ($errors | str join "\n") } }
 }
 
 # Fails while a file is unmerged or any file holds a conflict marker line.
@@ -203,18 +217,25 @@ def docs [c: record] {
   error make --unspanned { msg: $"These Markdown files break the docs rules; split the file by subject, or the cell, sentence or line:\n($found)" }
 }
 
-# Known vulnerabilities in the Go dependencies the code reaches, and secrets in the files.
-# govulncheck reads the vulnerability database over the network. gitleaks scans the
-# history of a checkout, and the files of an index snapshot, which has no history.
+# Scan committed, staged and unstaged changes separately so a later edit
+# cannot hide a secret in an earlier commit or in the index.
 def security [c: record] {
-  go-generate-in $c
-  cd ($c.root | path join looprail)
-  logged $c govulncheck ./... | ignore
   cd $c.root
   if $c.staged {
-    logged $c gitleaks dir --redact --no-banner . | ignore
+    logged $c gitleaks git --pre-commit --staged --redact --no-banner $c.top | ignore
   } else {
-    logged $c gitleaks git --redact --no-banner . | ignore
+    let range = if $c.changes == null { [] } else { [$"--log-opts=(merge-base $c.top)..HEAD"] }
+    logged $c gitleaks git ...$range --redact --no-banner . | ignore
+    logged $c gitleaks git --pre-commit --staged --redact --no-banner . | ignore
+    logged $c gitleaks git --pre-commit --redact --no-banner . | ignore
+    for file in (git-files $c.top ls-files --others --exclude-standard) {
+      logged $c gitleaks dir --redact --no-banner ($c.top | path join $file) | ignore
+    }
+  }
+  if $c.changes == null or ($c.changes | any {|f| $f in [looprail/go.mod looprail/go.sum] }) {
+    go-generate-in $c
+    cd ($c.root | path join looprail)
+    logged $c govulncheck ./... | ignore
   }
 }
 
@@ -222,6 +243,7 @@ def security [c: record] {
 # files whose tests failed.
 def tooling [c: record] {
   cd $c.root
+  if $c.prepared { $env.LOOPRAIL_DEV_PREPARED_ROOT = $c.root }
   let failed = glob nix/dev/looprail-dev/*_test.nu | sort | where {|f|
     try { logged $c nu --no-config-file $f | ignore; false } catch { true }
   }
@@ -702,10 +724,10 @@ def python-unit [c: record] {
   let py = python-tool python3
   let src = $c.root | path join python src | path expand
   let tests = $c.root | path join python tests | path expand
-  with-python-work unit {|work|
-    cd $work
-    with-env (python-env $work | merge { PYTHONPATH: $src }) {
-      for bin in [$py311 $py] {
+  parallel-runs [$py311 $py] {|bin|
+    with-python-work unit {|work|
+      cd $work
+      with-env (python-env $work | merge { PYTHONPATH: $src }) {
         logged $c $bin -P -m unittest discover -s $tests -t $tests | ignore
       }
     }
@@ -803,7 +825,7 @@ export def registry [] {
       tier: push
       run: {|c|
         let sources = go-packages $c.root nix_build_sources
-        if not ($c.changes | any {|p| relevant $sources $p }) {
+        if $c.changes != null and not ($c.changes | any {|p| relevant $sources $p }) {
           print --stderr=$c.json "No change reaches what the packages are built from; skipping package builds."
           return
         }
@@ -844,10 +866,35 @@ export def tier-checks [tier: string, --registry: record] {
   $checks | transpose name check | where {|e| $e.check.tier == $tier } | get name
 }
 
+# A null change set means full coverage, including when no base is available.
 def changes [top: path, staged: bool] {
+  if $env.CI? != null { return null }
   if $staged { return (git-files $top diff --cached --no-renames --name-only) }
-  let base = merge-base $top | default (^git -C $top rev-parse --verify HEAD | str trim)
-  changed-files $top $base
+  let base = merge-base $top
+  if $base != null { changed-files $top $base }
+}
+
+export def selected-checks [top: path, names: list<string>, --staged] {
+  let files = changes $top $staged
+  if $files == null { return $names }
+  let rules = if $staged {
+    ^git -C $top show $":($packages_file)" | from toml | get --optional check_paths | default {}
+  } else { go-packages $top check_paths }
+  checks-for-files $names $rules $files
+}
+
+export def checks-for-files [names: list<string>, rules: record, files: list<string>] {
+  let skipped = $rules | transpose checks pattern | where {|rule| not ($files | any {|file| $file =~ $rule.pattern }) }
+    | each {|rule| $rule.checks | split row " " } | flatten
+  $names | where {|name| $name not-in $skipped }
+}
+
+# Share generated inputs within a sequential batch too. On failure let the
+# individual checks retry and record diagnostics in the usual way.
+export def prepare-checks [top: path, names: list<string>] {
+  let builds = (go-packages $top checks | columns) ++ [vet staticcheck looprails python-dist]
+  if not ($names | any {|name| $name in $builds }) { return false }
+  try { go-generate $top | ignore; true } catch { false }
 }
 
 # Where the check NAME exports TOP's index with --staged: the same folder on
@@ -860,7 +907,7 @@ export def staged-dir [top: path, name: string] {
 }
 
 # Runs the check NAME against TOP and returns its error, or null when it passed.
-def run-one [top: path, name: string, check: closure, staged: bool, json: bool] {
+def run-one [top: path, name: string, check: closure, staged: bool, json: bool, context: record] {
   let temp = ^mktemp -d -t looprail-check.XXXXXX | str trim
   let log = $temp | path join diagnostics
   "" | save --raw $log
@@ -872,7 +919,7 @@ def run-one [top: path, name: string, check: closure, staged: bool, json: bool] 
       mkdir $snapshot
       export-index $top $snapshot
     } else { "0" }
-    do $check { root: $target, top: $top, log: $log, changes: (changes $top $staged), staged: $staged, json: $json, timestamp: $timestamp }
+    do $check ($context | merge { root: $target, top: $top, log: $log, staged: $staged, json: $json, timestamp: $timestamp })
     null
   } catch {|e| { msg: $e.msg, log: (open --raw $log) } }
   if $staged { rm --recursive --force $snapshot }
@@ -885,7 +932,8 @@ def run-one [top: path, name: string, check: closure, staged: bool, json: bool] 
 # for each that fails both runs, .tmp/checks/<name>.flaky with the first
 # failure for each that passed only on the rerun, and removes the file it did
 # not write. Returns one result per check in execution order.
-export def check-runs [top: path, names: list<string>, --staged, --json, --registry: record] {
+export def check-runs [top: path, names: list<string>, --staged, --json, --registry: record, --all, --prepared] {
+  let context = { changes: (if not $all { changes $top $staged }), prepared: ($prepared and not $staged) }
   let checks = $registry | default (registry)
   let dir = failure-dir $top
   mkdir $dir
@@ -893,7 +941,7 @@ export def check-runs [top: path, names: list<string>, --staged, --json, --regis
     let failure = $dir | path join $"($name).failure"
     let flaky = $dir | path join $"($name).flaky"
     print --stderr=$json $"==> ($name)"
-    let first = run-one $top $name ($checks | get $name | get run) $staged $json
+    let first = run-one $top $name ($checks | get $name | get run) $staged $json $context
     if $first == null {
       rm --force $failure $flaky
       return { name: $name, status: passed, report: "" }
@@ -901,7 +949,7 @@ export def check-runs [top: path, names: list<string>, --staged, --json, --regis
     let report = {|e| $e.log + $"($name): ($e.msg)\n" }
     print --stderr --no-newline $"($name): ($first.msg)\n"
     print --stderr $"==> ($name) failed; running it once more"
-    let second = run-one $top $name ($checks | get $name | get run) $staged $json
+    let second = run-one $top $name ($checks | get $name | get run) $staged $json $context
     if $second == null {
       rm --force $failure
       let text = do $report $first
@@ -919,8 +967,9 @@ export def check-runs [top: path, names: list<string>, --staged, --json, --regis
 }
 
 # The names of the checks check-runs finds failed.
-export def run-checks [top: path, names: list<string>, --staged, --registry: record] {
-  let results = if $registry == null { check-runs $top $names --staged=$staged } else { check-runs $top $names --staged=$staged --registry $registry }
+export def run-checks [top: path, names: list<string>, --staged, --registry: record, --prepared] {
+  let checks = $registry | default (registry)
+  let results = check-runs $top $names --staged=$staged --registry $checks --prepared=$prepared
   $results | where status == failed | get name
 }
 
@@ -930,15 +979,21 @@ export def results-json [name: string, results: list<record>] {
 }
 
 # List registered checks as JSON.
-export def "main check list" [] {
-  { checks: (registry | columns | each {|name| { name: $name } }) } | to json --raw
+export def "main check list" [
+  --affected # select local checks and report their names for test affected
+  --all # include every check
+] {
+  let names = registry | columns
+  let selected = if $affected and not $all { selected-checks (root) $names } else { $names }
+  let output = { checks: ($selected | each {|name| { name: $name } }) }
+  if $affected { $output | insert checked ($selected | str join ",") } else { $output } | to json --raw
 }
 
 # What `check` takes as its name: all, or a check's name. Its completions list
 # them.
 export def check-words [] { ["all" ...(registry | columns)] }
 
-# Run a read-only named check, or all checks. See docs/contributing/checks.md for coverage.
+# Run a named check or the checks affected by local changes. CI runs all checks.
 #
 # A failed check runs once more; failing again, it writes
 # .tmp/checks/<name>.failure with its output, for a person, and exits 1.
@@ -946,6 +1001,8 @@ export def check-words [] { ["all" ...(registry | columns)] }
 # first failure instead, and passes.
 export def "main check" [
   name: string@check-words = "all"
+  --all # ignore path filters, including those in security and nix-build
+  --prepared # go generate already ran in this checkout
   --staged # check an isolated export of the Git index
   --json # write the check results as JSON on stdout
   --state # append the failed results to a looprail's failures state and exit 0
@@ -956,7 +1013,10 @@ export def "main check" [
     print --stderr $"Unknown check: ($unknown | str join ', '). Use looprail-dev check list."
     exit 1
   }
-  let results = check-runs (root) $names --staged=$staged --json=$json
+  let top = root
+  let selected = if $name == "all" and not $all { selected-checks $top $names --staged=$staged } else { $names }
+  let ready = $prepared or ($name == "all" and not $staged and (prepare-checks $top $selected))
+  let results = check-runs $top $selected --staged=$staged --json=$json --all=$all --prepared=$ready
   if $json {
     print (results-json $name $results)
   }

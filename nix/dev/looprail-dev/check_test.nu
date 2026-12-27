@@ -65,6 +65,32 @@ def "test check list names every registered check" [] {
   assert equal $listed (registry | columns)
 }
 
+def "test local checks follow paths and contracts" [] {
+  let top = ^git rev-parse --show-toplevel | str trim
+  let rules = go-packages $top check_paths
+  let select = {|file| checks-for-files (registry | columns) $rules [$file] }
+  assert equal (do $select docs/guide.md) [conflicts binaries docs generated web security]
+  assert equal (do $select looprail/internal/other/file.go) [conflicts binaries go-format vet staticcheck tidy structure structure-vocabulary security]
+  assert equal (do $select nix/dev/helper.py) [conflicts binaries python-lint python-format python-types tooling security]
+  assert equal (do $select looprail/internal/front/ts/common/page.ts) [conflicts binaries parity mcp web security]
+  let cli = do $select looprail/internal/cli/status.go
+  assert ("python-unit" in $cli and "python-dist" in $cli and "web" not-in $cli)
+  let page = do $select looprail/internal/cli/statusweb.go
+  assert ("web" in $page and "python-unit" not-in $page and "python-dist" not-in $page)
+  with-env { CI: "true" } {
+    assert equal (main check list --affected | from json | get checks.name) (registry | columns)
+  }
+}
+
+def "test affected subtracts only whole packages in this run" [] {
+  cd (^git rev-parse --show-toplevel | str trim | path join looprail)
+  let module = ^go list -m | str trim
+  let packages = [internal/cli internal/front/render internal/front/linemap internal/run/kinds internal/structure sitegen/guide]
+    | each {|p| $"($module)/($p)" }
+  assert equal (remaining-packages $packages [shell structure-vocabulary]) $packages
+  assert equal (remaining-packages $packages [web shell structure structure-vocabulary]) [$packages.0 $packages.3]
+}
+
 def "test named check JSON on stdout and exit status" [] {
   let top = repo
   let cli = $looprail_dev | path join main.nu
@@ -267,7 +293,7 @@ def "test the looprails check loads every looprail file from the root and names 
   let source = ^git rev-parse --show-toplevel | str trim
   let temp = ^mktemp -d -t looprail-check-test.XXXXXX | str trim
   let bin = $temp | path join looprail
-  go-generate $source
+  if $env.LOOPRAIL_DEV_PREPARED_ROOT? != $source { go-generate $source }
   ^go build -C ($source | path join looprail) -o $bin (go-packages $source binary)
   let top = repo
   mkdir ($top | path join .agents looprails) ($top | path join docs examples hello)
@@ -2070,6 +2096,8 @@ def "test the help names looprail-dev and its commands, never main or custom" []
 def main [] {
   let tests = [
     { name: "named check JSON on stdout and exit status", run: { test named check JSON on stdout and exit status } }
+    { name: "local checks follow paths and contracts", run: { test local checks follow paths and contracts } }
+    { name: "affected subtracts only whole packages in this run", run: { test affected subtracts only whole packages in this run } }
     { name: "check list names every registered check", run: { test check list names every registered check } }
     { name: "a failure writes its file and a pass removes it", run: { test a failure writes its file and a pass removes it } }
     { name: "a check that fails once and passes its rerun is flaky, not failed", run: { test a check that fails once and passes its rerun is flaky, not failed } }

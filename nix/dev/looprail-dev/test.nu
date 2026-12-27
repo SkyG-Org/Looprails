@@ -40,6 +40,30 @@ def affected-packages [] {
   affected-selection $files $pkgs $read_by_tests $module
 }
 
+# Only subtract whole packages scheduled by this same invocation. Let Go
+# expand patterns such as ./sitegen/... and the full-suite fallback.
+export def remaining-packages [selected: list, checked: list] {
+  if ($selected | is-empty) or ($checked | is-empty) { return $selected }
+  let top = root
+  let checks = go-packages $top checks | transpose name runs
+  let whole = $checks | where {|c| $c.name in $checked } | each {|c|
+    $c.runs | where {|r| $r.run? == null and $r.skip? == null } | get packages | flatten
+  } | flatten
+  let split = go-packages $top split_coverage | transpose names packages
+    | where {|s| $s.names | split row " " | all {|name| $name in $checked } } | get packages | flatten
+  let covered = $whole ++ $split | uniq
+  if ($covered | is-empty) { return $selected }
+  let done = ^go list ...$covered | complete
+  if $done.exit_code != 0 { return $selected }
+  let packages = if $selected == ["./..."] {
+    let all = ^go list ./... | complete
+    if $all.exit_code != 0 { return $selected }
+    $all.stdout | lines
+  } else { $selected }
+  let tested = $done.stdout | lines
+  $packages | where {|pkg| $pkg not-in $tested }
+}
+
 # Go emits events for every subtest and every repetition of a test. Keep those
 # diagnostics together under the top-level test that ran them.
 def test-results [events: list, stderr: string, exit_code: int] {
@@ -107,6 +131,8 @@ def json-tests [args: list, filtered: bool, verbose: bool, json: bool, state: bo
 #   all       go test ./... with -count=1, so nothing comes from the cache
 export def "main test" [
   mode: string@[unit affected race all] = "unit"
+  --prepared # go generate already ran in this checkout
+  --checked: string # comma-separated checks covering packages in this affected run
   --run (-r): string # go test -run pattern
   --count (-n): int # go test -count
   --verbose (-v)
@@ -127,7 +153,10 @@ export def "main test" [
     "all" => { ["-count=1"] }
     _ => { error make --unspanned { msg: $"unknown test mode '($mode)': use unit, affected, race or all" } }
   }
-  let sel = if ($pkgs | is-not-empty) { $pkgs } else if $affected { affected-packages } else { ["./..."] }
+  let selected = if ($pkgs | is-not-empty) { $pkgs } else if $affected { affected-packages } else { ["./..."] }
+  let sel = if $mode == "affected" and ($pkgs | is-empty) and $checked != null {
+    remaining-packages $selected ($checked | split row ",")
+  } else { $selected }
   if ($sel | is-empty) {
     print --stderr=$json "No packages to test."
     if $json { print ({ tests: [] } | to json --raw) }
@@ -136,13 +165,15 @@ export def "main test" [
   if $affected { print --stderr=$json ($sel | str join "\n") }
   # go test needs the pages' compiled TypeScript. Its output goes to stderr,
   # so --json keeps stdout to the results.
-  let generate = ^go generate ./... | complete
-  print --stderr --no-newline ($generate.stdout + $generate.stderr)
-  if $generate.exit_code != 0 {
-    let failed = { name: "go generate", status: failed, report: ($generate.stdout + $generate.stderr) }
-    if $state { lr-append-state failures ($failed | to json --raw); return }
-    if $json { print ({ tests: [$failed] } | to json --raw) }
-    exit $generate.exit_code
+  if not $prepared {
+    let generate = ^go generate ./... | complete
+    print --stderr --no-newline ($generate.stdout + $generate.stderr)
+    if $generate.exit_code != 0 {
+      let failed = { name: "go generate", status: failed, report: ($generate.stdout + $generate.stderr) }
+      if $state { lr-append-state failures ($failed | to json --raw); return }
+      if $json { print ({ tests: [$failed] } | to json --raw) }
+      exit $generate.exit_code
+    }
   }
   let args = $flags ++ $extra ++ $sel
   let gorace = if $mode == "race" { [($env.GORACE? | default "") "atexit_sleep_ms=0"] | where {|o| $o != "" } | str join " " } else { $env.GORACE? | default "" }
