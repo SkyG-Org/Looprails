@@ -13,13 +13,19 @@ const { loadPage } = require('./load');
 const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES, 'utf8'));
 
 // Run only inline classic scripts, in page order, in the window's realm.
-// No resource loading, layout, scrolling or native dialog behaviour.
+// No resource loading, stylesheets, layout, scrolling or native dialog
+// behaviour: stripping <style> blocks keeps jsdom from parsing sheets and
+// scanning hundreds of CSS rules on every getComputedStyle call.
+const headBlocks = /(<script\b[^>]*>[\s\S]*?<\/script>)|<style\b[^>]*>[\s\S]*?<\/style>/gi;
+
 async function page(html, run, width = 1440, definition) {
   const errors = [];
   const console = new VirtualConsole();
   console.on('jsdomError', e => errors.push(e.detail || e));
   console.on('error', (...args) => errors.push(new Error(args.join(' '))));
-  const dom = new JSDOM(html, { url: 'https://page.invalid/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console });
+  const headEnd = html.indexOf('</head>');
+  const markup = headEnd === -1 ? html : html.slice(0, headEnd).replace(headBlocks, (_, script) => script || '') + html.slice(headEnd);
+  const dom = new JSDOM(markup, { url: 'https://page.invalid/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console });
   const w = dom.window;
   w.document.documentElement.dataset.component = '';
   const clock = timers.withGlobal(w).install({ now: Date.UTC(2026, 10, 12, 1, 1, 5) });

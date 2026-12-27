@@ -114,11 +114,19 @@ acp = [
 ]
 shell = [{ run = "^TestShell", packages = ["./internal/run/kinds"] }]
 web = [
-  { packages = ["./internal/front/render"] },
-  # The two keyboard walks of linemap each take minutes on a CI runner, so
-  # each is a run of its own, with the five-minute timeout of its own.
+  # render's browser tests and live component suite can pass five minutes
+  # together on a loaded CI runner, so split them into two runs.
+  { run = "^TestLive[A-O]", packages = ["./internal/front/render"] },
+  { skip = "^TestLive[A-O]", packages = ["./internal/front/render"] },
+  # linemap's browser rows, jsdom component suites and keyboard walks each
+  # take minutes on a loaded CI runner, so each gets its own five-minute
+  # timeout.
   {
-    skip = "^(TestTheKeyboardWalksTheLine|TestTheWalkHoldsStillUnderReducedMotion)$",
+    skip = "^(TestLineComponents|TestRowComponents|TestTheKeyboardWalksTheLine|TestTheWalkHoldsStillUnderReducedMotion)$",
+    packages = ["./internal/front/linemap"]
+  },
+  {
+    run = "^(TestLineComponents|TestRowComponents)$",
     packages = ["./internal/front/linemap"]
   },
   {

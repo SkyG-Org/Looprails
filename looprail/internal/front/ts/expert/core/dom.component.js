@@ -27,4 +27,8 @@ test('classic scripts share only their own window and clock', async () => {
   await assert.rejects(page('<script src="x.js"></script>', () => {}), /external script/);
   await assert.rejects(page('<script>throw Error("startup")</script>', () => {}), /startup/);
   await assert.rejects(page('<script>addEventListener("load", () => { throw Error("listener"); })</script>', () => {}), /listener/);
+  await page('<!doctype html><html><head><style>body{color:red}</style><script>window.tag = "<style>keep</style>";</script></head><body></body></html>', ({ w, document }) => {
+    assert.equal(document.querySelector('style'), null);
+    assert.equal(w.tag, '<style>keep</style>');
+  });
 });

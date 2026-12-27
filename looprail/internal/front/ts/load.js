@@ -31,13 +31,22 @@ function load(...names) {
 }
 
 // The generated page already supplies the compiled files in production
-// order. Keep each classic script in the document's own global scope.
+// order. Keep each classic script in the document's own global scope,
+// compiling identical inline scripts once per Node process.
+const scripts = new Map();
+
 function loadPage(dom) {
   const context = dom.getInternalVMContext();
   for (const [i, script] of [...dom.window.document.scripts].entries()) {
     if (script.src) throw Error('external script ' + script.src);
     if (!script.type || script.type === 'text/javascript') {
-      vm.runInContext(script.textContent, context, { filename: 'page-' + i + '.js' });
+      const code = script.textContent;
+      let compiled = scripts.get(code);
+      if (!compiled) {
+        compiled = new vm.Script(code, { filename: 'page-' + i + '.js' });
+        scripts.set(code, compiled);
+      }
+      compiled.runInContext(context);
     }
   }
 }
