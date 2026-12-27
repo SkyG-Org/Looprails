@@ -6,7 +6,7 @@ This folder holds the TypeScript of the two web pages `--web` serves, the Simple
 
 | Folder | Holds |
 | ------ | ----- |
-| `common/` | The modules the pages share, such as `escape.ts` (the one `esc`), `markup.ts` (the one way in for built HTML), `values.ts` (secret names), `json.ts` (the value component), `authorize.ts` (sign-in server/harness selection and actions, mirroring `protocol/events/authorize.go`) and `events.d.ts` (the `--std` events the Simple page reads). `TestEventTypesMatchTheProtocol` holds those to `protocol/events`. |
+| `common/` | Modules shared across pages, such as `escape.ts`, `markup.ts`, `values.ts`, `json.ts`, `authorize.ts` (sign-in helpers mirroring `protocol/events`) and `events.d.ts` (held to `protocol/events` by `TestEventTypesMatchTheProtocol`). |
 | `simple/` | The Simple page, with its `tsconfig.json`. |
 | `linemap/` | The line map page, with its `tsconfig.json`: one script per subject, each adding to `looprail.linemap`, such as `data.ts`, `layout.ts`, `map.ts`, `spotlight.ts`, `card.ts` (the full card), `source.ts`, `syntax.ts`, `trail.ts` (the trail of a dive), `state-page.ts`, `setup-page.ts` and `app.ts`. |
 | `mcpapp/` | The MCP app (`ui://looprail/runs` and `ui://looprail/run`), with its `tsconfig.json`: `model.ts` (pure JSON-RPC/payload/draft helpers) and `app.ts` (`postMessage` transport and typed DOM views under `looprail.mcpapp`). |
