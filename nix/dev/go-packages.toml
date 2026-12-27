@@ -63,6 +63,7 @@ nix_build_sources = [
   "docs",
   "assets",
   "python",
+  "LICENSE",
 ]
 
 # Each check runs `go test` once per item: its packages, with -run or -skip when given.
@@ -259,17 +260,16 @@ lrp = '^looprail/(internal/spec/|lrp/|looprail\.schema\.json$)'
 parity = "^looprail/internal/(front/|protocol/|notify/|run/|agent/|cli/)"
 "structure structure-vocabulary" = '^looprail/(.*\.go|go\.(mod|sum)|internal/structure/.*)$'
 "python-lint python-format python-types" = '^(python/|nix/dev/.*\.py$)'
-"python-unit python-dist" = '^(python/|looprail/(internal/(protocol/|spec/|docgen/python/|cli/(runs|status|validate|list|runstd|helpjson|registry)(_[^/]*)?\.go$)|looprail[^/]*\.schema\.json$)|docs/examples/python-client/|nix/packages/((looprail-)?python[^/]*\.nix|release-targets\.json)$|flake\.)'
+"python-unit python-dist" = '^(python/|looprail/(internal/(protocol/|spec/|docgen/python/|run/rundir/(rundir|operator|question|signal|status)\.go$|cli/(?![^/]*_test\.go$)(runs|status|validate|list|runstd|helpjson|registry)(_[^/]*)?\.go$)|looprail[^/]*\.schema\.json$)|docs/examples/python-client/|nix/packages/((looprail-)?python[^/]*\.nix|release-targets\.json)$|flake\.)'
 generated = '^(looprail/(cmd/looprail-gen/|internal/(cli|spec|protocol|docgen)/|sitegen/guide/|looprail[^/]*\.schema\.json$)|python/src/looprail/|docs/|site/|README\.md$|\.agents/skills/)'
 format = '^(looprail/(internal/(anchor|docgen/specdoc|spec)/|lrp/|looprail\.schema\.json$)|docs/examples/)'
 std = "^looprail/internal/(front/std|protocol/events|notify|run)/"
 mcp = "^looprail/internal/(front/(mcpserver|ts/(mcpapp|common)|render|attach|parity/testdata)|run)/"
 acp = "^looprail/internal/agent/"
 shell = '^(looprail/internal/(run/(kinds|engine)|spec)/|\.agents/looprails/)'
-web = '^(looprail/(internal/(front/|browsertest/|cli/(statusweb|runweb|render)|telemetry/)|sitegen/)|site/|docs/|assets/|nix/dev/page-tests/|\.agents/looprails/|nix/packages/(install\.sh|release-targets\.json)$)'
+web = '^(looprail/(looprail\.schema\.json$|internal/(front/|browsertest/|cli/(statusweb|runweb|render)|telemetry/)|sitegen/)|site/|docs/|assets/|nix/dev/page-tests/|\.agents/looprails/|nix/packages/(install\.sh|release-targets\.json)$)'
 tooling = '^(nix/dev/|\.githooks/|\.agents/looprails/checks\.toml$)'
 looprails = '^(\.agents/looprails/|docs/examples/|looprail/internal/spec/)'
-nix-build = '^(flake\.|nix/.*\.nix$|nix/packages/|looprail/go\.(mod|sum)$|python/pyproject\.toml$)'
 
 # These filtered runs together cover the entire package. A lone -run or
 # -skip elsewhere must leave the package in test affected.

@@ -50,17 +50,7 @@ schema = {
 kind = "shell"
 description = "Generates the Go build inputs once before checks and tests."
 cwd = "{{ inputs.worktree }}"
-run = [
-  '''
-if report=$(cd looprail && go generate ./... 2>&1); then
-  echo '{"ready":true}' > "$LOOPRAIL_OUTPUTS"
-else
-  printf '%s\n' "$report" >&2
-  printf 'failures+=%s\n' "$(jq -cn --arg report "$report" '{name:"go generate",status:"failed",report:$report}')" >> "$LOOPRAIL_STATE_UPDATES"
-  echo '{"ready":false}' > "$LOOPRAIL_OUTPUTS"
-fi
-'''
-]
+run = ["looprail-dev test prepare --state > $LOOPRAIL_OUTPUTS"]
 outputs = {
   ready = {
     description = "Whether Go generation succeeded.",
@@ -70,7 +60,7 @@ outputs = {
 
 [[step.list]]
 kind = "shell"
-description = "Lists the affected checks when generation succeeded."
+description = "Lists affected checks, keeping independent checks if generation failed."
 needs = ["prepare"]
 cwd = "{{ inputs.worktree }}"
 run = [
@@ -78,13 +68,13 @@ run = [
 if {{ steps.prepare.outputs.ready }}; then
   looprail-dev check list --affected > "$LOOPRAIL_OUTPUTS"
 else
-  echo '{"checks":[],"checked":""}' > "$LOOPRAIL_OUTPUTS"
+  looprail-dev check list --affected --independent > "$LOOPRAIL_OUTPUTS"
 fi
 '''
 ]
 outputs = {
   checked = {
-    description = "The check names for test affected, empty if generation failed.",
+    description = "The check names for test affected.",
     schema = { type = "string" }
   },
   checks = {
@@ -110,8 +100,8 @@ run = ["looprail-dev check {{ each.name }} --prepared --state"]
 
 [[step.tests]]
 kind = "shell"
-needs = ["list"]
-when = "{{ steps.list.outputs.checked != '' }}"
+needs = ["prepare", "list"]
+when = "{{ steps.prepare.outputs.ready }}"
 description = "Runs the Go tests, without -race, alongside the checks, and appends a failure to the state's failures when they fail."
 cwd = "{{ inputs.worktree }}"
 run = [

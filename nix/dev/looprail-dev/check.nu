@@ -877,22 +877,33 @@ def changes [top: path, staged: bool] {
 export def selected-checks [top: path, names: list<string>, --staged] {
   let files = changes $top $staged
   if $files == null { return $names }
-  let rules = if $staged {
-    ^git -C $top show $":($packages_file)" | from toml | get --optional check_paths | default {}
-  } else { go-packages $top check_paths }
-  checks-for-files $names $rules $files
+  let config = if $staged {
+    ^git -C $top show $":($packages_file)" | from toml
+  } else { go-packages $top }
+  checks-for-files $names $config $files
 }
 
-export def checks-for-files [names: list<string>, rules: record, files: list<string>] {
-  let skipped = $rules | transpose checks pattern | where {|rule| not ($files | any {|file| $file =~ $rule.pattern }) }
+export def checks-for-files [names: list<string>, config: record, files: list<string>] {
+  # Main's scripts also run in worktrees from before check_paths existed.
+  if $config.check_paths? == null { return $names }
+  let skipped = $config.check_paths | transpose checks pattern | where {|rule| not ($files | any {|file| $file =~ $rule.pattern }) }
     | each {|rule| $rule.checks | split row " " } | flatten
-  $names | where {|name| $name not-in $skipped }
+  # The local exception for Go and documentation edits leaves all other
+  # package inputs governed by the same list as the named nix-build check.
+  let build = $files | any {|file|
+    $file !~ '^looprail/.*\.go$|^docs/.*\.md$' and (relevant $config.nix_build_sources $file)
+  }
+  $names | where {|name| $name not-in $skipped and ($name != "nix-build" or $build) }
+}
+
+def generation-checks [top: path] {
+  (go-packages $top checks | columns) ++ [vet staticcheck looprails python-dist tooling]
 }
 
 # Share generated inputs within a sequential batch too. On failure let the
 # individual checks retry and record diagnostics in the usual way.
 export def prepare-checks [top: path, names: list<string>] {
-  let builds = (go-packages $top checks | columns) ++ [vet staticcheck looprails python-dist]
+  let builds = generation-checks $top
   if not ($names | any {|name| $name in $builds }) { return false }
   try { go-generate $top | ignore; true } catch { false }
 }
@@ -981,10 +992,15 @@ export def results-json [name: string, results: list<record>] {
 # List registered checks as JSON.
 export def "main check list" [
   --affected # select local checks and report their names for test affected
+  --independent # keep checks that can run after Go generation fails
   --all # include every check
 ] {
   let names = registry | columns
-  let selected = if $affected and not $all { selected-checks (root) $names } else { $names }
+  let candidates = if $affected and not $all { selected-checks (root) $names } else { $names }
+  let selected = if $independent {
+    let builds = generation-checks (root)
+    $candidates | where {|name| $name not-in $builds }
+  } else { $candidates }
   let output = { checks: ($selected | each {|name| { name: $name } }) }
   if $affected { $output | insert checked ($selected | str join ",") } else { $output } | to json --raw
 }
@@ -993,20 +1009,23 @@ export def "main check list" [
 # them.
 export def check-words [] { ["all" ...(registry | columns)] }
 
-# Run a named check or the checks affected by local changes. CI runs all checks.
+# Run a named check or the checks affected by local changes.
+# Use check all or check --all for the full set that CI runs.
 #
 # A failed check runs once more; failing again, it writes
 # .tmp/checks/<name>.failure with its output, for a person, and exits 1.
 # Passing only on the rerun, it writes .tmp/checks/<name>.flaky with the
 # first failure instead, and passes.
 export def "main check" [
-  name: string@check-words = "all"
+  name?: string@check-words
   --all # ignore path filters, including those in security and nix-build
   --prepared # go generate already ran in this checkout
   --staged # check an isolated export of the Git index
   --json # write the check results as JSON on stdout
   --state # append the failed results to a looprail's failures state and exit 0
 ] {
+  let full = $all or $name == "all"
+  let name = $name | default "all"
   let names = if $name == "all" { registry | columns } else { [$name] }
   let unknown = $names | where {|n| $n not-in (registry | columns) }
   if ($unknown | is-not-empty) {
@@ -1014,9 +1033,9 @@ export def "main check" [
     exit 1
   }
   let top = root
-  let selected = if $name == "all" and not $all { selected-checks $top $names --staged=$staged } else { $names }
+  let selected = if $name == "all" and not $full { selected-checks $top $names --staged=$staged } else { $names }
   let ready = $prepared or ($name == "all" and not $staged and (prepare-checks $top $selected))
-  let results = check-runs $top $selected --staged=$staged --json=$json --all=$all --prepared=$ready
+  let results = check-runs $top $selected --staged=$staged --json=$json --all=$full --prepared=$ready
   if $json {
     print (results-json $name $results)
   }

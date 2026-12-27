@@ -44,12 +44,12 @@ def hook [name: string] {
 # The Git hooks that nix develop registers through core.hooksPath.
 export def --wrapped "main hook" [...words: string] { no-command hook $words }
 
-# Run the commit tier of checks on what is staged, as the pre-commit hook.
+# Run the affected commit checks and scan staged changes for secrets.
 #
 # Reports every check that fails, and exits 1 when any did.
 export def "main hook pre-commit" [] { hook pre-commit }
 
-# Run the push tier of checks, then `looprail-dev test affected`, as the
+# Run the affected push checks, then `looprail-dev test affected`, as the
 # pre-push hook.
 #
 # Checks the checkout as it is, uncommitted changes included. Reports every

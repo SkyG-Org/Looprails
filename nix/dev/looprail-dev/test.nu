@@ -44,12 +44,12 @@ def affected-packages [] {
 # expand patterns such as ./sitegen/... and the full-suite fallback.
 export def remaining-packages [selected: list, checked: list] {
   if ($selected | is-empty) or ($checked | is-empty) { return $selected }
-  let top = root
-  let checks = go-packages $top checks | transpose name runs
+  let config = go-packages (root)
+  let checks = $config.checks | transpose name runs
   let whole = $checks | where {|c| $c.name in $checked } | each {|c|
     $c.runs | where {|r| $r.run? == null and $r.skip? == null } | get packages | flatten
   } | flatten
-  let split = go-packages $top split_coverage | transpose names packages
+  let split = $config.split_coverage? | default {} | transpose names packages
     | where {|s| $s.names | split row " " | all {|name| $name in $checked } } | get packages | flatten
   let covered = $whole ++ $split | uniq
   if ($covered | is-empty) { return $selected }
@@ -123,14 +123,27 @@ def json-tests [args: list, filtered: bool, verbose: bool, json: bool, state: bo
   if $run.exit_code != 0 { exit $run.exit_code }
 }
 
-# Run tests. MODE is unit, affected, race or all.
+# Keep stdout available for test results or the prepare step's outputs.
+def generate-inputs [state: bool, json: bool] {
+  let generate = ^go generate ./... | complete
+  let report = $generate.stdout + $generate.stderr
+  print --stderr --no-newline $report
+  if $generate.exit_code == 0 { return true }
+  let failed = { name: "go generate", status: failed, report: $report }
+  if $state { lr-append-state failures ($failed | to json --raw); return false }
+  if $json { print ({ tests: [$failed] } | to json --raw) }
+  exit $generate.exit_code
+}
+
+# Prepare Go inputs or run tests.
 #
+#   prepare   generate once and write the ready flag as JSON
 #   unit      go test ./... from looprail/
 #   affected  go test of the packages the branch's changes reach
 #   race      go test -race of the affected packages
 #   all       go test ./... with -count=1, so nothing comes from the cache
 export def "main test" [
-  mode: string@[unit affected race all] = "unit"
+  mode: string@[unit affected race all prepare] = "unit"
   --prepared # go generate already ran in this checkout
   --checked: string # comma-separated checks covering packages in this affected run
   --run (-r): string # go test -run pattern
@@ -146,6 +159,9 @@ export def "main test" [
     ...(if $verbose { ["-v"] } else { [] })
   ]
   cd (go-dir)
+  if $mode == "prepare" {
+    return ({ ready: (generate-inputs $state $json) } | to json --raw)
+  }
   let affected = $mode in [affected race]
   let flags = match $mode {
     "unit" | "affected" => { [] }
@@ -163,18 +179,7 @@ export def "main test" [
     return
   }
   if $affected { print --stderr=$json ($sel | str join "\n") }
-  # go test needs the pages' compiled TypeScript. Its output goes to stderr,
-  # so --json keeps stdout to the results.
-  if not $prepared {
-    let generate = ^go generate ./... | complete
-    print --stderr --no-newline ($generate.stdout + $generate.stderr)
-    if $generate.exit_code != 0 {
-      let failed = { name: "go generate", status: failed, report: ($generate.stdout + $generate.stderr) }
-      if $state { lr-append-state failures ($failed | to json --raw); return }
-      if $json { print ({ tests: [$failed] } | to json --raw) }
-      exit $generate.exit_code
-    }
-  }
+  if not $prepared and not (generate-inputs $state $json) { return }
   let args = $flags ++ $extra ++ $sel
   let gorace = if $mode == "race" { [($env.GORACE? | default "") "atexit_sleep_ms=0"] | where {|o| $o != "" } | str join " " } else { $env.GORACE? | default "" }
   with-env { GORACE: $gorace } {
