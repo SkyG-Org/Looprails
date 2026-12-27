@@ -1,27 +1,28 @@
 looprail install - Add looprail to your agents, and its schema to your editor
 
-Registers looprail mcp for Claude Code, Codex, Grok and goose, in the project
-or, with --global, in your home, and for Claude Code the progress hook and, when
-none is set, the status line.
+Registers looprail mcp and writes the skill for selected harnesses (Claude Code,
+Codex, Grok and goose), in the project or --global home; Claude full mode adds
+the hook and status line.
+
+At a terminal without --harnesses, --yes, --json, --check or --auto-update,
+opens a picker from install.harnesses in ~/.looprail/config.toml and saves the
+confirmed choice.
 
 In a project at a terminal it offers to add the JSON Schema to tombi.toml, for
 completion, field docs on hover and checks as you type; --tombi answers without
 asking.
 
-Each file carries a looprail-install marker with its checksum, or for JSON and
-tombi.toml an entry in ~/.looprail/install/manifest.json. A marked file this
-build no longer writes is removed.
+Each file has a looprail-install marker or an entry in
+~/.looprail/install/manifest.json. A managed file this build or selection no
+longer writes is removed.
 
---check writes nothing: it lists the files that differ, exits 1 when the install
-is outdated, and names a config an older build wrote that this one no longer
-writes, whether current or not.
+--check writes nothing: it lists files differing for the saved selection, exits
+1 when outdated, and names configs an older build or deselected harness left
+behind.
 
-Every other command says so on stderr at a terminal, at most once a day per
-build: a newer build, or the same version at another path, checks again at once.
-
---auto-update on has those commands update an outdated global or project install
-instead, and updates it now; off, the default, stops that.
-LOOPRAIL_UPDATE_CHECK=off or DO_NOT_TRACK=1 stops the check.
+--auto-update on saves install.auto_update = true in ~/.looprail/config.toml and
+updates outdated installs for the saved selection; off stops that.
+DO_NOT_TRACK=1 stops checks.
 
 Usage
   looprail install [flags]
@@ -39,16 +40,21 @@ Flags
                         is outdated
   --dir path            deprecated: the old name of --project (default .)
   --global              install into your home instead
+  --harnesses spec      comma-separated <id> or <id>:<mode> harnesses to
+                        install, or all, saved to ~/.looprail/config.toml; not
+                        with --check or --auto-update
   --json                print what was written as JSON
   --project path        the project to install into (default .)
   --tombi yes|no        add, or not, the JSON Schema's entry to the project's
                         tombi.toml, without asking. With neither, no terminal or
                         --json, install asks nothing and keeps only an entry you
                         said yes to. Not with --global, --check or --auto-update
+  --yes                 skip interactive prompts at a terminal and use the saved
+                        harness selection (or all when unset)
 
 Exit codes
-  0  Every file was written or already right; with --check, the install is
-     current or there is none.
+  0  Every file was written or already right, or interactive selection was
+     cancelled; with --check, the install is current or there is none.
   1  A file could not be merged or removed; with --check, the install is
      outdated.
-  2  The invocation was wrong.
+  2  The invocation was wrong, or the config file cannot be used.

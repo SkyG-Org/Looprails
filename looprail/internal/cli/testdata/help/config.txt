@@ -12,7 +12,8 @@ nobody else, which is read and never written. Any other file, or one that does
 not parse, stops the command with exit 2.
 
 The first command that loads settings moves ~/.looprail/telemetry/config.json's
-off and ~/.looprail/notify/config.json into it, once, and says so on stderr.
+off, ~/.looprail/notify/config.json and ~/.looprail/install/config.json into it,
+once, and says so on stderr.
 
 Usage
   looprail config [flags]
