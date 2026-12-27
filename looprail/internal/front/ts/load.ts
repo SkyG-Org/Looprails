@@ -31,10 +31,31 @@ function built(name: string): string {
   return path.join(page, o.outDir, rel + '.js');
 }
 
+// readScript reads and parses a compiled page script, retrying briefly when a
+// concurrent `go generate` / `tsc` is rewriting the file in place (which
+// truncates the target before writing the new contents).
+function readScript(file: string): vm.Script {
+  const deadline = Date.now() + 5000;
+  let lastErr: unknown;
+  for (;;) {
+    try {
+      const src = fs.readFileSync(file, 'utf8');
+      if (src.trim() !== '' && (!src.includes('var looprail;') || src.includes('looprail || (looprail = {})'))) {
+        return new vm.Script(src, { filename: file });
+      }
+      lastErr = new Error(`${file} is empty or truncated`);
+    } catch (err) {
+      lastErr = err;
+    }
+    if (Date.now() >= deadline) throw lastErr;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+  }
+}
+
 export function load(...names: string[]): typeof looprail {
   for (const name of names) {
     const file = built(name);
-    vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
+    readScript(file).runInThisContext();
   }
   return (globalThis as unknown as { looprail: typeof looprail }).looprail;
 }
