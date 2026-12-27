@@ -162,7 +162,10 @@ func TestExtensionTypeChecks(t *testing.T) {
 
 // TestExtensionLint lints index.ts with biome using the linter rules from
 // internal/front/biome.json so explicit any, unused bindings, and floating
-// promises are caught here too.
+// promises are caught here too. It stages index.ts beside biome.json under the
+// repo's git-ignored .tmp/ rather than t.TempDir(): biome skips type inference
+// under a folder named .cache (where a looprail run's TMPDIR lives) and only
+// indexes files under its project root.
 func TestExtensionLint(t *testing.T) {
 	biome, err := exec.LookPath("biome")
 	if err != nil {
@@ -172,6 +175,10 @@ func TestExtensionLint(t *testing.T) {
 		t.Skip("biome not found; run the test in nix develop")
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "front", "biome.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("index.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,12 +193,24 @@ func TestExtensionLint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	root := filepath.Join("..", "..", "..", "..", ".tmp")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(root, "pi-lint-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	if err := os.WriteFile(filepath.Join(dir, "biome.json"), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(biome, "lint", "--config-path", dir, "--colors=off", "--max-diagnostics=none", "--error-on-warnings", "index.ts").CombinedOutput()
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "index.ts"), src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(biome, "lint", "--colors=off", "--max-diagnostics=none", "--error-on-warnings", ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("biome on pi/index.ts: %v\n%s", err, out)
 	}
 }

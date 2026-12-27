@@ -1,5 +1,5 @@
 // Pure data models and helpers for the MCP App (ui://looprail/runs and
-// ui://looprail/run). Holds no DOM so model.test.js runs it directly in Node.
+// ui://looprail/run). Holds no DOM so model.test.ts runs it directly in Node.
 namespace looprail.mcpapp {
   export interface JsonRpcError {
     code?: number;

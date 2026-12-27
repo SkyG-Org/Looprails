@@ -9,7 +9,7 @@ import (
 
 // TestJSONFollowsTheSharedCases holds JSON to the markup looprail.json
 // draws for each case of ../ts/common/json.cases.json, which
-// json.test.js holds json.ts to.
+// json.test.ts holds json.ts to.
 func TestJSONFollowsTheSharedCases(t *testing.T) {
 	b, err := os.ReadFile("../ts/common/json.cases.json")
 	if err != nil {

@@ -262,6 +262,7 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 	t.Run("tsconfig.test.json", func(t *testing.T) {
 		t.Parallel()
 		checkDeclarationFreshness(t)
+		unitTestFiles(t)
 		typesDir := nodeTypes(t)
 		out, err := exec.Command(tsc, "-p", filepath.Join("..", "ts", "tsconfig.test.json"), "--noEmit", "--typeRoots", typesDir).CombinedOutput()
 		if err != nil {

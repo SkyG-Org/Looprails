@@ -1,5 +1,5 @@
 // line-fit is the decision line.js makes each time it fits the Line to its
-// width, with no page under it, so Node tests it (line-fit.test.js).
+// width, with no page under it, so Node tests it (line-fit.test.ts).
 namespace looprail.lineFit {
   export const THRESHOLD = 40;
 

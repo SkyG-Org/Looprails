@@ -11,6 +11,47 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
 
+// unitTestFiles stats the Node unit-test inputs under ../ts/ so Go's test cache
+// tracks every file the node and tsc child processes read, fails if load.js or
+// any *.test.js still exists, and returns all *.test.ts files.
+func unitTestFiles(t *testing.T) []string {
+	t.Helper()
+	for _, p := range []string{"../ts/load.ts", "../ts/package.json", "../ts/tsconfig.test.json", "../confirm/testdata/limits.json"} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat("../ts/load.js"); err == nil {
+		t.Fatal("../ts/load.js must be removed; use load.ts")
+	}
+	var tests []string
+	err := filepath.WalkDir(filepath.Join("..", "ts"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.HasSuffix(p, ".test.js") {
+			t.Errorf("%s: unit tests under front/ts/ must be TypeScript (*.test.ts)", p)
+			return nil
+		}
+		if strings.HasSuffix(p, ".test.ts") {
+			tests = append(tests, p)
+			_, err = os.Stat(p)
+			return err
+		}
+		if strings.HasSuffix(p, ".d.ts") || strings.HasSuffix(p, ".cases.json") {
+			_, err = os.Stat(p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tests) == 0 {
+		t.Fatal("no *.test.ts found under ../ts")
+	}
+	return tests
+}
+
 // The page modules that decide with no page under them run under node
 // --test, by their compiled scripts: the shared and pure TypeScript
 // modules of ../ts/, such as format, markdown, live-notes-model and
@@ -25,33 +66,8 @@ func TestPageModulesInNode(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
-	if _, err := os.Stat("../ts/load.ts"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat("../ts/load.js"); err == nil {
-		t.Fatal("../ts/load.js must be removed; use load.ts")
-	}
-	var tests []string
-	err = filepath.WalkDir(filepath.Join("..", "ts"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		if strings.HasSuffix(p, ".test.js") {
-			t.Errorf("%s: unit tests under front/ts/ must be TypeScript (*.test.ts)", p)
-			return nil
-		}
-		if strings.HasSuffix(p, ".test.ts") {
-			tests = append(tests, p)
-			_, err = os.Stat(p)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tests) == 0 {
-		t.Fatal("no *.test.ts found under ../ts")
-	}
+	checkDeclarationFreshness(t)
+	tests := unitTestFiles(t)
 	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}

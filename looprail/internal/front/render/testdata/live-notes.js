@@ -2,7 +2,7 @@
 // records and checks the wiring and the geometry of the margin notes of
 // live-notes.js that need a real browser: what a note says, where the
 // notes go for a width and the stored toggle are the Node tests of
-// nodetest/live-notes-model.test.js. Here the notes sit in the margin
+// expert/notes/live-notes-model.test.ts. Here the notes sit in the margin
 // beside the column on a wide Line pane, and under their nodes when the
 // trail panel is dragged wide and on a phone; a stop settled shows its
 // summary and a parent rolls up the newest line from inside it; a click on

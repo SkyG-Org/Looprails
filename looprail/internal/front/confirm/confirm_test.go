@@ -190,7 +190,7 @@ func TestAnArrayAndAnObjectAreShownAndEnteredAsJSON(t *testing.T) {
 }
 
 // limitCase is a case of testdata/limits.json, which the page's
-// live-confirm.test.js runs through limitProblem too.
+// live-confirm.test.ts runs through limitProblem too.
 type limitCase struct {
 	Text   string `json:"text"`
 	Capped bool   `json:"capped"`
@@ -240,7 +240,7 @@ func TestASchemaNumberWrittenAsAFractionOrAnExponentIsRead(t *testing.T) {
 	}
 }
 
-// schemaCase is a case of ts/common/schema.cases.json, which kit.test.js
+// schemaCase is a case of ts/common/schema.cases.json, which kit.test.ts
 // runs through the page's kit.schema too: what an input's text is read as,
 // the JSON the page writes of its value, or the run's error. A case the page leaves
 // "unchecked" has a pattern only Go reads, so the page lets the text by
