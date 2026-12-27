@@ -12,21 +12,16 @@ import (
 // state colours, kind shapes, icon sprite and saved theme, so the two
 // never drift apart.
 
-// kindShapesMarker splits base.css so Tokens can carry the shared kind colour
-// classes and shapes without duplicating them on disk.
-const kindShapesMarker = "\n/* Kind colours and shapes"
-
-// Tokens are the colours of the pages: tokens.css whole, the kind colours
-// and shapes of base.css, and theme-dialog.css.
+// Tokens are the colours of the pages: tokens.css whole, plus the bounded
+// kind-shapes section of base.css and theme-dialog.css so existing callers
+// (web/simple, linemap) that have not yet migrated to BaseStyle and
+// ThemeDialogStyle keep their look unchanged.
 func Tokens() htmlsafe.CSS {
 	a := pageAssets()
-	_, shapes, ok := strings.Cut(a.BaseCSS, kindShapesMarker)
-	if !ok {
-		panic("render: base.css lacks kind colours and shapes section")
-	}
+	shapes := extractSection("base.css", a.BaseCSS, "kind-shapes")
 	return htmlsafe.CSS(strings.Join([]string{
 		a.TokensCSS,
-		strings.TrimPrefix(kindShapesMarker, "\n") + shapes,
+		shapes,
 		a.ThemeDialogCSS,
 	}, "\n"))
 }

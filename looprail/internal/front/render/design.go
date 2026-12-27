@@ -165,11 +165,7 @@ func loadAssets() assets {
 		}
 		return paths
 	}
-	pageCSS := read("assets/css/page.css")
-	_, pageswitch, ok := strings.Cut(pageCSS, "\n/* The selector of the views,")
-	if !ok {
-		panic("render: page.css lacks selector of the views section")
-	}
+	pageswitch := extractSection("page.css", read("assets/css/page.css"), "pageswitch")
 	return assets{
 		Sprite:         strings.TrimSuffix(read("assets/sprite.svg"), "\n"),
 		CSS:            join(in("css", pageStyles)),
@@ -183,12 +179,31 @@ func loadAssets() assets {
 		BaseCSS:        read("assets/css/base.css"),
 		ThemeDialogCSS: read("assets/css/theme-dialog.css"),
 		DetailCSS:      read("assets/css/detail.css"),
-		HeaderCSS:      "/* The selector of the views," + pageswitch + "\n" + read("assets/css/shell.css"),
+		HeaderCSS:      pageswitch + "\n" + read("assets/css/shell.css"),
 		JSONCSS:        read("assets/css/json.css"),
 		JSONJS:         join(js([]string{"escape.js", "markup.js", "values.js", "json.js"})),
 		SimpleJS:       join(in("vendor", vendorScripts)) + "\n" + join(js(simpleScripts)),
 		SimpleCSS:      join(in("css", simpleStyles)),
 	}
+}
+
+// extractSection returns the CSS bounded by "/* start: <name> ... */" and
+// "/* end: <name> */", so rules added elsewhere in file never leak into the
+// extracted slice.
+func extractSection(file, css, name string) string {
+	_, after, ok := strings.Cut(css, "/* start: "+name)
+	if !ok {
+		panic("render: " + file + " lacks start marker for " + name)
+	}
+	_, body, ok := strings.Cut(after, "*/\n")
+	if !ok {
+		panic("render: " + file + " has malformed start marker for " + name)
+	}
+	section, _, ok := strings.Cut(body, "\n/* end: "+name+" */")
+	if !ok {
+		panic("render: " + file + " lacks end marker for " + name)
+	}
+	return section
 }
 
 // scriptPaths maps the base name of each of the page's scripts to its path

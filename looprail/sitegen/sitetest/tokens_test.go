@@ -53,9 +53,9 @@ func sameTokens(t *testing.T, where string, got, want map[string]string, all boo
 		g, ok := got[name]
 		switch {
 		case !ok && all:
-			t.Errorf("%s: the site lacks %s, which theme.css sets to %s", where, name, want[name])
+			t.Errorf("%s: the site lacks %s, which tokens.css sets to %s", where, name, want[name])
 		case ok && g != want[name]:
-			t.Errorf("%s: the site sets %s to %s, theme.css to %s", where, name, g, want[name])
+			t.Errorf("%s: the site sets %s to %s, tokens.css to %s", where, name, g, want[name])
 		}
 	}
 	if !all {
@@ -63,15 +63,15 @@ func sameTokens(t *testing.T, where string, got, want map[string]string, all boo
 	}
 	for _, name := range slices.Sorted(maps.Keys(got)) {
 		if _, ok := want[name]; !ok {
-			t.Errorf("%s: the site sets %s to %s, which theme.css lacks", where, name, got[name])
+			t.Errorf("%s: the site sets %s to %s, which tokens.css lacks", where, name, got[name])
 		}
 	}
 }
 
 // The site offers the run pages' Theme dialog, so it keeps their styles:
 // site/static/site.css sets each style and colour-vision block that
-// render's theme.css sets, and no other, with every token of each at
-// theme.css's value, and every token of its :root that theme.css's :root
+// render's tokens.css sets, and no other, with every token of each at
+// tokens.css's value, and every token of its :root that tokens.css's :root
 // sets too at that value.
 func TestTheSiteKeepsTheRunPagesStyles(t *testing.T) {
 	t.Parallel()
@@ -95,19 +95,19 @@ func TestTheSiteKeepsTheRunPagesStyles(t *testing.T) {
 		}
 	}
 	if palettes == 0 || visions == 0 {
-		t.Fatalf("theme.css has %d styles and %d colour visions; the test no longer reads it", palettes, visions)
+		t.Fatalf("tokens.css has %d styles and %d colour visions; the test no longer reads it", palettes, visions)
 	}
 	for key, w := range want {
 		g, ok := got[key]
 		if !ok {
-			t.Errorf("site.css has no :root[%s] block, which theme.css has", key)
+			t.Errorf("site.css has no :root[%s] block, which tokens.css has", key)
 			continue
 		}
 		sameTokens(t, ":root["+key+"]", g, w, true)
 	}
 	for key := range got {
 		if _, ok := want[key]; !ok {
-			t.Errorf("site.css has a :root[%s] block, which theme.css lacks", key)
+			t.Errorf("site.css has a :root[%s] block, which tokens.css lacks", key)
 		}
 	}
 
@@ -115,7 +115,7 @@ func TestTheSiteKeepsTheRunPagesStyles(t *testing.T) {
 	// states, so it holds only the tokens both set.
 	siteRoot, themeRoot := rootBlock.FindStringSubmatch(site), rootBlock.FindStringSubmatch(theme)
 	if siteRoot == nil || themeRoot == nil {
-		t.Fatal("site.css or theme.css has no :root block")
+		t.Fatal("site.css or tokens.css has no :root block")
 	}
 	g, w := tokens(siteRoot[1]), tokens(themeRoot[1])
 	shared := 0
@@ -125,7 +125,7 @@ func TestTheSiteKeepsTheRunPagesStyles(t *testing.T) {
 		}
 	}
 	if shared == 0 {
-		t.Fatal("the site's :root shares no token with theme.css's")
+		t.Fatal("the site's :root shares no token with tokens.css's")
 	}
 	sameTokens(t, ":root", g, w, false)
 }

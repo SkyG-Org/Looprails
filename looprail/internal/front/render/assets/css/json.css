@@ -1,9 +1,10 @@
 /* json.css draws the values of looprail.json (ts/common/json.ts) and of
    render.JSON, on the Expert page, the Simple page and the MCP app: a
    line coloured by type, or a tree of folds with Copy. Its colours come
-   from the --jt-* tokens in tokens.css with safe plain fallbacks so the
-   MCP app (which carries no tokens.css) and Safari before 17.5 work
-   without light-dark(). */
+   from the --jt-* tokens in tokens.css, with plain light and dark
+   var(--jt-*, fallback) defaults so standalone hosts like the MCP app
+   (which carry no tokens.css) follow prefers-color-scheme without using
+   light-dark() in json.css. */
 .jt { font: .8rem/1.5 var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); color: var(--jt-fg, #2a1a10); overflow-wrap: anywhere }
 .jt-text { white-space: pre-wrap; font-family: inherit }
 .jt-text, .jt-line { display: inline-block; max-width: 100%; padding: .05rem .35rem; background: var(--jt-bg, #fbeed6); border-radius: 3px }
@@ -57,9 +58,9 @@
 
 /* The viewer, and every ephemeral dialog of looprail.json.sheet: a native
    <dialog> in the top layer, above any modal of the live page. */
-.jv-dlg { z-index: 2147483000; width: min(64rem, 94vw); max-height: 88vh; padding: 0; overflow: auto; color: var(--fg, var(--jt-fg, #2a1a10)); background: var(--card, var(--bg, #fff)); border: 1px solid var(--line, var(--jt-edge, #f0dcb8)); border-radius: 6px }
+.jv-dlg { z-index: 2147483000; width: min(64rem, 94vw); max-height: 88vh; padding: 0; overflow: auto; color: var(--fg, var(--jt-fg, #2a1a10)); background: var(--card, var(--bg, var(--jt-bg, #fff))); border: 1px solid var(--line, var(--jt-edge, #f0dcb8)); border-radius: 6px }
 .jv-dlg::backdrop { background: rgba(20, 12, 6, .45) }
-.jv-head { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem 1rem; background: var(--card, var(--bg, #fff)); border-bottom: 1px solid var(--line, var(--jt-edge, #f0dcb8)) }
+.jv-head { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem 1rem; background: var(--card, var(--bg, var(--jt-bg, #fff))); border-bottom: 1px solid var(--line, var(--jt-edge, #f0dcb8)) }
 .jv-head h2 { margin: 0; font: 650 .95rem var(--mono, ui-monospace, monospace); overflow-wrap: anywhere }
 .jv-sp { flex: 1 }
 .jv-head button { min-height: 2.2rem; padding: 0 .8rem; font: 600 .8rem var(--sans, system-ui, sans-serif); cursor: pointer }
@@ -69,3 +70,45 @@
 .jv-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .9rem; margin: 0; align-items: baseline }
 .jv-rows dt { font: 650 .82rem var(--mono, ui-monospace, monospace); overflow-wrap: anywhere }
 .jv-rows dd { margin: 0; min-width: 0 }
+
+/* Dark-mode var(--jt-*, fallback) defaults for standalone hosts without
+   tokens.css (such as the MCP app). Pages that load tokens.css define
+   --jt-* directly, so these fallbacks never override an active palette. */
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])) .jt,
+  :where(:root:not([data-theme="light"])) .jv,
+  :where(:root:not([data-theme="light"])) .jv-text,
+  :where(:root:not([data-theme="light"])) .jt-copy,
+  :where(:root:not([data-theme="light"])) .jt-more { color: var(--jt-fg, #f3e6d2) }
+  :where(:root:not([data-theme="light"])) .jt-text,
+  :where(:root:not([data-theme="light"])) .jt-line,
+  :where(:root:not([data-theme="light"])) .jt-tree,
+  :where(:root:not([data-theme="light"])) .jt-copy,
+  :where(:root:not([data-theme="light"])) .jv-chip,
+  :where(:root:not([data-theme="light"])) .jv-text { background: var(--jt-bg, #35271d) }
+  :where(:root:not([data-theme="light"])) .jt-key,
+  :where(:root:not([data-theme="light"])) .jt-rv,
+  :where(:root:not([data-theme="light"])) .jt-hd { color: var(--jt-key, #f2a0b8) }
+  :where(:root:not([data-theme="light"])) .jt-str { color: var(--jt-str, #a5d98c) }
+  :where(:root:not([data-theme="light"])) .jt-num { color: var(--jt-num, #f5c34a) }
+  :where(:root:not([data-theme="light"])) .jt-bool,
+  :where(:root:not([data-theme="light"])) .jt-null { color: var(--jt-lit, #cfa8ea) }
+  :where(:root:not([data-theme="light"])) .jt-p,
+  :where(:root:not([data-theme="light"])) .jt-idx,
+  :where(:root:not([data-theme="light"])) .jt-c,
+  :where(:root:not([data-theme="light"])) .jt-n > summary::before,
+  :where(:root:not([data-theme="light"])) .jt-mask,
+  :where(:root:not([data-theme="light"])) .jv-chip::after { color: var(--jt-mute, #b89f86) }
+  :where(:root:not([data-theme="light"])) .jt-kids { border-left-color: var(--jt-edge, #3d2c20) }
+  :where(:root:not([data-theme="light"])) .jt-copy,
+  :where(:root:not([data-theme="light"])) .jt-more,
+  :where(:root:not([data-theme="light"])) .jv-chip { border-color: var(--jt-edge, #3d2c20) }
+  :where(:root:not([data-theme="light"])) .jt-copy:hover,
+  :where(:root:not([data-theme="light"])) .jt-more:hover,
+  :where(:root:not([data-theme="light"])) .jv-chip:hover { border-color: var(--jt-mute, #b89f86) }
+  :where(:root:not([data-theme="light"])) .jt summary:focus-visible,
+  :where(:root:not([data-theme="light"])) .jt-tree button:focus-visible,
+  :where(:root:not([data-theme="light"])) .jv-chip:focus-visible { outline-color: var(--jt-key, #f2a0b8) }
+  :where(:root:not([data-theme="light"])) .jv-dlg { color: var(--fg, var(--jt-fg, #f3e6d2)); background: var(--card, var(--bg, var(--jt-bg, #1f1611))); border-color: var(--line, var(--jt-edge, #3d2c20)) }
+  :where(:root:not([data-theme="light"])) .jv-head { background: var(--card, var(--bg, var(--jt-bg, #1f1611))); border-bottom-color: var(--line, var(--jt-edge, #3d2c20)) }
+}

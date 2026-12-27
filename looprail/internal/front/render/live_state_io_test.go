@@ -1,10 +1,6 @@
 package render
 
-import (
-	"os"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // stateIOScenario draws the live page of fixture with scripts, as liveFile
 // does, and runs it in headless Chromium at a phone's size, the 820px of a
@@ -41,35 +37,4 @@ func TestLiveStateIOOfAnAgentStep(t *testing.T) {
 func TestLiveStateIOOfALooprailWithNone(t *testing.T) {
 	browserTest(t)
 	stateIOScenario(t, "ship.toml", "", "live-state-io.js")
-}
-
-// state.css carries the .lio-st-* rules for live-state-io.js, and every
-// rule in state.css scopes to state pieces.
-func TestLiveStateIOStylesOnlyItsPieces(t *testing.T) {
-	css, err := os.ReadFile("assets/css/state.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, r := range cssRules(string(css)) {
-		if strings.HasPrefix(r.selector, "@keyframes ") {
-			continue
-		}
-		selPart := r.selector
-		if i := strings.LastIndex(selPart, " / "); i >= 0 {
-			selPart = selPart[i+3:]
-		}
-		for sel := range strings.SplitSeq(selPart, ",") {
-			sel = strings.TrimSpace(sel)
-			if strings.HasPrefix(sel, ".lio-st-") {
-				found = true
-			}
-			if !isStateSelector(sel) {
-				t.Errorf("state.css styles %q, which is none of its pieces", sel)
-			}
-		}
-	}
-	if !found {
-		t.Fatal("state.css holds no .lio-st- rule")
-	}
 }

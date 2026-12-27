@@ -279,6 +279,6 @@ func TestOnlyThePageUsesTheSyntaxColours(t *testing.T) {
 		t.Fatal("the walk found no file")
 	}
 	if !strings.Contains(read(t, theme), "--syn-string:") {
-		t.Error("theme.css declares no --syn-string")
+		t.Error("tokens.css declares no --syn-string")
 	}
 }

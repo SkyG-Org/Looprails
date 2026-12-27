@@ -48,33 +48,38 @@ func isStateSelector(sel string) bool {
 	return false
 }
 
-// Every rule of state.css names one of the pieces the state scripts draw,
-// so a page whose run keeps no state shows none of its styles.
+// Every rule of state.css names one of the pieces the state scripts draw
+// (values/chips .lst-*, In and out .lio-st-*, Line .lsl-*, and the State
+// view .stview/.stv-*), so a page whose run keeps no state shows none.
 func TestLiveStateStylesOnlyItsPieces(t *testing.T) {
 	css, err := os.ReadFile("assets/css/state.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	seen := map[string]bool{}
+	wantPrefixes := []string{".lst-", ".lio-st-", ".lsl-", ".stv-"}
 	for _, r := range cssRules(string(css)) {
 		if strings.HasPrefix(r.selector, "@keyframes ") {
 			continue
 		}
-		selPart := r.selector
-		if i := strings.LastIndex(selPart, " / "); i >= 0 {
-			selPart = selPart[i+3:]
-		}
-		for sel := range strings.SplitSeq(selPart, ",") {
-			sel = strings.TrimSpace(sel)
-			if strings.HasPrefix(sel, ".lst-") {
-				found = true
+		for _, full := range splitCSSSelectors(r.selector) {
+			sel := full
+			if i := strings.LastIndex(sel, " / "); i >= 0 {
+				sel = sel[i+3:]
+			}
+			for _, p := range wantPrefixes {
+				if strings.Contains(sel, p) {
+					seen[p] = true
+				}
 			}
 			if !isStateSelector(sel) {
 				t.Errorf("state.css styles %q, which is none of its pieces", sel)
 			}
 		}
 	}
-	if !found {
-		t.Fatal("state.css holds no .lst- rule")
+	for _, p := range wantPrefixes {
+		if !seen[p] {
+			t.Errorf("state.css holds no %s rule", p)
+		}
 	}
 }
