@@ -184,6 +184,7 @@ structure-vocabulary = [
 "looprail/internal/front/ts/" = [
   "looprail/internal/browsertest",
   "looprail/internal/front/linemap",
+  "looprail/internal/front/mcpserver",
   "looprail/internal/front/parity",
   "looprail/internal/front/render",
   "looprail/internal/front/web/simple"

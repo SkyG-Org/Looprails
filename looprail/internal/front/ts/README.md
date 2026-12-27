@@ -1,14 +1,15 @@
 # The pages' TypeScript
 
-This folder holds the TypeScript of the two web pages `--web` serves (the Simple and Expert pages, which `looprail render` draws too), of the line map page behind `enable_new_render`, and of the browser checks' shared testkit (`testkit/`). It says how the scripts are laid out, built and tested. Plain `tsc` compiles them in strict mode, with no bundler, and Git tracks no compiled script.
+This folder holds the TypeScript of the two web pages `--web` serves (the Simple and Expert pages, which `looprail render` draws too), of the line map page behind `enable_new_render`, of the MCP app (`ui://looprail/runs` and `ui://looprail/run`), and of the browser checks' shared testkit (`testkit/`). It says how the scripts are laid out, built and tested. Plain `tsc` compiles them in strict mode, with no bundler, and Git tracks no compiled script.
 
 ## The tree
 
 | Folder | Holds |
 | ------ | ----- |
-| `common/` | The modules both pages share, such as `escape.ts` (the one `esc`), `markup.ts` (the one way in for built HTML), `values.ts` (secret names), `json.ts` (the value component) and `events.d.ts` (the `--std` events the Simple page reads). `TestEventTypesMatchTheProtocol` holds those to `protocol/events`. |
+| `common/` | Modules shared across pages, such as `escape.ts`, `markup.ts`, `values.ts`, `json.ts`, `authorize.ts` (sign-in helpers mirroring `protocol/events`) and `events.d.ts` (held to `protocol/events` by `TestEventTypesMatchTheProtocol`). |
 | `simple/` | The Simple page, with its `tsconfig.json`. |
 | `linemap/` | The line map page, with its `tsconfig.json`: one script per subject, each adding to `looprail.linemap`, such as `data.ts`, `layout.ts`, `map.ts`, `spotlight.ts`, `card.ts` (the full card), `source.ts`, `syntax.ts`, `trail.ts` (the trail of a dive), `state-page.ts`, `setup-page.ts` and `app.ts`. |
+| `mcpapp/` | The MCP app (`ui://looprail/runs` and `ui://looprail/run`), with its `tsconfig.json`: `model.ts` (pure JSON-RPC/payload/draft helpers) and `app.ts` (`postMessage` transport and typed DOM views under `looprail.mcpapp`). |
 | `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. |
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
@@ -44,7 +45,7 @@ Each package embeds its scripts as one pack, which `stamp` writes (below) and `i
 
 No package carries its templates, `assets/*.html.tmpl`: `go generate` writes each as a Go renderer, `tmpl_gen.go`, after the stamps (`internal/tmplgen`).
 
-`web/simple` and `linemap` leave their compiled `common/` out of their packs: they carry `render`'s copy of those modules, through `render.SharedScript`, so the binary holds them once. `TestThePageCarriesTheSharedModulesItCompiles`, in each of the two, fails when a page compiles them to other code than `render`, as with other compiler options.
+`web/simple`, `linemap` and `mcpserver` leave their compiled `common/` out of their packs: they carry `render`'s copy of those modules, through `render.SharedScript` (and `render.JSONScript` for the MCP app), so the binary holds them once. `TestThePageCarriesTheSharedModulesItCompiles` (in `web/simple` and `linemap`) and `TestTheAppCarriesTheSharedModulesItCompiles` (in `mcpserver`) fail when a page compiles them to other code than `render`, as with other compiler options.
 
 Both tsconfigs set `removeComments`, so the compiled scripts carry no comments. A test finds a script on a page by its compiled text, not by a comment.
 
@@ -59,12 +60,12 @@ Two things are left out on purpose:
   - `linemap.HTML` and `linemap.Folder` write them into `linemap/assets/page.html.tmpl`, through its renderer, with the definition document as one JSON block, `#looprail-definition`, which `data.ts` reads.
   - It is a file, not a served page: it fetches nothing, and its Content-Security-Policy allows no host.
   - It carries no script of `expert/` but `theme-head`, and none of the old render's page sheets; `TestThePageCarriesNothingOfTheOldPage` in `linemap` holds both. It leaves its compiled `common/` out of its pack, as `web/simple` does.
-- The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
+- The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/authorize.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
   - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last comes `simple/page.js`.
 - `common/theme.ts` is the Theme dialog of both pages, which the Expert page carries as `theme.js` among its `pageScripts`. `expert/theme/theme-head.ts` applies a stored look before a page the server does not serve paints.
 - The Simple page's body is `data-page="simple"`, which runs `live.js` headless: it follows the run's events and starts the scripts that draw the Expert page's requests, modals, controls, outputs and Ask Operator view, and paints none of the header, which the server draws.
-- A shared module is carried by each page that lists it. The Expert page carries `escape.js`, `markup.js` and `format.js` first, so every script after them can use them, and `values.js`, `json.js` and `content.js` after `kit.js`.
-- The MCP app, `mcpserver/app.html`, carries `escape.js`, `markup.js`, `values.js` and `json.js`, and `json.css`, inlined as it is served, through `render.JSONScript` and `render.JSONStyle`.
+- A shared module is carried by each page that lists it. The Expert page carries `escape.js`, `markup.js` and `format.js` first, so every script after them can use them, and `values.js`, `json.js`, `content.js` and `authorize.js` after `kit.js`.
+- The MCP app, `mcpserver/app.html`, carries `render.Tokens()` and `render.JSONStyle()` for styles, `escape.js`, `markup.js`, `values.js` and `json.js` through `render.JSONScript()`, and `common/authorize.js` (through `render.SharedScript`) followed by `mcpapp/model.js` and `mcpapp/app.js` from its own pack, inlined as it is served.
 - `content.ts` names the addresses of the server's content route, which the Expert page reads through `looprail.live` and the Simple page's Steps panel on Show log.
 - The Steps panel is drawn on the server, in `web/simple/steps.go` and `web/simple/assets/page.html.tmpl`, with the headings, section order and `lv-` class names of `expert/detail/live-detail.ts` and `expert/line/live-io.ts`, copied, not shared. `TestTheStepsPanelReadsAsTheExpertPage` in `web/simple` fails when one of those headings or classes is no longer in the Expert page. [What the Simple page does on the server](#what-the-simple-page-does-on-the-server) lists the rest.
 - The Simple page draws its values on the server with `render.Value`, the twin of `json.ts`'s `value`. A shared module whose name starts with `live`, as `common/live-chips.ts`, the header's path chips, or `common/live-modal.ts`, is in the Expert page's live set, so its static page leaves it out.
@@ -107,7 +108,7 @@ Each page's package has two `//go:generate` lines: `tsc -p ../ts/<page>`, then `
 - `builtSources`, the page's tsconfig folder from the root of the module.
 - `builtFrom`, the hash of the `tsconfig.json` and the `.ts` files it compiles (`tsbuild.Hash`).
 
-In a test binary, `render`, `web/simple` and `linemap` recompute `builtFrom` as they first load their scripts (`tsbuild.Fresh`), and pack again what of `builtPacked` lies outside `builtDir` to compare it with those files of `builtPack` (`packfs.Fresh` with `tsbuild.Written`). The compiled scripts are held only to their sources: a `go generate` running beside the tests, as a check does, rewrites them in place.
+In a test binary, `render`, `web/simple`, `linemap` and `mcpserver` recompute `builtFrom` as they first load their scripts (`tsbuild.Fresh`), and pack again what of `builtPacked` lies outside `builtDir` to compare it with those files of `builtPack` (`packfs.Fresh` with `tsbuild.Written`). The compiled scripts are held only to their sources: a `go generate` running beside the tests, as a check does, rewrites them in place.
 
 They read the sources at `builtSources` and the package's files in the checkout the binary was compiled in, wherever it runs. They panic, saying to run `go generate`, when either changed since the build, so no test that draws a page runs on stale scripts or styles. Such tests include those of `parity`, `cli` and `sitegen/sitetest`, which also read the compiled files on disk. A released binary carries no sources and checks nothing.
 
@@ -117,7 +118,7 @@ They read the sources at `builtSources` and the package's files in the checkout 
 
 A module that decides with no page under it has its tests beside it, as `<name>.test.js`, such as `common/format.test.js`. They run under `node --test` on the compiled scripts.
 
-- A test loads what it tests with `require('<path to ts>/load.js').load('common/format')`, which runs the compiled scripts named, by their path under `ts/` without `.ts`, in one global scope, and returns `looprail`. It finds them in the `outDir` of the page's `tsconfig.json`: `simple/` names the Simple page's, `linemap/` the line map page's, and every other the Expert page's.
+- A test loads what it tests with `require('<path to ts>/load.js').load('common/format')`, which runs the compiled scripts named, by their path under `ts/` without `.ts`, in one global scope, and returns `looprail`. It finds them in the `outDir` of the page's `tsconfig.json`: `simple/` names the Simple page's, `linemap/` the line map page's, `mcpapp/` the MCP app's, and every other the Expert page's.
 - `TestPageModulesInNode` in `render` finds every `*.test.js` under `ts/`, so a new test needs no change to it. A test that fails fails it.
 - `common/schema.cases.json` holds the page's reading of an input's text, `kit.schema`, to the run's, `Draft.Check` in `front/confirm` and `FromText`: each case is `{name, schema, text, json | error, page?}`, and `kit.test.js` and `TestAnInputsTextIsReadByTheSharedSchemaCases` run them all.
   - `json` is the JSON the page writes of the value, which the run reads as the same value.
