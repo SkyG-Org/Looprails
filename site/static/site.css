@@ -105,6 +105,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f9e4c2, #38271c); --jt-fg: light-dark(#2d180c, #f4e6ce); --jt-edge: light-dark(#a08160, #836954); --jt-mute: light-dark(#72533c, #ceb396);
+  --jt-key: light-dark(#913159, #faa4bb); --jt-str: light-dark(#107349, #77ce9e); --jt-num: light-dark(#885c00, #f6b022); --jt-lit: light-dark(#6c56ae, #c1b2ff);
 }
 :root[data-palette="oat"] {
   --bg: light-dark(#f8f5ee, #221d19); --panel: light-dark(#f3ece1, #29231f); --fg: light-dark(#2f241c, #e5ddd0);
@@ -138,6 +140,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#eee5d8, #37302a); --jt-fg: light-dark(#2f241c, #e5ddd0); --jt-edge: light-dark(#938474, #827265); --jt-mute: light-dark(#68574a, #cdbcab);
+  --jt-key: light-dark(#90475a, #edaeb8); --jt-str: light-dark(#327049, #94d4a8); --jt-num: light-dark(#865d00, #ecbf68); --jt-lit: light-dark(#576199, #b6c3ff);
 }
 :root[data-palette="ink-and-cream"] {
   --bg: light-dark(#fdf9ef, #110b08); --panel: light-dark(#f9f0de, #1a120d); --fg: light-dark(#170d08, #faf3e5);
@@ -171,6 +175,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f5e9d3, #2b201a); --jt-fg: light-dark(#170d08, #faf3e5); --jt-edge: light-dark(#836950, #947e6a); --jt-mute: light-dark(#553d2b, #e1c9af);
+  --jt-key: light-dark(#7b1645, #ffbbcf); --jt-str: light-dark(#005a00, #6dc062); --jt-num: light-dark(#644800, #dea300); --jt-lit: light-dark(#523c9a, #b1a0ff);
 }
 :root[data-palette="clay"] {
   --bg: light-dark(#fff4ec, #1f1410); --panel: light-dark(#ffe8dc, #271a14); --fg: light-dark(#2a1914, #f5e3d2);
@@ -204,6 +210,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#fde0d1, #39271f); --jt-fg: light-dark(#2a1914, #f5e3d2); --jt-edge: light-dark(#a47e6a, #866859); --jt-mute: light-dark(#715142, #d2b1a0);
+  --jt-key: light-dark(#873322, #f7a27b); --jt-str: light-dark(#3e702c, #95cb84); --jt-num: light-dark(#7a6100, #e1b914); --jt-lit: light-dark(#665b9c, #beb4fd);
 }
 :root[data-palette="moss"] {
   --bg: light-dark(#f8f8ea, #16180f); --panel: light-dark(#f0f0d9, #1c1f14); --fg: light-dark(#211e0d, #eae9d3);
@@ -237,6 +245,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#e9eacf, #2a2d20); --jt-fg: light-dark(#211e0d, #eae9d3); --jt-edge: light-dark(#898a67, #6e7257); --jt-mute: light-dark(#5e5c3e, #b8ba9d);
+  --jt-key: light-dark(#435d18, #b1ce7d); --jt-str: light-dark(#007454, #4bd4a8); --jt-num: light-dark(#895c00, #f8b126); --jt-lit: light-dark(#7754a9, #d2afff);
 }
 :root[data-palette="plum"] {
   --bg: light-dark(#fef2f2, #1e131c); --panel: light-dark(#fbe8ea, #261823); --fg: light-dark(#2d1724, #f5e3e2);
@@ -270,6 +280,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f8e0e4, #362632); --jt-fg: light-dark(#2d1724, #f5e3e2); --jt-edge: light-dark(#9c7e89, #7f6877); --jt-mute: light-dark(#6c515d, #cbb1bf);
+  --jt-key: light-dark(#7e3c71, #e6abd8); --jt-str: light-dark(#007426, #70d17f); --jt-num: light-dark(#825e00, #ecb418); --jt-lit: light-dark(#535fa6, #a9baff);
 }
 :root[data-palette="harbour"] {
   --bg: light-dark(#f1f6fb, #141a23); --panel: light-dark(#e6eff7, #19202a); --fg: light-dark(#1a2230, #e2e9f0);
@@ -303,6 +315,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#dee8f3, #252e3a); --jt-fg: light-dark(#1a2230, #e2e9f0); --jt-edge: light-dark(#78899c, #657283); --jt-mute: light-dark(#4d5b6e, #b0bed0);
+  --jt-key: light-dark(#355c8f, #95c4f5); --jt-str: light-dark(#347140, #90cf99); --jt-num: light-dark(#895c00, #f1b73f); --jt-lit: light-dark(#78549e, #d5b0ff);
 }
 :root[data-palette="tidewater"] {
   --bg: light-dark(#eef8f5, #0c1a1b); --panel: light-dark(#e1f2ee, #102022); --fg: light-dark(#0b2326, #deebe8);
@@ -336,6 +350,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#d7ece8, #1b2f31); --jt-fg: light-dark(#0b2326, #deebe8); --jt-edge: light-dark(#6e8d8b, #5a7473); --jt-mute: light-dark(#415f5f, #a2bebb);
+  --jt-key: light-dark(#00605a, #7ad4c5); --jt-str: light-dark(#29741c, #84d078); --jt-num: light-dark(#7d6200, #e4b92e); --jt-lit: light-dark(#7f51a4, #dbabff);
 }
 :root[data-palette="kingfisher"] {
   --bg: light-dark(#fdf6e8, #1f1611); --panel: light-dark(#faeed7, #271b15); --fg: light-dark(#2a1a10, #f3e6d2);
@@ -369,6 +385,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f5e6cb, #37291f); --jt-fg: light-dark(#2a1a10, #f3e6d2); --jt-edge: light-dark(#9e8364, #826b59); --jt-mute: light-dark(#70543e, #ceb59c);
+  --jt-key: light-dark(#005b83, #81cef0); --jt-str: light-dark(#007629, #6fd381); --jt-num: light-dark(#895c00, #f8b126); --jt-lit: light-dark(#855290, #e2abef);
 }
 :root[data-palette="letterpress"] {
   --bg: light-dark(#f6f5f2, #141517); --panel: light-dark(#efede9, #1b1c1e); --fg: light-dark(#191512, #ecebe8);
@@ -402,6 +420,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#e8e6e1, #292a2d); --jt-fg: light-dark(#191512, #ecebe8); --jt-edge: light-dark(#8b867f, #6c6e74); --jt-mute: light-dark(#5c5751, #c0bcb6);
+  --jt-key: light-dark(#233675, #c7d8ff); --jt-str: light-dark(#3c702d, #92ca83); --jt-num: light-dark(#7d6100, #e4b611); --jt-lit: light-dark(#7c50a4, #d6a9ff);
 }
 
 /* The colour-vision corrections, after the styles: over any style they

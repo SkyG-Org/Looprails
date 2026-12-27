@@ -2,7 +2,6 @@ package render
 
 import (
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -44,23 +43,33 @@ func TestLiveStateIOOfALooprailWithNone(t *testing.T) {
 	stateIOScenario(t, "ship.toml", "", "live-state-io.js")
 }
 
-// Every rule of live-state-io.css names one of the pieces live-state-io.js
-// draws, so a page whose run keeps no state shows none of its styles.
+// state.css carries the .lio-st-* rules for live-state-io.js, and every
+// rule in state.css scopes to state pieces.
 func TestLiveStateIOStylesOnlyItsPieces(t *testing.T) {
-	css, err := os.ReadFile("assets/css/live-state-io.css")
+	css, err := os.ReadFile("assets/css/state.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(css), "")
-	rules := regexp.MustCompile(`([^{}]+)\{[^{}]*\}`).FindAllStringSubmatch(text, -1)
-	if len(rules) == 0 {
-		t.Fatal("live-state-io.css holds no rule")
-	}
-	for _, r := range rules {
-		for sel := range strings.SplitSeq(r[1], ",") {
-			if sel = strings.TrimSpace(sel); !strings.HasPrefix(sel, ".lio-st-") {
-				t.Errorf("live-state-io.css styles %q, which is none of its pieces", sel)
+	found := false
+	for _, r := range cssRules(string(css)) {
+		if strings.HasPrefix(r.selector, "@keyframes ") {
+			continue
+		}
+		selPart := r.selector
+		if i := strings.LastIndex(selPart, " / "); i >= 0 {
+			selPart = selPart[i+3:]
+		}
+		for sel := range strings.SplitSeq(selPart, ",") {
+			sel = strings.TrimSpace(sel)
+			if strings.HasPrefix(sel, ".lio-st-") {
+				found = true
+			}
+			if !isStateSelector(sel) {
+				t.Errorf("state.css styles %q, which is none of its pieces", sel)
 			}
 		}
+	}
+	if !found {
+		t.Fatal("state.css holds no .lio-st- rule")
 	}
 }

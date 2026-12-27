@@ -1,0 +1,84 @@
+/* Shared resets, accessibility utilities, Markdown prose, status and kind
+   colours, shapes and shared keyframes. */
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html { -webkit-text-size-adjust: 100% }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--sans) }
+code, pre { font-family: var(--mono); font-size: .86em }
+pre {
+  margin: 0; padding: .55rem .7rem; background: var(--code); border-radius: 3px;
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
+}
+a { color: inherit }
+h1, h2, h3, h4, p { margin: 0 }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.skip { position: absolute; left: -999px }
+.skip:focus { left: 8px; top: 8px; z-index: 99; background: var(--card); padding: .3rem .6rem }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important } }
+
+/* Markdown, as looprailMarkdown renders agent text and briefs. */
+.md { min-width: 0; overflow-wrap: anywhere; white-space: normal }
+.md > :first-child { margin-top: 0 }
+.md > :last-child { margin-bottom: 0 }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1rem 0 .3rem; font-size: 1em; font-weight: 700; line-height: 1.35 }
+.md h3 { font-size: 1.1em }
+.md p, .md ul, .md ol, .md blockquote, .md pre, .md table, .md hr { margin: .5rem 0 }
+.md ul, .md ol { padding-left: 1.3rem }
+.md li > ul, .md li > ol { margin: .15rem 0 }
+.md li + li { margin-top: .15rem }
+.md blockquote { padding-left: .8rem; border-left: 3px solid var(--line); color: var(--muted) }
+.md code { font: .88em var(--mono); background: var(--code); padding: 0 .25rem; border-radius: 2px }
+.md pre { overflow-x: auto; background: var(--code); border-radius: 3px }
+.md pre code { padding: 0; background: none; font-size: inherit }
+.md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse }
+.md th, .md td { padding: .25rem .6rem; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal }
+.md th { font-weight: 700; background: var(--code) }
+.md hr { border: 0; border-top: 1px solid var(--line) }
+.md a { color: var(--accent); text-underline-offset: 3px }
+.md .ph, .md code .ph { background: color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 3px; font-family: var(--mono) }
+
+/* Status colours: .st-* sets --st to a state's token from tokens.css. */
+.st-pending { --st: var(--st-pending) } .st-running { --st: var(--st-running) } .st-asking { --st: var(--st-asking) }
+.st-passed { --st: var(--st-passed) } .st-failed { --st: var(--st-failed) } .st-skipped { --st: var(--st-skipped) }
+.st-waiting { --st: var(--st-waiting) }
+.st-stopped { --st: var(--st-skipped) } .st-notrun { --st: var(--st-pending) }
+
+/* Shared keyframes across the run pages and the site. */
+@keyframes live-pulse { 50% { opacity: .35 } }
+@keyframes rl-pulse { 50% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 7px color-mix(in srgb, var(--st) 40%, transparent) } }
+@keyframes rail-r { from { opacity: 0; transform: translateX(28px) } }
+@keyframes rail-flash { 0%, 55% { background: color-mix(in srgb, var(--accent) 24%, transparent) } 100% { background: transparent } }
+@keyframes ride-ring { 50% { transform: scale(1.22); opacity: .35 } }
+
+/* Kind colours and shapes, also carried by render.Tokens. */
+.k-shell { --k: var(--k-shell); --kf: var(--f-shell) }
+.k-shell-gate { --k: var(--k-shell-gate); --kf: var(--f-shell-gate) }
+.k-agent { --k: var(--k-agent); --kf: var(--f-agent) }
+.k-agent-gate { --k: var(--k-agent-gate); --kf: var(--f-agent-gate) }
+.k-decision-model { --k: var(--k-decision-model); --kf: var(--f-decision-model) }
+.k-human { --k: var(--k-human); --kf: var(--f-human) }
+.k-api { --k: var(--k-api); --kf: var(--f-api) }
+.k-mcp { --k: var(--k-mcp); --kf: var(--f-mcp) }
+.k-looprail { --k: var(--k-looprail); --kf: var(--f-looprail) }
+.k-wait { --k: var(--k-wait); --kf: var(--f-wait) }
+.k-inputs { --k: var(--k-inputs); --kf: var(--f-inputs) }
+.k-script { --k: var(--k-script); --kf: var(--f-script) }
+.k-script-gate { --k: var(--k-script-gate); --kf: var(--f-script-gate) }
+
+/* The tracks the Line view draws between its stops, and the small picture
+   looprail.kit draws of each kind: a solid shape in its kind's fill, with
+   dark ink on it. */
+.e { fill: none; stroke: var(--edge); stroke-width: 2.4; stroke-linecap: round; transition: opacity .15s, stroke .15s }
+.e.fail { stroke: var(--fail); stroke-dasharray: 5 4; animation: drift 1.8s linear infinite }
+.e.hot { stroke: var(--accent); stroke-width: 3.6 }
+.e.hot:not(.fail) { stroke-dasharray: 11 7; animation: drift .7s linear infinite }
+.e.fail.hot { stroke: var(--fail) }
+@keyframes drift { to { stroke-dashoffset: -18 } }
+.arrow { fill: var(--edge) } .arrow.fail { fill: var(--fail) } .arrow.hot { fill: var(--accent) }
+
+/* looprail.kit.mini, a small picture of a kind for lists and chips. */
+.mini { flex: none; display: block }
+.mini .ic { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+.mini.k-looprail .ic { stroke: var(--k) }

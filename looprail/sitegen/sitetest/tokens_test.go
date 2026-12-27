@@ -83,9 +83,9 @@ func TestTheSiteKeepsTheRunPagesStyles(t *testing.T) {
 		return string(b)
 	}
 	site := read("site", "static", "site.css")
-	theme := read("looprail", "internal", "front", "render", "assets", "css", "theme.css")
+	theme := read("looprail", "internal", "front", "render", "assets", "css", "tokens.css")
 
-	want, got := looks(t, "theme.css", theme), looks(t, "site.css", site)
+	want, got := looks(t, "tokens.css", theme), looks(t, "site.css", site)
 	palettes, visions := 0, 0
 	for key := range want {
 		if strings.HasPrefix(key, "data-palette=") {

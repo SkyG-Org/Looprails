@@ -47,13 +47,14 @@ var vendorScripts = []string{"markdown-it.min.js"}
 // shared modules of ../ts/common/ come first, so every script can use them.
 // Kit draws the step kinds the other scripts use and starts them, design.js
 // holds the steps the Line view draws, and page.js comes last, so the views
-// it routes to are ready when it routes the first time. A file whose name
-// starts with live is a live asset instead, carried by the live page,
-// live.css first, and live.js then live-answer.js (liveHead), then the rest
-// by name, and by no other but the ones stateStyles and stateScripts name.
+// it routes to are ready when it routes the first time. liveStyles are the
+// sheets carried by the live page alone; a script whose name starts with
+// live is a live script, live.js then live-answer.js (liveHead), then the
+// rest by name, and by no other but the ones stateScripts names.
 // A script is named by the base name of its compiled TypeScript.
 var (
-	pageStyles  = []string{"theme.css", "page.css", "shapes.css", "line.css", "chooser.css", "setup.css", "pageswitch.css", "json.css"}
+	pageStyles  = []string{"tokens.css", "base.css", "theme-dialog.css", "page.css", "line.css", "json.css"}
+	liveStyles  = []string{"shell.css", "modal.css", "detail.css", "requests.css", "state.css", "trail.css"}
 	pageScripts = []string{"escape.js", "markup.js", "format.js", "kit.js", "values.js", "json.js", "content.js", "markdown.js", "theme.js", "design.js", "line-fit.js", "line.js", "chooser.js", "page.js"}
 )
 
@@ -63,7 +64,7 @@ var (
 // them, after state-file.js, which answers them for the file in place of
 // a run.
 var (
-	stateStyles  = []string{"live-state.css", "live-state-line.css", "live-state-view.css"}
+	stateStyles  = []string{"state.css"}
 	stateScripts = []string{"state-file.js", "live-state-line.js", "live-state-view.js", "live-state.js"}
 )
 
@@ -83,6 +84,13 @@ type assets struct {
 	// wrote.
 	StateCSS string
 	StateJS  string
+	// TokensCSS, BaseCSS, ThemeDialogCSS, DetailCSS and HeaderCSS are the
+	// shared stylesheets exported to other front ends.
+	TokensCSS      string
+	BaseCSS        string
+	ThemeDialogCSS string
+	DetailCSS      string
+	HeaderCSS      string
 	// JSONCSS and JSONJS draw and wire looprail.json's trees on a page
 	// of its own, as the MCP app: json.css, and the compiled scripts it
 	// needs.
@@ -105,11 +113,11 @@ type assets struct {
 // Outputs modal; and the Ask Operator view, which shows the operator's
 // trails as live-detail.js draws a feed. The Simple page carries the
 // shared modules of ../ts/common/ itself, live-modal.js among them, and
-// HeaderStyle holds live.css and live-control.css.
+// HeaderStyle holds shell.css.
 var (
 	simpleScripts = []string{"live.js", "live-answer.js", "live-ask.js", "live-confirm.js", "live-control.js", "live-detail.js", "live-failure.js", "live-grid.js", "live-jsonedit.js",
 		"live-migrate.js", "live-opfeed.js", "live-opstatus.js", "live-opview.js", "live-outputs.js", "live-requests.js", "live-signal.js"}
-	simpleStyles = []string{"live-modal.css", "live-requests.css", "live-confirm.css", "live-ask.css", "live-grid.css", "live-migrate.css", "live-outputs.css", "live-operator.css", "live-signal.css"}
+	simpleStyles = []string{"modal.css", "requests.css"}
 )
 
 // pageAssets are the page's assets, read and joined on first use, so a
@@ -157,27 +165,29 @@ func loadAssets() assets {
 		}
 		return paths
 	}
-	css, err := fs.ReadDir(assetFiles, "assets/css")
-	if err != nil {
-		panic(err)
-	}
-	var styles []string
-	for _, f := range css {
-		styles = append(styles, f.Name())
+	pageCSS := read("assets/css/page.css")
+	_, pageswitch, ok := strings.Cut(pageCSS, "\n/* The selector of the views,")
+	if !ok {
+		panic("render: page.css lacks selector of the views section")
 	}
 	return assets{
-		Sprite:    strings.TrimSuffix(read("assets/sprite.svg"), "\n"),
-		CSS:       join(in("css", pageStyles)),
-		JS:        join(in("vendor", vendorScripts)) + "\n" + join(js(pageScripts)),
-		ThemeJS:   read(js([]string{"theme-head.js"})[0]),
-		LiveCSS:   join(in("css", liveNames(styles, "live.css"))),
-		LiveJS:    runIconsJS() + join(js(liveNames(slices.Collect(maps.Keys(scripts)), liveHead...))),
-		StateCSS:  join(in("css", stateStyles)),
-		StateJS:   join(js(stateScripts)),
-		JSONCSS:   read("assets/css/json.css"),
-		JSONJS:    join(js([]string{"escape.js", "markup.js", "values.js", "json.js"})),
-		SimpleJS:  join(in("vendor", vendorScripts)) + "\n" + join(js(simpleScripts)),
-		SimpleCSS: join(in("css", simpleStyles)),
+		Sprite:         strings.TrimSuffix(read("assets/sprite.svg"), "\n"),
+		CSS:            join(in("css", pageStyles)),
+		JS:             join(in("vendor", vendorScripts)) + "\n" + join(js(pageScripts)),
+		ThemeJS:        read(js([]string{"theme-head.js"})[0]),
+		LiveCSS:        join(in("css", liveStyles)),
+		LiveJS:         runIconsJS() + join(js(liveNames(slices.Collect(maps.Keys(scripts)), liveHead...))),
+		StateCSS:       join(in("css", stateStyles)),
+		StateJS:        join(js(stateScripts)),
+		TokensCSS:      read("assets/css/tokens.css"),
+		BaseCSS:        read("assets/css/base.css"),
+		ThemeDialogCSS: read("assets/css/theme-dialog.css"),
+		DetailCSS:      read("assets/css/detail.css"),
+		HeaderCSS:      "/* The selector of the views," + pageswitch + "\n" + read("assets/css/shell.css"),
+		JSONCSS:        read("assets/css/json.css"),
+		JSONJS:         join(js([]string{"escape.js", "markup.js", "values.js", "json.js"})),
+		SimpleJS:       join(in("vendor", vendorScripts)) + "\n" + join(js(simpleScripts)),
+		SimpleCSS:      join(in("css", simpleStyles)),
 	}
 }
 

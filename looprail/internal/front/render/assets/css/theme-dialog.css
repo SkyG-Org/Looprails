@@ -1,0 +1,43 @@
+/* The Theme button, a half-filled circle, and its dialog: a modal under
+   the button and right-aligned to it (--thm-top and --thm-right, which
+   the script sets), over a faint backdrop so the page shows each change
+   behind it, and a sheet across the bottom on a narrow screen. */
+.theme-open { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 40px; padding: .5rem .65rem }
+.theme-open svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.theme-open svg .half { fill: currentColor; stroke: none }
+.theme-open[aria-expanded="true"] { border-color: var(--edge); background: var(--hover) }
+dialog.thm {
+  position: fixed; inset: auto; top: var(--thm-top, 4rem); right: var(--thm-right, 1rem); margin: 0; width: min(21.5rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - var(--thm-top, 4rem) - .75rem); overflow: auto; padding: 0; color: var(--fg); background: var(--card);
+  border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .22); font: .9rem/1.4 var(--sans); text-align: left;
+}
+dialog.thm::backdrop { background: rgb(0 0 0 / .12) }
+.thm button, .thm select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 4px; cursor: pointer }
+.thm button:hover { border-color: var(--edge) }
+.thm :is(select, button):focus-visible, .theme-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.thm-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem .6rem .5rem .9rem; border-bottom: 1px solid var(--line) }
+.thm-head h2 { margin: 0; font-size: 1rem; font-weight: 700 }
+.thm .thm-x { min-width: 36px; min-height: 36px; padding: 0; border-color: transparent; background: none; font-size: 1.15rem; line-height: 1 }
+.thm-body { display: grid; gap: .8rem; padding: .8rem .9rem .3rem }
+.thm-row { display: grid; gap: .25rem }
+.thm-row label { font-size: .8rem; font-weight: 650 }
+.thm-row select { width: 100%; min-height: 40px; padding: .3rem .5rem; border-color: var(--edge) }
+.thm-hint { margin: 0; font-size: .76rem; color: var(--muted) }
+.thm-sw { display: flex; align-items: center; gap: 3px; margin-top: .15rem }
+.thm-sw i { flex: 1 1 0; height: 16px; border-radius: 2px; box-shadow: 0 0 0 1px rgb(128 128 128 / .4) inset }
+.thm-sw i.k { flex: 0 0 13px; height: 13px; border-radius: 50% }
+.thm-sw .gap { flex: 0 0 5px }
+.thm-foot { display: flex; align-items: center; gap: .6rem; padding: .55rem .9rem .75rem }
+.thm-status { flex: 1 1 auto; min-width: 0; margin: 0; font-size: .76rem; color: var(--muted) }
+.thm-status[data-state="saved"]::before { content: "\2713\00a0"; color: var(--st-running, var(--fg)); font-weight: 700 }
+.thm-status[data-state="error"] { color: var(--fail) }
+.thm-status[data-state="error"]::before { content: "!\00a0"; font-weight: 700 }
+.thm .thm-foot button { flex: none; min-height: 36px; padding: .3rem .7rem; font-size: .82rem }
+@media (max-width: 30rem) {
+  dialog.thm { top: auto; right: 0; bottom: 0; left: 0; width: 100%; max-width: 100%; max-height: 85dvh; border-radius: 10px 10px 0 0; border-width: 1px 0 0 }
+  .thm .thm-row select, .thm .thm-foot button, .thm .thm-head .thm-x { min-height: 44px; min-width: 44px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.thm[open] { animation: thm-in .12s ease-out }
+  @keyframes thm-in { from { opacity: 0; transform: translateY(-4px) } }
+}

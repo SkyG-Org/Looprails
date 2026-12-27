@@ -24,11 +24,11 @@ var (
 	lightDark   = regexp.MustCompile(`^light-dark\((.*), (.*)\)$`)
 )
 
-// readThemeBlocks are theme.css's :root block, the style autumn, and each
+// readThemeBlocks are tokens.css's :root block, the style autumn, and each
 // block of another style or of a colour-vision correction, in order.
 func readThemeBlocks(t *testing.T) []themeBlock {
 	t.Helper()
-	css, err := assetFiles.ReadFile("assets/css/theme.css")
+	css, err := assetFiles.ReadFile("assets/css/tokens.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,10 +53,14 @@ func readThemeBlocks(t *testing.T) []themeBlock {
 	return out
 }
 
-// The names the live page's sheets give autumn, which each other style
-// sets in theme.css.
-var liveTokens = []string{"--st-pending", "--st-running", "--st-asking", "--st-passed", "--st-failed", "--st-skipped", "--st-waiting",
-	"--sat", "--on-sat", "--end-passed", "--end-cancelled", "--on-end", "--track-done"}
+// The names of the state, end and track colours that every style sets in
+// tokens.css, and the palette-independent aliases that only :root sets.
+var (
+	liveTokens = []string{"--st-pending", "--st-running", "--st-asking", "--st-passed", "--st-failed", "--st-skipped", "--st-waiting",
+		"--sat", "--on-sat", "--end-passed", "--end-cancelled", "--on-end", "--track-done"}
+	rootOnlyTokens = []string{"--mono", "--sans", "--end-failed", "--end-interrupted", "--track-ahead", "--hatch"}
+	jtTokens       = []string{"--jt-bg", "--jt-fg", "--jt-edge", "--jt-mute", "--jt-key", "--jt-str", "--jt-num", "--jt-lit"}
+)
 
 // The kinds, as their --k-* and --f-* name them.
 var themeKinds = []string{"shell", "shell-gate", "agent", "agent-gate", "decision-model", "human", "api", "mcp", "looprail", "wait", "inputs", "script", "script-gate"}
@@ -82,15 +86,24 @@ var colourTwins = map[string]string{"script-gate": "script"}
 func TestEachStyleSetsEveryColour(t *testing.T) {
 	blocks := readThemeBlocks(t)
 	if len(blocks) != 1+10+3 || blocks[0].selector != ":root" {
-		t.Fatalf("theme.css has the blocks %v", selectors(blocks))
+		t.Fatalf("tokens.css has the blocks %v", selectors(blocks))
+	}
+	for _, jt := range jtTokens {
+		if _, ok := blocks[0].light[jt]; !ok {
+			t.Errorf(":root sets no %s", jt)
+		}
+	}
+	for _, lt := range liveTokens {
+		if _, ok := blocks[0].light[lt]; !ok {
+			t.Errorf(":root sets no %s", lt)
+		}
 	}
 	var want []string
 	for name := range blocks[0].light {
-		if name != "--mono" && name != "--sans" {
+		if !slices.Contains(rootOnlyTokens, name) {
 			want = append(want, name)
 		}
 	}
-	want = append(want, liveTokens...)
 	slices.Sort(want)
 	for _, b := range blocks[1:11] {
 		if !strings.HasPrefix(b.selector, ":root[data-palette=") {
@@ -411,14 +424,19 @@ func cssRules(css string) []cssRule {
 }
 
 // Every declaration of theme.css as main had it before the syntax colours,
-// --syn-*, were added (mainTheme): theme.css keeps each one, with its
-// value, and adds none but those, so the pages that use none of them look
-// as they did.
+// --syn-*, and JSON tree colours, --jt-*, were added (mainTheme):
+// tokens.css, base.css and theme-dialog.css together keep each one with its
+// value, and tokens.css adds only --syn-*, --jt-* and autumn's :root state,
+// end and track tokens, so pages look as they did.
 func TestThemeKeepsEveryDeclaration(t *testing.T) {
-	css, err := assetFiles.ReadFile("assets/css/theme.css")
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) string {
+		b, err := assetFiles.ReadFile("assets/css/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
+	tokensCSS, baseCSS, dialogCSS := read("tokens.css"), read("base.css"), read("theme-dialog.css")
 	type decl struct{ selector, prop, value string }
 	count := func(rules []cssRule) map[decl]int {
 		out := map[decl]int{}
@@ -437,18 +455,25 @@ func TestThemeKeepsEveryDeclaration(t *testing.T) {
 			kept = append(kept, cssRule{selector: line})
 		}
 	}
-	want, got := count(kept), count(cssRules(string(css)))
+	want := count(kept)
+	gotAll := count(cssRules(tokensCSS + "\n" + baseCSS + "\n" + dialogCSS))
 	if len(want) < 500 {
 		t.Fatalf("the list holds only %d declarations", len(want))
 	}
 	for d, n := range want {
-		if got[d] < n {
-			t.Errorf("theme.css lacks %s { %s: %s }, or changed its value", d.selector, d.prop, d.value)
+		if gotAll[d] < n {
+			t.Errorf("tokens.css+base.css+theme-dialog.css lacks %s { %s: %s }, or changed its value", d.selector, d.prop, d.value)
 		}
 	}
-	for d, n := range got {
-		if n > want[d] && !strings.HasPrefix(d.prop, "--syn-") {
-			t.Errorf("theme.css adds %s { %s: %s }: it may add only the syntax colours, --syn-*", d.selector, d.prop, d.value)
+	allowedRootAdd := func(prop string) bool {
+		return slices.Contains(liveTokens, prop) || slices.Contains(rootOnlyTokens, prop)
+	}
+	for d, n := range count(cssRules(tokensCSS + "\n" + dialogCSS)) {
+		if n > want[d] &&
+			!strings.HasPrefix(d.prop, "--syn-") &&
+			!strings.HasPrefix(d.prop, "--jt-") &&
+			!(d.selector == ":root" && allowedRootAdd(d.prop)) {
+			t.Errorf("tokens.css+theme-dialog.css adds %s { %s: %s }", d.selector, d.prop, d.value)
 		}
 	}
 }

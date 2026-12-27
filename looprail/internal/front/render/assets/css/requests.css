@@ -1,0 +1,651 @@
+/* What the run asks on the live page: #requests, at the top of the Line and
+   of a step's details, with rows only: the failure bar, a slim row per
+   failed step, and a slim row per other request, which opens the request
+   modal; the close button the failure modal and the request modal share;
+   the ask, the fields and the buttons the request modal draws for a step's
+   question, the operator queue, a checkpoint and a mismatch, inside the
+   smaller sheet of live-modal.css, as live-confirm.css draws its head and
+   foot; and what the failure modal draws inside the wide sheet of
+   live-modal.css, which gives its overlay, scrim, scroll lock and toast:
+   the evidence above the operator on a phone and two columns on a desktop,
+   with one decision bar always in view at its foot. A state colour marks
+   an edge or a fill only, never text. */
+.requests { flex: none; padding: .75rem 1.25rem .9rem; background: var(--panel); border-bottom: 1px solid var(--line) }
+body[data-rail="on"] > .requests { max-height: 45vh; max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain }
+.requests > * { max-width: 60rem; margin-left: auto; margin-right: auto }
+.lrq-heading { margin-bottom: .4rem; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg) }
+.lrq-bar + .lrq-heading:not([hidden]) { margin-top: .75rem }
+
+/* The rows: the failure bar's, and those of the other requests. */
+.lrq-lead { margin-bottom: .4rem; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg) }
+.lrq-rows { display: grid; gap: .35rem }
+.lrq-row {
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: .65rem; width: 100%; min-height: 44px;
+  padding: .3rem .5rem .3rem .65rem; font: inherit; font-size: .9rem; text-align: left; color: var(--fg); cursor: pointer;
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--st-failed); border-radius: 3px;
+}
+.lrq-row:hover { border-color: var(--st-failed); background: color-mix(in srgb, var(--st-failed) 6%, var(--card)) }
+.lrq-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.lrq-row.is-sending .lrq-rowopen { color: var(--muted) }
+.lrq-qrow { grid-template-columns: auto auto minmax(0, 1fr) auto; border-left-color: var(--st-asking) }
+.lrq-qrow:hover { border-color: var(--st-asking); background: color-mix(in srgb, var(--st-asking) 6%, var(--card)) }
+.lrq-rowx, .lrq-rowq { display: grid; place-items: center; width: 1.3rem; height: 1.3rem; font-size: .7rem; font-weight: 800; color: var(--card); background: var(--fail); border-radius: 50% }
+.lrq-rowq { color: var(--fg); background: transparent; border: 2px solid var(--st-asking) }
+.lrq-rowt { white-space: nowrap; font-weight: 650 }
+.lrq-rowstep { font: 700 .92rem var(--mono) }
+.lrq-rowerr, .lrq-rowask { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: .82rem var(--mono); color: var(--muted) }
+.lrq-rowask { font: .86rem var(--sans) }
+.lrq-rowopen { padding: 0 .3rem; font-weight: 650; color: var(--accent); white-space: nowrap }
+.lrq-rowopen::after { content: " →" }
+.lrq-chip { display: inline-flex; align-items: center; gap: .35rem; max-width: 22rem; padding: .1rem .5rem; font-size: .8rem; color: var(--fg); background: var(--code); border-radius: 3px; white-space: nowrap }
+.lrq-chipt { overflow: hidden; text-overflow: ellipsis }
+.lrq-chip.is-answer { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent) }
+.lrq-chip.is-gaveup, .lrq-chip.is-stopped { font-style: italic }
+.lrq-clock { font: .76rem var(--mono); color: var(--muted); font-variant-numeric: tabular-nums }
+.lrq-spin { flex: none; width: .75rem; height: .75rem; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: lrq-spin .9s linear infinite }
+.lrq-ring { flex: none; width: .75rem; height: .75rem; border: 2px dashed var(--muted); border-radius: 50% }
+.lrq-star { color: var(--accent) }
+@keyframes lrq-spin { to { transform: rotate(360deg) } }
+@media (max-width: 760px) {
+  .lrq-row { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: .15rem }
+  .lrq-rowerr, .lrq-rowask { grid-column: 2 / 4; grid-row: 2 }
+  .lrq-chip { grid-column: 2 / 4; grid-row: 3; justify-self: start; max-width: 100% }
+  .lrq-rowopen { grid-column: 3; grid-row: 1 }
+}
+
+/* What the request modal draws for a step's question, the operator queue,
+   a checkpoint and a mismatch, and the fields live-confirm.js and
+   live-ask.js draw in it. */
+.lrq-vbody, .lra-vbody { padding: .45rem 0 .2rem }
+.lrq-vbody > * + *, .lra-vbody > * + * { margin-top: .65rem }
+.lrq-ask, .lrq-pre { color: var(--fg); background: var(--code); max-height: 16rem; overflow-y: auto }
+.lrq-ask.md { padding: .55rem .7rem; border-radius: 3px }
+.lrq-text, .lrq-desc { font-size: .9rem }
+.lrq-signin-about { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .7rem; font-size: .9rem; margin: 0 0 .7rem }
+.lrq-signin-about dt { font-weight: 650 }
+.lrq-signin-about dd { margin: 0; overflow-wrap: anywhere }
+.lrq-signin-steps { margin: 0; padding-left: 1.4rem; display: grid; gap: .7rem }
+.lrq-signin-steps .lrq-text { margin: .15rem 0 .35rem }
+.lrq-signin-open { display: inline-flex; min-height: 44px; align-items: center; text-decoration: none }
+.lrq-signin-error { font-size: .9rem; font-weight: 650; color: var(--fail) }
+.lrq-signin-methods { display: flex; flex-wrap: wrap; gap: .5rem; margin: .35rem 0 .7rem }
+.lrq-signin-term { margin: .7rem 0; padding: .55rem .7rem; max-height: 14rem; overflow: auto; font: .85rem/1.35 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--muted); border-radius: 3px }
+.lrq-signin-paste { margin: .7rem 0 }
+.lrq-signin-hint { font-size: .85rem; color: var(--muted) }
+.lrq-label { display: block; font-size: .85rem; font-weight: 600 }
+.lrq-label + .lrq-box { margin-top: .3rem }
+
+.lrq-field + .lrq-field { margin-top: .85rem }
+.lrq-flabel { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem }
+.lrq-name { font-weight: 700; font-size: .9rem }
+.lrq-type, .lrq-hint { font-size: .8rem; color: var(--muted) }
+.lrq-req { font-size: .72rem; font-weight: 700; color: var(--fg); padding: 0 .4rem; border: 1px solid var(--love); border-radius: 3px }
+.lrq-desc { margin-top: .15rem }
+.lrq-hint { margin-top: .2rem }
+.lrq-input, .lrq-box {
+  display: block; width: 100%; margin-top: .35rem; padding: .55rem .7rem; font: 1rem/1.4 var(--sans); color: var(--fg);
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 3px;
+}
+textarea.lrq-input, .lrq-box { resize: vertical; min-height: 4.5rem }
+.lrq-input:focus, .lrq-box:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent) }
+.lrq-input[aria-invalid="true"] { border: 2px solid var(--fail) }
+.lrq-ferr:empty, .lrq-msg:empty { display: none }
+.lrq-ferr, .lrq-msg { font-size: .85rem; font-weight: 650; color: var(--fail); white-space: pre-line }
+.lrq-ferr { margin-top: .3rem }
+
+.lrq-acts { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem }
+.lrq-acts .btn { min-height: 44px; min-width: 44px; justify-content: center }
+@media (max-width: 899px) {
+  .requests { padding: .6rem .75rem .75rem }
+  .lrq-acts .btn { flex: 1 1 auto }
+}
+
+/* The failure modal, inside the wide sheet of live-modal.css, whose red
+   tint colours its top edge and its head. */
+.lrq-sheet { --lrq-tint: var(--lm-tint); --lrq-rec: color-mix(in srgb, var(--accent) 9%, var(--card)); overflow-wrap: anywhere }
+
+.lrq-mhead { padding: .65rem 1.1rem .6rem }
+.lrq-tabs { display: flex; gap: .3rem; margin-bottom: .55rem; overflow-x: auto; scrollbar-width: thin }
+.lrq-tab { display: inline-flex; align-items: center; gap: .4rem; min-height: 36px; padding: .15rem .7rem; font: inherit; font-size: .82rem; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; white-space: nowrap }
+.lrq-tab code { font-family: var(--mono) }
+.lrq-tab.is-on { background: var(--card); border-color: var(--st-failed); font-weight: 650 }
+.lrq-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--muted) }
+.lrq-dot.is-working { background: var(--accent); animation: lrq-pulse 1.1s ease-in-out infinite }
+.lrq-dot.is-answer { background: var(--accent) }
+.lrq-dot.is-sent { background: var(--st-passed) }
+@keyframes lrq-pulse { 50% { opacity: .3 } }
+.lrq-titlerow { display: flex; align-items: center; gap: .8rem }
+.lrq-badge { flex: none; padding: .1rem .5rem; font: 800 .7rem/1.5 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--fg); background: var(--card); border: 1px solid var(--st-failed); border-left-width: 4px; border-radius: 3px }
+.lrq-tt { flex: 1; min-width: 0 }
+.lrq-tt h2 { margin: 0; font-size: 1.2rem; line-height: 1.25 }
+.lrq-tt h2 code { font-family: var(--mono); font-size: .95em }
+.lrq-sub { margin-top: .1rem; font-size: .82rem; color: var(--muted) }
+.lrq-x { flex: none; display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; min-width: 44px; justify-content: center; padding: 0 .7rem; font: inherit; font-size: .85rem; color: var(--fg); background: transparent; border: 1px solid transparent; border-radius: 3px; cursor: pointer }
+.lrq-x:hover { border-color: var(--line); background: var(--card) }
+.lrq-x svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round }
+@media (max-width: 600px) { .lrq-xt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } }
+
+.lrq-main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start }
+.lrq-ev, .lrq-opcol { min-width: 0; padding: 1rem 1.1rem }
+.lrq-opcol { order: -1; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 55%, var(--card)) }
+.lrq-main.is-solo .lrq-opcol { display: none }
+@media (min-width: 900px) {
+  .lrq-main { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-content: stretch; overflow: hidden }
+  .lrq-main.is-solo { grid-template-columns: minmax(0, 1fr) }
+  .lrq-ev, .lrq-opcol { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1.1rem 1.35rem }
+  .lrq-opcol { order: 0; border-bottom: 0; border-left: 1px solid var(--line) }
+  .lrq-ev { display: flex; flex-direction: column }
+  .lrq-ev > * { flex: none }
+  .lrq-ev > .lrq-term, .lrq-ev > .lrq-prose { flex: 1 1 auto; min-height: 8rem; max-height: none }
+}
+
+.lrq-h { margin-bottom: .5rem; font-size: .72rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted) }
+.lrq-h4 { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .9rem 0 .3rem; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
+.lrq-err { max-height: 14rem; overflow: auto; margin: 0; padding: .6rem .75rem; font: 600 .92rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); background: var(--lrq-tint); border-left: 3px solid var(--st-failed); border-radius: 3px }
+.lrq-etabs { display: flex; margin-top: 1rem; border-bottom: 1px solid var(--line); overflow-x: auto }
+.lrq-etab { display: inline-flex; align-items: baseline; gap: .4rem; min-height: 40px; padding: .3rem .8rem; margin-bottom: -1px; font: inherit; font-size: .85rem; color: var(--fg); background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap }
+.lrq-etab.is-on { font-weight: 650; border-bottom-color: var(--accent) }
+.lrq-etabn { font-size: .74rem; font-weight: 400; color: var(--muted) }
+.lrq-term { max-height: 22rem; overflow: auto; margin-top: .6rem; padding: .45rem 0; font: .8rem/1.55 var(--mono); color: var(--fg); background: var(--code); border-radius: 3px }
+.lrq-termerr { padding: .55rem .75rem; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--st-failed) }
+.lrq-ln { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); padding-right: .75rem }
+.lrq-lnn { padding-right: .75rem; text-align: right; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums }
+.lrq-lnt { white-space: pre-wrap; overflow-wrap: anywhere }
+.lrq-ln.is-hot { background: color-mix(in srgb, var(--st-failed) 14%, var(--code)); box-shadow: inset 3px 0 var(--st-failed) }
+.lrq-ln.is-hot .lrq-lnn { color: var(--fg); font-weight: 700 }
+.lrq-prose { max-height: 22rem; overflow: auto; margin-top: .6rem; padding: .7rem .85rem; font-size: .92rem; line-height: 1.55; background: var(--code); border-radius: 3px }
+.lrq-log { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin-top: .7rem; font-size: .8rem; color: var(--muted) }
+.lrq-logk { font-weight: 650 }
+.lrq-logp { min-width: 0; font: .78rem var(--mono); color: var(--fg); overflow-wrap: anywhere }
+.lrq-mini { display: inline-flex; align-items: center; min-height: 36px; padding: 0 .6rem; font: inherit; font-size: .8rem; color: var(--accent); background: transparent; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 3px; cursor: pointer; text-decoration: none }
+.lrq-mini:hover { background: var(--hover); border-color: var(--accent) }
+.lrq-mini:disabled { opacity: .5; cursor: default }
+.lrq-sheet :is(.lrq-term, .lrq-prose, .lrq-etab, .lrq-tab, .lrq-mini, .lrq-x, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+/* The operator's column. */
+.lrq-optop { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem }
+.lrq-opstate { display: inline-flex; align-items: center; gap: .45rem; font-size: .86rem; font-weight: 650 }
+.lrq-now { margin: .7rem 0 .5rem; font-size: 1.08rem; font-weight: 600; line-height: 1.35 }
+.lrq-now::after { content: "▍"; margin-left: .15rem; color: var(--accent); animation: lrq-pulse 1s steps(2) infinite }
+.lrq-steps { list-style: none; margin: 0; padding: .3rem 0; max-height: 15rem; overflow-y: auto; border-left: 2px solid var(--line) }
+.lrq-st { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr); gap: .2rem; padding: .15rem 0 .15rem .45rem; font-size: .86rem; animation: lrq-in .25s ease-out }
+@keyframes lrq-in { from { opacity: 0; transform: translateX(-4px) } }
+.lrq-stm { font-weight: 700; text-align: center; color: var(--muted) }
+.lrq-st.is-tool .lrq-stm { color: var(--fg) }
+.lrq-st:not(.is-tool) .lrq-stt { font-style: italic; color: var(--muted); white-space: pre-wrap }
+.lrq-st.is-now .lrq-stm { color: var(--accent) }
+.lrq-st.is-now .lrq-stt { color: var(--fg) }
+.lrq-sheet .lrq-hint { margin-top: .7rem; font-size: .82rem; line-height: 1.45 }
+.lrq-opacts { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem }
+.lrq-opcol.is-new { animation: lrq-glow 1.4s ease-out }
+@keyframes lrq-glow { from { box-shadow: inset 0 0 0 2px var(--accent) } to { box-shadow: inset 0 0 0 2px transparent } }
+.lrq-diag { margin-top: .7rem; font-size: 1.02rem; line-height: 1.5; font-weight: 500 }
+.lrq-optext { font-size: .9rem; line-height: 1.5 }
+.lrq-conf { padding: 0 .4rem; font-size: .66rem; letter-spacing: .04em; color: var(--fg); border: 1px solid var(--muted); border-radius: 3px }
+.lrq-conf.is-high { border-color: var(--st-running) }
+.lrq-conf.is-medium { border-color: var(--st-asking) }
+.lrq-conf.is-low { border-color: var(--st-failed) }
+.lrq-recbox { margin-top: 1rem; padding: .7rem .85rem; background: var(--lrq-rec); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 4px }
+.lrq-recbox > * + * { margin-top: .3rem }
+.lrq-rech { font-size: .95rem }
+.lrq-evid { font: .76rem/1.45 var(--mono); color: var(--muted) }
+.lrq-fixbox { margin-top: .9rem }
+.lrq-fixh { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; font-size: .86rem }
+.lrq-fixn { font: 700 .86rem var(--mono); color: var(--accent) }
+.lrq-kind { padding: 0 .35rem; font-size: .72rem; color: var(--muted); border: 1px solid var(--line); border-radius: 3px }
+.lrq-fixd { flex: 1; min-width: 8rem }
+.lrq-fixl { display: block; margin-top: .45rem; font-size: .8rem; color: var(--muted) }
+.lrq-fix { display: block; width: 100%; margin-top: .3rem; padding: .5rem .6rem; font: .82rem/1.5 var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--muted); border-radius: 3px; resize: vertical; min-height: 0 }
+.lrq-fix:focus { outline: 2px solid var(--accent); border-color: var(--accent) }
+.lrq-fixbox .lrq-pre { margin-top: .4rem; padding: .5rem .6rem; font-size: .82rem; white-space: pre-wrap }
+.lrq-help { margin-top: .8rem; padding: .1rem .85rem .6rem; background: var(--lrq-rec); border-radius: 4px }
+.lrq-ul { margin: 0; padding-left: 1.15rem; font-size: .86rem; line-height: 1.5 }
+.lrq-ul li + li { margin-top: .15rem }
+.lrq-more { margin-top: 1rem; padding-top: .3rem; border-top: 1px solid var(--line) }
+.lrq-more > summary { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; min-height: 40px; cursor: pointer; font-size: .86rem; font-weight: 650 }
+.lrq-moren { font-weight: 400; font-size: .78rem; color: var(--muted) }
+.lrq-opcol .lop-how { margin-top: .6rem }
+
+/* The decision bar. */
+.lrq-foot { padding: .6rem 1.1rem calc(.7rem + env(safe-area-inset-bottom, 0px)) }
+.lrq-recnote { margin-bottom: .4rem; font-size: .78rem; color: var(--muted) }
+.lrq-foot .lrq-acts { justify-content: space-between; margin-top: 0 }
+.lrq-actsmain, .lrq-actsside { display: flex; flex-wrap: wrap; gap: .5rem }
+.lrq-btn { gap: .45rem }
+.lrq-btn.primary { padding-inline: 1.1rem; font-weight: 650 }
+.lrq-btn.primary .lrq-star { color: inherit }
+.lrq-btn[aria-expanded="true"] { border-color: var(--accent); background: var(--hover) }
+.lrq-danger { border-color: color-mix(in srgb, var(--st-failed) 55%, var(--line)) }
+.lrq-danger:hover:not(:disabled) { border-color: var(--st-failed) }
+.lrq-kbd { min-width: 1.2rem; padding: 0 .3rem; font: 600 .66rem/1.5 var(--mono); text-align: center; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 3px }
+.lrq-compose { margin-bottom: .6rem }
+.lrq-compose .lrq-box { min-height: 4rem }
+.lrq-composerow { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .5rem; margin-top: .45rem }
+.lrq-kbdhint { margin-right: auto; font-size: .78rem; color: var(--muted) }
+.lrq-foot .lrq-msg { margin-top: .4rem }
+.lrq-where { font-size: .9rem }
+@media (max-width: 899px) {
+  .lrq-foot .lrq-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)) }
+  .lrq-actsmain, .lrq-actsside { display: contents }
+  .lrq-foot .lrq-btn { justify-content: center; padding-inline: .5rem }
+  .lrq-foot .lrq-btn.primary { grid-column: 1 / -1 }
+  .lrq-kbd, .lrq-kbdhint { display: none }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lrq-st, .lrq-opcol.is-new, .lrq-spin, .lrq-dot.is-working, .lrq-now::after { animation: none }
+}
+
+/* The request modal, inside the smaller, amber sheet of live-modal.css,
+   which gives its overlay, scrim, scroll lock and toast: the head with the
+   title and the close button and the foot always in view with the message
+   and the buttons, which every request it shows shares; and what it shows
+   for the review of a new run and for the inputs a run asks for: a body
+   that scrolls, with the Inputs, Models and Limits of the run, each a short
+   summary with Change, which opens its editors in place, and Start, Cancel
+   and Copy as command line in the foot. It is drawn with the colours and
+   the buttons of the page, in both themes. A state colour marks an edge
+   only, never text. */
+.lrc-sheet { overflow-wrap: anywhere }
+.lrc-mhead { padding: .65rem 1.1rem .6rem }
+.lrc-titlerow { display: flex; align-items: center; gap: .8rem }
+.lrc-tt { flex: 1; min-width: 0 }
+.lrc-tt h2 { margin: 0; font-size: 1.15rem; line-height: 1.25 }
+.lrc-sub { margin-top: .15rem; font-size: .85rem; color: var(--fg) }
+.lrc-sub code { font-size: .9em }
+.lrc-main { padding: .3rem 1.1rem .8rem }
+.lrc-foot { padding: .6rem 1.1rem calc(.7rem + env(safe-area-inset-bottom, 0px)) }
+.lrc-foot .lrq-acts { margin-top: 0 }
+.lrc-foot .lrq-msg { margin-bottom: .45rem }
+.lrc-sheet :is(.lrq-x, .lrc-change, .lrc-reset, .lrc-resetsec):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+.lrc-sec { padding: .55rem 0 .6rem }
+.lrc-sec + .lrc-sec { border-top: 1px solid var(--line) }
+.lrc-head { display: flex; align-items: center; gap: .6rem }
+.lrc-title { margin: 0; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--fg) }
+.lrc-count { flex: 1 1 auto; font-size: .78rem; font-weight: 650; color: var(--accent) }
+.lrc-count:empty { display: block }
+.lrc-change { min-height: 36px; padding: .15rem .8rem; font-size: .82rem; font-weight: 600 }
+.lrc-sec.is-open .lrc-change { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent) }
+.lrc-sum { display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; margin: .35rem 0 0 }
+.lrc-sec.is-open .lrc-sum { display: none }
+.lrc-row { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .6rem; align-items: baseline }
+.lrc-row dt { font: 700 .86rem var(--mono); overflow-wrap: anywhere }
+.lrc-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
+.lrc-val { font: .86rem var(--mono) }
+.lrc-tag { font-size: .76rem; color: var(--muted) }
+.lrc-edited { padding: 0 .4rem; font-size: .72rem; font-weight: 700; color: var(--fg); border: 1px solid var(--accent); border-radius: 3px }
+.lrc-edited[hidden], .lrc-reset[hidden], .lrc-pin[hidden], .lrc-cmd[hidden] { display: none }
+.lrc-none { margin-top: .35rem; font-size: .86rem; color: var(--muted) }
+.lrc-body { margin-top: .5rem }
+.lrc-body[hidden] { display: none }
+.lrc-flabel { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem }
+.lrc-flabel .lrq-flabel { flex: 1 1 auto }
+.lrc-reset, .lrc-resetsec { min-height: 28px; padding: .1rem .55rem; font-size: .76rem; font-weight: 600; color: var(--muted) }
+.lrc-resetsec { margin-top: .6rem }
+.lrc-how, .lrc-pin { display: block }
+.lrc-pin { margin-top: .4rem }
+.lrc-start[aria-disabled="true"] { opacity: .6 }
+.lrc-cmd { margin: .6rem 0 0; padding: .5rem .7rem; font: .82rem/1.45 var(--mono); color: var(--fg); background: var(--code); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all }
+@media (max-width: 760px) {
+  .lrc-row { grid-template-columns: minmax(0, 1fr); gap: 0 }
+  .lrc-row dd { margin-bottom: .3rem }
+}
+@media (max-width: 899px) {
+  .lrc-mhead, .lrc-main, .lrc-foot { padding-left: .85rem; padding-right: .85rem }
+  .lrc-foot .lrq-acts { display: grid; grid-template-columns: 1fr 1fr }
+  .lrc-foot .lrc-start { grid-column: 1 / -1 }
+}
+
+/* A question a step's agent asks, in the request modal: its prompt as
+   Markdown, the files it shows, the operator's proposal, the kind's
+   control and the files a person sends with the answer. */
+
+.lra-files { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; list-style: none }
+.lra-file { display: grid; gap: .2rem; max-width: 16rem; padding: .4rem .55rem; background: var(--bg); border: 1px solid var(--line); border-radius: 3px }
+.lra-preview { display: block; max-width: 100%; max-height: 10rem; object-fit: contain; background: var(--code); border-radius: 2px }
+.lra-flink { display: inline-flex; align-items: center; min-height: 32px; font-weight: 650; color: var(--accent); text-underline-offset: 3px; overflow-wrap: anywhere }
+.lra-fabout { font-size: .78rem; color: var(--muted) }
+
+.lra-proposal { padding: .55rem .7rem; background: color-mix(in srgb, var(--accent) 7%, var(--card)); border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--line)); border-radius: 3px }
+.lra-proposal > * + * { margin-top: .35rem }
+.lra-plead { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--fg) }
+.lra-pvalue { font-weight: 650; white-space: pre-line }
+.lra-pnote, .lra-pwhy { font-size: .88rem }
+.lra-proposal .btn { min-height: 44px }
+
+.lra-choices { margin: 0; padding: 0; border: 0; display: grid; gap: .35rem }
+.lra-choices legend { margin-bottom: .25rem; padding: 0 }
+.lra-group { margin: .35rem 0 0; padding: 0; border: 0; display: grid; gap: .35rem; min-width: 0 }
+.lra-choices .lra-glabel { margin: .55rem 0 .15rem; padding: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0; color: var(--fg) }
+.lra-checks { display: grid; gap: .3rem; margin-top: .35rem }
+.lra-opt { display: flex; align-items: flex-start; gap: .55rem; min-height: 44px; padding: .45rem .6rem; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; cursor: pointer }
+.lra-opt:hover { border-color: var(--muted) }
+.lra-opt:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.lra-opt input { flex: none; width: 1.1rem; height: 1.1rem; margin-top: .15rem; accent-color: var(--accent) }
+.lra-otext { display: grid; gap: .1rem }
+.lra-olabel { font-weight: 650 }
+.lra-odesc { font-size: .85rem; color: var(--fg) }
+.lra-checks[aria-invalid="true"] { outline: 2px solid var(--fail); outline-offset: 2px; border-radius: 3px }
+
+.lra-uploads { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem }
+.lra-upin { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none }
+.lra-add { min-height: 44px; cursor: pointer }
+.lra-upin:focus-visible + .lra-add { outline: 2px solid var(--accent); outline-offset: 2px }
+.lra-upin:disabled + .lra-add { opacity: .55; cursor: default }
+.lra-sent { display: flex; flex-wrap: wrap; gap: .3rem; padding: 0; list-style: none; font: .82rem var(--mono) }
+.lra-sent li { padding: .1rem .45rem; background: var(--code); border-radius: 3px }
+.lra-sent li::before { content: "↑ "; color: var(--muted) }
+
+/* A form's list field as a grid (live-grid.js), and the mini JSON editor
+   (live-jsonedit.js) a list edited as JSON and an input of the run that
+   takes an object or a list are written in. The colours are the theme's,
+   and the tokens json.css's, so both follow light and dark. */
+
+.lrg { position: relative; margin-top: .35rem }
+.lrg-wrap { max-height: 20rem; overflow: auto; border: 1px solid var(--muted); border-radius: 3px; background: var(--bg) }
+.lrg[aria-invalid="true"] .lrg-wrap, .lrg.is-bad .lrg-wrap { border-color: var(--fail) }
+.lrg-table { width: 100%; border-collapse: collapse; font: .9rem/1.3 var(--sans) }
+.lrg-table thead th { position: sticky; top: 0; z-index: 1; padding: .3rem .45rem; text-align: left; vertical-align: bottom; background: var(--panel); border-bottom: 1px solid var(--line) }
+.lrg-cname { display: block; font-weight: 700; color: var(--fg) }
+.lrg-ctype { display: inline-block; font-size: .72rem; font-weight: 600; color: var(--muted) }
+.lrg-creq { display: inline-block; margin-left: .3rem; font-size: .68rem; font-weight: 700; color: var(--fg); padding: 0 .3rem; border: 1px solid var(--love); border-radius: 3px }
+.lrg-n { width: 2.2rem; padding: 0 .35rem; font: 600 .75rem var(--mono); color: var(--muted); text-align: right; background: var(--panel) }
+.lrg-table tbody th.lrg-n { border-bottom: 1px solid var(--line) }
+.lrg-cell { padding: 0; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line) }
+.lrg-in { display: block; width: 100%; min-width: 6rem; min-height: 36px; padding: .35rem .5rem; font: .9rem/1.3 var(--mono); color: var(--fg); background: transparent; border: 0; border-radius: 0 }
+.lrg-in:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--hover) }
+.lrg-in[aria-invalid="true"] { background: color-mix(in srgb, var(--fail) 12%, transparent); box-shadow: inset 0 -2px 0 var(--fail) }
+.lrg-choice { position: relative }
+.lrg-choice::after { content: "▾"; position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); font-size: .7rem; color: var(--muted); pointer-events: none }
+.lrg-choice .lrg-in { padding-right: 1.3rem }
+.lrg-table tr.is-bad th.lrg-n { color: var(--fail); box-shadow: inset 3px 0 0 var(--fail) }
+.lrg-act { width: 44px; padding: 0; text-align: center; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line) }
+.lrg-table thead th.lrg-act { border-left: 0 }
+.lrg-del { min-width: 36px; min-height: 36px; padding: 0; justify-content: center; font-size: 1rem; color: var(--muted); background: transparent; border: 0 }
+.lrg-del:hover, .lrg-del:focus-visible { color: var(--fail) }
+.lrg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.lrg-th:has(.lrg-key) { min-width: 8.5rem }
+.lrg-key, .lrg-type, .lrg-vals { display: block; width: 100%; min-height: 32px; margin: 0 0 .2rem; padding: .2rem .35rem; font: 600 .82rem var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 3px }
+.lrg-type, .lrg-vals { font: 600 .75rem var(--sans) }
+.lrg-vals { font-weight: 500 }
+.lrg-key:focus, .lrg-type:focus, .lrg-vals:focus { outline: 2px solid var(--accent); outline-offset: -1px }
+.lrg-key[aria-invalid="true"] { border-color: var(--fail); box-shadow: inset 0 -2px 0 var(--fail) }
+.lrg-delcol { min-width: 32px; min-height: 28px; padding: 0; justify-content: center; font-size: .95rem; color: var(--muted); background: transparent; border: 0 }
+.lrg-delcol:hover, .lrg-delcol:focus-visible { color: var(--fail) }
+.lrg-jsoncell { position: relative }
+.lrg-jsoncell .lrg-in { padding-right: 2.2rem }
+.lrg-jsonbtn { position: absolute; right: .15rem; top: 50%; transform: translateY(-50%); min-width: 32px; min-height: 28px; padding: 0 .2rem; justify-content: center; font: 600 .72rem var(--mono); color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 3px }
+.lrg-jsonbtn:hover, .lrg-jsonbtn:focus-visible { color: var(--fg); border-color: var(--accent) }
+.lrg-celled { margin-top: .4rem; padding: .5rem .6rem; background: var(--card); border: 1px solid var(--line); border-radius: 3px }
+.lrg-celltitle { font-size: .85rem; font-weight: 600 }
+.lrg-celled .btn { min-height: 36px }
+
+.lrg-pop { position: absolute; z-index: 5; margin: 0; padding: .2rem 0; list-style: none; overflow-y: auto; background: var(--card); border: 1px solid var(--muted); border-radius: 3px; box-shadow: 0 6px 18px rgba(0, 0, 0, .22) }
+.lrg-opt { padding: .4rem .6rem; min-height: 32px; font: .9rem var(--mono); color: var(--fg); cursor: pointer }
+.lrg-opt:hover, .lrg-opt[aria-selected="true"] { color: var(--on-accent); background: var(--accent) }
+
+.lrg-tools { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem }
+.lrg-tools .btn, .lrg-pickacts .btn { min-height: 36px }
+.lrg-picker { margin-top: .4rem; padding: .5rem .6rem; background: var(--card); border: 1px solid var(--line); border-radius: 3px }
+.lrg-pickset { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: .3rem; margin: 0; padding: 0; border: 0 }
+.lrg-pickset legend { margin-bottom: .3rem; padding: 0; font-size: .85rem; font-weight: 600 }
+.lrg-pickset .lra-opt:has(input:disabled) { opacity: .55; cursor: default }
+.lrg-pickacts { display: flex; gap: .4rem; margin-top: .45rem }
+.lrg-note:empty { display: none }
+.lrg-note { margin-top: .3rem; font-size: .85rem; color: var(--muted) }
+.lrg-problems { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .85rem; font-weight: 650; color: var(--fail) }
+.lrg-hint { margin-top: .3rem; font-size: .78rem; color: var(--muted) }
+.lrg-out { margin-top: .35rem }
+.lrg-outhead { font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted) }
+.lrg-outcode { margin: .15rem 0 0; padding: .35rem .5rem; max-height: 8rem; overflow: auto; font: .8rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--jt-fg); background: var(--jt-bg); border-radius: 3px }
+.lrg .lje { margin-top: 0 }
+
+.lje { margin-top: .35rem }
+.lje-box { display: flex; max-height: 22rem; background: var(--jt-bg); border: 1px solid var(--muted); border-radius: 3px; overflow: hidden }
+.lje-box:focus-within { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent) }
+.lje.is-bad .lje-box, .lje:has(.lje-area[aria-invalid="true"]) .lje-box { border: 2px solid var(--fail) }
+.lje-nums { flex: none; min-width: 2.4rem; padding: .5rem .4rem; overflow: hidden; font: .85rem/1.45 var(--mono); color: var(--jt-mute); text-align: right; user-select: none; border-right: 1px solid var(--jt-edge) }
+.lje-ln { display: block; white-space: pre }
+.lje-ln.is-bad { color: var(--fail); font-weight: 700; box-shadow: inset -3px 0 0 var(--fail) }
+.lje-code { position: relative; flex: 1; min-width: 0 }
+.lje-hl, .lje .lje-area {
+  margin: 0; padding: .5rem .6rem; font: .85rem/1.45 var(--mono); tab-size: 2; white-space: pre; overflow-wrap: normal; letter-spacing: normal; border: 0
+}
+.lje-hl { position: absolute; inset: 0; overflow: hidden; color: var(--jt-fg); pointer-events: none }
+.lje .lje-area {
+  position: relative; display: block; width: 100%; min-height: 6.5rem; max-height: 22rem; margin-top: 0; resize: vertical; overflow: auto; color: transparent;
+  caret-color: var(--jt-fg); background: transparent; border-radius: 0; outline: none
+}
+.lje .lje-area:focus { outline: none; border: 0 }
+.lje .lje-area::selection { color: transparent; background: color-mix(in srgb, var(--accent) 30%, transparent) }
+.lje .lje-area:disabled { cursor: default }
+.lje-key { color: var(--jt-key) }
+.lje-str { color: var(--jt-str) }
+.lje-num { color: var(--jt-num) }
+.lje-lit { color: var(--jt-lit); font-weight: 600 }
+.lje-p { color: var(--jt-mute) }
+.lje-bad { color: var(--fail); text-decoration: wavy underline var(--fail) }
+.lje-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin-top: .3rem }
+.lje-badge { flex: 1; font-size: .8rem; font-weight: 650; color: var(--k-looprail) }
+.lje-badge:empty { visibility: hidden }
+.lje.is-bad .lje-badge { color: var(--fail) }
+.lje-fmt { min-height: 32px }
+
+/* The offer to update the files, which live-migrate.js draws in #requests:
+   the card it leaves while its dialog is shut, the dialog over the run
+   page, and the note of a run that ended at it. Its colours are the
+   theme's, so it follows both themes. */
+.lrm + .lrq-bar, .lrm + .lrq-bar + .lrq-heading { margin-top: .6rem }
+.lrm-card, .lrm-end {
+  display: block; margin: 0; padding: .75rem .9rem .8rem 1rem; color: var(--fg); background: var(--card);
+  border: 1px solid var(--line); border-left: 4px solid var(--st-asking); border-radius: 3px; overflow-wrap: anywhere;
+}
+.lrm-card > * + *, .lrm-end > * + * { margin-top: .45rem }
+.lrm-end { border-left-color: var(--st-failed) }
+.lrm .lrq-from { font-weight: 650 }
+.lrm .lrq-from code { font-size: .85em }
+
+.lrm-sheet {
+  --lrm-tint: color-mix(in srgb, var(--st-asking) 10%, var(--card));
+  box-sizing: border-box; flex-direction: column; width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0;
+  color: var(--fg); background: var(--card); border: 0; border-top: 4px solid var(--st-asking); overflow-wrap: anywhere;
+  animation: lm-up .22s cubic-bezier(.2, .8, .3, 1);
+}
+.lrm-sheet[open] { display: flex }
+.lrm-sheet::backdrop { background: rgb(31 19 12 / .42) }
+@media (min-width: 900px) {
+  .lrm-sheet { width: min(60rem, calc(100% - 4rem)); height: auto; max-height: 92vh; margin: auto; border: 1px solid var(--line); border-top: 4px solid var(--st-asking); border-radius: 5px; box-shadow: 0 24px 70px rgb(0 0 0 / .35) }
+}
+.lrm-head { display: flex; align-items: center; gap: .75rem; padding: .65rem 1.1rem .6rem; border-bottom: 1px solid var(--line); background: var(--lrm-tint) }
+.lrm-badge { border-color: var(--st-asking) }
+.lrm-tt { flex: 1; min-width: 0 }
+.lrm-tt h2 { font-size: 1.05rem }
+.lrm-tt h2 code { font-family: var(--mono); font-size: .95em }
+.lrm-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: .8rem 1.1rem }
+.lrm-lead { margin-bottom: .7rem; padding: .55rem .75rem; font-weight: 600; background: var(--lrm-tint); border-left: 3px solid var(--st-asking); border-radius: 3px }
+.lrm-files { list-style: none; margin: 0; padding: 0 }
+.lrm-file { padding: .65rem 0 .75rem }
+.lrm-file + .lrm-file { border-top: 1px solid var(--line) }
+.lrm-ftop { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .8rem }
+.lrm-path { font: 700 .92rem var(--mono) }
+.lrm-counts { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums }
+.lrm-by { margin-top: .15rem; font-size: .84rem; color: var(--muted) }
+.lrm-by code { font: .82rem var(--mono); color: var(--fg) }
+.lrm-note { margin-top: .35rem; font-size: .84rem }
+.lrm-note::before { content: "! "; font-weight: 800; color: var(--st-asking) }
+.lrm-h { margin-top: .55rem; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
+.lrm-places { margin: .25rem 0 0; padding-left: 1.15rem; font-size: .86rem; line-height: 1.5 }
+.lrm-places li + li { margin-top: .2rem }
+.lrm-warnings { list-style: none; margin: .25rem 0 0; padding: 0; font-size: .86rem; line-height: 1.5 }
+.lrm-warning + .lrm-warning { margin-top: .35rem }
+.lrm-wline { overflow-wrap: anywhere }
+.lrm-wline::before { content: "! "; font-weight: 800; color: var(--st-failed) }
+.lrm-wlisted { margin: .15rem 0 0; padding-left: 1.15rem; font: .8rem var(--mono); color: var(--muted) }
+.lrm-at, .lrm-guide code { font: .8rem var(--mono) }
+.lrm-guide { font-size: .8rem; color: var(--muted) }
+.lrm-toggle { margin-top: .5rem }
+.lrm-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--hover) }
+.lrm-diff { max-height: 20rem; overflow: auto; margin: .45rem 0 0; padding: .45rem 0; font: .8rem/1.55 var(--mono); color: var(--fg); background: var(--code); border-radius: 3px }
+.lrm-diff > span { display: block; padding: 0 .75rem; white-space: pre }
+.lrm-diff .is-add { background: color-mix(in srgb, var(--st-passed) 16%, var(--code)) }
+.lrm-diff .is-del { background: color-mix(in srgb, var(--st-failed) 14%, var(--code)) }
+.lrm-diff .is-hunk, .lrm-diff .is-file { color: var(--muted) }
+.lrm-sheet :is(.lrm-diff, .lrq-mini, .lrq-x):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+@media (prefers-reduced-motion: reduce) {
+  .lrm-sheet { animation: none }
+}
+
+/* What the run produced, once it is over: the Outputs button of the run
+   bar, and what live-outputs.js draws inside the small, green sheet of
+   live-modal.css: a row per output, its name, a copy button and its value
+   whole, which scrolls, and a foot with Copy all and Close. */
+.runouts-open { padding: .15rem .8rem; font-size: .8rem; font-weight: 600; border-color: color-mix(in srgb, var(--st-running) 55%, transparent) }
+.runouts-open:hover:not(:disabled) { border-color: var(--st-running) }
+.runouts-open[hidden] { display: none }
+.rout-head { padding: .7rem 1.1rem .6rem }
+.rout-title { margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--fg) }
+.rout-sub { margin: .15rem 0 0; font-size: .82rem; color: var(--muted) }
+.rout-body { padding: .8rem 1.1rem .4rem }
+.rout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem .6rem; margin-bottom: .8rem }
+.rout-name { min-width: 0; font: 700 .9rem var(--mono); color: var(--fg); overflow-wrap: anywhere }
+.rout-copy { padding: 0 .7rem; font-size: .8rem }
+.rout-value { grid-column: 1 / -1; margin: 0; max-height: 18rem; overflow: auto; padding: .45rem .65rem; font: .82rem/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 3px }
+.rout-value.md { font: .9rem/1.5 var(--sans); white-space: normal }
+.rout-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; padding: .65rem 1.1rem calc(.65rem + env(safe-area-inset-bottom, 0px)) }
+.rout-json { grid-column: 1 / -1; min-width: 0 }
+
+/* The run's operator on the live page: the mark on what it wrote, the note
+   line under a stop of the Line, the Ask Operator view, and the status
+   line of a turn it takes. The Ask Operator control is in live-header.css,
+   and its column in the failure modal in live-requests.css. */
+.op-mark {
+  display: inline-block; padding: 0 .35rem; font: 700 .68rem/1.5 var(--sans); letter-spacing: .03em; text-transform: uppercase;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 3px; vertical-align: .08em;
+}
+
+.rl-op { margin: .1rem 0 .35rem 3rem; font-size: .82rem }
+.rl-opnote {
+  display: flex; gap: .45rem; align-items: baseline; width: 100%; min-height: 32px; padding: .2rem .4rem; text-align: left;
+  font: inherit; color: var(--muted); background: none; border: 0; border-radius: 3px; cursor: pointer;
+}
+.rl-opnote:hover, .rl-opnote[aria-expanded="true"] { color: var(--fg); background: var(--code) }
+.rl-optext { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+.rl-opbody { margin: .3rem 0 .2rem .4rem; padding-left: .6rem; border-left: 2px solid var(--accent) }
+.rl-opbody > * + * { margin-top: .3rem }
+.rl-opsub { font-weight: 650 }
+.rl-opissues { margin: 0; padding-left: 1.2rem }
+
+@media (max-width: 899px) { .lop-status .lop-dot { display: none } }
+
+.opview { display: none; padding: 1rem 1.25rem 2rem }
+/* The page does not scroll on a desktop, so the view scrolls itself. */
+.js body[data-mode="operator"] > .opview:not([hidden]) { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto }
+.js body[data-mode="operator"] > .view { display: none !important }
+.opview [hidden] { display: none }
+.opview > * { max-width: 60rem; margin-left: auto; margin-right: auto }
+.opview > * + * { margin-top: .9rem }
+.lop-head { font-size: 1rem; font-weight: 650 }
+.lop-state { font-weight: 500; color: var(--muted) }
+.opview.is-failed .lop-state { color: var(--st-failed) }
+.lop-note { font-size: .88rem }
+/* The operator's latest status update, and the earlier ones folded. */
+.lop-upnow { padding: .55rem .75rem; background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 3px; overflow-wrap: anywhere }
+.lop-upnow > * + *, .lop-upold > * + * { margin-top: .35rem }
+.lop-headline { font-weight: 650 }
+.lop-detail { font-size: .9rem }
+.lop-upsub { font-size: .78rem; font-weight: 650; color: var(--muted) }
+.lop-worries ul { margin: .15rem 0 0; padding-left: 1.2rem; font-size: .88rem }
+.lop-eta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .4rem; font-size: .86rem }
+.lop-etal { font-size: .78rem; font-weight: 650; color: var(--muted) }
+.lop-etaw { font-weight: 600; font-variant-numeric: tabular-nums }
+.lop-etamore { display: contents }
+.lop-etamore[hidden] { display: none }
+.lop-conf { padding: 0 .4rem; font-size: .7rem; letter-spacing: .04em; border: 1px solid var(--muted); border-radius: 3px }
+.lop-conf.is-high { border-color: var(--st-running) }
+.lop-conf.is-medium { border-color: var(--st-asking) }
+.lop-conf.is-low { border-color: var(--st-failed) }
+.lop-basis { color: var(--muted); font-size: .8rem }
+.lop-by { font-size: .78rem; font-style: italic; color: var(--muted) }
+.lop-check { flex-basis: 100% }
+.lop-earlier { margin-top: .4rem }
+.lop-earlier > summary { cursor: pointer; font-size: .82rem; color: var(--muted); min-height: 32px; display: flex; align-items: center; gap: .3rem }
+.lop-upn { font-variant-numeric: tabular-nums }
+.lop-uplist { display: grid; gap: .5rem; margin-top: .3rem }
+.lop-upold { padding: .4rem .7rem; font-size: .88rem; border-left: 2px solid var(--line) }
+.lop-sub { font-size: .72rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: .4rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line) }
+.lop-part > * + * { margin-top: .4rem }
+.lop-turn { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem }
+.lop-idle { color: var(--muted); font-size: .9rem }
+.lop-nowbody { display: grid; gap: .8rem }
+.lop-run > * + * { margin-top: .4rem }
+.lop-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem; font-size: .8rem; color: var(--muted) }
+.lop-steps li { border: 1px solid var(--line); border-radius: .3rem; padding: 0 .3rem }
+.lop-feed { max-height: 26rem; overflow-y: auto }
+.lop-queued { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; font-size: .88rem }
+.lop-qd { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem }
+.lop-ask .btn { margin-top: .4rem }
+.lop-ask.is-gone .lop-box { opacity: .45; cursor: not-allowed }
+.lop-gone { color: var(--muted); font-size: .88rem; overflow-wrap: anywhere }
+.lop-gone[hidden] { display: none }
+.lop-pending { display: grid; gap: .4rem; margin-top: .5rem }
+.lop-wait > * + * { margin-top: .2rem }
+.lop-q { font-weight: 650; white-space: pre-wrap; overflow-wrap: anywhere }
+.lop-list { display: grid; gap: .3rem }
+.lop-done { background: var(--card); border: 1px solid var(--line); border-radius: 3px }
+.lop-done > summary { display: flex; gap: .6rem; align-items: baseline; min-height: 36px; padding: .35rem .6rem; cursor: pointer; font-size: .88rem }
+.lop-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.lop-out { flex: none; font-size: .78rem; font-weight: 650; color: var(--muted) }
+.lop-done.is-stopped .lop-out, .lop-done.is-failed .lop-out, .lop-done.is-ran_out .lop-out { color: var(--st-failed) }
+.lop-at { flex: none; font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums }
+.lop-donebody { padding: .2rem .6rem .6rem }
+.lop-donebody > * + * { margin-top: .4rem }
+.lop-a, .lop-reflection { padding: .45rem .7rem; background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 3px; overflow-wrap: anywhere }
+.lop-a > * + *, .lop-reflection > * + * { margin-top: .35rem }
+.lop-how > summary { cursor: pointer; font-size: .82rem; color: var(--muted); min-height: 32px; display: flex; align-items: center }
+.lop-howbody { margin-top: .3rem; padding: .4rem .6rem; max-height: 30rem; overflow: auto; font-size: .84rem; background: var(--code); border-radius: 3px }
+
+/* A turn's status line: one line of fixed height, so a card never jumps
+   as it changes. */
+.lop-status {
+  position: relative; display: flex; align-items: center; gap: .4rem; height: 2.25rem; padding: 0 .6rem; font-size: .86rem;
+  background: var(--code); border-left: 3px solid var(--accent); border-radius: 3px; white-space: nowrap
+}
+.lop-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.lop-spin { flex: none; width: .8rem; height: .8rem; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: lop-spin .9s linear infinite }
+.lop-status.is-queued .lop-spin { animation: none; border-color: var(--line) }
+.lop-dot { color: var(--muted) }
+.lop-doing { flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.lop-now { animation: lop-in .3s ease-out }
+.lop-clock { flex: none; color: var(--muted); font-variant-numeric: tabular-nums }
+.btn.lop-stop { flex: none; min-height: 28px; padding: 0 .5rem; font-size: .78rem }
+.lop-pop {
+  display: none; position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin-top: .25rem; padding: .4rem .5rem; white-space: normal;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 4px 14px rgb(0 0 0 / .18)
+}
+.lop-pop .lv-feed { max-height: 12rem }
+.lop-status:hover .lop-pop, .lop-status:focus-within .lop-pop, .lop-status.is-open .lop-pop { display: block }
+@keyframes lop-spin { to { transform: rotate(360deg) } }
+@keyframes lop-in { from { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .lop-spin, .lop-now { animation: none } }
+
+/* What a step's details say of a wait step that waits on its condition,
+   on both pages: its facts, Release… and Fail… for a wait on until.signal,
+   and the modal they ask in, live-signal.js's, whose Fail shares the
+   failed state's red. */
+.lv-waitfacts { margin: .2rem 0; padding-left: 1.1rem; font-size: .85rem }
+.lv-waitfacts li { overflow-wrap: anywhere }
+.lv-signal { display: flex; flex-wrap: wrap; gap: .5rem; margin: .45rem 0 0 }
+.lv-signal .btn { padding: .15rem .8rem; font-size: .8rem; font-weight: 600 }
+.lv-signal .lv-fail, .signalfoot .signalfail { color: var(--st-failed); border-color: color-mix(in srgb, var(--st-failed) 55%, transparent) }
+.signalhead { padding: .8rem 1.1rem }
+.signalhead h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere }
+.signalbody { display: grid; gap: .6rem; padding: .9rem 1.1rem }
+.signalbody p { margin: 0 }
+.signalbody label { display: grid; gap: .25rem; font-size: .85rem; color: var(--muted) }
+.signalbody input { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: .3rem .45rem }
+.signalbody .signalsaid { color: var(--fg); font-weight: 600 }
+.signalbody .signalsaid.refused { color: var(--st-failed) }
+.signalfoot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; padding: .7rem 1.1rem }
