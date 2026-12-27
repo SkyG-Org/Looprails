@@ -20,6 +20,23 @@
   const $$ = (s) => [...document.querySelectorAll(s)];
   const tick = () => new Promise((r) => setTimeout(r, 30));
 
+  const readingOrder = () => {
+    const stops = () => $$('#lm-page-map .lm-map .st.stop');
+    const order = stops().map((b) => b.dataset.step);
+    // Reading order: left to right, then top to bottom, on the wide map;
+    // top to bottom on the narrow one. Nothing takes a stop out of Tab.
+    const wide = document.querySelector('#lm-mhost').dataset.map === 'wide';
+    const at = stops().map((b) => b.querySelector('.si').getBoundingClientRect());
+    for (let i = 1; i < at.length; i++) {
+      const [a, b] = [at[i - 1], at[i]];
+      const [ax, bx] = [(a.left + a.right) / 2, (b.left + b.right) / 2];
+      const ok = wide ? ax < bx - 1 || (Math.abs(ax - bx) <= 1 && a.top < b.top) : a.top < b.top;
+      if (!ok) throw new Error(order[i] + ' comes after ' + order[i - 1] + ' but sits before it');
+    }
+    if (stops().some(b => b.hasAttribute('tabindex') || b.disabled || b.tabIndex !== 0 || !b.getClientRects().length)) throw new Error('a stop is outside natural Tab order');
+    if (order[0] !== 'inputs' || order[order.length - 1] !== 'outputs') throw new Error('the line runs ' + order.join(', '));
+  };
+
   const lineIs = (f, when) => {
     const got = $$('#lm-page-map .lm-map .st.stop').map((b) => b.dataset.step);
     const want = ['inputs', ...f.steps.map((s) => s.name), 'outputs'];
@@ -55,6 +72,10 @@
   };
 
   const run = async () => {
+    const query = new URLSearchParams(location.search);
+    const viewport = innerWidth + ',' + innerHeight;
+    if (query.has('viewport') && query.get('viewport') !== viewport) throw new Error('actual viewport ' + viewport + ', wanted ' + query.get('viewport'));
+    if (query.has('motion') && !matchMedia('(prefers-reduced-motion: reduce)').matches) throw new Error('reduced motion was not enabled');
     const d = JSON.parse(document.getElementById('looprail-definition').textContent);
     const key = d.folder ? (d.folder.entries.find((e) => e.key && d.files[e.key]) || {}).key : d.root;
     const f = d.files[key];
@@ -67,6 +88,7 @@
     if (!location.hash.includes('sel=')) throw new Error('pressing a stop picks nothing');
     lineIs(f, 'with a stop picked');
     fits('with a stop picked');
+    readingOrder();
     if (window.afterAny) {
       try {
         await window.afterAny();
@@ -76,6 +98,11 @@
         const failure = String(e.message || e);
         throw new Error(errors.length ? failure + '; with ' + errors.join('; ') : failure);
       }
+    }
+    if (!window.afterAny) {
+      $$('#lm-page-map .lm-map .st.stop')[0].click();
+      await tick();
+      if (location.hash.includes('sel=')) throw new Error('pressing the picked stop left it picked');
     }
     await dives(d, key, [], new Set());
     if (errors.length) throw new Error(errors.join('; '));

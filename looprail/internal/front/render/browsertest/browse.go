@@ -75,8 +75,12 @@ func ReducedMotion(c *tab) {
 	c.media = append(c.media, &emulation.MediaFeature{Name: "prefers-reduced-motion", Value: "reduce"})
 }
 
+// ExactViewport makes size the page's viewport, excluding window decorations.
+func ExactViewport(c *tab) { c.viewport = true }
+
 type tab struct {
-	media []*emulation.MediaFeature
+	viewport bool
+	media    []*emulation.MediaFeature
 }
 
 var (
@@ -407,8 +411,9 @@ func (b *shared) open(id cdp.BrowserContextID, width, height int64, budget time.
 }
 
 type openTab struct {
-	ctx    context.Context
-	cancel context.CancelFunc
+	viewport bool
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 func (b *shared) newTab(id cdp.BrowserContextID, width, height int64) (*openTab, error) {
@@ -468,6 +473,16 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 				return "", errors.New(res.ExceptionDetails.Text)
 			}
 		}
+		if c.viewport {
+			if _, err := cdp.Call(ctx, s, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: width, Height: height, DeviceScaleFactor: 1}); err != nil {
+				return "", err
+			}
+		} else if o.viewport {
+			if _, err := cdp.Call(ctx, s, emulation.ClearDeviceMetricsOverride, cdp.Empty{}); err != nil {
+				return "", err
+			}
+		}
+		o.viewport = c.viewport
 		if len(c.media) > 0 || again {
 			if _, err := cdp.Call(ctx, s, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: c.media}); err != nil {
 				return "", err

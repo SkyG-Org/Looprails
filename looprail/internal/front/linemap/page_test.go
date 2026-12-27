@@ -139,16 +139,32 @@ func browse(t *testing.T, size, url string, opts ...browsertest.Option) string {
 // dataBlock is the definition document's block of a page.
 var dataBlock = regexp.MustCompile(`(?s)<script type="application/json" id="looprail-definition">(.*?)</script>`)
 
-// pageDocument is the definition document a page carries, in its one
-// block.
-func pageDocument(t *testing.T, page []byte) *Definition {
+func definitionJSON(t *testing.T, page []byte) json.RawMessage {
 	t.Helper()
 	blocks := dataBlock.FindAllSubmatch(page, -1)
 	if len(blocks) != 1 {
 		t.Fatalf("the page has %d definition blocks", len(blocks))
 	}
+	return blocks[0][1]
+}
+
+func componentDefinitions(t *testing.T, pages []drawn) map[string]json.RawMessage {
+	t.Helper()
+	definitions := map[string]json.RawMessage{}
+	for _, p := range pages {
+		if _, exists := definitions[p.name]; exists {
+			t.Fatalf("duplicate fixture %s", p.name)
+		}
+		definitions[p.name] = definitionJSON(t, p.page)
+	}
+	return definitions
+}
+
+// pageDocument is the definition document a page carries, in its one block.
+func pageDocument(t *testing.T, page []byte) *Definition {
+	t.Helper()
 	var d Definition
-	if err := json.Unmarshal(blocks[0][1], &d); err != nil {
+	if err := json.Unmarshal(definitionJSON(t, page), &d); err != nil {
 		t.Fatalf("the definition block is no JSON: %v", err)
 	}
 	return &d
@@ -179,27 +195,73 @@ func visualRows(t *testing.T) []string {
 	return ids
 }
 
-// Every row of VISUALS.md has a check in testdata/checks/rows.js, which
-// TestEachRowIsDrawn runs as a sub-test of its own, and every check a row.
+func rowIDs(t *testing.T, suite string) []string {
+	t.Helper()
+	source := read(t, filepath.Join(pkgDir, "testdata", "checks", "rows.js"))
+	_, body, ok := strings.Cut(source, "  const "+suite+" = {\n")
+	if !ok {
+		t.Fatalf("no %s checks", suite)
+	}
+	body, _, ok = strings.Cut(body, "\n  };")
+	if !ok {
+		t.Fatalf("unclosed %s checks", suite)
+	}
+	var ids []string
+	for _, m := range checkRow.FindAllStringSubmatch(body, -1) {
+		if slices.Contains(ids, m[1]) {
+			t.Errorf("%s registers %s twice", suite, m[1])
+		}
+		ids = append(ids, m[1])
+	}
+	return ids
+}
+
 func TestEveryRowHasASubTest(t *testing.T) {
 	rows := visualRows(t)
-	var checks []string
-	for _, m := range checkRow.FindAllStringSubmatch(read(t, filepath.Join(pkgDir, "testdata", "checks", "rows.js")), -1) {
-		checks = append(checks, m[1])
+	browser := rowIDs(t, "rows")
+	semantic := rowIDs(t, "semantic")
+	doc := read(t, filepath.Join(pkgDir, "VISUALS.md"))
+	listed := func(owner string) []string {
+		m := regexp.MustCompile(`(?m)^\| ` + regexp.QuoteMeta(owner) + ` \| ([A-Z0-9 ]+) \|$`).FindStringSubmatch(doc)
+		if m == nil {
+			t.Fatalf("missing %s list", owner)
+		}
+		return strings.Fields(m[1])
+	}
+	only := listed("TestRowComponents")
+	mixed := listed("TestRowComponents and TestEachRowIsDrawn")
+	want := slices.Concat(only, mixed)
+	slices.Sort(want)
+	slices.Sort(semantic)
+	if !slices.Equal(want, semantic) {
+		t.Errorf("component owners %v, registered %v", want, semantic)
 	}
 	for _, id := range rows {
-		if _, skip := untested[id]; !skip && !slices.Contains(checks, id) {
-			t.Errorf("row %s of VISUALS.md has no check in testdata/checks/rows.js", id)
+		if _, skip := untested[id]; !skip && slices.Contains(browser, id) == slices.Contains(only, id) {
+			t.Errorf("wrong browser ownership for %s", id)
 		}
 	}
-	for _, id := range checks {
-		if !slices.Contains(rows, id) {
-			t.Errorf("testdata/checks/rows.js checks %s, which is no row of VISUALS.md", id)
+	for _, id := range slices.Concat(browser, semantic) {
+		if _, skip := untested[id]; skip || !slices.Contains(rows, id) {
+			t.Errorf("no shipped row for %s", id)
 		}
 	}
 	if len(slices.Compact(slices.Sorted(slices.Values(rows)))) != len(rows) {
-		t.Errorf("VISUALS.md has a row id twice: %v", rows)
+		t.Errorf("duplicate row in VISUALS.md: %v", rows)
 	}
+}
+
+func TestRowComponents(t *testing.T) {
+	drawn := pages(t)
+	if len(drawn) == 0 {
+		t.Fatal("no row fixtures")
+	}
+	definitions := componentDefinitions(t, drawn)
+	t.Parallel()
+	browsertest.Components(t, "../ts/linemap/rows", map[string]any{
+		"definitions": definitions, "page": string(drawn[0].page), "widths": widths,
+		"checks": read(t, filepath.Join(pkgDir, "testdata", "checks", "rows.js")), "ids": rowIDs(t, "semantic"),
+	})
 }
 
 // Each row of VISUALS.md is drawn as the definition says, on the page of
@@ -211,17 +273,19 @@ func TestEachRowIsDrawn(t *testing.T) {
 		rows       map[string]string
 	}
 	var (
-		mu    sync.Mutex
-		all   []found
-		dived int
+		mu  sync.Mutex
+		all []found
 	)
+	dived := map[string]bool{}
+	registered := rowIDs(t, "rows")
 	drawnPages := pages(t)
+	t.Parallel()
 	t.Run("pages", func(t *testing.T) {
 		for _, p := range drawnPages {
 			for _, size := range widths {
 				t.Run(p.name+"@"+size, func(t *testing.T) {
 					t.Parallel()
-					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.js", nil, "")))
+					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.js", nil, ""), browsertest.ExactViewport))
 					m := bodyAttr("rows").FindStringSubmatch(tag)
 					if m == nil {
 						t.Fatalf("the checks wrote no rows: %s", tag)
@@ -230,11 +294,16 @@ func TestEachRowIsDrawn(t *testing.T) {
 					if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &rows); err != nil {
 						t.Fatal(err)
 					}
+					for id := range rows {
+						if !slices.Contains(registered, id) {
+							t.Errorf("unregistered row %s ran", id)
+						}
+					}
 					mu.Lock()
 					defer mu.Unlock()
 					all = append(all, found{p.name, size, rows})
 					if bodyAttr("dived").MatchString(tag) {
-						dived++
+						dived[size] = true
 					}
 				})
 			}
@@ -243,13 +312,12 @@ func TestEachRowIsDrawn(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if dived == 0 {
-		t.Error("no fixture has a looprail step to dive into")
-	}
-	for _, id := range visualRows(t) {
-		if _, skip := untested[id]; skip {
-			continue
+	for _, size := range widths {
+		if !dived[size] {
+			t.Errorf("no fixture dived into a looprail step at %s", size)
 		}
+	}
+	for _, id := range registered {
 		t.Run(id, func(t *testing.T) {
 			for _, f := range all {
 				got, ok := f.rows[id]

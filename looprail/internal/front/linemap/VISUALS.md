@@ -2,14 +2,14 @@
 
 Each row is one element the page draws: what it shows, where the looprail file says it, the field of the definition document it is drawn from, and the TypeScript module and function under `ts/linemap/` that draws it. The doc comment of each drawing function names the rows it draws.
 
-`TestEachRowIsDrawn` in `page_test.go` has a sub-test per row id, run at 390 px and at 1440 px on the pages of every fixture of `testdata/`; the checks are in `testdata/checks/rows.js`, and each takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
+`TestEachRowIsDrawn` in `page_test.go` has a sub-test per browser row id, run at 390 px and at 1440 px on the pages of every fixture of `testdata/`; the checks are in `testdata/checks/rows.js`, and each takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
 Beside the rows, `map_test.go` holds five things.
 
-- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width and motion mode that the two walks below make, so running this test alone does not run them. They check the line before the walk, and after it dive into every looprail step, at any depth, and back out.
+- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width that the two walks below make, so running this test alone does not run them. They check the line before the walk, and after it dive into every looprail step, at any depth, and back out.
 - `TestEveryLooprailStepRunsAFileOfTheDocument` holds every looprail step of them to a file of the document, so the chip's "file not found" form is never drawn for a file `spec` accepted.
-- `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
-- `TestTheWalkHoldsStillUnderReducedMotion` takes the same walk under reduced motion, and holds the page still, with a stop picked and dived in too. The web check runs each of the two walks on its own, so that each stays within its timeout.
+- `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and on the selected files walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
+- `TestTheWalkHoldsStillUnderReducedMotion` takes the selected walks under reduced motion, and holds the page still, with a stop picked and dived in too. The web check runs each of the two walks on its own, so that each stays within its timeout.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.
 
 `TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.js`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `theme.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.
@@ -255,3 +255,27 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
 | Z1 | Footer: "Rendered by looprail render from `<file>`.", "A static reading of the file: what the looprail is set to do, not a run of it." and the version | the file's path | `File.Path`; `render.Version` | `files[k].path` of the looprail shown, `version` | The template's `footer.lm-foot`; `app.ts: head()` | `--muted` |
+
+## Representative keyboard walks
+
+`TestWalkSelection` checks this selection against the generated definitions. Both modes use 390×844 and 1440×1000. A normal walk shares the smoke load of its file. `TestLineComponents` walks each definition and checks every set of layers in its addresses. The browser checks the actual viewport, reading order, Tab eligibility, stops and fit of every input, including nested dives.
+
+| Feature | File | Motion |
+| --- | --- | --- |
+| linear | `testdata/ends/noinput.toml` | normal |
+| split/join | `testdata/lines/lines.toml` | normal |
+| fan | `testdata/lines/lines.toml` | normal |
+| return path | `testdata/lines/lines.toml` | both |
+| nested | `testdata/nested/root.toml` | both |
+| long/overflowing | `testdata/shell/long.toml` | normal |
+| layered state | `testdata/layers/layers.toml` | both |
+| complex workflow | `.agents/looprails/implement.toml` | both |
+
+## Visual row owners
+
+`TestEachRowIsDrawn` owns every shipped row in Chromium except those listed for `TestRowComponents` alone. L15 describes the unshipped signal arrow and has no test. The rows below also run in `TestRowComponents` on each file and folder at both widths. The component checks read markup and addresses. Chromium keeps the checks of position, size, colour, scrolling, navigation and focus.
+
+| Owner | Rows |
+| --- | --- |
+| TestRowComponents | B3 L6 L7 L10 G2 G3 G4 G5 SP4 U2 |
+| TestRowComponents and TestEachRowIsDrawn | H1 H5 T3 Z1 C1 S1 F1 F2 F3 F4 X1 U14 P4 K4 V1 |

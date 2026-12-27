@@ -107,6 +107,9 @@ document.addEventListener('DOMContentLoaded', async function () {
  await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: fed.slice(-9) });
  check(heard.length === 19 && heard[18].id === extra.id, 'the reconnect handed on ' + heard.slice(18).map(r => r.id).join());
 
+ // Chromium keeps the stream, repaint and reconnect handoff.
+ if (!document.documentElement.hasAttribute('data-component')) return pass();
+
  // The joins.
  const plan = R.join('plan', 1);
  check(plan.kind === 'shell' && plan.title === 'plan' && plan.crumbs === 'plan' && plan.input === 'true' && !Object.keys(plan.inputs).length, 'plan joins as ' + JSON.stringify(plan));

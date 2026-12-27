@@ -45,19 +45,6 @@
 
   const run = async () => {
     const order = stops().map((b) => b.dataset.step);
-    // Reading order: left to right, then top to bottom, on the wide map;
-    // top to bottom on the narrow one. Nothing takes a stop out of Tab.
-    const wide = $('#lm-mhost').dataset.map === 'wide';
-    const at = stops().map((b) => b.querySelector('.si').getBoundingClientRect());
-    for (let i = 1; i < at.length; i++) {
-      const [a, b] = [at[i - 1], at[i]];
-      const [ax, bx] = [(a.left + a.right) / 2, (b.left + b.right) / 2];
-      const ok = wide ? ax < bx - 1 || (Math.abs(ax - bx) <= 1 && a.top < b.top) : a.top < b.top;
-      if (!ok) throw new Error(order[i] + ' comes after ' + order[i - 1] + ' but sits before it');
-    }
-    if (stops().some((b) => b.hasAttribute('tabindex'))) throw new Error('a stop sets tabindex');
-    if (order[0] !== 'inputs' || order[order.length - 1] !== 'outputs') throw new Error('the line runs ' + order.join(', '));
-
     stops()[0].focus();
     for (let i = 1; i < order.length; i++) {
       await press(i % 2 ? 'ArrowRight' : 'ArrowDown');

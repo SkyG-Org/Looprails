@@ -52,16 +52,22 @@ func viewOf(t *testing.T, pin string, evs ...any) View {
 	return Build(Input{Run: run, Now: time.Now(), Pin: pin})
 }
 
-// An update of the view stream swaps the parts it holds in.
-func TestAnUpdateSwapsThePartsIn(t *testing.T) {
-	browsertest.Chromium(t)
+func runningUpdate(t *testing.T) ([]byte, pageCheck) {
+	t.Helper()
 	started := time.Now()
 	running := &events.Step{Event: "step", Step: "ask", Status: "running", Loops: 1, Started: &started}
 	page, err := Page(viewOf(t, "", running))
 	if err != nil {
 		t.Fatal(err)
 	}
-	check, err := json.Marshal(pageCheck{Update: map[string]any{"parts": map[string]string{"now": "<p>swapped in</p>"}, "title": "Needs you · demo", "icon": "", "end": "", "needs": 1}})
+	return page, pageCheck{Update: map[string]any{"parts": map[string]string{"now": "<p>swapped in</p>"}, "title": "Needs you · demo", "icon": "", "end": "", "needs": 1}}
+}
+
+// An update of the view stream swaps the parts it holds in.
+func TestAnUpdateSwapsThePartsIn(t *testing.T) {
+	browsertest.Chromium(t)
+	page, update := runningUpdate(t)
+	check, err := json.Marshal(update)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,8 +273,6 @@ document.addEventListener('DOMContentLoaded', function () { setTimeout(async fun
   if (window.copied.join() !== '/home/a/proj/.looprail/runs/x-0123456789ab') return fail('copied ' + window.copied.join());
   if (chip.textContent !== 'copied' || !chip.classList.contains('copied')) return fail('the chip says ' + chip.textContent);
   if (said.textContent !== 'Copied the absolute path of the run folder.') return fail('a screen reader hears ' + said.textContent);
-  await wait(1300);
-  if (chip.textContent !== 'run' || said.textContent !== '') return fail('the chip still says ' + chip.textContent);
   chip.blur();
   if (!tip.hidden) return fail('the tip stays');
   document.body.dataset.test = 'passed';
@@ -289,49 +293,6 @@ func browseProbe(t *testing.T, page []byte, probe string, wait time.Duration) {
 		t.Fatal(err)
 	}
 	browsertest.Browse(t, wait, "1000,900", "file://"+file)
-}
-
-// The first change the view stream sends, which draws each part as the
-// server drew the page, leaves every part as it is; a change of a part
-// then draws it anew.
-func TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing(t *testing.T) {
-	browsertest.Chromium(t)
-	r := replayRun(t, "wave_tickets", atQuestion("q1")).named("/home/a/proj/.looprail/runs/20261206-0123456789ab", "checkpoint.json",
-		"Ship the header", "/home/a/proj/.looprail/wave_tickets.toml")
-	v := r.view(Input{Root: "/home/a/proj"})
-	page, err := Page(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := UpdateOf(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	same, err := json.Marshal(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := `<script>window.EventSource = class { constructor(u) { if (/^view/.test(u)) window.stream = this; } close() {} };
-function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-document.addEventListener('DOMContentLoaded', function () { setTimeout(async function () {
-  var fail = function (why) { document.body.dataset.failure = why; };
-  var swapped = [];
-  var watch = new MutationObserver(function (ms) { ms.forEach(function (m) { swapped.push(m.target.dataset.part); }); });
-  var parts = Array.from(document.querySelectorAll('[data-part]'));
-  if (parts.length < 8) return fail('the page draws ' + parts.length + ' parts');
-  parts.forEach(function (p) { watch.observe(p, { childList: true }); });
-  var first = document.querySelector('[data-part="now"]').firstElementChild;
-  window.stream.onmessage({ data: JSON.stringify(` + string(same) + `) });
-  await wait(50);
-  if (swapped.length > 0) return fail('the first change swapped ' + swapped.join(', '));
-  var changed = ` + string(same) + `;
-  changed.parts.now = '<p>swapped in</p>';
-  window.stream.onmessage({ data: JSON.stringify(changed) });
-  await wait(50);
-  if (document.querySelector('[data-part="now"]').firstElementChild === first || swapped.join() !== 'now') return fail('the change swapped ' + swapped.join(', '));
-  document.body.dataset.test = 'passed';
-}, 0); });</script>`
-	browseProbe(t, page, probe, 2*time.Second)
 }
 
 // The time card shows the estimate with no text under it: what it is
@@ -405,65 +366,6 @@ document.addEventListener('DOMContentLoaded', function () { setTimeout(async fun
   document.body.dataset.test = 'passed';
 }, 0); });</script>`
 	browseProbe(t, page, probe, 2*time.Second)
-}
-
-// The header drawn anew keeps the tip under the chip the pointer is on;
-// while a chip flashes "copied", it waits, so the chip and what a screen
-// reader hears stay, and is drawn once the flash ends.
-func TestTheHeaderKeepsItsChipsAsItIsDrawnAnew(t *testing.T) {
-	browsertest.Chromium(t)
-	r := replayRun(t, "single_ticket", atLine(400)).named("/home/a/proj/.looprail/runs/x-0123456789ab", "checkpoint.json", "Home", "/home/a/proj/ship.toml")
-	page, err := Page(r.view(Input{Root: "/home/a/proj"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	heads := make([]string, 2)
-	for i, title := range []string{"Second", "Third"} {
-		u, err := UpdateOf(r.view(Input{Root: "/home/a/proj", Title: &title}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		heads[i] = u.Parts["head"]
-	}
-	sent, err := json.Marshal(heads)
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := `<script>window.EventSource = class { constructor(u) { if (/^view/.test(u)) window.stream = this; } close() {} };
-window.copied = [];
-Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function (t) { window.copied.push(t); return Promise.resolve(); } } });
-var heads = ` + string(sent) + `;
-function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-function send(html) { window.stream.onmessage({ data: JSON.stringify({ parts: { head: html }, title: 'demo', icon: '', end: '', needs: 0 }) }); }
-document.addEventListener('DOMContentLoaded', function () { setTimeout(async function () {
-  var fail = function (why) { document.body.dataset.failure = why; };
-  var chip = function () { return document.querySelector('.pathchip[data-chip="run"]'); };
-  var tip = function () { return document.querySelector('.chiptip'); };
-  var said = function () { return document.querySelector('.chipsaid'); };
-  var title = function () { var t = document.querySelector('.runtitle'); return t ? t.textContent : ''; };
-  var before = chip();
-  before.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  if (tip().hidden || tip().textContent !== '.looprail/runs/x-0123456789ab') return fail('the tip shows ' + tip().textContent);
-  send(heads[0]);
-  await wait(50);
-  if (chip() === before || title() !== 'Second') return fail('the header was not drawn anew');
-  if (tip().hidden || tip().textContent !== '.looprail/runs/x-0123456789ab') return fail('the tip is gone as the header was drawn anew');
-  chip().dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
-  if (!tip().hidden) return fail('the tip stays once the pointer left the chip drawn anew');
-  var flashed = chip();
-  flashed.click();
-  await wait(50);
-  if (flashed.textContent !== 'copied') return fail('the chip says ' + flashed.textContent);
-  send(heads[1]);
-  await wait(50);
-  if (chip() !== flashed || chip().textContent !== 'copied' || title() !== 'Second') return fail('the header was drawn while the chip flashed');
-  if (said().textContent !== 'Copied the absolute path of the run folder.') return fail('a screen reader hears ' + said().textContent);
-  await wait(1300);
-  if (title() !== 'Third' || chip() === flashed) return fail('the header was not drawn once the flash ended');
-  if (chip().textContent !== 'run' || said().textContent !== '') return fail('the chip still says ' + chip().textContent);
-  document.body.dataset.test = 'passed';
-}, 0); });</script>`
-	browseProbe(t, page, probe, 4*time.Second)
 }
 
 // A long value of the Run details card is a chip that opens the value
@@ -715,4 +617,35 @@ document.addEventListener('DOMContentLoaded', function () { setTimeout(async fun
 	for _, size := range []string{"2000,1000", "390,844"} {
 		browsertest.Browse(t, 4*time.Second, size, "file://"+file)
 	}
+}
+
+func TestSimpleComponents(t *testing.T) {
+	r := replayRun(t, "wave_tickets", atQuestion("q1")).named("/home/a/proj/.looprail/runs/20261206-0123456789ab", "checkpoint.json", "Ship the header", "/home/a/proj/.looprail/wave_tickets.toml")
+	v := r.view(Input{Root: "/home/a/proj"})
+	page, err := Page(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := UpdateOf(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := replayRun(t, "single_ticket", atLine(400)).named("/home/a/proj/.looprail/runs/x-0123456789ab", "checkpoint.json", "Home", "/home/a/proj/ship.toml")
+	chips, err := Page(header.view(Input{Root: "/home/a/proj"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var heads []string
+	for _, title := range []string{"Second", "Third"} {
+		update, err := UpdateOf(header.view(Input{Root: "/home/a/proj", Title: &title}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		heads = append(heads, update.Parts["head"])
+	}
+	running, check := runningUpdate(t)
+	browsertest.Components(t, "../../ts/simple", map[string]any{
+		"page": string(page), "same": same, "chips": string(chips), "heads": heads,
+		"running": string(running), "update": check.Update,
+	})
 }

@@ -153,6 +153,9 @@ document.addEventListener('DOMContentLoaded', async function () {
  const cutRow = () => { const n = row('merged') && row('merged').nextElementSibling; return n && $('.stv-cut', n); };
  await until(() => cutRow() && cutRow().textContent === 'Older changes may not be shown', 'the History of merged with the records behind');
 
+ // Chromium has checked the visible truncation and lag messages.
+ if (!document.documentElement.hasAttribute('data-component')) return pass();
+
  // The changes a step makes at once share a tick: the count holds both.
  record('', 'merge', 'set', 'merged', 13);
  record('', 'merge', 'set', 'merged', 14);

@@ -29,6 +29,10 @@ let
   };
 in
 pkgs.mkShell {
+  LOOPRAIL_PAGE_MODULES = "${pkgs.importNpmLock.buildNodeModules {
+    npmRoot = ./page-tests;
+    inherit (pkgs) nodejs;
+  }}/node_modules";
   packages = with pkgs; [
     (import ../packages/go.nix { inherit pkgs; })
     gopls

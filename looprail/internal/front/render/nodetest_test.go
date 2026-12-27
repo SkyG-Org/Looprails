@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
 
 // The page modules that decide with no page under them run under node
@@ -36,4 +38,14 @@ func TestPageModulesInNode(t *testing.T) {
 	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}
+}
+
+func TestLiveComponents(t *testing.T) {
+	fixtures := map[string]string{}
+	fixtures["ship"] = liveFile(t, "ship.toml")
+	for name, fixture := range map[string]string{"core": "ship", "records": "rows", "state-history": "state", "keys": "rows", "trail": "rows"} {
+		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
+	}
+	t.Parallel()
+	browsertest.Components(t, "../ts/expert/*", fixtures)
 }

@@ -123,6 +123,76 @@ A module that decides with no page under it has its tests beside it, as `<name>.
   - A case with `page: "unchecked"` has a pattern only Go reads, such as `\A`, `(?P<n>…)` or `[[:alpha:]]`: the page cannot compile it and passes over it, as it never refuses on a schema rule.
 - The tests are JavaScript: the shell has no Node declarations for `tsc`.
 
+## Component tests
+
+Run `looprail-dev test affected` in the dev shell. For a narrow run, use `looprail-dev test unit -r 'Test(Live|Simple|Line|Row)Components$' ./internal/front/render ./internal/front/web/simple ./internal/front/linemap`. The web check runs the same tests with the browser tests.
+
+The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`. Only the Node child gets that module path. Re-enter the shell after a dependency change. No test installs packages. CI fails if Node or the pinned modules are missing.
+
+- Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows.
+- `dom.js` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
+- The component window sets `data-component` on the document element. Shared scenarios use this to separate assertions. A component can check which element a key selects, which nodes a redraw replaces and what the page posts. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
+- [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
+
+### Which test covers a change
+
+| Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
+| --- | --- | --- | --- |
+| `linemap/map_test.go`, both walks, endpoints and nested returns | `TestLineComponents` | All inputs fit in reading order at both sizes. Selected walks check focus, navigation and motion. | `lines.toml`, first stop skipped, page wider than viewport or an animation still running |
+| `linemap/testdata/checks/rows.js`, B3, L6, L7 and L10 | `TestRowComponents`, strip and tracks | Strip controls, track geometry and fit | `lines.toml`, incorrect live region, missing fork or join dots and missing fan tracks |
+| `linemap/testdata/checks/rows.js`, G2–G5 and T3 | `TestRowComponents`, legend and child heading | Folded legend, dive, visible heading and fit | `nested/root.toml`, missing kind icon, incorrect track, mark and state labels, and incorrect child heading |
+| `linemap/testdata/checks/rows.js`, SP4 and U2 | `TestRowComponents`, state description and temp folders | State and Setup navigation, scrolling and fit | `layers.toml`, incorrect description and temp folder annotation |
+| `linemap/testdata/checks/rows.js`, V1 | `TestRowComponents`, step source spans | Card view, source panel and scrolling | `lines.toml`, shifted line numbers |
+| `web/simple/page_test.go`, `TestAnUpdateSwapsThePartsIn` | `simple/page.component.js`, partial update | Stream and title on the generated page | Running demo, replacement of the now part |
+| `web/simple/page_test.go`, `TestTheHeaderChipsCopyTheirPaths` | `simple/page.component.js`, copy and defer | Focus, click, announcement and blur | `single_ticket` at line 400, chip stuck on copied |
+| `web/simple/page_test.go`, `TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing` | `simple/page.component.js`, identical update | `TestAnUpdateSwapsThePartsIn` checks the stream and title | `wave_tickets` at q1, bypassing fragment comparison |
+| `web/simple/page_test.go`, `TestTheHeaderKeepsItsChipsAsItIsDrawnAnew` | `simple/page.component.js`, copy and defer | `TestTheHeaderChipsCopyTheirPaths` checks focus and blur | `single_ticket` at line 400, copying the wrong path or redrawing during feedback |
+| `render/testdata/live-core.js`, replacement of one item at a shared path | `TestLiveComponents`, core | Snapshot, live changes, item paths and reconnect | `ship.toml`, stale running status after replacement |
+| `render/testdata/live-records.js`, joins, search and retention | `TestLiveComponents`, records | Initial records, no repaint and reconnect | `rows.toml`, stale fetched record replacing a newer row or missing cursor |
+| `render/testdata/live-state-history.js`, ties and eviction | `TestLiveComponents`, state-history | Visible truncation, incremental changes and lag | `state.toml`, losing the second change at one timestamp |
+| `render/testdata/live-trail.js`, jump groups and expanding earlier rows | `TestLiveComponents`, trail | Grouping, scrolling, raw value dialog and initial bounds | `rows.toml`, reversed groups or exceeding 300 rendered rows |
+| `render/testdata/live-keys.js`, episode movement and search | `TestLiveComponents`, keys | Visible selection, scrolling and keyboard dispatch | `rows.toml`, G selecting the first row or ] stepping backwards |
+| `render/testdata/live-requests.js`, checkpoint Start over, overlapping questions and refusal | `requests/ship.component.js`, Start over and refused reply | Submit, refuse, reopen and resubmit, focus and Tab order | `ship.toml`, wrong continue flag, wrong reply id, lost draft or a late success dismissing the next question |
+| `render/testdata/live-ask.js`, a1 confirmation, a2 choice and a4 form | `requests/ship.component.js`, agent choices | All cases, including forms, proposals, attachments, validation, focus and reopening | `ship.toml`, sending pg instead of lite or sending count 4 instead of 3. Browser coverage unchanged. |
+| `render/testdata/live-ask-human.js`, h1 selected options, h2 default and h3 text | `requests/ship.component.js`, human answers | All cases, including the file link, group order, first focus and absence of agent controls | `ship.toml`, reversing the selected values from d, b to b, d. Browser coverage unchanged. |
+| `render/testdata/live-confirm.js`, required input, edits, Start, Cancel and checkpoint | `confirm/ship.component.js` | Native interactions, command line, scrolling and handoff | `ship.toml`, wrong required message, duplicate Start, wrong payload or lost limit on refusal |
+
+Requests, Ask and Ask Human still run at 390×844 and 1440×1000. Requests keeps q1 through refusal, Escape, reopen and Ctrl+Enter, the checkpoint's Continue, and the q6/q7 handoff. The component owns the c2 Start over permutation.
+
+Confirm runs at 390×844 and 1400×1000. It keeps the c2 edited review and refusal, c3 JSON editor, c6 busy dismissal, c11 checkpoint handoff, command line, inputs and Cancel. The component owns the c4 empty required field. Migration and reload retain their browser tests.
+
+### Simple and Gen cases kept in Chromium
+
+None of these has a matching component journey with the same fault demonstrated. The Simple tests are in `web/simple/page_test.go` and the Gen test is in `web/simple/gen_test.go`.
+
+| Test | Browser obligation |
+| --- | --- |
+| `TestAValueOpensInTheViewer` | Inline fit, native viewer and focus return after redraw |
+| `TestTheRunDetailsCardAndEveryInput` | Nested dialogs, phone fit and scroll position |
+| `TestTheEstimateExplainsItselfOnlyInItsTip` | Focus, Escape and tip visibility through redraw |
+| `TestTheExpertModalsAnswerTheRunOnThePage` | Simple page integration with Expert modals and controls |
+| `TestReleaseOnThePageAsksAndPostsTheSignal` | Server-rendered wait, Release modal and signal post |
+| `TestTheGenViewAtAPhonesWidthInEachTheme` | Phone and desktop overflow, screen height and themes |
+
+### Migration evidence and pending benchmarks
+
+The runner comparison used the same four generated cases for both runners. Both caught stale record replacement, a wrong clipboard path, replacement of an identical part and loss of a refused draft. Cold runs took 1.298 s with Node and 2.624 s with Jest. Jest removed no clock, response or isolation helper, so the shell supplies only the Node runner and its dependencies.
+
+The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
+
+Each migrated component group passed 30 isolated runs with varied order. These two local web samples used a 32-CPU host. Both passed on the first attempt with no retries or timeouts. Cache and load were uncontrolled.
+
+| Local sample | Web | Render | Line map excluding walks | Keyboard | Reduced motion | Walks combined | Simple | CPU time | Peak child RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Original | 177.63 s | 62.028 s | 32.889 s | 15.025 s | 13.040 s | 28.065 s | 7.283 s | 698.73 s | Unrecorded |
+| Integrated | 81.20 s | 21.647 s | 20.067 s | 9.258 s | 1.417 s | 10.675 s | 7.670 s | 491.58 s | 1,308,976 KiB |
+
+Performance graduation is deferred. Ten alternating pairs of the original and integrated revisions on the same slow-runner class remain pending. Keep the site matrix, five-minute Go timeout and single check retry unchanged. Use each revision's dev shell with matching load and cache conditions.
+
+For each `looprail-dev check web`, save any `.tmp/checks/web.flaky` or `web.failure` before the next run. Record first failures, retries, timeouts, package and total times, both walks and their sum, navigations, CPU time and peak memory. Report incomplete attempts separately.
+
+Compare completed medians against the 25% web and 35% combined walk targets. Check render against 240 seconds and investigate any increase in first-attempt failures or resource use. Local timings alone cannot establish these results.
+
 ## The root
 
 The pages define one global of their own, `looprail`, and every script reads another's namespace from it: `looprail.kit`, `looprail.live`, `looprail.modal`.
