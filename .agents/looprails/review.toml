@@ -63,7 +63,11 @@ remote = {
 [agents.reviewer]
 lifetime = "step"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-carbon-high" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-carbon",
+    config = { thought_level = "high" }
+  },
   {
     provider = "claude",
     model = "claude-sonnet-5-5",

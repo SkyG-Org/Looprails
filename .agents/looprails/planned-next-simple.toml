@@ -43,7 +43,11 @@ max_parallel = 4
 [agents.ticket-triager]
 lifetime = "item"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-carbon",
+    config = { thought_level = "medium" }
+  },
   { provider = "claude", model = "sonnet" },
   { provider = "grok", model = "grok-4.7" },
 ]

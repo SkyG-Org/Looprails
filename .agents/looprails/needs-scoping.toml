@@ -86,7 +86,11 @@ max_parallel = 4
 [agents.scoper]
 lifetime = "item"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-neon",
+    config = { thought_level = "high" }
+  },
   { provider = "claude", model = "fable", config = { effort = "high" } },
   {
     provider = "codex",
@@ -103,7 +107,11 @@ llm = [
 [agents.recorder]
 lifetime = "step"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-carbon",
+    config = { thought_level = "medium" }
+  },
   { provider = "claude", model = "sonnet" },
   { provider = "grok", model = "grok-4.7" },
 ]
