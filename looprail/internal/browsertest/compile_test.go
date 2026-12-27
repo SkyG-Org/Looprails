@@ -1,0 +1,293 @@
+package browsertest
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCompileChecksTestkit(t *testing.T) {
+	t.Parallel()
+	js := CompileChecks(t, "../front/ts/testkit")
+	for _, want := range []string{"looprailTest", "MockEventSource", "installGuard", "runCheck", "byTest", "until"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("compiled testkit missing %q", want)
+		}
+	}
+	if strings.Contains(js, "Typed DOM query") {
+		t.Error("compiled testkit retained comments despite removeComments: true")
+	}
+}
+
+func TestCompileChecksConsumerAndRejectsStrictErrors(t *testing.T) {
+	t.Parallel()
+	tsc := lookTSC(t)
+	testkitDir, err := filepath.Abs("../front/ts/testkit")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	relTestkit, err := filepath.Rel(dir, testkitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsconfigJSON := `{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2020",
+    "lib": ["es2020", "dom", "dom.iterable"],
+    "types": [],
+    "noEmit": true,
+    "newLine": "lf",
+    "removeComments": true,
+    "noEmitOnError": true
+  },
+  "include": ["**/*.ts", "` + filepath.ToSlash(relTestkit) + `/**/*.ts"]
+}
+`
+	writeTestFile(t, filepath.Join(dir, "tsconfig.json"), tsconfigJSON)
+	writeTestFile(t, filepath.Join(dir, "alpha.ts"), "looprailTest.check(true, 'alpha-marker');\n")
+	writeTestFile(t, filepath.Join(dir, "beta.ts"), "looprailTest.check(true, 'beta-marker');\n")
+
+	alpha := CompileChecks(t, dir, "alpha.ts")
+	if !strings.Contains(alpha, "looprailTest") || !strings.Contains(alpha, "alpha-marker") {
+		t.Errorf("alpha output missing testkit or alpha script:\n%s", alpha)
+	}
+	if strings.Contains(alpha, "beta-marker") {
+		t.Error("alpha output unexpectedly included beta.ts")
+	}
+
+	beta := CompileChecks(t, dir, "beta.ts")
+	if !strings.Contains(beta, "beta-marker") || strings.Contains(beta, "alpha-marker") {
+		t.Errorf("beta output wrong:\n%s", beta)
+	}
+
+	// No compiled .js outputs are written into the source directory.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".js") {
+			t.Errorf("unexpected emitted file in source dir: %s", e.Name())
+		}
+	}
+
+	// Strict type errors fail compilation cleanly.
+	badDir := t.TempDir()
+	relBad, err := filepath.Rel(badDir, testkitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(badDir, "tsconfig.json"), strings.ReplaceAll(tsconfigJSON, filepath.ToSlash(relTestkit), filepath.ToSlash(relBad)))
+	writeTestFile(t, filepath.Join(badDir, "bad.ts"), "const x: number = 'not a number';\nvoid x;\n")
+	if _, err := compileSuite(tsc, badDir, t.TempDir()); err == nil {
+		t.Error("compileSuite passed a strict type error")
+	}
+}
+
+func TestTestkitHelpersInNode(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("node not found; nix develop provides it")
+		}
+		t.Skip("node not found; run the test in nix develop")
+	}
+	js := CompileChecks(t, "../front/ts/testkit")
+	dir := t.TempDir()
+	kitFile := filepath.Join(dir, "testkit.js")
+	writeTestFile(t, kitFile, js)
+
+	t.Run("pure", func(t *testing.T) {
+		t.Parallel()
+		specFile := filepath.Join(dir, "testkit-pure.test.js")
+		writeTestFile(t, specFile, testkitNodeSpec)
+		cmd := exec.CommandContext(t.Context(), node, "--no-global-search-paths", "--test", specFile)
+		cmd.Env = append(os.Environ(), "LOOPRAIL_TESTKIT_JS="+kitFile)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node --test on compiled testkit: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("jsdom", func(t *testing.T) {
+		t.Parallel()
+		modules := os.Getenv("LOOPRAIL_PAGE_MODULES")
+		if modules == "" {
+			if os.Getenv("CI") != "" {
+				t.Fatal("LOOPRAIL_PAGE_MODULES required; enter nix develop")
+			}
+			t.Skip("enter nix develop for jsdom")
+		}
+		if !filepath.IsAbs(modules) {
+			t.Fatalf("LOOPRAIL_PAGE_MODULES must be an absolute directory, got %q", modules)
+		}
+		specFile := filepath.Join(dir, "testkit-jsdom.test.js")
+		writeTestFile(t, specFile, testkitJSDOMSpec)
+		cmd := exec.CommandContext(t.Context(), node, "--no-global-search-paths", "--test", specFile)
+		cmd.Env = append(os.Environ(), "LOOPRAIL_TESTKIT_JS="+kitFile)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node --test on compiled testkit (jsdom): %v\n%s", err, out)
+		}
+	})
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const testkitNodeSpec = `'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const kitSource = fs.readFileSync(process.env.LOOPRAIL_TESTKIT_JS, 'utf8');
+vm.runInThisContext(kitSource, { filename: 'testkit.js' });
+const kit = globalThis.looprailTest;
+
+test('check passes on truthy values and throws Error on falsy values', () => {
+  kit.check(true, 'should pass');
+  kit.check(1, 'nonzero');
+  kit.check('ok', 'nonempty');
+  assert.throws(() => kit.check(false, 'failed condition'), { name: 'Error', message: 'failed condition' });
+  assert.throws(() => kit.check(null, 'was null'), { name: 'Error', message: 'was null' });
+});
+
+test('until resolves with truthy value and rejects on timeout', async () => {
+  let count = 0;
+  const got = await kit.until(() => (++count >= 3 ? 'ready' : ''), 'ready state', 500);
+  assert.equal(got, 'ready');
+  await assert.rejects(
+    () => kit.until(() => false, 'never arrives', 25),
+    { name: 'Error', message: 'timed out waiting for never arrives' },
+  );
+});
+
+test('tick and frame resolve cleanly', async () => {
+  await kit.tick(5);
+  let frames = 0;
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    frames++;
+    return setTimeout(() => cb(0), 1);
+  };
+  try {
+    await kit.frame();
+    assert.equal(frames, 2);
+  } finally {
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('installMockEventSource delivers events, tracks state, and restores', () => {
+  const prev = globalThis.EventSource;
+  const created = [];
+  const ctrl = kit.installMockEventSource((src) => created.push(src));
+  try {
+    const es = new globalThis.EventSource('events?run=1');
+    assert.equal(ctrl.sources.length, 1);
+    assert.equal(created.length, 1);
+    assert.equal(ctrl.latest('events'), ctrl.sources[0]);
+    assert.equal(es.readyState, 1);
+
+    const received = [];
+    es.onmessage = (e) => received.push(['onmessage', e.data]);
+    es.addEventListener('message', (e) => received.push(['listener', e.data]));
+    ctrl.push('message', { type: 'snapshot', n: 1 }, /run=1/);
+    assert.deepEqual(received, [
+      ['onmessage', '{"type":"snapshot","n":1}'],
+      ['listener', '{"type":"snapshot","n":1}'],
+    ]);
+
+    let errored = 0;
+    es.onerror = () => { errored++; };
+    ctrl.close('events');
+    assert.equal(es.readyState, 2);
+    ctrl.push('error', 'lost');
+    assert.equal(errored, 1);
+
+    assert.throws(() => ctrl.push('message', {}, 'missing'), /no MockEventSource matching missing/);
+  } finally {
+    ctrl.restore();
+  }
+  assert.equal(globalThis.EventSource, prev);
+});
+
+test('formatError normalizes errors, objects, and primitives', () => {
+  assert.equal(kit.formatError(new Error('boom')), 'boom');
+  assert.equal(kit.formatError({ message: 'obj msg' }), 'obj msg');
+  assert.equal(kit.formatError('plain'), 'plain');
+  assert.equal(kit.formatError(42), '42');
+});
+`
+
+const testkitJSDOMSpec = `'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const modules = process.env.LOOPRAIL_PAGE_MODULES;
+if (!modules || !path.isAbsolute(modules)) {
+  throw new Error('LOOPRAIL_PAGE_MODULES must be an absolute directory');
+}
+const { JSDOM } = require(path.join(modules, 'jsdom'));
+
+const kitSource = fs.readFileSync(process.env.LOOPRAIL_TESTKIT_JS, 'utf8');
+vm.runInThisContext(kitSource, { filename: 'testkit.js' });
+const kit = globalThis.looprailTest;
+
+test('dom and guard helpers work in jsdom', async () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body>' +
+      '<div data-el="panel"><button class="go">  Ship it  </button><span class="item">a</span><span class="item">b</span></div>' +
+      '<div data-testid="alt">alt text</div>' +
+    '</body></html>',
+    { runScripts: 'outside-only' },
+  );
+  const ctx = dom.getInternalVMContext();
+  vm.runInContext(kitSource, ctx, { filename: 'testkit.js' });
+  const domKit = dom.window.looprailTest;
+
+  const panel = domKit.byTest('panel');
+  assert.equal(domKit.text('.go', panel), 'Ship it');
+  assert.equal(domKit.text(domKit.byTest('alt')), 'alt text');
+  assert.deepEqual(Array.from(domKit.$$('.item', panel), (el) => domKit.text(el)), ['a', 'b']);
+  assert.equal(domKit.maybe('.does-not-exist'), null);
+  assert.throws(() => domKit.$('.does-not-exist'), /missing element: \.does-not-exist/);
+  assert.throws(() => domKit.byTest('missing'), /missing test element: missing/);
+
+  let clicks = 0;
+  domKit.$('.go', panel).addEventListener('click', () => { clicks++; });
+  domKit.click('.go', panel);
+  assert.equal(clicks, 1);
+
+  const guard = domKit.installGuard(dom.window);
+  dom.window.dispatchEvent(new dom.window.ErrorEvent('error', { message: 'ResizeObserver loop limit exceeded' }));
+  assert.deepEqual(Array.from(guard.errors()), []);
+  dom.window.dispatchEvent(new dom.window.ErrorEvent('error', { message: 'uncaught boom', lineno: 12 }));
+  assert.deepEqual(Array.from(guard.errors()), ['uncaught boom at 12']);
+  assert.equal(dom.window.document.body.dataset.failure, 'uncaught boom at 12');
+  guard.pass();
+  assert.equal(dom.window.document.body.dataset.test, undefined);
+  guard.uninstall();
+
+  // Fresh document passes cleanly through runCheck.
+  const cleanDom = new JSDOM('<!doctype html><html><body><p id="ok">yes</p></body></html>', { runScripts: 'outside-only' });
+  vm.runInContext(kitSource, cleanDom.getInternalVMContext(), { filename: 'testkit.js' });
+  cleanDom.window.looprailTest.runCheck(async () => {
+    cleanDom.window.looprailTest.check(cleanDom.window.looprailTest.text('#ok') === 'yes', 'ok text');
+  });
+  await kit.until(() => cleanDom.window.document.body.dataset.test === 'passed', 'clean runCheck pass', 500);
+});
+`
