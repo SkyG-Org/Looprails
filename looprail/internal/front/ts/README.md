@@ -1,6 +1,6 @@
 # The pages' TypeScript
 
-This folder holds the TypeScript of the two web pages `--web` serves, the Simple page and the Expert page, which `looprail render` draws too, and of the line map page `looprail render` draws in its place while the feature flag `enable_new_render` is on. It says how the scripts are laid out, built and tested. Plain `tsc` compiles it in strict mode, with no bundler, and Git tracks no compiled script.
+This folder holds the TypeScript of the two web pages `--web` serves (the Simple and Expert pages, which `looprail render` draws too), of the line map page behind `enable_new_render`, and of the browser checks' shared testkit (`testkit/`). It says how the scripts are laid out, built and tested. Plain `tsc` compiles them in strict mode, with no bundler, and Git tracks no compiled script.
 
 ## The tree
 
@@ -16,7 +16,7 @@ This folder holds the TypeScript of the two web pages `--web` serves, the Simple
 | `load.js` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
 | `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
 
-Each tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`. A new file needs no change to a tsconfig.
+Each page's tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, so a new file needs no change to it. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
