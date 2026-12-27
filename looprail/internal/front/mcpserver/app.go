@@ -4,11 +4,28 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"path"
 	"strings"
+	"sync"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
+	"github.com/SkyG-Org/Looprail/looprail/internal/packfs"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
+
+// The app's scripts are not built in a fresh clone: run "go generate ./..."
+// in looprail/ (or looprail-dev gen). The app's TypeScript, in ../ts/mcpapp/
+// and ../ts/common/, compiles to the outDir of ../ts/mcpapp/tsconfig.json,
+// which Git does not track. Until it is built the build fails with
+// "undefined: run_go_generate_in_looprail_first": an undefined symbol carries
+// no prose, so its name says the command. ts_gen.go declares it, with
+// builtDir, where the scripts are, and builtFrom, the hash of their sources,
+// which appJS holds them to in a test binary (tsbuild.Fresh).
+//
+//go:generate tsc -p ../ts/mcpapp
+//go:generate go run ../ts/stamp -shared common ../ts/mcpapp
+var _ = run_go_generate_in_looprail_first
 
 const (
 	// AppMIMEType is the MIME type of an MCP App.
@@ -23,6 +40,35 @@ const (
 
 //go:embed app.html
 var appHTML string
+
+// appAssets holds the app's compiled scripts in builtDir, packed into
+// builtPack. The shared modules in builtDir/common are left out of the pack:
+// the app carries render's copy of them through render.JSONScript.
+var appAssets = packfs.Open(builtPack)
+
+var (
+	appShared  = []string{"common/escape.js", "common/markup.js", "common/values.js", "common/json.js", "common/authorize.js"}
+	appScripts = []string{"mcpapp/model.js", "mcpapp/app.js"}
+)
+
+var appJS = sync.OnceValue(func() string {
+	if err := tsbuild.Fresh(builtSources, builtFrom); err != nil {
+		panic("mcpserver: " + err.Error())
+	}
+	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
+		panic("mcpserver: " + err.Error())
+	}
+	parts := make([]string, 0, 1+len(appScripts))
+	parts = append(parts, render.SharedScript("common/authorize.js"))
+	for _, name := range appScripts {
+		b, err := appAssets.ReadFile(path.Join(builtDir, name))
+		if err != nil {
+			panic("mcpserver: " + tsbuild.NotBuilt + " (" + err.Error() + ")")
+		}
+		parts = append(parts, string(b))
+	}
+	return strings.Join(parts, "\n")
+})
 
 // App is one UI resource.
 type App struct {
@@ -45,8 +91,15 @@ func Apps() []App {
 func AppHTML(uri string) string {
 	for _, a := range Apps() {
 		if a.URI == uri {
-			return strings.NewReplacer("__VIEW__", a.view, "__EVENTS_TOOL__", EventsTool, "__FAVICON__", render.Favicon,
-				"__JSON_CSS__", string(render.JSONStyle()), "__JSON_JS__", render.JSONScript()).Replace(appHTML)
+			return strings.NewReplacer(
+				"__VIEW__", a.view,
+				"__EVENTS_TOOL__", EventsTool,
+				"__FAVICON__", render.Favicon,
+				"__TOKENS_CSS__", string(render.Tokens()),
+				"__JSON_CSS__", string(render.JSONStyle()),
+				"__JSON_JS__", render.JSONScript(),
+				"__APP_JS__", appJS(),
+			).Replace(appHTML)
 		}
 	}
 	return ""
