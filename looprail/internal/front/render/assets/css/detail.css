@@ -80,7 +80,7 @@
 @media (prefers-reduced-motion: reduce) { .lv-st.st-running::before { animation: none } }
 
 /* The modal of In and out on the live page, from live-io.js: a pink,
-   bottom modal of the shell, live-modal.css, which draws its overlay,
+   bottom modal of the shell, modal.css, which draws its overlay,
    scrim, sheet and scroll lock. Here are its head, its body and foot, and
    what a node does, took and gave in the run, then what its step reads and
    writes, its brief, scripts, models and configuration. */

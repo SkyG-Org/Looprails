@@ -25,7 +25,7 @@
 .fl-n { font-weight: 700 }
 .fl-id, .fl-s, .fl-mid { color: var(--muted) }
 /* Inline, so a long id ellipsizes mid-crumb; .fl raises it over
-   live-trail.css, which loads after this file. */
+   the trail rules later in this file. */
 .fl .fl-r .tr-cr { display: inline; margin: 0; padding: 0; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px }
 .fl .fl-r .tr-cr:hover { color: var(--accent); text-decoration-color: var(--accent) }
 .fl-run { color: var(--fg); font-weight: 600 }

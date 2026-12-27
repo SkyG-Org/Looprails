@@ -13,7 +13,7 @@ import (
 
 // TestFaviconIsTheAgentBot checks favicon.svg draws the agent the way
 // mini does, in the compiled kit.js of ../ts/common/kit.ts, with the
-// colours of theme.css.
+// colours of tokens.css.
 func TestFaviconIsTheAgentBot(t *testing.T) {
 	read := func(name string) string {
 		b, err := assetFiles.ReadFile("assets/" + name)

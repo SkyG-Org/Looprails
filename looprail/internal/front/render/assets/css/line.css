@@ -155,7 +155,7 @@ body[data-rail="on"] > .build-version { flex: none }
    shape and its chip, the stop the run is at, the track as travelled, the
    lanes of a split and their spurs in their stops' states, and the
    crumbs' states. A stop's
-   st-* sets --st, as live.css says. */
+   st-* sets --st, as base.css says. */
 .line .rl-item[class*="st-"] > .rl-row > .mini { border-radius: 9px; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--st) }
 .line .rl-item.st-pending > .rl-row > .mini { opacity: .6 }
 .line .rl-item.st-skipped > .rl-row > .mini { opacity: .45; filter: grayscale(1) }
@@ -195,7 +195,7 @@ body[data-rail="on"] > .build-version { flex: none }
    line opened in place. A for_each stop in a lane of a split sums its
    items up on its own line instead: a strip of one cell per item, a count
    and the toggle of its rows, which open under the line at the full width
-   of the lane's card. A row's st-* sets --st, as live.css says; a
+   of the lane's card. A row's st-* sets --st, as base.css says; a
    state's colour marks a dot, a ring or an edge, and text keeps to --fg
    and --muted. */
 .line .rl-tdefs { position: absolute; width: 0; height: 0; overflow: hidden }

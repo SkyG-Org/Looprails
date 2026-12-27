@@ -2,9 +2,9 @@
    render.JSON, on the Expert page, the Simple page and the MCP app: a
    line coloured by type, or a tree of folds with Copy. Its colours come
    from the --jt-* tokens in tokens.css, with plain light and dark
-   var(--jt-*, fallback) defaults so standalone hosts like the MCP app
-   (which carry no tokens.css) follow prefers-color-scheme without using
-   light-dark() in json.css. */
+   var(--jt-*, fallback) defaults so standalone hosts that carry no
+   tokens.css still follow prefers-color-scheme without using light-dark()
+   in json.css. */
 .jt { font: .8rem/1.5 var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); color: var(--jt-fg, #2a1a10); overflow-wrap: anywhere }
 .jt-text { white-space: pre-wrap; font-family: inherit }
 .jt-text, .jt-line { display: inline-block; max-width: 100%; padding: .05rem .35rem; background: var(--jt-bg, #fbeed6); border-radius: 3px }
@@ -71,9 +71,9 @@
 .jv-rows dt { font: 650 .82rem var(--mono, ui-monospace, monospace); overflow-wrap: anywhere }
 .jv-rows dd { margin: 0; min-width: 0 }
 
-/* Dark-mode var(--jt-*, fallback) defaults for standalone hosts without
-   tokens.css (such as the MCP app). Pages that load tokens.css define
-   --jt-* directly, so these fallbacks never override an active palette. */
+/* Dark-mode var(--jt-*, fallback) defaults for standalone hosts that carry
+   no tokens.css. Pages that load tokens.css define --jt-* directly, so
+   these fallbacks never override an active palette. */
 @media (prefers-color-scheme: dark) {
   :where(:root:not([data-theme="light"])) .jt,
   :where(:root:not([data-theme="light"])) .jv,

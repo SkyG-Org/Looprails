@@ -65,7 +65,7 @@
 .lio-st-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 
 /* The run's state on the Line view, as live-state-line.js draws it: the
-   chips of each stop (the chips themselves are live-state.css's), the pip
+   chips of each stop (the chips themselves are styled above), the pip
    of each small node of an item row, the Its state buttons, and the trace
    of one entry with its bar. Every rule names one of its pieces, so a run
    that keeps no state shows none. The theme's variables carry light and
@@ -109,8 +109,8 @@
 
 /* The State view of the live page: the runs that keep a state on the
    left, and the entries of the one chosen on the right. The values
-   themselves are live-state.css's, and the count in the selector of the
-   views pageswitch.css's. The theme's variables carry light and dark. */
+   themselves are styled above, and the count in the selector of the
+   views in page.css. The theme's variables carry light and dark. */
 .stview { display: none }
 .js body[data-mode="state"] > .stview:not([hidden]) { display: grid; grid-template-columns: minmax(14rem, 19rem) minmax(0, 1fr); flex: 1 1 auto; min-height: 0 }
 .js body[data-mode="state"] > .view { display: none !important }

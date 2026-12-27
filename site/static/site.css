@@ -71,7 +71,7 @@
 }
 
 /* The ten other styles and the colour-vision corrections: copies of the
-   blocks of render's theme.css, which TestTheSiteKeepsTheRunPagesStyles
+   blocks of render's tokens.css, which TestTheSiteKeepsTheRunPagesStyles
    holds them to, the state and track names included. */
 :root[data-palette="hearth"] {
   --bg: light-dark(#fff5e5, #1e130d); --panel: light-dark(#fdebcf, #261911); --fg: light-dark(#2d180c, #f4e6ce);

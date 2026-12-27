@@ -4,9 +4,9 @@
    modal; the close button the failure modal and the request modal share;
    the ask, the fields and the buttons the request modal draws for a step's
    question, the operator queue, a checkpoint and a mismatch, inside the
-   smaller sheet of live-modal.css, as live-confirm.css draws its head and
-   foot; and what the failure modal draws inside the wide sheet of
-   live-modal.css, which gives its overlay, scrim, scroll lock and toast:
+   smaller sheet of modal.css, whose head and foot are styled below; and
+   what the failure modal draws inside the wide sheet of modal.css, which
+   gives its overlay, scrim, scroll lock and toast:
    the evidence above the operator on a phone and two columns on a desktop,
    with one decision bar always in view at its foot. A state colour marks
    an edge or a fill only, never text. */
@@ -100,7 +100,7 @@ textarea.lrq-input, .lrq-box { resize: vertical; min-height: 4.5rem }
   .lrq-acts .btn { flex: 1 1 auto }
 }
 
-/* The failure modal, inside the wide sheet of live-modal.css, whose red
+/* The failure modal, inside the wide sheet of modal.css, whose red
    tint colours its top edge and its head. */
 .lrq-sheet { --lrq-tint: var(--lm-tint); --lrq-rec: color-mix(in srgb, var(--accent) 9%, var(--card)); overflow-wrap: anywhere }
 
@@ -236,7 +236,7 @@ textarea.lrq-input, .lrq-box { resize: vertical; min-height: 4.5rem }
   .lrq-st, .lrq-opcol.is-new, .lrq-spin, .lrq-dot.is-working, .lrq-now::after { animation: none }
 }
 
-/* The request modal, inside the smaller, amber sheet of live-modal.css,
+/* The request modal, inside the smaller, amber sheet of modal.css,
    which gives its overlay, scrim, scroll lock and toast: the head with the
    title and the close button and the foot always in view with the message
    and the buttons, which every request it shows shares; and what it shows
@@ -499,7 +499,7 @@ textarea.lrq-input, .lrq-box { resize: vertical; min-height: 4.5rem }
 
 /* What the run produced, once it is over: the Outputs button of the run
    bar, and what live-outputs.js draws inside the small, green sheet of
-   live-modal.css: a row per output, its name, a copy button and its value
+   modal.css: a row per output, its name, a copy button and its value
    whole, which scrolls, and a foot with Copy all and Close. */
 .runouts-open { padding: .15rem .8rem; font-size: .8rem; font-weight: 600; border-color: color-mix(in srgb, var(--st-running) 55%, transparent) }
 .runouts-open:hover:not(:disabled) { border-color: var(--st-running) }
@@ -519,8 +519,8 @@ textarea.lrq-input, .lrq-box { resize: vertical; min-height: 4.5rem }
 
 /* The run's operator on the live page: the mark on what it wrote, the note
    line under a stop of the Line, the Ask Operator view, and the status
-   line of a turn it takes. The Ask Operator control is in live-header.css,
-   and its column in the failure modal in live-requests.css. */
+   line of a turn it takes. The Ask Operator control is in shell.css,
+   and its column in the failure modal earlier in this file. */
 .op-mark {
   display: inline-block; padding: 0 .35rem; font: 700 .68rem/1.5 var(--sans); letter-spacing: .03em; text-transform: uppercase;
   color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 3px; vertical-align: .08em;

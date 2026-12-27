@@ -1,9 +1,7 @@
-/* The live page: the state colours beside the palette of theme.css, each
-   light-dark(light, dark), the run bar with its meters and stat groups,
-   and the header's identity line with its path chips. .st-* sets --st to
-   a state's colour, waiting's that of the wait kind. --sat is the one
-   colour of a saturated limit, and --on-sat the text on it. The end of a
-   run, at the bottom, takes over the header. */
+/* The live page's run shell: the run bar with its meters and stat groups,
+   the header's identity line with its path chips, the controls, the title
+   field and the end-of-run header. State, end and limit tokens come from
+   tokens.css and .st-* helpers from base.css. */
 
 .runbar { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; font-size: .85rem; color: var(--muted) }
 .runbar .runtext { flex: 1 1 14rem; min-width: 0 }
@@ -165,8 +163,8 @@ body.ending .runstate.is-end { animation: end-pop .35s cubic-bezier(.2, 1.5, .4,
 .titlenote { flex: 1 1 14rem; font-size: .78rem; color: var(--st-failed) }
 
 /* The one header of a run's two pages, Simple and Expert, which both
-   carry this sheet (render.HeaderStyle hands it to front/web/simple) beside
-   live.css, live-control.css, live-retitle.css and pageswitch.css.
+   carry this sheet (render.HeaderStyle hands it to front/web/simple
+   alongside page.css's .pageswitch section).
    Top to bottom: the title row, with the Ask Operator control, the
    looprail's name with the short run id, the description, the run bar,
    the inputs and the status bar. Only the title row and the status bar

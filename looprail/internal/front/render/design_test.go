@@ -168,8 +168,8 @@ func stripJTVarFallbacks(css string) string {
 }
 
 // json.css references --jt-* tokens with var(--jt-..., fallback) defaults
-// (including a dark-mode fallback block for standalone hosts such as the MCP
-// app) and contains no hardcoded hex literals outside var(--jt-..., ...) fallbacks.
+// (including a dark-mode fallback block for standalone hosts without
+// tokens.css) and contains no hardcoded hex literals outside var(--jt-..., ...) fallbacks.
 func TestJSONStyleHasNoHardcodedPaletteHexOutsideFallbacks(t *testing.T) {
 	raw := cssComment.ReplaceAllString(string(JSONStyle()), "")
 	if !strings.Contains(raw, "@media (prefers-color-scheme: dark)") {
