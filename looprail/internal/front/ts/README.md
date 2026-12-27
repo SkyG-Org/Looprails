@@ -12,10 +12,11 @@ This folder holds the TypeScript of the two web pages `--web` serves, the Simple
 | `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. |
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
-| `load.js` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
+| `load.ts` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
 | `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
+| `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts` and `**/*.test.ts` against emitted page declarations and `@types/node`. |
 
-Each tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`. A new file needs no change to a tsconfig.
+Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts`, and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
@@ -37,7 +38,7 @@ Each file is a script, not a module, and puts what it exports in a namespace und
 
 ## How a page carries its scripts
 
-`tsc` writes each page's files under its Go package, in the `outDir` of the page's `tsconfig.json`, `assets/gen/`, which Git ignores, with the paths they have under `ts/`. The tsconfig is the one place that names the folder: `stamp` writes it into the package as `builtDir`, and `load.js` reads it.
+`tsc` writes each page's files under its Go package, in the `outDir` of the page's `tsconfig.json`, `assets/gen/`, which Git ignores, with the paths they have under `ts/`. The tsconfig is the one place that names the folder: `stamp` writes it into the package as `builtDir`, and `load.ts` reads it.
 
 Each package embeds its scripts as one pack, which `stamp` writes (below) and `internal/packfs` serves beside the files embedded as they are, decoding it on first use. `render` packs `assets/css/`, `assets/vendor/` and its sprite of kind icons, `assets/sprite.svg`, too, and keeps its icon as it is. `web/simple` packs `assets/page.css` too, and `linemap` `assets/linemap.css`. Text compresses far better as one stream, so the binary carries about a fifth of their bytes.
 
@@ -79,9 +80,9 @@ The Simple page's own script only swaps in the HTML the server draws, so the hel
 | ------------------------ | --------------------------- | ------------------------ |
 | `key`, `parent` and `inside` of `expert/records/live-records.ts`, the loop paths | The `progress` package, which builds the tree of loop paths, and `crumb` in `web/simple/view.go` | The replay tests of `web/simple` |
 | `values.ts`: `secret`, the mask | `SecretName` and `Mask` in `render/json.go` | `TestDetailsFollowTheSharedRules` |
-| `json.ts`: `value`, `lineOf`, `long`, `text`, `clip`, `words`, `summary`, `holds`, `bounded`, the value component | `Value`, `ValueLineOf`, `ValueLong`, `ValueTextOf`, `Words`, `Summary`, `Holds` and `Bounded` in `render/value.go` and `text.Clip`, the same markup, for the Run details card, the header's inputs, the Steps panel, `render/rows.go` and `render/model.go`. `json.js` opens a chip's viewer on every page | `json.test.js` and `TestJSONFollowsTheSharedCases`, over `common/json.cases.json` |
+| `json.ts`: `value`, `lineOf`, `long`, `text`, `clip`, `words`, `summary`, `holds`, `bounded`, the value component | `Value`, `ValueLineOf`, `ValueLong`, `ValueTextOf`, `Words`, `Summary`, `Holds` and `Bounded` in `render/value.go` and `text.Clip`, the same markup, for the Run details card, the header's inputs, the Steps panel, `render/rows.go` and `render/model.go`. `json.js` opens a chip's viewer on every page | `json.test.ts` and `TestJSONFollowsTheSharedCases`, over `common/json.cases.json` |
 | `json.ts`: `html`, `hide`, `parse`, a value whole as a tree | `JSON`, `HideJSON` and `ParseJSON` in `render/json.go`, the same markup. No page draws a tree on the server now: the viewer draws its tree in the browser with `html` | The same |
-| `live-chips.ts`: `relative` and `runId`, the header's relative paths and run id | `relative` and `runID` in `web/simple/head.go`. The head sends each path chip's relative path in `data-rel`, so the Simple page's script computes neither | `live-chips.test.js` and `TestTheHeaderShowsPathsAsTheExpertPageDoes`, over `common/head.cases.json` |
+| `live-chips.ts`: `relative` and `runId`, the header's relative paths and run id | `relative` and `runID` in `web/simple/head.go`. The head sends each path chip's relative path in `data-rel`, so the Simple page's script computes neither | `live-chips.test.ts` and `TestTheHeaderShowsPathsAsTheExpertPageDoes`, over `common/head.cases.json` |
 | `markdown.prose`, the rule `expert/detail/live-detail.ts` renders an agent's output by | `prose` in `web/simple/md.go`, which an agent step's Output in the Steps panel uses | Nothing |
 | `kit.count`, the run bar's token counts | `count` in `web/simple/runbar.go`, with the meters, totals and folded line of `meters`, `tokens`, `code` and `summed` in `expert/core/live.ts` | `TestCountWritesNumbersAsTheExpertPage` and `TestTheRunBarShowsTheSlotsAndTotals` in `web/simple` |
 | `kit.short` | None: the Simple page shows no short path | Nothing |
@@ -114,15 +115,15 @@ They read the sources at `builtSources` and the package's files in the checkout 
 
 ## Unit tests
 
-A module that decides with no page under it has its tests beside it, as `<name>.test.js`, such as `common/format.test.js`. They run under `node --test` on the compiled scripts.
+A module that decides with no page under it has its tests beside it, as `<name>.test.ts`, such as `common/format.test.ts`. They run under `node --test` (using Node's native type stripping) on the compiled scripts.
 
-- A test loads what it tests with `require('<path to ts>/load.js').load('common/format')`, which runs the compiled scripts named, by their path under `ts/` without `.ts`, in one global scope, and returns `looprail`. It finds them in the `outDir` of the page's `tsconfig.json`: `simple/` names the Simple page's, `linemap/` the line map page's, and every other the Expert page's.
-- `TestPageModulesInNode` in `render` finds every `*.test.js` under `ts/`, so a new test needs no change to it. A test that fails fails it.
-- `common/schema.cases.json` holds the page's reading of an input's text, `kit.schema`, to the run's, `Draft.Check` in `front/confirm` and `FromText`: each case is `{name, schema, text, json | error, page?}`, and `kit.test.js` and `TestAnInputsTextIsReadByTheSharedSchemaCases` run them all.
+- A test loads what it tests with `import { load } from '<path to ts>/load.ts'`, then calls `load('common/format')`, which runs the compiled scripts named, by their path under `ts/` without `.ts`, in one global scope, and returns the typed `looprail` namespace. It finds them in the `outDir` of the page's `tsconfig.json`: `simple/` names the Simple page's, `linemap/` the line map page's, and every other the Expert page's.
+- `TestPageModulesInNode` in `render` finds every `*.test.ts` under `ts/` and fails if `load.js` or any `*.test.js` exists, so a new test needs no change to it. A test that fails fails it.
+- `common/schema.cases.json` holds the page's reading of an input's text, `kit.schema`, to the run's, `Draft.Check` in `front/confirm` and `FromText`: each case is `{name, schema, text, json | error, page?}`, and `kit.test.ts` and `TestAnInputsTextIsReadByTheSharedSchemaCases` run them all.
   - `json` is the JSON the page writes of the value, which the run reads as the same value.
   - `error` is the run's message, where the page's check fails too.
   - A case with `page: "unchecked"` has a pattern only Go reads, such as `\A`, `(?P<n>…)` or `[[:alpha:]]`: the page cannot compile it and passes over it, as it never refuses on a schema rule.
-- The tests are JavaScript: the shell has no Node declarations for `tsc`.
+- `TestPageScriptsTypeCheck` checks `load.ts` and all `**/*.test.ts` files with `tsc -p ../ts/tsconfig.test.json --noEmit --typeRoots "$LOOPRAIL_NODE_TYPES"` against `@types/node` pinned in `nix/dev/page-tests/package-lock.json` and the pages' emitted declarations, and `TestPageScriptsLint` lints them with Biome.
 
 ## Component tests
 
