@@ -2,7 +2,6 @@ package render
 
 import (
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -37,23 +36,50 @@ func TestLiveStateOfALooprailWithNone(t *testing.T) {
 	liveScenarioWith(t, "ship.toml", "live-state.js")
 }
 
-// Every rule of live-state.css names one of the pieces live-state.js
-// draws, so a page whose run keeps no state shows none of its styles.
+// isStateSelector says whether sel names one of the pieces of state.css:
+// values/chips (.lst-*), In and out (.lio-st-*), Line (.lsl-*), or the
+// State view (.stview, .stv-*, body[data-mode="state"]).
+func isStateSelector(sel string) bool {
+	for _, want := range []string{".lst-", ".lio-st-", ".lsl-", ".stview", ".stv-", `body[data-mode="state"]`} {
+		if strings.Contains(sel, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// Every rule of state.css names one of the pieces the state scripts draw
+// (values/chips .lst-*, In and out .lio-st-*, Line .lsl-*, and the State
+// view .stview/.stv-*), so a page whose run keeps no state shows none.
 func TestLiveStateStylesOnlyItsPieces(t *testing.T) {
-	css, err := os.ReadFile("assets/css/live-state.css")
+	css, err := os.ReadFile("assets/css/state.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(css), "")
-	rules := regexp.MustCompile(`([^{}]+)\{[^{}]*\}`).FindAllStringSubmatch(text, -1)
-	if len(rules) == 0 {
-		t.Fatal("live-state.css holds no rule")
-	}
-	for _, r := range rules {
-		for sel := range strings.SplitSeq(r[1], ",") {
-			if sel = strings.TrimSpace(sel); !strings.HasPrefix(sel, ".lst-") {
-				t.Errorf("live-state.css styles %q, which is none of its pieces", sel)
+	seen := map[string]bool{}
+	wantPrefixes := []string{".lst-", ".lio-st-", ".lsl-", ".stv-"}
+	for _, r := range cssRules(string(css)) {
+		if strings.HasPrefix(r.selector, "@keyframes ") {
+			continue
+		}
+		for _, full := range splitCSSSelectors(r.selector) {
+			sel := full
+			if i := strings.LastIndex(sel, " / "); i >= 0 {
+				sel = sel[i+3:]
 			}
+			for _, p := range wantPrefixes {
+				if strings.Contains(sel, p) {
+					seen[p] = true
+				}
+			}
+			if !isStateSelector(sel) {
+				t.Errorf("state.css styles %q, which is none of its pieces", sel)
+			}
+		}
+	}
+	for _, p := range wantPrefixes {
+		if !seen[p] {
+			t.Errorf("state.css holds no %s rule", p)
 		}
 	}
 }

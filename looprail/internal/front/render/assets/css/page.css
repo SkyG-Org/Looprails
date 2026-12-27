@@ -1,15 +1,3 @@
-* { box-sizing: border-box }
-[hidden] { display: none !important }
-html { -webkit-text-size-adjust: 100% }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--sans) }
-code, pre { font-family: var(--mono); font-size: .86em }
-pre {
-  margin: 0; padding: .55rem .7rem; background: var(--code); border-radius: 3px;
-  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
-}
-a { color: inherit }
-h1, h2, h3, h4, p { margin: 0 }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px }
 .js-only { display: none !important }
 .js .js-only { display: revert !important }
 .js .js-only[hidden] { display: none !important }
@@ -109,7 +97,6 @@ a.wf:hover { border-color: var(--accent); transform: translateY(-1px) }
 
 .panel { animation: fade .14s ease-out }
 @keyframes fade { from { opacity: .4; transform: translateY(2px) } }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important } }
 .keys { font-size: .78rem; padding: .6rem .2rem 0 }
 kbd {
   font: .72rem var(--mono); padding: .05rem .35rem; border: 1px solid var(--line); border-bottom-width: 2px;
@@ -181,27 +168,6 @@ dd .note { font-size: .85rem }
 .panel, .card, .detail, .outline, .view { min-width: 0; overflow-wrap: anywhere }
 .build-version { text-align: right; padding: .4rem 1rem; font-size: .75rem; overflow-wrap: anywhere; opacity: .7 }
 .build-version .build-update { color: inherit; font-weight: 600 }
-/* Markdown, as looprailMarkdown renders agent text and briefs. */
-.md { min-width: 0; overflow-wrap: anywhere; white-space: normal }
-.md > :first-child { margin-top: 0 }
-.md > :last-child { margin-bottom: 0 }
-.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1rem 0 .3rem; font-size: 1em; font-weight: 700; line-height: 1.35 }
-.md h3 { font-size: 1.1em }
-.md p, .md ul, .md ol, .md blockquote, .md pre, .md table, .md hr { margin: .5rem 0 }
-.md ul, .md ol { padding-left: 1.3rem }
-.md li > ul, .md li > ol { margin: .15rem 0 }
-.md li + li { margin-top: .15rem }
-.md blockquote { padding-left: .8rem; border-left: 3px solid var(--line); color: var(--muted) }
-.md code { font: .88em var(--mono); background: var(--code); padding: 0 .25rem; border-radius: 2px }
-.md pre { overflow-x: auto; background: var(--code); border-radius: 3px }
-.md pre code { padding: 0; background: none; font-size: inherit }
-.md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse }
-.md th, .md td { padding: .25rem .6rem; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal }
-.md th { font-weight: 700; background: var(--code) }
-.md hr { border: 0; border-top: 1px solid var(--line) }
-.md a { color: var(--accent); text-underline-offset: 3px }
-.md .ph, .md code .ph { background: color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 3px; font-family: var(--mono) }
-
 /* The detail view: the step list and, beside it, the step picked. */
 .btn, button, input, select, textarea, .entry, summary, .crumbs a { min-height: 44px }
 .js .view:not([data-mode="detail"]) .detail { display: none !important }
@@ -253,3 +219,135 @@ dd .note { font-size: .85rem }
   /* The step list's own button shows and hides it on a desktop. */
   .detail-tools [data-panel] { display: none }
 }
+
+/* The looprail's name in a folder's header is a bold block that opens the
+   chooser. */
+.title h1 a.lrpick-open {
+  display: inline-flex; align-items: center; gap: .6rem; min-height: 2.5rem; padding: .2rem .75rem .2rem .85rem;
+  font-weight: 800; letter-spacing: -.01em; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  color: var(--ink); background: light-dark(var(--f-agent), #f2742b); border: 2px solid light-dark(var(--ink), #f2742b); border-radius: 3px;
+  box-shadow: 3px 3px 0 light-dark(var(--ink), #7a2e0c); transition: transform .1s, box-shadow .1s;
+}
+.title h1 a.lrpick-open::after {
+  content: ""; flex: none; width: .55rem; height: .55rem; border-right: 3.5px solid currentColor; border-bottom: 3.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.title h1 a.lrpick-open:hover { color: var(--ink); background: var(--f-knob); border-color: light-dark(var(--ink), var(--f-knob)) }
+.title h1 a.lrpick-open:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 light-dark(var(--ink), #7a2e0c) }
+.title h1 a.lrpick-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+.lrpick { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center }
+.lrpick-scrim { position: absolute; inset: 0; background: var(--ink); opacity: .35 }
+.lrpick-sheet {
+  position: relative; display: flex; flex-direction: column; width: 100%; max-width: 36rem; height: 86%; max-height: 86%;
+  background: var(--card); border: 1px solid var(--line); border-bottom: 0; border-radius: 3px 3px 0 0; animation: lrpick-up .22s ease-out;
+}
+@keyframes lrpick-up { from { transform: translateY(24px); opacity: 0 } }
+.lrpick-head { flex: none; display: flex; align-items: center; gap: .75rem; padding: .8rem .8rem .5rem 1.1rem }
+.lrpick-head h2 { flex: 1; margin: 0; font-size: 1.1rem }
+.lrpick-x { flex: none; width: 2.75rem; height: 2.75rem; padding: 0; justify-content: center; font-size: 1.1rem }
+.lrpick-q {
+  flex: none; margin: 0 1rem .6rem; min-height: 2.75rem; padding: 0 1rem; font: 1rem var(--sans); color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 3px; width: auto;
+}
+.lrpick-q:focus { outline: none; border-color: var(--accent) }
+.lrpick-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1rem 1.2rem; overscroll-behavior: contain }
+.lrpick-list h3 { margin: .9rem .2rem .4rem; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted) }
+.lrpick-row {
+  display: block; padding: .65rem .9rem .7rem; margin: .45rem 0; text-decoration: none; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 3px; -webkit-tap-highlight-color: transparent;
+}
+.lrpick-row:hover, .lrpick-row:focus-visible { border-color: var(--accent); outline: none }
+.lrpick-row.is-here { border-color: var(--accent); background: var(--hover) }
+.lrpick-l1 { display: flex; align-items: baseline; gap: .6rem }
+.lrpick-name { font: 700 1rem var(--mono); overflow-wrap: anywhere }
+.lrpick-n { margin-left: auto; flex: none; font-size: .8rem; color: var(--muted); white-space: nowrap }
+.lrpick-here { flex: none; font-size: .7rem; font-weight: 700; padding: 0 .5rem; border-radius: 3px; background: var(--accent); color: var(--on-accent) }
+.lrpick-sum { display: -webkit-box; margin: .15rem 0 0; font-size: .88rem; line-height: 1.4; color: var(--muted); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.lrpick-by { display: block; margin: .25rem 0 0; font-size: .8rem; color: var(--muted) }
+.lrpick-by b { font: 600 .8rem var(--mono); color: var(--fg) }
+.lrpick-home { display: flex; align-items: center; gap: .5rem; font-weight: 600 }
+.lrpick-none { margin: 1rem .2rem; color: var(--muted) }
+@media (min-width: 900px) {
+  .lrpick { align-items: center }
+  .lrpick-sheet { height: auto; max-height: 82%; border-bottom: 1px solid var(--line); border-radius: 3px }
+}
+
+/* The Setup view: the agents, decision models and limits a looprail runs
+   with. Without the script it is part of the plain document. */
+
+.setup { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1.25rem }
+.setup > h2 { font-size: 1.05rem; margin-bottom: .6rem }
+.setup > .desc { color: var(--muted); font-size: .92rem }
+.setup .group h3 {
+  font-size: .72rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  margin: 1.3rem 0 .45rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line);
+}
+.setup .inhead .type code { font-size: .95em }
+.setup .used a, .setup .from a, .setup td a { color: var(--accent); text-decoration: none }
+.setup .used a:hover, .setup .from a:hover, .setup td a:hover { text-decoration: underline }
+.setup dl { margin-top: .5rem }
+.llm { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .4rem }
+.llm > li { padding: .45rem .6rem; border-left: 3px solid var(--line); background: var(--card) }
+.llm > li.pinned { border-left-color: var(--accent) }
+.llm h4 { font: 600 .78rem var(--mono); color: var(--muted); margin-bottom: .3rem }
+.stable { overflow-x: auto; scrollbar-width: thin }
+.stable table { width: 100%; border-collapse: collapse; font-size: .86rem }
+.stable th { text-align: left; font-size: .72rem; font-weight: 650; color: var(--muted); padding: .35rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap }
+.stable td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere }
+.stable td.luse, .stable td.lwait, .stable td.lmax { font-variant-numeric: tabular-nums; white-space: nowrap }
+.stable tr.busy td.luse { color: var(--accent); font-weight: 650 }
+.stable tr.waits td.lwait { color: var(--love); font-weight: 650 }
+
+.js .setup { display: none }
+.js .view[data-mode="setup"] .app { display: none !important }
+.js .view[data-mode="setup"] .setup { display: block }
+@media (min-width: 900px) {
+  .js .view[data-mode="setup"] .setup { flex: 1; min-height: 0; overflow: auto; max-width: none; width: 100%; padding: 1.5rem max(1.25rem, calc((100% - 60rem) / 2)) }
+}
+
+/* The named agents of the live Setup view: one card each, with its tag and
+   steps in the header, the folder of its files once and a chip for each,
+   and its llm rows on one line. The folder, chips and llm line also show
+   in a step's modal, so they are styled outside the Setup too. */
+.stag { font: .72rem var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 .5rem }
+.setup .sbadge { margin-left: auto; font: .72rem var(--sans); color: var(--muted) }
+.setup button.sbadge { padding: 0 .4rem; min-height: 1.6rem; color: var(--accent); background: none; border: 1px solid transparent; border-radius: 3px; cursor: pointer }
+.setup button.sbadge:hover, .setup button.sbadge[aria-expanded="true"] { border-color: var(--accent) }
+.sdir { display: flex; min-width: 0; margin-top: .35rem; font: .74rem var(--mono); color: var(--muted); white-space: nowrap }
+.sdir-a { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.sdir-b { flex: none }
+.schips { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem; margin: .35rem 0 0; padding: 0 }
+.schip { display: inline-block; font: .74rem/1.5 var(--mono); color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 0 .45rem; overflow-wrap: anywhere }
+.schip.own { border-color: var(--accent) }
+button.schip.more { color: var(--accent); border-style: dashed; cursor: pointer }
+button.schip.more:hover { border-color: var(--accent) }
+.sllm { margin-top: .4rem; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere }
+.sllm code { color: var(--fg) }
+.sarrow { margin: 0 .4rem; color: var(--accent) }
+
+/* start: pageswitch (also carried by render.HeaderStyle) */
+/* The selector of the views, which the run's two pages carry in their
+   title row and a page looprail render wrote in its header, once per
+   view: two to four joined links, Simple, Expert, Setup and State with
+   the count of its changes, with the one current marked by aria-current.
+   While the Operator view shows, none is marked. */
+.pageswitch { flex: none; display: inline-flex }
+.js .pageswitch.js-only:not([hidden]) { display: inline-flex !important }
+.pageswitch > a {
+  display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .8rem; font: 600 .8rem var(--sans);
+  text-decoration: none; white-space: nowrap; color: var(--muted); background: var(--card); border: 1px solid var(--line);
+  transition: color .12s, border-color .12s
+}
+.pageswitch > a + a { margin-left: -1px }
+.pageswitch > :first-child { border-radius: 3px 0 0 3px }
+.pageswitch > :last-child { border-radius: 0 3px 3px 0 }
+.pageswitch > :only-child { border-radius: 3px }
+.pageswitch a:not([aria-current]):hover { color: var(--accent); border-color: var(--accent); position: relative }
+.pageswitch a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; position: relative; z-index: 1 }
+.pageswitch a[aria-current] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); position: relative }
+.pageswitch .stcount { font: 600 .72rem/1.5 var(--mono); padding: 0 .4rem; border-radius: 3px; background: var(--code); color: var(--muted) }
+.pageswitch a[aria-current] .stcount { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px currentColor }
+@media (prefers-reduced-motion: reduce) { .pageswitch > a { transition: none } }
+@media (forced-colors: active) { .pageswitch a[aria-current] { border: 2px solid CanvasText } }
+/* end: pageswitch */

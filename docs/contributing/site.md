@@ -169,7 +169,7 @@ Every page shares the look of the pages `looprail render` writes, and tests hold
 - A custom property a page sets that render sets too has render's value. The keyframes it shares with render, which `reusedKeyframes` in `sitetest/look_test.go` names per page, are render's by name and value. Each icon it draws, and its favicon, are render's.
 - Home draws the step kinds with its own copy of render's kit, in `site/static/landing/landing.js`. `testdata/kit.js`, run by node, holds it to render's compiled `escape.js` and `kit.js`, which `go generate` writes under `looprail/internal/front/render/assets/gen/`.
 - Home's mock tags its Trail's records as the run page's Trail does.
-- `site.css` keeps a copy of the ten styles and the three colour-vision blocks of render's `theme.css`, which the Theme dialog picks. `TestTheSiteKeepsTheRunPagesStyles`, in `sitetest/tokens_test.go`, holds each block, and every token in it, to `theme.css`, and the site's `:root` to the tokens it shares with `theme.css`'s `:root`.
+- `site.css` keeps a copy of the ten styles and the three colour-vision blocks of render's `tokens.css`, which the Theme dialog picks. `TestTheSiteKeepsTheRunPagesStyles`, in `sitetest/tokens_test.go`, holds each block, and every token in it, to `tokens.css`, and the site's `:root` to the tokens it shares with `tokens.css`'s `:root`.
 
 ## How it is checked
 

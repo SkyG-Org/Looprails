@@ -128,7 +128,7 @@ func rules(css string) []string {
 
 // oldSheets are the old render's page sheets, which the page writes its
 // own styles in place of.
-var oldSheets = []string{"page.css", "line.css", "setup.css", "pageswitch.css"}
+var oldSheets = []string{"page.css", "line.css"}
 
 var styleBlock = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
 
@@ -242,14 +242,14 @@ func TestThePageDefinesNoGlobalButTheRoot(t *testing.T) {
 	}
 }
 
-// The syntax colours, --syn-*, are the line map page's own: theme.css
+// The syntax colours, --syn-*, are the line map page's own: tokens.css
 // declares them, and no other sheet of the old render, no file of the
 // Simple page and no script of the Expert page, the Simple page or the
 // shared modules names one, so the run pages look as they did. The
 // files are found by walking those folders.
 func TestOnlyThePageUsesTheSyntaxColours(t *testing.T) {
 	front := filepath.Dir(pkgDir)
-	theme := filepath.Join(front, "render", "assets", "css", "theme.css")
+	theme := filepath.Join(front, "render", "assets", "css", "tokens.css")
 	walked := 0
 	for _, w := range []struct {
 		dir string
@@ -279,6 +279,6 @@ func TestOnlyThePageUsesTheSyntaxColours(t *testing.T) {
 		t.Fatal("the walk found no file")
 	}
 	if !strings.Contains(read(t, theme), "--syn-string:") {
-		t.Error("theme.css declares no --syn-string")
+		t.Error("tokens.css declares no --syn-string")
 	}
 }

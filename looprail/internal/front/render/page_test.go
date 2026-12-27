@@ -201,8 +201,20 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 		}
 		switch path.Ext(p) {
 		case ".css":
-			if !slices.Contains(pageStyles, name) && !slices.Contains(stateStyles, name) {
-				t.Errorf("pageStyles leaves out %s", p)
+			inPage := slices.Contains(pageStyles, name)
+			inLive := slices.Contains(liveStyles, name)
+			inState := slices.Contains(stateStyles, name)
+			if !inPage && !inLive && !inState {
+				t.Errorf("pageStyles, liveStyles and stateStyles leave out %s", p)
+			}
+			if inLive && !inPage {
+				b, err := assetFiles.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				if !strings.Contains(live, string(b)) || strings.Contains(static, string(b)) {
+					t.Errorf("the live stylesheet %s is not on the live page alone", p)
+				}
 			}
 		case ".js":
 			if path.Dir(p) == "assets/vendor" {
