@@ -34,11 +34,7 @@ since = {
 [agents.release-notes]
 lifetime = "step"
 llm = [
-  {
-    provider = "claude",
-    model = "claude-sonnet-5-5",
-    config = { effort = "medium" }
-  },
+  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
   {
     provider = "codex",
     model = "gpt-6.2-sol",
@@ -53,6 +49,10 @@ llm = [
 
 [agents.operator]
 lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["opencode", "acp"]
+model = "opencode-go/glm-5.3-flash"
 
 [[agents.operator.llm]]
 command = ["cmd", "acp"]

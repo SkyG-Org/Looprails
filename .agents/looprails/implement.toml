@@ -80,11 +80,7 @@ decisions = {
 [agents.coder]
 lifetime = "item"
 llm = [
-  {
-    provider = "claude",
-    model = "claude-opus-5-5",
-    config = { effort = "high" }
-  },
+  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
   {
     provider = "codex",
     model = "gpt-6.3-astra",
@@ -99,6 +95,10 @@ llm = [
 
 [agents.operator]
 lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["opencode", "acp"]
+model = "opencode-go/glm-5.3-flash"
 
 [[agents.operator.llm]]
 command = ["cmd", "acp"]

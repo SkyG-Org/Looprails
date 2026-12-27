@@ -26,14 +26,14 @@ max_parallel = 8
 [agents.followup-verifier]
 lifetime = "item"
 llm = [
-  { provider = "claude", model = "sonnet" },
+  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
   { provider = "grok", model = "grok-4.7" },
 ]
 
 [agents.followup-grouper]
 lifetime = "step"
 llm = [
-  { provider = "claude", model = "fable", config = { effort = "high" } },
+  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
   {
     provider = "codex",
     model = "gpt-6.3-astra",
@@ -43,6 +43,10 @@ llm = [
 
 [agents.operator]
 lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["opencode", "acp"]
+model = "opencode-go/glm-5.3-flash"
 
 [[agents.operator.llm]]
 command = ["cmd", "acp"]

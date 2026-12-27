@@ -46,6 +46,7 @@ max_parallel = 1
 [agents.investigator]
 lifetime = "step"
 llm = [
+  { command = ["opencode", "acp"], model = "opencode-go/glm-5.3-flash" },
   { command = ["cmd", "acp"], model = "z-ai/glm-5.3-flash" },
   {
     provider = "claude",
@@ -66,6 +67,10 @@ llm = [
 
 [agents.operator]
 lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["opencode", "acp"]
+model = "opencode-go/glm-5.3-flash"
 
 [[agents.operator.llm]]
 command = ["cmd", "acp"]

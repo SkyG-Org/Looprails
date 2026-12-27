@@ -19,6 +19,7 @@ let
   staticcheck = import ../packages/staticcheck.nix { inherit pkgs; };
   piAcp = import ../packages/pi-acp.nix { inherit pkgs; };
   commandCode = import ../packages/command-code.nix { pkgs = unfreePkgs; };
+  opencode = import ../packages/opencode.nix { inherit pkgs; };
   # Each test's headless Chromium stays off the desktop's session bus: thousands
   # of launches leak memory in xdg-desktop-portal (flatpak/xdg-desktop-portal#1416).
   chromium = pkgs.symlinkJoin {
@@ -65,6 +66,7 @@ pkgs.mkShell {
     # harness the repo's operators run on.
     piAcp
     commandCode
+    opencode
     # looprail's pi extension is type-checked against this pi's declarations.
     pi-coding-agent
     typescript
@@ -116,7 +118,7 @@ pkgs.mkShell {
       export AGENT_SUBS_DIR="$_agent_subs_root/.agent-subs"
       export CLAUDE_CONFIG_DIR="$AGENT_SUBS_DIR/claude"
       export CODEX_HOME="$AGENT_SUBS_DIR/codex"
-      mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$AGENT_SUBS_DIR/antigravity" "$AGENT_SUBS_DIR/commandcode"
+      mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$AGENT_SUBS_DIR/antigravity" "$AGENT_SUBS_DIR/commandcode" "$AGENT_SUBS_DIR/opencode"
       if [ -z "''${CI:-}" ] && [ ! -e "$CLAUDE_CONFIG_DIR/.credentials.json" ] && [ ! -e "$CLAUDE_CONFIG_DIR/.claude.json" ]; then
         echo "note: no Claude login in $CLAUDE_CONFIG_DIR yet; run 'claude' and /login once (or set USE_GLOBAL_SUBSCRIPTIONS=1 in .env)." >&2
       fi
