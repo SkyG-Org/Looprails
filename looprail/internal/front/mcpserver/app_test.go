@@ -1,14 +1,18 @@
 package mcpserver
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 )
 
-// The run view has no JavaScript test runner, so these are tripwires for
-// what its hand checks cover: a live run keeps refreshing while a field has
-// the focus, which it gets back by its data-key, and an empty number is
-// left out rather than sent as null.
+// Tripwires for what the run view's hand checks cover: a live run keeps
+// refreshing while a field has the focus, which it gets back by its data-key,
+// and an empty number is left out rather than sent as null.
 func TestRunAppRefreshesWhileAFieldIsHeld(t *testing.T) {
 	page := AppHTML(RunAppURI)
 	if page == "" {
@@ -49,7 +53,7 @@ func TestRunAppCarriesTheJSONView(t *testing.T) {
 func TestRunAppShowsAStepsTypedQuestion(t *testing.T) {
 	page := AppHTML(RunAppURI)
 	for _, want := range []string{`p.source === "agent" || p.question_kind`, "function groupedOptions", `said("div", "muted", g)`,
-		"groupedOptions(p.options, ", `o.selected ? "primary"`, "filter((o) => o.selected)", `" asks a "`, `provide({ text: "stop" })`, "kids.flat(Infinity)"} {
+		"groupedOptions(p.options, ", `o.selected ? "primary"`, "filter((o) => o.selected)", `" asks a "`, `provide({ text: "stop" })`, "appendChildNodes(target, k)"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page holds no %q", want)
 		}
@@ -62,9 +66,55 @@ func TestRunAppShowsAStepsTypedQuestion(t *testing.T) {
 func TestRunAppShowsASignIn(t *testing.T) {
 	page := AppHTML(RunAppURI)
 	for _, want := range []string{`p.kind === "authorize"`, "function harnessActions", "function actingHarness", `{ action: "method", method: m.id }`,
-		`type: "password", autocomplete: "off"`, `text.value = ""; d.raw.input = ""`, `{ action: "skip" }`, `h.terminal.join(`} {
+		`type: "password", autocomplete: "off"`, `text.value = "";`, `d.raw.input = "";`, `{ action: "skip" }`, `h.terminal.join(`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page holds no %q", want)
+		}
+	}
+}
+
+var scriptTag = regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`)
+
+// app.html carries only placeholder script tags and injects render.Tokens()
+// instead of duplicating :root color tokens.
+func TestAppHTMLUsesCompiledScriptsAndSharedTokens(t *testing.T) {
+	if strings.Contains(appHTML, ":root") {
+		t.Error("app.html still defines a :root block instead of using render.Tokens()")
+	}
+	matches := scriptTag.FindAllStringSubmatch(appHTML, -1)
+	if len(matches) != 2 {
+		t.Fatalf("app.html has %d <script> tags, want 2 placeholder tags", len(matches))
+	}
+	for _, m := range matches {
+		body := strings.TrimSpace(m[1])
+		if body != "__JSON_JS__" && body != "__APP_JS__" {
+			t.Errorf("app.html has inline script body %q, want only placeholders", body)
+		}
+	}
+	page := AppHTML(RunAppURI)
+	for _, ph := range []string{"__VIEW__", "__EVENTS_TOOL__", "__FAVICON__", "__TOKENS_CSS__", "__JSON_CSS__", "__JSON_JS__", "__APP_JS__"} {
+		if strings.Contains(page, ph) {
+			t.Errorf("AppHTML still holds placeholder %s", ph)
+		}
+	}
+	for _, want := range []string{string(render.Tokens()), `data-view="run"`, `data-events-tool="` + EventsTool + `"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("AppHTML holds no %q", want[:min(len(want), 40)])
+		}
+	}
+}
+
+// The app carries render's compiled shared modules in place of its own,
+// which it leaves out of its pack: they are the same scripts, compiled from
+// the same sources with the same options.
+func TestTheAppCarriesTheSharedModulesItCompiles(t *testing.T) {
+	for _, name := range appShared {
+		own, err := os.ReadFile(filepath.Join(filepath.FromSlash(builtDir), filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(own) != render.SharedScript(name) {
+			t.Errorf("%s compiles to other code here than in render: give ../ts/mcpapp/tsconfig.json the compiler options of ../ts/expert/tsconfig.json", name)
 		}
 	}
 }

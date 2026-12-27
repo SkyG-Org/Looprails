@@ -54,7 +54,7 @@ var vendorScripts = []string{"markdown-it.min.js"}
 // A script is named by the base name of its compiled TypeScript.
 var (
 	pageStyles  = []string{"theme.css", "page.css", "shapes.css", "line.css", "chooser.css", "setup.css", "pageswitch.css", "json.css"}
-	pageScripts = []string{"escape.js", "markup.js", "format.js", "kit.js", "values.js", "json.js", "content.js", "markdown.js", "theme.js", "design.js", "line-fit.js", "line.js", "chooser.js", "page.js"}
+	pageScripts = []string{"escape.js", "markup.js", "format.js", "kit.js", "values.js", "json.js", "content.js", "authorize.js", "markdown.js", "theme.js", "design.js", "line-fit.js", "line.js", "chooser.js", "page.js"}
 )
 
 // stateStyles and stateScripts are what a page looprail render wrote
