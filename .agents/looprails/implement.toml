@@ -82,7 +82,7 @@ lifetime = "item"
 llm = [
   {
     command = ["agy", "acp"],
-    model = "gemini-4-neon",
+    model = "gemini-4-hydrogen",
     config = { thought_level = "high" }
   },
   {
