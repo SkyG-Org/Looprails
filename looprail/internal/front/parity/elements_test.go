@@ -116,7 +116,7 @@ func webElements(t *testing.T, sources map[string][]string) []string {
 	var out []string
 	for root, exts := range sources {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !slices.Contains(exts, filepath.Ext(path)) {
+			if err != nil || d.IsDir() || strings.HasSuffix(path, ".test.ts") || !slices.Contains(exts, filepath.Ext(path)) {
 				return err
 			}
 			b, err := os.ReadFile(path)

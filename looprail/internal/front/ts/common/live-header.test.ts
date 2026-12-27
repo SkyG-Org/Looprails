@@ -1,10 +1,11 @@
 // Tests of live-header.ts: which sections of the header the address opens,
 // the address a toggle writes, the hrefs of the selector of the views,
 // and which of its entries is current.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { opened, withOpen, switchTo, current } = require('../load.js').load('common/live-header').header;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { opened, withOpen, switchTo, current } = load('common/live-header').header;
 
 test('no open in the address folds every section', () => {
   assert.deepEqual(opened(''), []);

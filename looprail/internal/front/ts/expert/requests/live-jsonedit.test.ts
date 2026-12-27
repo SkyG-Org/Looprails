@@ -1,9 +1,10 @@
 // Tests of live-jsonedit.ts that need no page: where the first error of a
 // text as JSON is, the tokens it is coloured by, and Format.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const J = require('../../load.js').load('expert/requests/live-jsonedit').jsonedit;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
+
+const J = load('expert/requests/live-jsonedit').jsonedit;
 
 test('valid JSON and blank text have no error', () => {
   for (const t of ['', '  \n', '[]', '{}', '[1, -2.5e3, "a\\n\\u00e9", true, false, null]', '{"a": {"b": [{}]}}', ' "x" ']) {
@@ -12,7 +13,7 @@ test('valid JSON and blank text have no error', () => {
 });
 
 test('an error names its line and column', () => {
-  const cases = [
+  const cases: [string, number, number, string][] = [
     ['[1, 2', 1, 6, 'Expected , or ] after an item, not the end of the text'],
     ['[1,\n 2,\n]', 2, 3, 'A comma cannot end a list'],
     ['{\n  "a" 1\n}', 2, 7, 'Expected : after the property name, not "1"'],

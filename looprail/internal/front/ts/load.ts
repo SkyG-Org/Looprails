@@ -1,12 +1,14 @@
 // load runs the compiled scripts of the named TypeScript files, each named
 // by its path under ts/ without .ts, as a page carries them: one after
 // another in one global scope. It returns the looprail namespace they fill.
-// The unit tests, *.test.js beside the files they test, use it under
+// The unit tests, *.test.ts beside the files they test, use it under
 // node --test, which TestPageModulesInNode runs.
-'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as vm from 'node:vm';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 // built is where go generate writes a page's compiled TypeScript, as the
 // page's tsconfig.json says: its outDir, with each script at its path under
@@ -15,32 +17,54 @@ const vm = require('node:vm');
 // every other the Expert page's, which compiles the shared common/ too.
 const pages = ['simple', 'linemap', 'mcpapp'];
 
-function built(name) {
-  const page = path.join(__dirname, pages.find((p) => name.startsWith(p + '/')) || 'expert');
-  const { compilerOptions: o } = JSON.parse(fs.readFileSync(path.join(page, 'tsconfig.json'), 'utf8'));
-  const rel = path.relative(path.join(page, o.rootDir), path.join(__dirname, name));
+type PageTSConfig = {
+  compilerOptions: {
+    rootDir: string;
+    outDir: string;
+  };
+};
+
+function built(name: string): string {
+  const page = path.join(here, pages.find((p) => name.startsWith(p + '/')) || 'expert');
+  const { compilerOptions: o } = JSON.parse(fs.readFileSync(path.join(page, 'tsconfig.json'), 'utf8')) as PageTSConfig;
+  const rel = path.relative(path.join(page, o.rootDir), path.join(here, name));
   return path.join(page, o.outDir, rel + '.js');
 }
 
-function load(...names) {
+export function load(...names: string[]): typeof looprail {
   for (const name of names) {
     const file = built(name);
     vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
   }
-  return globalThis.looprail;
+  return (globalThis as unknown as { looprail: typeof looprail }).looprail;
 }
+
+type DOMScript = {
+  src: string;
+  type: string;
+  textContent: string | null;
+};
+
+export type PageDOM = {
+  getInternalVMContext(): vm.Context;
+  window: {
+    document: {
+      scripts: Iterable<DOMScript>;
+    };
+  };
+};
 
 // The generated page already supplies the compiled files in production
 // order. Keep each classic script in the document's own global scope,
 // compiling identical inline scripts once per Node process.
-const scripts = new Map();
+const scripts = new Map<string, vm.Script>();
 
-function loadPage(dom) {
+export function loadPage(dom: PageDOM): void {
   const context = dom.getInternalVMContext();
   for (const [i, script] of [...dom.window.document.scripts].entries()) {
-    if (script.src) throw Error('external script ' + script.src);
+    if (script.src) throw new Error('external script ' + script.src);
     if (!script.type || script.type === 'text/javascript') {
-      const code = script.textContent;
+      const code = script.textContent ?? '';
       let compiled = scripts.get(code);
       if (!compiled) {
         compiled = new vm.Script(code, { filename: 'page-' + i + '.js' });
@@ -50,5 +74,3 @@ function loadPage(dom) {
     }
   }
 }
-
-module.exports = { load, loadPage };

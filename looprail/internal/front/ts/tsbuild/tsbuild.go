@@ -29,9 +29,9 @@ const NotBuilt = `the page's scripts are not built: run "go generate ./..." in l
 const PackName = "scripts.pack"
 
 // Packs says whether stamp packs the file name of what it packs: every file
-// but the pack itself and a file a write left half done.
+// but the pack itself, emitted declarations and a file a write left half done.
 func Packs(name string) bool {
-	return path.Base(name) != PackName && !strings.HasSuffix(name, ".tmp")
+	return path.Base(name) != PackName && !strings.HasSuffix(name, ".tmp") && !strings.HasSuffix(name, ".d.ts")
 }
 
 // Written is what of packed, the folders and files of a page's pack, lies
@@ -49,12 +49,13 @@ func Written(out string, packed []string) []string {
 }
 
 // Config is what tsbuild reads of a tsconfig.json: its rootDir, its outDir
-// and its include globs, each relative to the folder that holds it.
+// and its include and exclude globs, each relative to the folder that holds it.
 type Config struct {
 	Dir     string
 	RootDir string
 	OutDir  string
 	Include []string
+	Exclude []string
 }
 
 // Read reads the tsconfig.json in dir.
@@ -69,11 +70,12 @@ func Read(dir string) (Config, error) {
 			OutDir  string `json:"outDir"`
 		} `json:"compilerOptions"`
 		Include []string `json:"include"`
+		Exclude []string `json:"exclude"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", filepath.Join(dir, "tsconfig.json"), err)
 	}
-	c := Config{Dir: dir, RootDir: raw.CompilerOptions.RootDir, OutDir: raw.CompilerOptions.OutDir, Include: raw.Include}
+	c := Config{Dir: dir, RootDir: raw.CompilerOptions.RootDir, OutDir: raw.CompilerOptions.OutDir, Include: raw.Include, Exclude: raw.Exclude}
 	if c.RootDir == "" || c.OutDir == "" {
 		return Config{}, fmt.Errorf("%s sets no rootDir or no outDir", filepath.Join(dir, "tsconfig.json"))
 	}
@@ -87,8 +89,37 @@ func (c Config) Root() string { return filepath.Join(c.Dir, filepath.FromSlash(c
 func (c Config) Out() string { return filepath.Join(c.Dir, filepath.FromSlash(c.OutDir)) }
 
 // Sources are the .ts files the tsconfig compiles, sorted, with the
-// tsconfig.json itself first. An include is a folder's **/*.ts.
+// tsconfig.json itself first. An include is a folder's **/*.ts, and an
+// exclude is a folder's **/*<suffix>.
 func (c Config) Sources() ([]string, error) {
+	type excl struct {
+		root   string
+		suffix string
+	}
+	var excludes []excl
+	for _, glob := range c.Exclude {
+		base, suffix, ok := strings.Cut(glob, "**/*")
+		if !ok || strings.ContainsAny(base+suffix, "*?") {
+			return nil, fmt.Errorf("%s: the exclude %q is not a folder's **/*<suffix>", filepath.Join(c.Dir, "tsconfig.json"), glob)
+		}
+		excludes = append(excludes, excl{
+			root:   filepath.Clean(filepath.Join(c.Dir, filepath.FromSlash(base))),
+			suffix: suffix,
+		})
+	}
+	excluded := func(p string) bool {
+		clean := filepath.Clean(p)
+		for _, e := range excludes {
+			if !strings.HasSuffix(clean, e.suffix) {
+				continue
+			}
+			rel, err := filepath.Rel(e.root, clean)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
 	seen := map[string]bool{}
 	var files []string
 	for _, glob := range c.Include {
@@ -97,7 +128,7 @@ func (c Config) Sources() ([]string, error) {
 			return nil, fmt.Errorf("%s: the include %q is not a folder's **/*.ts", filepath.Join(c.Dir, "tsconfig.json"), glob)
 		}
 		err := filepath.WalkDir(filepath.Join(c.Dir, filepath.FromSlash(base)), func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || filepath.Ext(p) != ".ts" || seen[p] {
+			if err != nil || d.IsDir() || filepath.Ext(p) != ".ts" || excluded(p) || seen[p] {
 				return err
 			}
 			seen[p] = true

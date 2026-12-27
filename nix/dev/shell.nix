@@ -28,12 +28,14 @@ let
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = "wrapProgram $out/bin/chromium --set DBUS_SESSION_BUS_ADDRESS disabled:";
   };
-in
-pkgs.mkShell {
-  LOOPRAIL_PAGE_MODULES = "${pkgs.importNpmLock.buildNodeModules {
+  pageTestModules = pkgs.importNpmLock.buildNodeModules {
     npmRoot = ./page-tests;
     inherit (pkgs) nodejs;
-  }}/node_modules";
+  };
+in
+pkgs.mkShell {
+  LOOPRAIL_PAGE_MODULES = "${pageTestModules}/node_modules";
+  LOOPRAIL_NODE_TYPES = "${pageTestModules}/node_modules/@types";
   packages = with pkgs; [
     (import ../packages/go.nix { inherit pkgs; })
     gopls

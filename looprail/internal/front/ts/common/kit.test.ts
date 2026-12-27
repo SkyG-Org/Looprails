@@ -1,17 +1,19 @@
 // Tests of kit.ts: the shapes mini draws, short, count and the schema
 // helpers the forms and the state view draw from.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const looprail = require('../load.js').load('common/escape', 'common/kit');
-const { mini, short, count, schema } = looprail.kit;
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const lr = load('common/escape', 'common/kit');
+const { mini, short, count, schema } = lr.kit;
 
 test('kit escapes with the one esc', () => {
-  assert.equal(looprail.kit.esc, looprail.escape.esc);
+  assert.equal(lr.kit.esc, lr.escape.esc);
 });
 
 test('mini draws each kind in a square of its own class, 28 px by default', () => {
-  const svg = (kind, px, g) => `<svg class="mini k-${kind}" width="${px}" height="${px}" viewBox="0 0 32 32" aria-hidden="true">${g}</svg>`;
+  const svg = (kind: string, px: number, g: string): string => `<svg class="mini k-${kind}" width="${px}" height="${px}" viewBox="0 0 32 32" aria-hidden="true">${g}</svg>`;
   const cases = [
     {
       kind: 'agent',
@@ -49,7 +51,7 @@ test('mini escapes the kind wherever it writes it', () => {
 });
 
 test('short keeps the last two parts of a longer path', () => {
-  const cases = [
+  const cases: { path: string | string[]; want: string }[] = [
     { path: 'a/b/c', want: '…/b/c' },
     { path: '/home/me/repo/x.toml', want: '…/repo/x.toml' },
     { path: 'C:\\work\\repo\\x.toml', want: '…/repo/x.toml' },
@@ -79,8 +81,8 @@ test('count shows a count as it is under 1000, then in k, M and B', () => {
   for (const c of cases) assert.equal(count(c.n), c.want, String(c.n));
 });
 
-test('types are the names of a schema\'s type, in the order written', () => {
-  const cases = [
+test("types are the names of a schema's type, in the order written", () => {
+  const cases: { s: unknown; want: string[] }[] = [
     { s: { type: 'string' }, want: ['string'] },
     { s: { type: ['integer', 'null'] }, want: ['integer', 'null'] },
     { s: { type: ['string', 1, null, 'null'] }, want: ['string', 'null'] },
@@ -111,7 +113,7 @@ test('a value is a word as a person types it, and an enum its choices', () => {
 });
 
 test('typeWord is the type as a pill says it', () => {
-  const cases = [
+  const cases: { s: unknown; want: string }[] = [
     { s: { type: 'string', enum: ['a'] }, want: 'enum' },
     { s: { type: 'string', enum: [] }, want: 'string' },
     { s: { type: ['string', 'null'] }, want: 'string or null' },
@@ -122,7 +124,7 @@ test('typeWord is the type as a pill says it', () => {
 });
 
 test('control is how a form takes a value of the schema', () => {
-  const cases = [
+  const cases: { s: unknown; want: { kind: string; values?: string[]; mode?: string } }[] = [
     { s: { type: 'string', enum: ['a', 2] }, want: { kind: 'select', values: ['a', '2'] } },
     { s: { type: 'boolean' }, want: { kind: 'select', values: ['true', 'false'] } },
     { s: { type: 'string' }, want: { kind: 'string' } },
@@ -137,7 +139,7 @@ test('control is how a form takes a value of the schema', () => {
 });
 
 test('read is the value a text stands for, as the run reads it', () => {
-  const cases = [
+  const cases: { name: string; s: unknown; text: string; want: unknown }[] = [
     { name: 'a string, as it is', s: { type: 'string' }, text: ' 42 ', want: ' 42 ' },
     { name: 'an enum value by its text', s: { enum: [1, '1'] }, text: ' 1 ', want: 1 },
     { name: 'an enum string', s: { enum: ['a', 'b'] }, text: 'b', want: 'b' },
@@ -180,7 +182,7 @@ test('read is the value a text stands for, as the run reads it', () => {
 });
 
 test('json is the JSON of what a text stands for, with its digits as typed', () => {
-  const cases = [
+  const cases: { name: string; s: unknown; text: string; want: string }[] = [
     { name: 'a string', s: { type: 'string' }, text: ' 42 ', want: '" 42 "' },
     { name: 'a whole number past 2^53', s: { type: ['string', 'integer'] }, text: ' 9007199254740993 ', want: '9007199254740993' },
     { name: 'a number with a zero fraction', s: { type: 'number' }, text: '1.0', want: '1.0' },
@@ -192,7 +194,7 @@ test('json is the JSON of what a text stands for, with its digits as typed', () 
 });
 
 test('empty is the value of the one type that holds nothing', () => {
-  const cases = [
+  const cases: { s: unknown; want: unknown }[] = [
     { s: { type: 'boolean' }, want: false },
     { s: { type: 'integer' }, want: 0 },
     { s: { type: ['integer', 'number'] }, want: 0 },
@@ -219,12 +221,21 @@ test('columns are the properties of the items of an array of objects', () => {
   for (const bare of [null, {}, { items: 'x' }, { items: { properties: 'x' } }, { items: null }]) assert.deepEqual(schema.columns(bare), [], JSON.stringify(bare));
 });
 
+type SchemaCase = {
+  name: string;
+  schema: unknown;
+  text: string;
+  json?: string;
+  error?: string;
+  page?: string;
+};
+
 // The cases of schema.cases.json, which the confirmation's Draft.Check runs
 // through the run's FromText too, so the page and the run read the same
 // text the same way. A case the page leaves "unchecked" has a pattern only
 // Go reads: the page passes over it, as it never refuses on a schema rule.
 test('the page reads an input as the run does, by the shared schema cases', () => {
-  const cases = require('./schema.cases.json');
+  const cases = JSON.parse(fs.readFileSync(new URL('./schema.cases.json', import.meta.url), 'utf8')) as SchemaCase[];
   assert.ok(cases.length > 0);
   for (const c of cases) {
     assert.ok(('json' in c) !== ('error' in c), c.name + ': one of json and error');

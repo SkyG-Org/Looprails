@@ -1,7 +1,7 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { page, fixtures: { page: html, same, chips, heads, running, update } } = require('../dom');
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { page, fixtures } from '../dom.js';
+const { page: html, same, chips, heads, running, update } = fixtures;
 
 test('the running page swaps in a partial update and its title', () => page(running, ({ w, document }) => {
   const first = document.querySelector('[data-part="now"]').firstElementChild;

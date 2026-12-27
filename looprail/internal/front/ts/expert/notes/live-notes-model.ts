@@ -1,5 +1,5 @@
 // live-notes-model is what live-notes decides with no page under it, so
-// Node tests it (live-notes-model.test.js): what a note says, where the
+// Node tests it (live-notes-model.test.ts): what a note says, where the
 // notes go for a width, and the toggle's stored choice.
 //
 //   tail, lastLine, firstLine   The text rules: the end of a growing line

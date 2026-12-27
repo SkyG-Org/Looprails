@@ -352,7 +352,7 @@ func TestEachRowIsDrawn(t *testing.T) {
 // nothing is wider than the window and the menu's controls are 40 px
 // square at least. Under reduced motion nothing animates. The page each
 // other address opens, and the address it writes back, are cases of
-// ts/linemap/address.test.js, as they change only what address.ts reads.
+// ts/linemap/address.test.ts, as they change only what address.ts reads.
 func TestTheShell(t *testing.T) {
 	page := filePage(t, filepath.Join(pkgDir, "testdata", "shape", "a.toml"))
 	if page == nil {

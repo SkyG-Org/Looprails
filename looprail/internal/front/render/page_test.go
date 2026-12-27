@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
 func folderPage(t *testing.T) string {
@@ -261,13 +262,25 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 
 // TestPageScriptsTypeCheck type-checks the scripts the page's browser tests
 // put on it with --checkJs, with the TypeScript compiler nix develop
-// provides, against the declarations of the page's own TypeScript. Each
-// test script is checked as the browser loads it: with the live prelude
-// for a live one, but never with another test's script, so each is a
-// program of its own, and the programs are checked side by side.
+// provides, against the declarations of the page's own TypeScript, and also
+// type-checks the Node unit tests and load.ts via ../ts/tsconfig.test.json
+// against fresh page declarations and LOOPRAIL_NODE_TYPES. Each browser test
+// script is checked as the browser loads it: with the live prelude for a live
+// one, but never with another test's script, so each is a program of its own,
+// and the programs are checked side by side.
 func TestPageScriptsTypeCheck(t *testing.T) {
 	tsc := lookTSC(t)
 	decls := declarations(t, tsc)
+	t.Run("tsconfig.test.json", func(t *testing.T) {
+		t.Parallel()
+		checkDeclarationFreshness(t)
+		unitTestFiles(t)
+		typesDir := nodeTypes(t)
+		out, err := exec.Command(tsc, "-p", filepath.Join("..", "ts", "tsconfig.test.json"), "--noEmit", "--typeRoots", typesDir).CombinedOutput()
+		if err != nil {
+			t.Errorf("tsc on tsconfig.test.json: %v\n%s", err, out)
+		}
+	})
 	for _, test := range pageTestScripts(t) {
 		name := filepath.Base(test)
 		if name == "live-prelude.js" {
@@ -366,6 +379,75 @@ func lookTSC(t *testing.T) string {
 		t.Skip("tsc not found; run the test in nix develop")
 	}
 	return tsc
+}
+
+var builtFromDecl = regexp.MustCompile(`(?m)^const builtFrom = "([^"]+)"$`)
+
+// checkDeclarationFreshness fails unless each page's generated declarations
+// under assets/gen/ exist and match the current TypeScript sources, so
+// tsconfig.test.json never checks against stale or missing .d.ts files.
+func checkDeclarationFreshness(t *testing.T) {
+	t.Helper()
+	if err := tsbuild.Fresh(builtSources, builtFrom); err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range []struct {
+		sources string
+		tsGen   string
+		declDir string
+	}{
+		{filepath.Join("..", "ts", "expert"), "", filepath.Join("assets", "gen", "common")},
+		{filepath.Join("..", "ts", "expert"), "", filepath.Join("assets", "gen", "expert")},
+		{filepath.Join("..", "ts", "linemap"), filepath.Join("..", "linemap", "ts_gen.go"), filepath.Join("..", "linemap", "assets", "gen", "linemap")},
+		{filepath.Join("..", "ts", "simple"), filepath.Join("..", "web", "simple", "ts_gen.go"), filepath.Join("..", "web", "simple", "assets", "gen", "simple")},
+		{filepath.Join("..", "ts", "mcpapp"), filepath.Join("..", "mcpserver", "ts_gen.go"), filepath.Join("..", "mcpserver", "assets", "gen", "mcpapp")},
+	} {
+		if page.tsGen != "" {
+			b, err := os.ReadFile(page.tsGen)
+			if err != nil {
+				t.Fatalf("%s: %v", tsbuild.NotBuilt, err)
+			}
+			m := builtFromDecl.FindSubmatch(b)
+			if m == nil {
+				t.Fatalf("%s has no builtFrom", page.tsGen)
+			}
+			if err := tsbuild.Stale(page.sources, string(m[1])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found := false
+		err := filepath.WalkDir(page.declDir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".d.ts") {
+				found = true
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tsbuild.NotBuilt, err)
+		}
+		if !found {
+			t.Fatalf("%s: no .d.ts files in %s", tsbuild.NotBuilt, page.declDir)
+		}
+	}
+}
+
+// nodeTypes is the @types directory holding @types/node, exposed by nix develop
+// via LOOPRAIL_NODE_TYPES (from nix/dev/page-tests). An unset path skips
+// locally and fails in CI; a set path without node declarations fails in either
+// case.
+func nodeTypes(t *testing.T) string {
+	t.Helper()
+	dir := os.Getenv("LOOPRAIL_NODE_TYPES")
+	if dir == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("LOOPRAIL_NODE_TYPES not set; nix develop provides it")
+		}
+		t.Skip("LOOPRAIL_NODE_TYPES not set; run the test in nix develop")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "node", "index.d.ts")); err != nil {
+		t.Fatalf("LOOPRAIL_NODE_TYPES=%s has no node declarations: %v", dir, err)
+	}
+	return dir
 }
 
 // typeCheck runs tsc on files as one program of browser scripts. Strict

@@ -1,14 +1,15 @@
 // Tests of live-grid.ts that need no page: how a cell's text is read as its
 // column's type, the list rows give and its problems, a list given as JSON,
 // the rows that show a list, a pasted block and where a server's error is.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const G = require('../../load.js').load('expert/requests/live-jsonedit', 'expert/requests/live-grid').grid;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
 
-const ints = { type: 'integer', unique: true, min: 2, max: 3 };
+const G = load('expert/requests/live-jsonedit', 'expert/requests/live-grid').grid;
+
+const ints: looprail.grid.Spec = { type: 'integer', unique: true, min: 2, max: 3 };
 const envs = G.specOf({ name: 'envs', type: 'array', enum: ['dev', 'prod'], items: { type: 'string', enum: ['dev', 'prod'] }, unique_items: true });
-const hosts = {
+const hosts: looprail.grid.Spec = {
   type: 'object',
   columns: [
     { name: 'name', type: 'string', title: 'Host', required: true },
@@ -17,10 +18,10 @@ const hosts = {
     { name: 'env', type: 'string', enum: ['dev', 'prod'] },
   ],
 };
-const plain = (x) => JSON.parse(JSON.stringify(x));
+const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 test("a cell's text is read as its column's type", () => {
-  const cases = [
+  const cases: [looprail.grid.Value, string, unknown][] = [
     [{ type: 'number' }, ' 3 ', { v: 3 }],
     [{ type: 'number' }, '-2.5e1', { v: -25 }],
     [{ type: 'number' }, 'three', { err: '"three" is not a number' }],
@@ -80,7 +81,7 @@ test('a list given as JSON is checked as the grid checks it', () => {
 });
 
 test('the grid shows a list of its shape, and nothing else', () => {
-  const rows = (spec, v) => {
+  const rows = (spec: looprail.grid.Spec, v: unknown): string[][] | null => {
     const l = G.layout(spec, v);
     return l && l.rows;
   };
@@ -100,7 +101,7 @@ const tags = G.specOf({ name: 'tags', type: 'array', items: { type: 'object', ex
 const limits = G.specOf({ name: 'limits', type: 'array', items: { type: 'object', columns: [{ name: 'name', type: 'string' }], extra: { type: 'integer', minimum: 0 } } });
 
 test('a column the schema leaves open reads its type from what is typed, or the type the person gives it', () => {
-  const auto = { name: 'k', type: 'auto', free: true };
+  const auto: looprail.grid.Column = { name: 'k', type: 'auto', free: true };
   assert.deepEqual(plain(G.cell('3', auto)), { v: 3 });
   assert.deepEqual(plain(G.cell('true', auto)), { v: true });
   assert.deepEqual(plain(G.cell('dev', auto)), { v: 'dev' });
@@ -108,10 +109,15 @@ test('a column the schema leaves open reads its type from what is typed, or the 
   assert.deepEqual(plain(G.cell('{"a": [1]}', { type: 'json' })), { v: { a: [1] } });
   assert.deepEqual(plain(G.cell('null', { type: 'json' })), { v: null });
   assert.deepEqual(plain(G.cell('{"a": }', { type: 'json' })), { err: 'is not valid JSON: line 1, column 7: Expected a value, not "}"' });
-  assert.deepEqual(plain(G.cell('qa', { type: 'string', enum: ['dev'], free: true })), { err: '"qa" is not one of "dev"' }, 'a Choice column keeps to its values');
-  assert.deepEqual(plain(G.cell('qa', { type: 'string', enum: [], free: true })), { v: 'qa' }, 'a Choice column with no value yet takes any');
+  assert.deepEqual(plain(G.cell('qa', { type: 'string', enum: ['dev'] })), { err: '"qa" is not one of "dev"' }, 'a Choice column keeps to its values');
+  assert.deepEqual(plain(G.cell('qa', { type: 'string', enum: [] })), { v: 'qa' }, 'a Choice column with no value yet takes any');
   assert.deepEqual(
-    [{ name: 'a', type: 'auto', free: true }, { name: 'b', type: 'json', free: true }, { name: 'c', type: 'string', enum: [], free: true }, { name: 'd', type: '', free: true }].map(G.typeOf),
+    [
+      { name: 'a', type: 'auto', free: true },
+      { name: 'b', type: 'json', free: true },
+      { name: 'c', type: 'string', enum: [], free: true },
+      { name: 'd', type: '', free: true },
+    ].map(G.typeOf),
     ['Auto', 'JSON', 'Choice', 'Any'],
   );
   assert.deepEqual(plain(G.columns(tags)), [{ name: '', type: 'auto', free: true }], 'an object of any keys starts with one key to name');
@@ -119,7 +125,7 @@ test('a column the schema leaves open reads its type from what is typed, or the 
 });
 
 test('the columns the person added give their keys, and flag a key left out or repeated', () => {
-  const cols = [
+  const cols: looprail.grid.Column[] = [
     { name: 'env', type: 'auto', free: true },
     { name: 'n', type: 'number', free: true },
     { name: 'deep', type: 'json', free: true },
@@ -132,12 +138,13 @@ test('the columns the person added give their keys, and flag a key left out or r
   ]);
   cols[3].name = 'env';
   assert.deepEqual(plain(G.read(tags, [['dev', '', '', 'prod']], cols)).problems, [{ row: -1, col: 3, msg: 'repeats the key "env" of column 1' }]);
-  const typed = [{ name: 'name', type: 'string' }, { name: 'cpu', type: 'integer', minimum: 0, free: true }];
+  const typed: looprail.grid.Column[] = [{ name: 'name', type: 'string' }, { name: 'cpu', type: 'integer', minimum: 0, free: true }];
   assert.deepEqual(plain(G.read(limits, [['a', '-1']], typed)).problems, [{ row: 0, col: 1, msg: '-1 is below minimum 0' }]);
 });
 
 test("a list's other keys take the columns they need, keeping the person's", () => {
   const l = plain(G.layout(tags, [{ env: 'dev', n: 3 }, { n: 4, ok: true, deep: { x: 1 } }, { env: '3' }]));
+  assert.ok(l);
   assert.deepEqual(
     l.cols.map((c) => c.name + ':' + c.type),
     ['env:string', 'n:number', 'ok:boolean', 'deep:json'],
@@ -148,23 +155,30 @@ test("a list's other keys take the columns they need, keeping the person's", () 
     ['', '4', 'true', '{"x":1}'],
     ['3', '', '', ''],
   ]);
-  const mine = [
+  const mine: looprail.grid.Column[] = [
     { name: 'env', type: 'string', enum: ['dev', 'prod'], free: true },
     { name: 'empty', type: 'auto', free: true },
   ];
   const kept = plain(G.layout(tags, [{ env: 'dev' }], mine));
+  assert.ok(kept);
   assert.deepEqual(kept.cols, mine, 'the Choice column and the empty one stay');
-  assert.deepEqual(plain(G.layout(tags, [{ env: 3 }], mine)).cols[0].type, 'number', 'a column whose values no longer fit is typed again');
-  assert.deepEqual(plain(G.layout(limits, [{ name: 'a', cpu: 2 }])).cols[1], { name: 'cpu', type: 'integer', minimum: 0, free: true });
+  const retyped = plain(G.layout(tags, [{ env: 3 }], mine));
+  assert.ok(retyped);
+  assert.deepEqual(retyped.cols[0].type, 'number', 'a column whose values no longer fit is typed again');
+  const limLayout = plain(G.layout(limits, [{ name: 'a', cpu: 2 }]));
+  assert.ok(limLayout);
+  assert.deepEqual(limLayout.cols[1], { name: 'cpu', type: 'integer', minimum: 0, free: true });
   assert.equal(G.layout(limits, [{ name: 'a', cpu: 'two' }]), null, 'a value of the wrong type for the other keys');
-  assert.deepEqual(plain(G.layout(tags, [])).cols, [{ name: '', type: 'auto', free: true }]);
+  const emptyTags = plain(G.layout(tags, []));
+  assert.ok(emptyTags);
+  assert.deepEqual(emptyTags.cols, [{ name: '', type: 'auto', free: true }]);
 });
 
 test("the page checks the schema's bounds of an item as the server does", () => {
-  const port = { name: 'port', type: 'integer', minimum: 1, exclusive_maximum: 65536 };
-  const ratio = { type: 'number', exclusive_minimum: 0, maximum: 1 };
-  const code = { type: 'string', min_length: 2, max_length: 3, pattern: '^[a-z]+$' };
-  const cases = [
+  const port: looprail.grid.Column = { name: 'port', type: 'integer', minimum: 1, exclusive_maximum: 65536 };
+  const ratio: looprail.grid.Value = { type: 'number', exclusive_minimum: 0, maximum: 1 };
+  const code: looprail.grid.Value = { type: 'string', min_length: 2, max_length: 3, pattern: '^[a-z]+$' };
+  const cases: [looprail.grid.Value, string, string][] = [
     [port, '0', '0 is below minimum 1'],
     [port, '65536', '65536 is not below 65536'],
     [ratio, '0', '0 is not above 0'],
@@ -186,7 +200,7 @@ test("the page checks the schema's bounds of an item as the server does", () => 
     assert.equal(G.shape(p), null, p + ' has a repeat that holds a choice');
     assert.deepEqual(plain(G.cell('aaa!', { type: 'string', pattern: p })), { v: 'aaa!' }, p + ' is left to the server');
   }
-  const shapes = [
+  const shapes: [string, looprail.grid.Shape][] = [
     ['^[a-z]+$', { repeats: 1, bars: 0 }],
     ['^(ab)+(-x)?$', { repeats: 2, bars: 0 }],
     ['^a{3}b{2,}c{1,4}d{2,2}e*?$', { repeats: 3, bars: 0 }],
@@ -196,7 +210,7 @@ test("the page checks the schema's bounds of an item as the server does", () => 
   for (const [p, want] of shapes) assert.deepEqual(G.shape(p), want, p);
   // A pattern the page may run is tested only while its tries on the value
   // stay in the budget: \d*\d*\d*x on 300 digits would take a second.
-  const digits = { type: 'string', pattern: '\\d*\\d*\\d*x' };
+  const digits: looprail.grid.Value = { type: 'string', pattern: '\\d*\\d*\\d*x' };
   assert.deepEqual(plain(G.cell('12!', digits)), { err: '"12!" does not match pattern "\\\\d*\\\\d*\\\\d*x"' });
   assert.deepEqual(plain(G.cell('1'.repeat(300) + '!', digits)), { v: '1'.repeat(300) + '!' }, 'a long value is left to the server');
   assert.equal(G.tries({ repeats: 1, bars: 0 }, 9), 100);

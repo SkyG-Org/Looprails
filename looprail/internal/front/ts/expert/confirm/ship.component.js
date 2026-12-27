@@ -1,7 +1,6 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { ship } = require('../../dom');
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ship } from '../../dom.js';
 
 test('review validates edits and preserves them after refusal', () => ship(async ({ $, button, edit, posts, send, answer, tick }) => {
   const request = id => ({ type: 'request', request: { id, kind: 'confirm', confirm: {

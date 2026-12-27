@@ -1,15 +1,16 @@
 // Tests of live-opctl.ts: how many of the operator's updates are new.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { marks, unread, firstSeen, seenKey, label, closeTo } = require('../load.js').load('common/live-opctl').opctl;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { marks, unread, firstSeen, seenKey, label, closeTo } = load('common/live-opctl').opctl;
 
 test('the control lists the marks of the updates', () => {
   assert.deepEqual(marks('1 2 3'), ['1', '2', '3']);
   assert.deepEqual(marks(''), []);
 });
 
-test('a browser that never showed the operator\'s view counts the backlog as one new update', () => {
+test("a browser that never showed the operator's view counts the backlog as one new update", () => {
   assert.equal(unread(['1', '2'], firstSeen(['1', '2'])), 1);
   assert.equal(unread([], firstSeen([])), 0);
   assert.equal(unread(['1'], firstSeen([])), 1);
@@ -19,7 +20,7 @@ test('updates that came after the page loaded count each', () => {
   assert.equal(unread(['1', '2', '3', '4', '5'], firstSeen(['1', '2'])), 4);
 });
 
-test('a browser that showed the operator\'s view counts what came since', () => {
+test("a browser that showed the operator's view counts what came since", () => {
   assert.equal(unread(['1', '2', '3'], '3'), 0);
   assert.equal(unread(['1', '2', '3', '4', '5'], '3'), 2);
 });
@@ -63,7 +64,7 @@ test('with no mode it was opened from, Close Operator returns to the mode last u
   assert.equal(closeTo(null, 'simple', 'expert'), 'simple');
 });
 
-test('with neither, Close Operator returns to the page\'s own mode', () => {
+test("with neither, Close Operator returns to the page's own mode", () => {
   assert.equal(closeTo(null, null, 'simple'), 'simple');
   assert.equal(closeTo(null, 'operator', 'expert'), 'expert');
 });

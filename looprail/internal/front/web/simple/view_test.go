@@ -102,7 +102,7 @@ func TestThePageHoldsNoLooprailsWords(t *testing.T) {
 		files = append(files, ts...)
 	}
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") {
+		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") || strings.HasSuffix(name, ".test.ts") {
 			continue
 		}
 		b, err := os.ReadFile(name)
@@ -551,7 +551,7 @@ func TestTheHeaderEscapesNamesAndPaths(t *testing.T) {
 
 // The header shows a path and the run id as looprail.chips.relative and
 // looprail.chips.runId in ../../ts/common/live-chips.ts do: both follow the
-// cases of ../../ts/common/head.cases.json, which live-chips.test.js holds the
+// cases of ../../ts/common/head.cases.json, which live-chips.test.ts holds the
 // script to.
 func TestTheHeaderShowsPathsAsTheExpertPageDoes(t *testing.T) {
 	b, err := os.ReadFile("../../ts/common/head.cases.json")
@@ -847,7 +847,7 @@ func TestTheDetailsPartChangesWithTheState(t *testing.T) {
 
 // The card hides a secret by the rules of looprail.values, in
 // ../../ts/common/values.ts, and says a value by render's, which
-// looprail.json's tests, in ../../ts/common/json.test.js, hold to the same
+// looprail.json's tests, in ../../ts/common/json.test.ts, hold to the same
 // cases.
 func TestDetailsFollowTheSharedRules(t *testing.T) {
 	ts, err := os.ReadFile(filepath.Join("..", "..", "ts", "common", "values.ts"))
