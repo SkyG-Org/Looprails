@@ -47,6 +47,7 @@ max_parallel = 6
 lifetime = "step"
 llm = [
   { command = ["agy", "acp"], model = "gemini-4-neon-high" },
+  { provider = "claude", model = "fable", config = { effort = "high" } },
   {
     provider = "codex",
     model = "gpt-6.3-astra",

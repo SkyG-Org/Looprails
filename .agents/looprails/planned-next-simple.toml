@@ -44,6 +44,7 @@ max_parallel = 4
 lifetime = "item"
 llm = [
   { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
+  { provider = "claude", model = "sonnet" },
   { provider = "grok", model = "grok-4.7" },
 ]
 
