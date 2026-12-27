@@ -1,7 +1,6 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { fixtures, page } = require('../../dom');
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fixtures, page } from '../../dom.js';
 
 const html = fixtures.page.replace('<head>', () => '<head><script>' + fixtures.checks + '</script>');
 for (const size of fixtures.widths) {

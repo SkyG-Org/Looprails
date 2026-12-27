@@ -1,19 +1,27 @@
 // Tests of live-answer.ts that need no page: post, which every answer goes
 // through, hands the run's reply to the callback it names, or to none once
 // the drawer no longer waits for it.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const looprail = require('../../load.js').load('common/escape', 'common/kit', 'common/authorize', 'expert/requests/live-answer');
-const req = looprail.requests;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
+
+const lr = load('common/escape', 'common/kit', 'common/authorize', 'expert/requests/live-answer');
+const req = lr.requests;
+
+type AnswerStubRoot = {
+  live?: {
+    answer: (id: string, body: object) => Promise<LooprailReply>;
+  };
+};
 
 // reply posts with looprail.live.answer replying status, and returns the
 // callbacks that ran, with what each was given, and what was posted.
-async function reply(status, alive) {
-  const calls = [];
-  const posted = [];
-  let answered = null;
-  looprail.live = {
+async function reply(status: number, alive?: boolean): Promise<{ calls: (string | number)[][]; posted: { id: string; body: object }[] }> {
+  const calls: (string | number)[][] = [];
+  const posted: { id: string; body: object }[] = [];
+  let answered: Promise<LooprailReply> | null = null;
+  const root = lr as unknown as AnswerStubRoot;
+  root.live = {
     answer: (id, body) => {
       posted.push({ id, body });
       answered = Promise.resolve({ status, body: status === 200 ? {} : { error: 'taken elsewhere' } });
@@ -23,13 +31,18 @@ async function reply(status, alive) {
   try {
     req.post('q1', { action: 'retry' }, {
       alive: alive === undefined ? undefined : () => alive,
-      taken: (res) => calls.push(['taken', res.status]),
-      refused: (res, words) => calls.push(['refused', res.status, words]),
+      taken: (res) => {
+        calls.push(['taken', res.status]);
+      },
+      refused: (res, words) => {
+        calls.push(['refused', res.status, words]);
+      },
     });
     // post's own then was added first, so it has run once this one runs.
-    await answered.then(() => undefined);
+    assert.ok(answered);
+    await (answered as Promise<LooprailReply>).then(() => undefined);
   } finally {
-    delete looprail.live;
+    delete root.live;
   }
   return { calls, posted };
 }
@@ -48,7 +61,11 @@ test('post calls nothing once the drawer is no longer alive', async () => {
 });
 
 test('signIn shows the server a person acts on, else the next not signed in, of all the servers', () => {
-  const form = (...states) => ({ id: 'authorize-1', redirect: 'http://127.0.0.1:33418/callback', servers: states.map((state, i) => ({ name: 's' + i, url: 'https://s' + i + '.example.com/mcp', state })) });
+  const form = (...states: string[]): LooprailAuthorize => ({
+    id: 'authorize-1',
+    redirect: 'http://127.0.0.1:33418/callback',
+    servers: states.map((state, i) => ({ name: 's' + i, url: 'https://s' + i + '.example.com/mcp', state })),
+  });
   assert.equal(req.signIn(form('signed-in', 'failed', 'pending')).index, 1);
   assert.equal(req.signIn(form('signed-in', 'failed', 'pending')).total, 3);
   assert.equal(req.signIn(form('signed-in', 'pending', 'pending')).index, 1);
@@ -60,7 +77,12 @@ test('signIn shows the server a person acts on, else the next not signed in, of 
 });
 
 test('signInHarness shows the harness a person acts on, else the next not settled', () => {
-  const form = (...states) => ({ id: 'authorize-harness-1', redirect: '', servers: [], harnesses: states.map((state, i) => ({ name: 'h' + i, command: ['h' + i], state })) });
+  const form = (...states: string[]): LooprailAuthorize => ({
+    id: 'authorize-harness-1',
+    redirect: '',
+    servers: [],
+    harnesses: states.map((state, i) => ({ name: 'h' + i, command: ['h' + i], state })),
+  });
   assert.equal(req.signInHarness(form('signed-in', 'choose', 'pending')).index, 1);
   assert.equal(req.signInHarness(form('signed-in', 'skipped', 'pending')).index, 2);
   assert.equal(req.signInHarness(form('pending', 'waiting')).index, 1);
@@ -72,7 +94,10 @@ test('signInHarness shows the harness a person acts on, else the next not settle
 });
 
 test('harnessActions offers what HarnessActions does in protocol/events', () => {
-  const methods = [{ id: 'browser', name: 'Browser', type: 'agent' }, { id: 'login', name: 'Login', type: 'terminal', args: ['login'] }];
+  const methods: LooprailAuthorizeMethod[] = [
+    { id: 'browser', name: 'Browser', type: 'agent' },
+    { id: 'login', name: 'Login', type: 'terminal', args: ['login'] },
+  ];
   assert.deepEqual(req.harnessActions({ name: 'h', command: ['h'], state: 'choose', methods }), ['method', 'retry', 'cancel']);
   assert.deepEqual(req.harnessActions({ name: 'h', command: ['h'], state: 'failed', methods }), ['method', 'retry', 'cancel']);
   assert.deepEqual(req.harnessActions({ name: 'h', command: ['h'], state: 'failed', methods: methods.slice(0, 1) }), ['retry', 'cancel']);

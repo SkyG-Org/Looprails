@@ -1,13 +1,14 @@
 // Tests of syntax.ts: each tokenizer gives its text escaped, inside one
 // element of class hl, every character once and in order; each token is
 // the span of its class; and a masked value is one span.t-hid.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { syntax } = require('../load.js').load('common/escape', 'linemap/syntax').linemap;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { syntax } = load('common/escape', 'linemap/syntax').linemap;
 
 // text is the text of HTML as a browser reads it.
-const text = (html) =>
+const text = (html: string): string =>
   html
     .replace(/<[^>]+>/g, '')
     .replace(/&quot;/g, '"')
@@ -18,11 +19,11 @@ const text = (html) =>
 
 // tokens are the [class, text] of each span of html that holds no other
 // span.
-const tokens = (html) => [...html.matchAll(/<span class="t-([\w-]+)"[^>]*>([^<]*)<\/span>/g)].map((m) => [m[1], text(m[2])]);
-const has = (html, cls, t) => tokens(html).some(([c, x]) => c === cls && x === t);
+const tokens = (html: string): [string, string][] => [...html.matchAll(/<span class="t-([\w-]+)"[^>]*>([^<]*)<\/span>/g)].map((m) => [m[1], text(m[2])]);
+const has = (html: string, cls: string, t: string): boolean => tokens(html).some(([c, x]) => c === cls && x === t);
 
 const hidden = '‹hidden›';
-const tokenizers = ['text', 'str', 'path', 'shell', 'toml', 'json', 'markdown', 'words', 'expr'];
+const tokenizers = ['text', 'str', 'path', 'shell', 'toml', 'json', 'markdown', 'words', 'expr'] as const;
 
 const samples = [
   '',

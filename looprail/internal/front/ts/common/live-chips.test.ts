@@ -2,11 +2,19 @@
 // a screen reader hears once it copied. relative and runID in web/simple/head.go
 // draw the Simple page's header the same way: both follow head.cases.json,
 // which TestTheHeaderShowsPathsAsTheExpertPageDoes holds Go to.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { relative, runId, said } = require('../load.js').load('common/escape', 'common/kit', 'common/live-chips').chips;
-const cases = require('./head.cases.json');
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { relative, runId, said } = load('common/escape', 'common/kit', 'common/live-chips').chips;
+
+type HeadCases = {
+  relative: { name: string; path: string; root: string; rel: string }[];
+  runId: { name: string; dir: string; id: string }[];
+};
+
+const cases = JSON.parse(fs.readFileSync(new URL('./head.cases.json', import.meta.url), 'utf8')) as HeadCases;
 
 test('a path is shown as the shared cases say', () => {
   for (const c of cases.relative) assert.equal(relative(c.path, c.root), c.rel, c.name);

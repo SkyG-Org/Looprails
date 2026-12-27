@@ -1,14 +1,15 @@
-'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
+import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
+import * as path from 'node:path';
+import { loadPage } from './load.ts';
 
 // A bare import would prefer a checkout's node_modules to the shell's.
 const modules = process.env.LOOPRAIL_PAGE_MODULES;
 if (!modules || !path.isAbsolute(modules)) throw Error('LOOPRAIL_PAGE_MODULES must be an absolute directory');
+const require = createRequire(import.meta.url);
 const { JSDOM, VirtualConsole } = require(path.join(modules, 'jsdom'));
 const timers = require(path.join(modules, '@sinonjs/fake-timers'));
 const escape = require(path.join(modules, 'css.escape'));
-const { loadPage } = require('./load');
 
 const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES, 'utf8'));
 
@@ -98,4 +99,4 @@ function ship(run) {
   });
 }
 
-module.exports = { page, live, ship, fixtures };
+export { page, live, ship, fixtures };

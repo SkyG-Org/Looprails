@@ -1,18 +1,19 @@
 // Tests of live-loopback.ts: how the Line view names an item and words a
 // loop back.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { named, cutShort, short, cap, times, more, path, WIDE } = require('../../load.js').load('expert/model/live-loopback').loopback;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../../load.ts';
+
+const { named, cutShort, short, cap, times, more, path, WIDE } = load('expert/model/live-loopback').loopback;
 
 test('an item is named by its id or its title, short, and a value the run cut short as item N', () => {
   const cut = '{"base":"origin/main","merge_main":"Follow-ups for #863: JSON Schema for the --std protocol, generated from the Go types","remote":"origin/main","task":"# Follow-ups for #863: JSON Schema\\n\\n## Summary\\n\\nThe revi…';
   const whole = '{"base":"origin/main","merge_main":"Follow-ups for #863: JSON Schema for the --std protocol, generated from the Go types","remote":"origin/main"}';
-  const auto = JSON.stringify({ commit: 'c76f7b70'.repeat(5), task: 'main-checks.yml failed on main\'s last commit' });
-  const bare = { text: 'item 4', full: 'item 4', title: false, bare: true };
-  const cases = [
+  const auto = JSON.stringify({ commit: 'c76f7b70'.repeat(5), task: "main-checks.yml failed on main's last commit" });
+  const bare: looprail.loopback.Named = { text: 'item 4', full: 'item 4', title: false, bare: true };
+  const cases: { name: string; raw: string | null; want: looprail.loopback.Named }[] = [
     { name: 'a whole value with a merge_main', raw: whole, want: { text: '#863 follow-ups', full: 'Follow-ups for #863: JSON Schema for the --std protocol, generated from the Go types', title: true } },
-    { name: 'a commit and a task', raw: auto, want: { text: 'main-checks.yml failed…', full: 'main-checks.yml failed on main\'s last commit', title: true } },
+    { name: 'a commit and a task', raw: auto, want: { text: 'main-checks.yml failed…', full: "main-checks.yml failed on main's last commit", title: true } },
     { name: 'an id', raw: '{"id":412,"title":"Fix login"}', want: { text: '412', full: '412 · Fix login', title: true } },
     { name: 'a whole value with a title', raw: '{"title":"Fix #871: tests time out","zone":"b"}', want: { text: '#871 fix', full: 'Fix #871: tests time out', title: true } },
     { name: 'a title with no issue', raw: '{"name":"a"}', want: { text: 'a', full: 'a', title: true } },
@@ -42,7 +43,7 @@ test('a long name is cut, and the full one kept for the hover', () => {
 });
 
 test('a list or an object with no words never shows its JSON, and a cut one not even on hover; i counts from 0', () => {
-  const cases = [
+  const cases: { name: string; raw: string; want: looprail.loopback.Named }[] = [
     { name: 'a list of words', raw: '["eu","b"]', want: { text: 'eu/b', full: 'eu/b', title: false } },
     { name: 'a list of lists', raw: '[[1,2],[3]]', want: { text: 'item 3', full: '[[1,2],[3]]', title: false, bare: true } },
     { name: 'an object of objects', raw: '{"a":{"b":1}}', want: { text: 'item 3', full: '{"a":{"b":1}}', title: false, bare: true } },
@@ -87,8 +88,13 @@ test('a count says when earlier runs are no longer kept', () => {
 });
 
 test('a path leaves out a label equal to the one before', () => {
-  const got = path([{ step: 'single-ticket', text: 'main/878', full: 'main/878' }, { step: 'code', text: '#863 follow-ups', full: 'a' }, { step: 'implement', text: '#863 follow-ups', full: 'b' }, { step: 'x', text: '', full: '' }]);
-  assert.deepEqual(got.map(p => p.text), ['main/878', '#863 follow-ups', '', '']);
+  const got = path([
+    { step: 'single-ticket', text: 'main/878', full: 'main/878' },
+    { step: 'code', text: '#863 follow-ups', full: 'a' },
+    { step: 'implement', text: '#863 follow-ups', full: 'b' },
+    { step: 'x', text: '', full: '' },
+  ]);
+  assert.deepEqual(got.map((p) => p.text), ['main/878', '#863 follow-ups', '', '']);
   assert.equal(got[2].full, 'b');
 });
 

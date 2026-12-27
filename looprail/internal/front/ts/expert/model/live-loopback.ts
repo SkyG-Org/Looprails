@@ -1,5 +1,5 @@
 // live-loopback is how the Line view words an item and a loop back, with no
-// page under it, so Node tests it (live-loopback.test.js). live-model names
+// page under it, so Node tests it (live-loopback.test.ts). live-model names
 // items with it and live-rows.js draws the round timelines of the gates
 // that sent an item's run back.
 //

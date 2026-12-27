@@ -1,9 +1,10 @@
 // Tests of mcpapp/model.ts: pure JSON-RPC payload parsing, input coercion,
 // draft state preservation and sign-in harness helpers.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { authorize, mcpapp } = require('../load.js').load(
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { authorize, mcpapp } = load(
   'common/escape',
   'common/values',
   'common/json',
@@ -79,14 +80,14 @@ test('draft state preserves raw text and drops undefined values on clear', () =>
     { id: 'c', selected: true },
   ];
   const picked = mcpapp.pickedOf(d1, opts);
-  assert.deepEqual(picked, { a: true, c: true });
+  assert.deepEqual<Record<string, boolean>>(picked, { a: true, c: true });
   picked.a = false;
   picked.b = true;
-  assert.deepEqual(mcpapp.pickedOf(d1, opts), { a: false, b: true, c: true });
+  assert.deepEqual<Record<string, boolean>>(mcpapp.pickedOf(d1, opts), { a: false, b: true, c: true });
 });
 
 test('authorize helpers and harnessActionLabel follow sign-in rules', () => {
-  const auth = {
+  const auth: looprail.authorize.Form = {
     harnesses: [
       { name: 'done', state: 'signed-in' },
       {
@@ -103,6 +104,7 @@ test('authorize helpers and harnessActionLabel follow sign-in rules', () => {
     ],
   };
   const h = authorize.actingHarness(auth);
+  assert.ok(h);
   assert.equal(h.name, 'codex');
   assert.deepEqual(authorize.harnessActions(h), ['paste', 'input', 'skip', 'retry', 'cancel']);
   assert.equal(mcpapp.harnessActionLabel('retry', h), 'Start again');

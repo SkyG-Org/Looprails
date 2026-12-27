@@ -1,7 +1,6 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { ship } = require('../../dom');
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ship } from '../../dom.js';
 
 test('a refused reply belongs to its question and keeps its draft', () => ship(async ({ w, $, button, edit, posts, send, answer, tick }) => {
   const box = () => $('.lrc-sheet textarea');

@@ -13,7 +13,7 @@
 // defined as this file is read, so they can register at once.
 //
 // Store is the part that turns the run's messages into its views, with no
-// page under it, so Node tests it (live.test.js): it tells the page what
+// page under it, so Node tests it (live.test.ts): it tells the page what
 // changed through the Hooks it is made with.
 //
 //   design()              The run's design event, as the runner sent it,

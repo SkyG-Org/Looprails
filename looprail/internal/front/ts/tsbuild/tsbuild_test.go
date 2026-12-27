@@ -13,10 +13,12 @@ func page(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for name, src := range map[string]string{
-		"page/tsconfig.json": `{"compilerOptions": {"rootDir": "..", "outDir": "../../out/gen"}, "include": ["**/*.ts", "../common/**/*.ts"]}`,
+		"page/tsconfig.json": `{"compilerOptions": {"rootDir": "..", "outDir": "../../out/gen"}, "include": ["**/*.ts", "../common/**/*.ts"], "exclude": ["**/*.test.ts", "../common/**/*.test.ts"]}`,
 		"page/a.ts":          "a",
+		"page/a.test.ts":     "ta",
 		"page/sub/b.ts":      "b",
 		"common/c.ts":        "c",
+		"common/c.test.ts":   "tc",
 		"other/d.ts":         "d",
 	} {
 		p := filepath.Join(root, "ts", filepath.FromSlash(name))
@@ -75,11 +77,13 @@ func TestTheHashFollowsTheSourcesAPageCompiles(t *testing.T) {
 	if err := Stale(dir, before); err != nil {
 		t.Errorf("fresh scripts are stale: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "..", "other", "d.ts"), []byte("d2"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Stale(dir, before); err != nil {
-		t.Errorf("a file the page does not compile made it stale: %v", err)
+	for _, name := range []string{"../other/d.ts", "a.test.ts", "../common/c.test.ts"} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte("changed"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Stale(dir, before); err != nil {
+			t.Errorf("a file the page does not compile (%s) made it stale: %v", name, err)
+		}
 	}
 	for _, name := range []string{"sub/b.ts", "../common/c.ts", "tsconfig.json"} {
 		p := filepath.Join(dir, filepath.FromSlash(name))

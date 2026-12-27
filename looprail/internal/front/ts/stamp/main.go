@@ -207,18 +207,27 @@ func fromHere(p string) (string, error) {
 	return filepath.Rel(here, abs)
 }
 
-// prune removes each .js of out that no .ts of root compiles to, as tsc
-// lays them out: out/<path>.js from root/<path>.ts.
+// prune removes each .js or .d.ts of out that no .ts of root compiles to,
+// as tsc lays them out: out/<path>.js and out/<path>.d.ts from root/<path>.ts.
 func prune(root, out string) error {
 	return filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(p) != ".js" {
+		if err != nil || d.IsDir() {
 			return err
 		}
-		rel, err := filepath.Rel(out, p)
+		var stem string
+		switch {
+		case strings.HasSuffix(p, ".d.ts"):
+			stem = strings.TrimSuffix(p, ".d.ts")
+		case strings.HasSuffix(p, ".js"):
+			stem = strings.TrimSuffix(p, ".js")
+		default:
+			return nil
+		}
+		rel, err := filepath.Rel(out, stem)
 		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(root, strings.TrimSuffix(rel, ".js")+".ts")); err == nil {
+		if _, err := os.Stat(filepath.Join(root, rel+".ts")); err == nil {
 			return nil
 		} else if !os.IsNotExist(err) {
 			return err

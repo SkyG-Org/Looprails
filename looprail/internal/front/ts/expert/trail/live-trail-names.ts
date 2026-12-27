@@ -1,6 +1,6 @@
 // live-trail-names is how the jump index of live-trail says the
 // items of its entries, with no page under it, so Node tests it
-// (live-trail-names.test.js).
+// (live-trail-names.test.ts).
 //
 //   named(label)        { text, raw }: a label that is a JSON value says its
 //                       step, else its branch, else its first words, and

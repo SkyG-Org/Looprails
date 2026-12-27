@@ -1,7 +1,6 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { page } = require('../../dom');
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { page } from '../../dom.js';
 
 test('classic scripts share only their own window and clock', async () => {
   let previous;

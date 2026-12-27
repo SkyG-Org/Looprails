@@ -1,12 +1,13 @@
 // Tests of words.ts: schemaWords writes a schema as written in a few
 // words.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { words } = require('../load.js').load('linemap/data', 'linemap/layout', 'linemap/words').linemap;
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const { words } = load('linemap/data', 'linemap/layout', 'linemap/words').linemap;
 
 test('a schema in words', () => {
-  for (const [schema, want] of [
+  const cases: [unknown, string][] = [
     [{ type: 'string', minLength: 1 }, 'string minLength 1'],
     [{ type: 'integer', minimum: 1 }, 'integer ≥ 1'],
     [{ type: 'number', minimum: 0, maximum: 1 }, 'number ≥ 0, ≤ 1'],
@@ -27,6 +28,6 @@ test('a schema in words', () => {
     [false, ''],
     [null, ''],
     ['string', ''],
-  ])
-    assert.equal(words.schemaWords(schema), want, JSON.stringify(schema));
+  ];
+  for (const [schema, want] of cases) assert.equal(words.schemaWords(schema), want, JSON.stringify(schema));
 });

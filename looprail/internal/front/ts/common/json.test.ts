@@ -1,11 +1,22 @@
 // Tests of json.ts: the markup of each case of json.cases.json, which Go's
 // TestJSONFollowsTheSharedCases in render holds render/json.go to too, and
 // the helpers a line uses.
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const J = require('../load.js').load('common/escape', 'common/kit', 'common/values', 'common/json').json;
-const cases = require('./json.cases.json');
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import { test } from 'node:test';
+import { load } from '../load.ts';
+
+const J = load('common/escape', 'common/kit', 'common/values', 'common/json').json;
+
+type JSONCase = {
+  name: string;
+  value: unknown;
+  opts?: looprail.json.Opts;
+  component?: looprail.json.ValueOpts;
+  html: string;
+};
+
+const cases = JSON.parse(fs.readFileSync(new URL('./json.cases.json', import.meta.url), 'utf8')) as JSONCase[];
 
 test('each shared case draws its markup', () => {
   for (const c of cases) assert.equal(c.component ? J.value(c.value, c.component) : J.html(c.value, c.opts), c.html, c.name);
@@ -16,14 +27,14 @@ test('nothing draws nothing', () => {
 });
 
 test('a value fits inline up to WIDE characters of compact JSON', () => {
-  const fits = (n) => J.html({ k: 'x'.repeat(n - 8) }).startsWith('<span class="jt jt-line"');
+  const fits = (n: number): boolean => J.html({ k: 'x'.repeat(n - 8) }).startsWith('<span class="jt jt-line"');
   assert.equal(fits(J.WIDE), true);
   assert.equal(fits(J.WIDE + 1), false);
 });
 
 test('folds start open to OPEN levels, and open says how many', () => {
   const deep = { a: { b: { c: { d: 'y'.repeat(90) } } } };
-  const open = (o) => (J.html(deep, o).match(/<details class="jt-n"[^>]*\bopen>/g) || []).length;
+  const open = (o?: looprail.json.Opts): number => (J.html(deep, o).match(/<details class="jt-n"[^>]*\bopen>/g) || []).length;
   assert.equal(open(), J.OPEN);
   assert.equal(open({ open: 0 }), 0);
   assert.equal(open({ open: 9 }), 4);
@@ -96,7 +107,7 @@ test('summary is a list by its count and its first items, cut to a line', () => 
 });
 
 test('a value is long when its line does not hold it whole, or it is a secret', () => {
-  const long = (v, name) => J.long(J.lineOf(v, name), v, name);
+  const long = (v: unknown, name?: string): boolean => J.long(J.lineOf(v, name), v, name);
   const word = 'word '.repeat(8) + 'x'.repeat(60);
   assert.equal(long([word, 'b']), true);
   assert.equal(long(['b', word]), true);
@@ -110,9 +121,15 @@ test('a value is long when its line does not hold it whole, or it is a secret', 
 });
 
 test('the viewer gets a string cut to TEXT, and a value over MOST bounded, one level open', () => {
-  const v = (h) => J.parse(h.match(/data-v="([^"]*)"/)[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+  const v = (h: string): unknown => {
+    const m = h.match(/data-v="([^"]*)"/);
+    assert.ok(m);
+    return J.parse(m[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+  };
   const text = 'word '.repeat(1000);
-  assert.equal(Array.from(v(J.value(text))).length <= J.TEXT, true);
+  const parsedText = v(J.value(text));
+  assert.equal(typeof parsedText, 'string');
+  assert.equal(Array.from(parsedText as string).length <= J.TEXT, true);
   const big = Array.from({ length: 3000 }, (_, i) => ({ n: i, s: 'y'.repeat(30) }));
   const h = J.value(big);
   assert.equal(h.includes('data-open="1"'), true);
