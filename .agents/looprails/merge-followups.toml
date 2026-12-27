@@ -26,7 +26,11 @@ max_parallel = 8
 [agents.followup-verifier]
 lifetime = "item"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-carbon-medium" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-carbon",
+    config = { thought_level = "medium" }
+  },
   { provider = "claude", model = "sonnet" },
   { provider = "grok", model = "grok-4.7" },
 ]
@@ -34,7 +38,11 @@ llm = [
 [agents.followup-grouper]
 lifetime = "step"
 llm = [
-  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-neon",
+    config = { thought_level = "high" }
+  },
   { provider = "claude", model = "fable", config = { effort = "high" } },
   {
     provider = "codex",
