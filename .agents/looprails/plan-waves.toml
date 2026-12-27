@@ -46,6 +46,7 @@ max_parallel = 6
 [agents.planner]
 lifetime = "step"
 llm = [
+  { command = ["agy", "acp"], model = "gemini-4-neon-high" },
   { provider = "claude", model = "fable", config = { effort = "high" } },
   {
     provider = "codex",
@@ -61,6 +62,10 @@ llm = [
 
 [agents.operator]
 lifetime = "run"
+
+[[agents.operator.llm]]
+command = ["opencode", "acp"]
+model = "opencode-go/glm-5.3-flash"
 
 [[agents.operator.llm]]
 command = ["cmd", "acp"]
