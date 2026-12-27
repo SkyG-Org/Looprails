@@ -127,11 +127,11 @@ A module that decides with no page under it has its tests beside it, as `<name>.
 
 Run `looprail-dev test affected` in the dev shell. For a narrow run, use `looprail-dev test unit -n 1 -r 'Test(Live|Simple|Line|Row)Components$' ./internal/front/render ./internal/front/web/simple ./internal/front/linemap`. The web check runs the same tests with the browser tests.
 
-The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`. Only the Node child gets that module path. Re-enter the shell after a dependency change. No test installs packages. CI fails if Node or the pinned modules are missing.
+The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`, passing that module path only to the Node child. Re-enter the shell after a dependency change; no test installs packages. CI fails if Node or the pinned modules are missing.
 
 - Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows.
 - `dom.js` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
-- The component window sets `data-component` on the document element. Shared scenarios use this to separate assertions. A component can check which element a key selects, which nodes a redraw replaces and what the page posts. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
+- The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
 - [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
 
 ### Replaying a reduction
@@ -150,11 +150,13 @@ To keep a group in Chromium, enable its name in `browsertest.Replay` independent
 
 ### Which test covers a change
 
-Each pair used the same generated fixture and faulty script in the original Chromium check and the replacement. Both passed before injection. **Both failed** means that each rejected the named fault. The first comparisons used the scripts at `3562b31f` with the component proofs before removal. **Review** marks comparisons repeated or added on `4aa9cf4f` with these changes. The controls were temporary edits to generated fixtures.
+Each pair ran the original Chromium check and its replacement on the same generated fixture and temporary faulty script, after both passed before injection. **Both failed** means each rejected the named fault.
+
+The initial comparisons used the scripts at `3562b31f` with the component proofs before removal. **Review** marks comparisons repeated or added on `4aa9cf4f` with these changes.
 
 #### Line map
 
-The two walks in `linemap/map_test.go` use `testdata/checks/keys.js`. Both suites now share the control assertions. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below are in `linemap/testdata/checks/rows.js`.
+The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.js`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.js`.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
@@ -212,7 +214,7 @@ The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.to
 
 Requests, Ask and Ask Human still run at 390×844 and 1440×1000. Requests keeps q1 through refusal, Escape, reopen and Ctrl+Enter, the checkpoint's Continue, and the q6/q7 handoff. The component owns the c2 Start over permutation.
 
-Confirm runs at 390×844 and 1400×1000. It keeps the c2 edited review and refusal, c3 JSON editor, c6 busy dismissal, c11 checkpoint handoff, command line, inputs and Cancel. The component owns the c4 empty required field. Migration and reload retain their browser tests.
+Confirm runs at 390×844 and 1400×1000, keeping the c2 edited review and refusal, c3 JSON editor, c6 busy dismissal, c11 checkpoint handoff, command line, inputs and Cancel. The component owns the c4 empty required field. Migration and reload retain their browser tests.
 
 ### Simple and Gen cases kept in Chromium
 
@@ -229,7 +231,7 @@ None of these has a matching component journey with the same fault demonstrated.
 
 ### Migration evidence and pending benchmarks
 
-The runner comparison used the same four generated cases for both runners. Both caught stale record replacement, a wrong clipboard path, replacement of an identical part and loss of a refused draft. Cold runs took 1.298 s with Node and 2.624 s with Jest. Jest removed no clock, response or isolation helper, so the shell supplies only the Node runner and its dependencies.
+Both runners ran the same four generated cases and caught stale record replacement, a wrong clipboard path, replacement of an identical part and loss of a refused draft. Cold runs took 1.298 s with Node and 2.624 s with Jest. Jest removed no clock, response or isolation helper, so the shell supplies only the Node runner and its dependencies.
 
 The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
 
@@ -247,7 +249,7 @@ The review used fresh Node processes with `--test-randomize`, seeds 1 through 30
 
 After the last nested navigation changes, the 24 multi-file inputs and the visual rows passed another 30 runs each with the same order scheme. The served update and header focus tests each passed 15 Chromium runs with Go shuffle seed 33 and 15 with seed 44. A warm `TestSimpleComponents` cache hit became a fresh run after touching either `dom.js` or `load.js`.
 
-The local web samples used a 32-CPU host. Each passed on the first attempt with no retries or timeouts. Cache and load were uncontrolled. The review run used the shell's Node and the Nix output for the pinned modules, with `LOOPRAIL_PAGE_MODULES` set explicitly because the shell predated the lock file.
+The local web samples ran on a 32-CPU host with uncontrolled cache and load. Each passed on the first attempt with no retries or timeouts. The review run used the shell's Node and the Nix output for the pinned modules, with `LOOPRAIL_PAGE_MODULES` set explicitly because the shell predated the lock file.
 
 | Local sample | Web | Render | Line map excluding walks | Keyboard | Reduced motion | Walks combined | Simple | CPU time | Peak child RSS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -255,9 +257,9 @@ The local web samples used a 32-CPU host. Each passed on the first attempt with 
 | Before review | 81.20 s | 21.647 s | 20.067 s | 9.258 s | 1.417 s | 10.675 s | 7.670 s | 491.58 s | 1,308,976 KiB |
 | Review | 95.02 s | 21.472 s | 34.141 s | 9.144 s | 1.474 s | 10.618 s | 7.410 s | 640.06 s | 1,234,924 KiB |
 
-The review run kept 102 browser walk loads. The added time over the earlier migration sample was concentrated in the line map outside the browser walks. The component suite now exercises the spotlight at both widths and renders 16 layer combinations. It batches inputs into four Go subtests and reuses layer coverage for identical file definitions within each batch. CPU time rose from the earlier migration sample and remained below the original local sample.
+The review run kept 102 browser walk loads, with the added time over the earlier migration sample concentrated in the line map outside the browser walks. The component suite exercises the spotlight at both widths and renders 16 layer combinations, batching inputs into four Go subtests that reuse layer coverage for identical file definitions within each batch. CPU time rose from the earlier migration sample and remained below the original local sample.
 
-Performance graduation is deferred. Ten alternating pairs of the original and integrated revisions on the same slow-runner class remain pending. Keep the site matrix, five-minute Go timeout and single check retry unchanged. Use each revision's dev shell with matching load and cache conditions.
+Performance graduation is deferred until ten alternating pairs of the original and integrated revisions run on the same slow-runner class. Keep the site matrix, five-minute Go timeout and single check retry unchanged. Use each revision's dev shell with matching load and cache conditions.
 
 For each `looprail-dev check web`, save any `.tmp/checks/web.flaky` or `web.failure` before the next run. Record first failures, retries, timeouts, package and total times, both walks and their sum, navigations, CPU time and peak memory. Report incomplete attempts separately.
 

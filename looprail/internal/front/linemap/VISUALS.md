@@ -265,7 +265,9 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 ## Representative keyboard walks
 
-`TestWalkSelection` checks this selection against the generated definitions. Both modes use 390×844 and 1440×1000. A normal walk shares the smoke load of its file. `TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.js` for every input at both widths. It follows nested addresses and renders all 16 layer combinations for each distinct file at each width. It checks the toggles, zones, badges, state marks and lifetime rails. The browser checks the actual viewport, reading order, Tab eligibility, stops and fit of every input, including nested dives.
+`TestWalkSelection` checks this selection against the generated definitions at 390×844 and 1440×1000, with each normal walk sharing its file's smoke load. In Chromium, every input checks the actual viewport, reading order, Tab eligibility, stops and fit, including nested dives.
+
+`TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.js` for every input at both widths. It follows nested addresses, renders all 16 layer combinations per distinct file at each width, and checks toggles, zones, badges, state marks and lifetime rails.
 
 | Feature | File | Motion |
 | --- | --- | --- |
@@ -280,9 +282,9 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 ## Visual row owners
 
-`TestEachRowIsDrawn` owns every shipped row in Chromium except those listed for `TestRowComponents` alone. L15 describes the unshipped signal arrow and has no test. The rows below also run in `TestRowComponents` on each file and folder at both widths. The component checks read markup and addresses. Chromium keeps the checks of position, size, colour, scrolling, navigation and focus.
+`TestEachRowIsDrawn` owns every shipped row in Chromium except those listed for `TestRowComponents` alone, while L15 describes the unshipped signal arrow and has no test. The rows below also run in `TestRowComponents` on every file and folder at both widths, checking markup and addresses. Chromium keeps position, size, colour, scrolling, navigation and focus.
 
-H1, H5, Z1 and U14 stay in `TestEachRowIsDrawn` alone. For T3, Chromium checks the visible child heading and its fit after a dive. The component checks the heading text and markup. For V1, Chromium opens Source for each step and requires visible content. The component checks the exact source spans, gutters and masks.
+H1, H5, Z1 and U14 stay in `TestEachRowIsDrawn` alone. For T3, Chromium checks the visible child heading and its fit after a dive while the component checks the heading text and markup. For V1, Chromium opens Source for each step and requires visible content while the component checks the exact source spans, gutters and masks.
 
 | Owner | Rows |
 | --- | --- |

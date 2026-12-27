@@ -1,7 +1,8 @@
 // Package browsertest runs page tests in one headless Chromium per test
-// binary: a page passes when its checks mark the body data-test="passed",
-// and fails with its data-failure text. Only tests import it. Headless
-// Chromium for every page's tests goes through it.
+// binary and component tests in Node with jsdom: a browser page passes when
+// its checks mark the body data-test="passed", and fails with its
+// data-failure text. Only tests import it. Headless Chromium and jsdom
+// component runs for every page's tests go through it.
 //
 // A test binary starts its Chromium on the first page a test opens and
 // drives it with chromedp. The TestMain of each package that opens pages
@@ -12,10 +13,17 @@
 // or a package opens every page in the one Shared profile of its test
 // binary, which saves the cost of a context per page. A Tab loads one page
 // after another in one tab, which saves the cost of a tab per page.
-// Dark mode and reduced motion are emulated per tab with Dark and
-// ReducedMotion, never set as browser flags. SiteHost resolves to this
-// machine, so a page served at http://looprails.io:<port>/ is served as
-// the site.
+// Dark mode, reduced motion and exact viewport sizing are emulated per tab
+// with Dark, ReducedMotion and ExactViewport, never set as browser flags.
+// SiteHost resolves to this machine, so a page served at
+// http://looprails.io:<port>/ is served as the site.
+//
+// Components runs a suite of *.component.js tests in Node against
+// Go-generated fixtures, using the pinned jsdom modules named by
+// LOOPRAIL_PAGE_MODULES; it skips locally when node or LOOPRAIL_PAGE_MODULES
+// is unset and fails in CI. Replay reports whether a comma-separated group
+// name is set in LOOPRAIL_BROWSER_REPLAY so migrated browser assertions can
+// run alongside their component proofs.
 //
 // A page test that shares no files, server or global state calls
 // t.Parallel(). At most half of GOMAXPROCS tabs, and at least two, run at
