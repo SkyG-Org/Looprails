@@ -10,6 +10,7 @@ addEventListener('load', () => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
   const d = JSON.parse($('#looprail-definition').textContent);
+  const replay = new URLSearchParams(location.search);
   const firstKey = d.folder ? (d.folder.entries.find((e) => e.key && d.files[e.key]) || {}).key || '' : d.root;
   const root = d.files[firstKey];
   const none = d.folder ? d.folder.path : '';
@@ -1215,7 +1216,7 @@ addEventListener('load', () => {
       await tick();
       try {
         if (!shown(head)) return 'dived in, the Line map has no head';
-        return fits('with the head of a child');
+        return (replay.has('map-rows') && childHeader()) || fits('with the head of a child');
       } finally {
         await home();
       }
@@ -2398,7 +2399,14 @@ addEventListener('load', () => {
     },
     V1: (id, view, s) => {
       if (view !== 'toml') return insp().querySelector('figure.srcf') ? 'the Card view shows lines of the file' : '';
-      if (!s || !component) return '';
+      if (!s) return '';
+      if (!component) {
+        const place = looprail.linemap.app.current();
+        if (!place.card || place.view !== 'toml' || place.sel !== id) return 'Source did not open for ' + id;
+        const content = insp().querySelector(s.source_span ? 'figure.srcf pre.code' : '.card > .empty');
+        if (!content || !shown(content)) return 'Source did not open the expected view';
+        if (!replay.has('detail-rows')) return '';
+      }
       return figures([s.source_span], 'The step');
     },
     V2: (id, view) => {
@@ -2471,7 +2479,6 @@ addEventListener('load', () => {
     }
   };
   const semantic = {
-    H1: rows.H1,
     B3: () => {
       const el = $('#lm-strip');
       if (!root) return '';
@@ -2503,7 +2510,6 @@ addEventListener('load', () => {
       }
       return '';
     },
-    Z1: rows.Z1,
     G2: () => {
       if (!root) return '';
       return opened(() => {
@@ -2554,7 +2560,6 @@ addEventListener('load', () => {
         const lis = [...g.querySelectorAll('.list > li')];
         return is('the temp folders', lis.map((li) => li.querySelector('.inname').textContent).join(), want.join()) || (lis.every((li) => li.querySelector('.type').textContent === 'environment variable of every step') ? '' : 'a temp folder does not say it is a variable of every step');
       }),
-    U14: rows.U14,
     P4: () => {
       if (!root) return '';
       looprail.linemap.app.setPage('map');
@@ -2568,13 +2573,22 @@ addEventListener('load', () => {
     },
     K4: () => checkCards('card', cardChecks.K4),
     V1: () => checkCards('toml', cardChecks.V1),
-    H5: rows.H5,
-    T3: childHeader,
+    T3: async () => {
+      if (!dive) return '';
+      location.hash = '#map&at=' + encodeURIComponent(dive.name);
+      await tick();
+      document.body.dataset.dived = dive.name;
+      return childHeader();
+    },
   };
 
   setTimeout(async () => {
     const out = {};
-    for (const [id, check] of Object.entries(component ? semantic : rows)) {
+    // Replay the map checks before the browser navigates away from the
+    // initial line. State and Setup open their own pages.
+    const extra = group => replay.getAll(group).map(id => [id, semantic[id]]);
+    const checks = component ? Object.entries(semantic) : [...extra('map-rows'), ...Object.entries(rows), ...extra('detail-rows')];
+    for (const [id, check] of checks) {
       try {
         const result = await check();
         out[id] = typeof result === 'string' ? result : 'missing check result';

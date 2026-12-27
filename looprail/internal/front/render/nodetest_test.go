@@ -25,10 +25,14 @@ func TestPageModulesInNode(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
+	if _, err := os.Stat("../ts/load.js"); err != nil {
+		t.Fatal(err)
+	}
 	var tests []string
 	err = filepath.WalkDir(filepath.Join("..", "ts"), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".test.js") {
 			tests = append(tests, p)
+			_, err = os.Stat(p)
 		}
 		return err
 	})
@@ -47,5 +51,5 @@ func TestLiveComponents(t *testing.T) {
 		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
 	}
 	t.Parallel()
-	browsertest.Components(t, "../ts/expert/*", fixtures)
+	browsertest.Components(t, "../ts", "expert/*", fixtures)
 }

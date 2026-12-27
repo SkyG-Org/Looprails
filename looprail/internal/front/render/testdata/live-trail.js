@@ -232,6 +232,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  await tap($('.tr-scope .tr-x'));
  check(T.scope() === '' && tops().length === 5, 'the bar did not widen to the run');
 
+ const line = $('.railhost .line');
  if (!component) {
  // ---- follow-live: scrolling up pauses it, the pill or the bottom resume it ----
  const more = (n, from) => Array.from({ length: n }, (_, i) => rec(14 + (from + i) * 0.01, 'check', 'shell', 'call', 'sh rollout.sh check c10 #' + (from + i), { item: 10, loop: 2, data: { index: 100 + from + i } }));
@@ -259,7 +260,6 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(T.follow(), 'reaching the bottom did not resume');
 
  // ---- a click opens the node on the Line with the fitting detail ----
- const line = $('.railhost .line');
  const tlsOut = () => $$('.tr-r', sec('check[1]', 1))[1];
  click(tlsOut());
  await until(() => M.sel.get('check') === 0, 'the run switch flipped to run 1');
@@ -277,11 +277,13 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(zonesView && T.selected().id === selBefore && T.follow() && drawn === n1 && M.sel.get('check') === 0 && zonesIn.isConnected, 'the input chip of us also pressed its row: ' + [!!zonesView, T.selected().id, T.follow(), drawn - n1]);
  click($('.jv-close', zonesView));
  T.follow(false);
+ }
  // A row of a folded item: c3 passed in run 2, behind the fold of ten.
  await push({ type: 'record', record: rec(16, 'check', 'shell', 'call', "sh rollout.sh check 'c3' again", { item: 3, loop: 2, data: { index: 77 } }) });
  await tap($('[data-act="quiet"]', sec('check', 2)));
  await tap($('[data-act="fold"]', ep('check[3]', 2)));
  await until(() => $('.tr-r', sec('check[3]', 2)), 'the row of c3');
+ if (!component) {
  check(!$('.rl-r[data-node="check[3]"]', line), 'c3 is not folded on the Line');
  click($$('.tr-r', sec('check[3]', 2)).pop());
  await until(() => M.sel.get('check') === undefined && $('.rl-r[data-node="check[3]"]', line), 'c3 unfolded on the Line');
@@ -332,7 +334,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  for (let i = 294; i < 300; i++) for (let j = 0; j < 80; j++) burst.push(rec(21 + j * 0.01, 'check', 'shell', 'call', 'x' + i + ' #' + j, { item: i, loop: 2, data: { index: 5000 + i * 100 + j } }));
  const lines2 = {};
  for (let i = 294; i < 300; i++) lines2[i] = [{ item: i, kind: 'log', text: 'x' + i + ' runs' }];
- if (!component) await tap($('[data-act="quiet"]', sec('check', 2)));
+ await tap($('[data-act="quiet"]', sec('check', 2)));
  check(!kids('check', 2).includes('check[3]~2'), 'the quiet items did not fold again');
  await send({ type: 'step', step: view('check', 'running', { loops: 2, started: at(20), labels: many, begun: begun2, attempts: [run1], items, lines: lines2 }) });
  // The step's own drawing is done before the burst is counted.
@@ -351,7 +353,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(kids('check', 2).length === 10, 'the 300 items show ' + kids('check', 2).length + ' items');
  const rowsDrawn = $$('.lp .tr-r').length, headers = $$('.lp .tr-h').length;
  check(rowsDrawn <= 300 && rowsDrawn >= 150 && headers < 80, 'the trail draws ' + rowsDrawn + ' rows and ' + headers + ' headers');
- if (component) {
+ if (component || document.documentElement.hasAttribute('data-replay')) {
   // Asked for every earlier row of the running items, it still draws at most 300.
   for (let n = 0; n < 3; n++) for (let i = 294; i < 300; i++) {
    const b = $(':scope > .tr-gap [data-act="earlier"]', sec('check[' + i + ']', 2));
@@ -359,7 +361,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   }
   const most = $$('.lp .tr-r').length;
   check(most <= 300 && most > rowsDrawn && $$('.lp .tr-gap [data-act="show"]').length, 'with every earlier row asked for, the trail draws ' + most + ' rows');
-  return pass();
+  if (component) return pass();
  }
  // The index names x292 by its branch, cut in the middle, and its raw
  // value is a chip, {…}, that opens it in the value viewer.

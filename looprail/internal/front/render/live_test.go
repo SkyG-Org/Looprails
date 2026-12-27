@@ -172,6 +172,9 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 		if err != nil {
 			t.Fatal(err)
 		}
+		if browsertest.Replay(strings.TrimSuffix(strings.TrimPrefix(name, "live-"), ".js")) {
+			head.WriteString(`<script>document.documentElement.dataset.replay = '';</script>`)
+		}
 		head.WriteString("<script>")
 		head.Write(b)
 		head.WriteString("</script>")

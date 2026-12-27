@@ -134,7 +134,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  if (!component) check(body.scrollHeight - body.scrollTop - body.clientHeight < 24, 'G did not scroll to the bottom');
 
  // ---- [ and ] move between episodes ----
- if (component) {
+ if (component || document.documentElement.hasAttribute('data-replay')) {
   press('g'); press('g');
   press(']');
   check(sel().header && sel().el === $$('.lp .tr-host [data-ep][data-key]')[1], '] went to ' + (sel().el && sel().el.outerHTML.slice(0, 120)));

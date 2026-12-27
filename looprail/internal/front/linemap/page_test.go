@@ -259,7 +259,7 @@ func TestRowComponents(t *testing.T) {
 	}
 	definitions := componentDefinitions(t, drawn)
 	t.Parallel()
-	browsertest.Components(t, "../ts/linemap/rows", map[string]any{
+	browsertest.Components(t, "../ts", "linemap/rows", map[string]any{
 		"definitions": definitions, "page": string(drawn[0].page), "widths": widths,
 		"checks": read(t, filepath.Join(pkgDir, "testdata", "checks", "rows.js")), "ids": rowIDs(t, "semantic"),
 	})
@@ -279,6 +279,17 @@ func TestEachRowIsDrawn(t *testing.T) {
 	)
 	dived := map[string]bool{}
 	registered := rowIDs(t, "rows")
+	query := url.Values{}
+	for _, id := range rowIDs(t, "semantic") {
+		group := "map-rows"
+		if strings.HasPrefix(id, "SP") || strings.HasPrefix(id, "U") || strings.HasPrefix(id, "V") {
+			group = "detail-rows"
+		}
+		if browsertest.Replay(group) && !slices.Contains(registered, id) {
+			registered = append(registered, id)
+			query.Add(group, id)
+		}
+	}
 	drawnPages := pages(t)
 	t.Parallel()
 	t.Run("pages", func(t *testing.T) {
@@ -286,7 +297,7 @@ func TestEachRowIsDrawn(t *testing.T) {
 			for _, size := range widths {
 				t.Run(p.name+"@"+size, func(t *testing.T) {
 					t.Parallel()
-					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.js", nil, ""), browsertest.ExactViewport))
+					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.js", query, ""), browsertest.ExactViewport))
 					m := bodyAttr("rows").FindStringSubmatch(tag)
 					if m == nil {
 						t.Fatalf("the checks wrote no rows: %s", tag)

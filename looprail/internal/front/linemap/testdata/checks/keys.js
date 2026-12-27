@@ -17,7 +17,8 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
-  const tick = () => new Promise((r) => setTimeout(r, 30));
+  const component = document.documentElement.hasAttribute('data-component');
+  const tick = () => component ? Promise.resolve() : new Promise((r) => setTimeout(r, 30));
   const stops = () => $$('#lm-page-map .lm-map .st.stop');
   const focused = () => document.activeElement?.dataset?.step;
   const stopOf = (id) => stops().find((b) => b.dataset.step === id);
@@ -73,13 +74,15 @@
     want('the pick after a move', sel(), order[1]);
     want('the focus after a move', focused(), order[1]);
     want('the stops pressed', $$('#lm-page-map .st.stop[aria-pressed="true"]').map((b) => b.dataset.step).join(), order[1]);
-    $('#theme-open').click();
-    await tick();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await tick();
-    want('the pick after Escape in the Theme dialog', sel(), order[1]);
-    $('dialog[open] [data-thm-close]').click();
-    await tick();
+    if (!component) {
+      $('#theme-open').click();
+      await tick();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await tick();
+      want('the pick after Escape in the Theme dialog', sel(), order[1]);
+      $('dialog[open] [data-thm-close]').click();
+      await tick();
+    }
     stops()
       .find((b) => b.dataset.step === order[1])
       .focus();
@@ -184,7 +187,7 @@
     await tick();
     want('the focus on a neighbour after a redraw', focused(), order[1]);
     want('the focus after a redraw is on a stop', document.activeElement.matches('.st.stop'), true);
-    if (document.activeElement.matches(':focus-visible')) want('the opacity of a focused stop', getComputedStyle(document.activeElement).opacity, '1');
+    if (!component && document.activeElement.matches(':focus-visible')) want('the opacity of a focused stop', getComputedStyle(document.activeElement).opacity, '1');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) still();
     strip('clear').click();
     await tick();

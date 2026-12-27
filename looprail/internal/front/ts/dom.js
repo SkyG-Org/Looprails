@@ -22,6 +22,7 @@ async function page(html, run, width = 1440, definition) {
   w.XMLHttpRequest = w.WebSocket = class { constructor() { blocked(); } };
   w.CSS = { escape: require('css.escape') };
   w.innerWidth = width;
+  w.innerHeight = width === 390 ? 844 : 1000;
   if (definition) {
     w.document.getElementById('looprail-definition').textContent = JSON.stringify(definition);
     const clientWidth = Object.getOwnPropertyDescriptor(w.Element.prototype, 'clientWidth').get;
@@ -51,8 +52,8 @@ async function page(html, run, width = 1440, definition) {
   }
 }
 
-function live(name, run) {
-  return page(fs.readFileSync(fixtures[name], 'utf8'), run);
+function live(name, run, width) {
+  return page(fs.readFileSync(fixtures[name], 'utf8'), run, width);
 }
 
 // Hold reply posts until the test supplies the server response. The

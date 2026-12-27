@@ -33,11 +33,12 @@
       const ok = wide ? ax < bx - 1 || (Math.abs(ax - bx) <= 1 && a.top < b.top) : a.top < b.top;
       if (!ok) throw new Error(order[i] + ' comes after ' + order[i - 1] + ' but sits before it');
     }
-    if (stops().some(b => b.hasAttribute('tabindex') || b.disabled || b.tabIndex !== 0 || !b.getClientRects().length)) throw new Error('a stop is outside natural Tab order');
+    if (stops().some(b => b.hasAttribute('tabindex') || b.matches(':disabled') || b.closest('[inert]') || getComputedStyle(b).visibility !== 'visible' || b.tabIndex !== 0 || !b.getClientRects().length)) throw new Error('a stop is outside natural Tab order');
     if (order[0] !== 'inputs' || order[order.length - 1] !== 'outputs') throw new Error('the line runs ' + order.join(', '));
   };
 
   const lineIs = (f, when) => {
+    readingOrder();
     const got = $$('#lm-page-map .lm-map .st.stop').map((b) => b.dataset.step);
     const want = ['inputs', ...f.steps.map((s) => s.name), 'outputs'];
     if (got.slice().sort().join('|') !== want.slice().sort().join('|')) throw new Error(when + ': the stops are ' + got.join(', ') + ', want ' + want.join(', '));
@@ -88,7 +89,6 @@
     if (!location.hash.includes('sel=')) throw new Error('pressing a stop picks nothing');
     lineIs(f, 'with a stop picked');
     fits('with a stop picked');
-    readingOrder();
     if (window.afterAny) {
       try {
         await window.afterAny();

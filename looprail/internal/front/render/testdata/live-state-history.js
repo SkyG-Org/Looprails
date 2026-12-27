@@ -154,7 +154,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  await until(() => cutRow() && cutRow().textContent === 'Older changes may not be shown', 'the History of merged with the records behind');
 
  // Chromium has checked the visible truncation and lag messages.
- if (!document.documentElement.hasAttribute('data-component')) return pass();
+ if (!document.documentElement.matches('[data-component], [data-replay]')) return pass();
 
  // The changes a step makes at once share a tick: the count holds both.
  record('', 'merge', 'set', 'merged', 13);

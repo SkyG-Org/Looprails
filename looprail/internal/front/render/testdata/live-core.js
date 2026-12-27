@@ -87,7 +87,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  await send({ type: 'step', step: { name: 'docs[1]/stale', path: 'docs/stale', kind: 'decision-model', status: 'running' } });
  check(live.executions('docs/stale').map(v => v.name).join() === 'docs[0]/stale,docs[1]/stale', 'executions reads ' + live.executions('docs/stale').map(v => v.name));
  check(live.status('docs/stale') === 'running' && live.step('docs[0]/stale').status === 'failed', 'an item path shows ' + live.status('docs/stale'));
- if (component) {
+ if (component || document.documentElement.hasAttribute('data-replay')) {
   await send({ type: 'step', step: { name: 'docs[1]/stale', path: 'docs/stale', kind: 'decision-model', status: 'passed' } });
   check(live.status('docs/stale') === 'failed' && live.executions('docs/stale').length === 2, 'a later step view did not replace the old one');
  }

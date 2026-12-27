@@ -188,6 +188,9 @@ func browserWalks(t *testing.T, reduced bool) {
 	for _, p := range all {
 		for _, size := range widths {
 			full, ok := plan[walkCase{p.name, size, reduced}]
+			if browsertest.Replay("walks") {
+				full, ok = true, true
+			}
 			if !ok {
 				continue
 			}
@@ -356,7 +359,24 @@ func TestWalkSelection(t *testing.T) {
 
 func TestLineComponents(t *testing.T) {
 	all := looprails(t)
-	definitions := componentDefinitions(t, all)
+	keys := read(t, filepath.Join(pkgDir, "testdata", "checks", "keys.js"))
+	// Keep the number of Node processes bounded even as the inventory
+	// grows. Each takes a batch of inputs and both viewport sizes.
 	t.Parallel()
-	browsertest.Components(t, "../ts/linemap", map[string]any{"definitions": definitions, "page": string(all[0].page)})
+	for i := range 4 {
+		var batch []drawn
+		for j := i; j < len(all); j += 4 {
+			batch = append(batch, all[j])
+		}
+		if len(batch) == 0 {
+			break
+		}
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			browsertest.Components(t, "../ts", "linemap", map[string]any{
+				"definitions": componentDefinitions(t, batch), "page": string(batch[0].page),
+				"widths": widths, "keys": keys,
+			})
+		})
+	}
 }

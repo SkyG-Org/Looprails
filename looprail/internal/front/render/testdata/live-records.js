@@ -108,7 +108,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(heard.length === 19 && heard[18].id === extra.id, 'the reconnect handed on ' + heard.slice(18).map(r => r.id).join());
 
  // Chromium keeps the stream, repaint and reconnect handoff.
- if (!document.documentElement.hasAttribute('data-component')) return pass();
+ if (!document.documentElement.matches('[data-component], [data-replay]')) return pass();
 
  // The joins.
  const plan = R.join('plan', 1);

@@ -124,6 +124,12 @@ document.addEventListener('DOMContentLoaded', async function () {
  await until(() => rov().hidden, 'the modal to close after Continue');
  check($('.lm-toast').textContent === 'Sent: Continue.', 'the toast says ' + $('.lm-toast').textContent);
  await send({ type: 'closed', id: 'c1' });
+ if (document.documentElement.hasAttribute('data-replay')) {
+  await send({ type: 'request', request: { id: 'c2', kind: 'checkpoint', dir: '/tmp/runs/ship-1', saved: '2026-11-12T01:00:00Z' } });
+  click(named(rsheet(), 'Start over'));
+  await answered({ id: 'c2', continue: false }, 'Start over');
+  await send({ type: 'closed', id: 'c2' });
+ }
  await send({ type: 'request', request: { id: 'p1', kind: 'proceed', dir: '/tmp/runs/ship-1', why: 'The looprail changed since the checkpoint.' } });
  check(rshown() && rtitle() === 'The checkpoint does not match the looprail' && $('.lrq-ask', rsheet()).textContent === 'The looprail changed since the checkpoint.', 'the mismatch shows ' + rsheet().textContent);
  check(document.activeElement === named(rsheet(), 'Stop') && named(rsheet(), 'Proceed'), 'focus is not on Stop');

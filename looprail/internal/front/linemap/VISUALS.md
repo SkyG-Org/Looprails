@@ -265,7 +265,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 ## Representative keyboard walks
 
-`TestWalkSelection` checks this selection against the generated definitions. Both modes use 390×844 and 1440×1000. A normal walk shares the smoke load of its file. `TestLineComponents` walks each definition and checks every set of layers in its addresses. The browser checks the actual viewport, reading order, Tab eligibility, stops and fit of every input, including nested dives.
+`TestWalkSelection` checks this selection against the generated definitions. Both modes use 390×844 and 1440×1000. A normal walk shares the smoke load of its file. `TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.js` for every input at both widths. It follows nested addresses and renders all 16 layer combinations for each distinct file at each width. It checks the toggles, zones, badges, state marks and lifetime rails. The browser checks the actual viewport, reading order, Tab eligibility, stops and fit of every input, including nested dives.
 
 | Feature | File | Motion |
 | --- | --- | --- |
@@ -282,7 +282,9 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 `TestEachRowIsDrawn` owns every shipped row in Chromium except those listed for `TestRowComponents` alone. L15 describes the unshipped signal arrow and has no test. The rows below also run in `TestRowComponents` on each file and folder at both widths. The component checks read markup and addresses. Chromium keeps the checks of position, size, colour, scrolling, navigation and focus.
 
+H1, H5, Z1 and U14 stay in `TestEachRowIsDrawn` alone. For T3, Chromium checks the visible child heading and its fit after a dive. The component checks the heading text and markup. For V1, Chromium opens Source for each step and requires visible content. The component checks the exact source spans, gutters and masks.
+
 | Owner | Rows |
 | --- | --- |
 | TestRowComponents | B3 L6 L7 L10 G2 G3 G4 G5 SP4 U2 |
-| TestRowComponents and TestEachRowIsDrawn | H1 H5 T3 Z1 C1 S1 F1 F2 F3 F4 X1 U14 P4 K4 V1 |
+| TestRowComponents and TestEachRowIsDrawn | T3 C1 S1 F1 F2 F3 F4 X1 P4 K4 V1 |
