@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// The live page carries live-detail.js and live-detail.css, and the
+// The live page carries live-detail.js and detail.css, and the
 // static pages do not.
 func TestLiveDetailAssets(t *testing.T) {
 	page, static := livePage(t), filePage(t)
-	for name, want := range map[string]string{"live-detail.js": builtScript(t, "live-detail.js"), "live-detail.css": "What each step does in the run, from live-detail.js"} {
+	for name, want := range map[string]string{"live-detail.js": builtScript(t, "live-detail.js"), "detail.css": "What each step does in the run, from live-detail.js"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the live page has no %s", name)
 		}

@@ -9,9 +9,8 @@
    the line map page shows: a key, a string, a number, a schema's type
    word, a comment, a command word, a flag, a shell variable, a
    placeholder, the path inside one, and punctuation. The :root block is
-   the style autumn, whose state, end and track colours live.css and
-   live-header.css set; each other style sets those names too, and wins
-   over them by the attribute. */
+   the style autumn, including its state, end, track and JSON tree (--jt-*) colours; each
+   other style sets those names too, and wins over them by the attribute. */
 :root {
   color-scheme: light dark;
   --bg: light-dark(#fffaf0, #1f1611); --panel: light-dark(#fdf1dc, #261b14); --fg: light-dark(#2a1a10, #f3e6d2);
@@ -36,6 +35,19 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --st-pending: light-dark(#8a7360, #a8927c); --st-running: light-dark(#2f8a3e, #7fd68c);
+  --st-asking: light-dark(#b8680a, #f7b955); --st-passed: light-dark(#5e6f52, #a9bf98);
+  --st-failed: light-dark(#d42a20, #ff7a66); --st-skipped: light-dark(#9a8c7e, #8f8274);
+  --st-waiting: light-dark(#2b6f8a, #8ac6dc);
+  --sat: light-dark(#9c5a00, #f5b83d); --on-sat: light-dark(#fffaf0, #2a1d05);
+  --end-passed: light-dark(#2a7f38, #7fd68c); --end-failed: var(--st-failed);
+  --end-cancelled: light-dark(#7a5c44, #b89f86); --end-interrupted: var(--sat);
+  --on-end: light-dark(#fffaf0, #1f1611);
+  --track-done: light-dark(#3f5a2e, #bfd9a8);
+  --track-ahead: color-mix(in srgb, var(--edge) 30%, transparent);
+  --hatch: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 45%, transparent) 0 2px, transparent 2px 6px);
+  --jt-bg: light-dark(#fbeed6, #35271d); --jt-fg: light-dark(#2a1a10, #f3e6d2); --jt-edge: light-dark(#f0dcb8, #3d2c20); --jt-mute: light-dark(#7a5c44, #b89f86);
+  --jt-key: light-dark(#8f2d56, #f2a0b8); --jt-str: light-dark(#3b6d22, #a5d98c); --jt-num: light-dark(#9a5200, #f5c34a); --jt-lit: light-dark(#6d3fa3, #cfa8ea);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --sans: "Avenir Next", Avenir, Nunito, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
@@ -75,6 +87,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f9e4c2, #38271c); --jt-fg: light-dark(#2d180c, #f4e6ce); --jt-edge: light-dark(#a08160, #836954); --jt-mute: light-dark(#72533c, #ceb396);
+  --jt-key: light-dark(#913159, #faa4bb); --jt-str: light-dark(#107349, #77ce9e); --jt-num: light-dark(#885c00, #f6b022); --jt-lit: light-dark(#6c56ae, #c1b2ff);
 }
 :root[data-palette="oat"] {
   --bg: light-dark(#f8f5ee, #221d19); --panel: light-dark(#f3ece1, #29231f); --fg: light-dark(#2f241c, #e5ddd0);
@@ -108,6 +122,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#eee5d8, #37302a); --jt-fg: light-dark(#2f241c, #e5ddd0); --jt-edge: light-dark(#938474, #827265); --jt-mute: light-dark(#68574a, #cdbcab);
+  --jt-key: light-dark(#90475a, #edaeb8); --jt-str: light-dark(#327049, #94d4a8); --jt-num: light-dark(#865d00, #ecbf68); --jt-lit: light-dark(#576199, #b6c3ff);
 }
 :root[data-palette="ink-and-cream"] {
   --bg: light-dark(#fdf9ef, #110b08); --panel: light-dark(#f9f0de, #1a120d); --fg: light-dark(#170d08, #faf3e5);
@@ -141,6 +157,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f5e9d3, #2b201a); --jt-fg: light-dark(#170d08, #faf3e5); --jt-edge: light-dark(#836950, #947e6a); --jt-mute: light-dark(#553d2b, #e1c9af);
+  --jt-key: light-dark(#7b1645, #ffbbcf); --jt-str: light-dark(#005a00, #6dc062); --jt-num: light-dark(#644800, #dea300); --jt-lit: light-dark(#523c9a, #b1a0ff);
 }
 :root[data-palette="clay"] {
   --bg: light-dark(#fff4ec, #1f1410); --panel: light-dark(#ffe8dc, #271a14); --fg: light-dark(#2a1914, #f5e3d2);
@@ -174,6 +192,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#fde0d1, #39271f); --jt-fg: light-dark(#2a1914, #f5e3d2); --jt-edge: light-dark(#a47e6a, #866859); --jt-mute: light-dark(#715142, #d2b1a0);
+  --jt-key: light-dark(#873322, #f7a27b); --jt-str: light-dark(#3e702c, #95cb84); --jt-num: light-dark(#7a6100, #e1b914); --jt-lit: light-dark(#665b9c, #beb4fd);
 }
 :root[data-palette="moss"] {
   --bg: light-dark(#f8f8ea, #16180f); --panel: light-dark(#f0f0d9, #1c1f14); --fg: light-dark(#211e0d, #eae9d3);
@@ -207,6 +227,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#e9eacf, #2a2d20); --jt-fg: light-dark(#211e0d, #eae9d3); --jt-edge: light-dark(#898a67, #6e7257); --jt-mute: light-dark(#5e5c3e, #b8ba9d);
+  --jt-key: light-dark(#435d18, #b1ce7d); --jt-str: light-dark(#007454, #4bd4a8); --jt-num: light-dark(#895c00, #f8b126); --jt-lit: light-dark(#7754a9, #d2afff);
 }
 :root[data-palette="plum"] {
   --bg: light-dark(#fef2f2, #1e131c); --panel: light-dark(#fbe8ea, #261823); --fg: light-dark(#2d1724, #f5e3e2);
@@ -240,6 +262,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f8e0e4, #362632); --jt-fg: light-dark(#2d1724, #f5e3e2); --jt-edge: light-dark(#9c7e89, #7f6877); --jt-mute: light-dark(#6c515d, #cbb1bf);
+  --jt-key: light-dark(#7e3c71, #e6abd8); --jt-str: light-dark(#007426, #70d17f); --jt-num: light-dark(#825e00, #ecb418); --jt-lit: light-dark(#535fa6, #a9baff);
 }
 :root[data-palette="harbour"] {
   --bg: light-dark(#f1f6fb, #141a23); --panel: light-dark(#e6eff7, #19202a); --fg: light-dark(#1a2230, #e2e9f0);
@@ -273,6 +297,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#dee8f3, #252e3a); --jt-fg: light-dark(#1a2230, #e2e9f0); --jt-edge: light-dark(#78899c, #657283); --jt-mute: light-dark(#4d5b6e, #b0bed0);
+  --jt-key: light-dark(#355c8f, #95c4f5); --jt-str: light-dark(#347140, #90cf99); --jt-num: light-dark(#895c00, #f1b73f); --jt-lit: light-dark(#78549e, #d5b0ff);
 }
 :root[data-palette="tidewater"] {
   --bg: light-dark(#eef8f5, #0c1a1b); --panel: light-dark(#e1f2ee, #102022); --fg: light-dark(#0b2326, #deebe8);
@@ -306,6 +332,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#d7ece8, #1b2f31); --jt-fg: light-dark(#0b2326, #deebe8); --jt-edge: light-dark(#6e8d8b, #5a7473); --jt-mute: light-dark(#415f5f, #a2bebb);
+  --jt-key: light-dark(#00605a, #7ad4c5); --jt-str: light-dark(#29741c, #84d078); --jt-num: light-dark(#7d6200, #e4b92e); --jt-lit: light-dark(#7f51a4, #dbabff);
 }
 :root[data-palette="kingfisher"] {
   --bg: light-dark(#fdf6e8, #1f1611); --panel: light-dark(#faeed7, #271b15); --fg: light-dark(#2a1a10, #f3e6d2);
@@ -339,6 +367,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#f5e6cb, #37291f); --jt-fg: light-dark(#2a1a10, #f3e6d2); --jt-edge: light-dark(#9e8364, #826b59); --jt-mute: light-dark(#70543e, #ceb59c);
+  --jt-key: light-dark(#005b83, #81cef0); --jt-str: light-dark(#007629, #6fd381); --jt-num: light-dark(#895c00, #f8b126); --jt-lit: light-dark(#855290, #e2abef);
 }
 :root[data-palette="letterpress"] {
   --bg: light-dark(#f6f5f2, #141517); --panel: light-dark(#efede9, #1b1c1e); --fg: light-dark(#191512, #ecebe8);
@@ -372,6 +402,8 @@
   --syn-key: light-dark(#1b60a5, #8cc0ff); --syn-string: light-dark(#297218, #97d98d); --syn-number: light-dark(#a14600, #ffb370); --syn-type: light-dark(#036f77, #5fd4d0);
   --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#6b35a6, #cfa6ff); --syn-flag: light-dark(#6d6501, #dccf6e); --syn-variable: light-dark(#b31f4a, #ff8e9e);
   --syn-placeholder: light-dark(#a3307e, #fd99dd); --syn-ref: light-dark(#3e46c2, #969ffe); --syn-punct: light-dark(#5e5a66, #b0abb8);
+  --jt-bg: light-dark(#e8e6e1, #292a2d); --jt-fg: light-dark(#191512, #ecebe8); --jt-edge: light-dark(#8b867f, #6c6e74); --jt-mute: light-dark(#5c5751, #c0bcb6);
+  --jt-key: light-dark(#233675, #c7d8ff); --jt-str: light-dark(#3c702d, #92ca83); --jt-num: light-dark(#7d6100, #e4b611); --jt-lit: light-dark(#7c50a4, #d6a9ff);
 }
 
 /* The colour-vision corrections, after the styles: over any style they
@@ -397,62 +429,4 @@
   --st-running: light-dark(#007d0f, #27a700); --st-asking: light-dark(#531600, #ffe4a0); --st-failed: light-dark(#d10c67, #ff4b88);
   --syn-key: light-dark(#3c449c, #97e8ff); --syn-string: light-dark(#0e4900, #9fd88a); --syn-number: light-dark(#97501a, #ffb370); --syn-type: light-dark(#016f77, #5fd4d0); --syn-comment: light-dark(#6b6259, #b3a99c); --syn-command: light-dark(#792da1, #cfa6ff); --syn-flag: light-dark(#4c5400, #e0d370); --syn-variable: light-dark(#bb194a, #ff889c); --syn-placeholder: light-dark(#94026d, #cd8ccc); --syn-ref: light-dark(#6b45be, #9fa7f9); --syn-punct: light-dark(#5e5a66, #b0abb8);
   --fail: var(--st-failed); --end-passed: var(--st-running); --st-waiting: var(--k-wait); --f-knob: var(--f-shell); --sat: var(--st-asking);
-}
-
-.k-shell { --k: var(--k-shell); --kf: var(--f-shell) }
-.k-shell-gate { --k: var(--k-shell-gate); --kf: var(--f-shell-gate) }
-.k-agent { --k: var(--k-agent); --kf: var(--f-agent) }
-.k-agent-gate { --k: var(--k-agent-gate); --kf: var(--f-agent-gate) }
-.k-decision-model { --k: var(--k-decision-model); --kf: var(--f-decision-model) }
-.k-human { --k: var(--k-human); --kf: var(--f-human) }
-.k-api { --k: var(--k-api); --kf: var(--f-api) }
-.k-mcp { --k: var(--k-mcp); --kf: var(--f-mcp) }
-.k-looprail { --k: var(--k-looprail); --kf: var(--f-looprail) }
-.k-wait { --k: var(--k-wait); --kf: var(--f-wait) }
-.k-inputs { --k: var(--k-inputs); --kf: var(--f-inputs) }
-.k-script { --k: var(--k-script); --kf: var(--f-script) }
-.k-script-gate { --k: var(--k-script-gate); --kf: var(--f-script-gate) }
-
-/* The Theme button, a half-filled circle, and its dialog: a modal under
-   the button and right-aligned to it (--thm-top and --thm-right, which
-   the script sets), over a faint backdrop so the page shows each change
-   behind it, and a sheet across the bottom on a narrow screen. */
-.theme-open { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 40px; padding: .5rem .65rem }
-.theme-open svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
-.theme-open svg .half { fill: currentColor; stroke: none }
-.theme-open[aria-expanded="true"] { border-color: var(--edge); background: var(--hover) }
-dialog.thm {
-  position: fixed; inset: auto; top: var(--thm-top, 4rem); right: var(--thm-right, 1rem); margin: 0; width: min(21.5rem, calc(100vw - 1.5rem));
-  max-height: calc(100dvh - var(--thm-top, 4rem) - .75rem); overflow: auto; padding: 0; color: var(--fg); background: var(--card);
-  border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .22); font: .9rem/1.4 var(--sans); text-align: left;
-}
-dialog.thm::backdrop { background: rgb(0 0 0 / .12) }
-.thm button, .thm select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 4px; cursor: pointer }
-.thm button:hover { border-color: var(--edge) }
-.thm :is(select, button):focus-visible, .theme-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.thm-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem .6rem .5rem .9rem; border-bottom: 1px solid var(--line) }
-.thm-head h2 { margin: 0; font-size: 1rem; font-weight: 700 }
-.thm .thm-x { min-width: 36px; min-height: 36px; padding: 0; border-color: transparent; background: none; font-size: 1.15rem; line-height: 1 }
-.thm-body { display: grid; gap: .8rem; padding: .8rem .9rem .3rem }
-.thm-row { display: grid; gap: .25rem }
-.thm-row label { font-size: .8rem; font-weight: 650 }
-.thm-row select { width: 100%; min-height: 40px; padding: .3rem .5rem; border-color: var(--edge) }
-.thm-hint { margin: 0; font-size: .76rem; color: var(--muted) }
-.thm-sw { display: flex; align-items: center; gap: 3px; margin-top: .15rem }
-.thm-sw i { flex: 1 1 0; height: 16px; border-radius: 2px; box-shadow: 0 0 0 1px rgb(128 128 128 / .4) inset }
-.thm-sw i.k { flex: 0 0 13px; height: 13px; border-radius: 50% }
-.thm-sw .gap { flex: 0 0 5px }
-.thm-foot { display: flex; align-items: center; gap: .6rem; padding: .55rem .9rem .75rem }
-.thm-status { flex: 1 1 auto; min-width: 0; margin: 0; font-size: .76rem; color: var(--muted) }
-.thm-status[data-state="saved"]::before { content: "\2713\00a0"; color: var(--st-running, var(--fg)); font-weight: 700 }
-.thm-status[data-state="error"] { color: var(--fail) }
-.thm-status[data-state="error"]::before { content: "!\00a0"; font-weight: 700 }
-.thm .thm-foot button { flex: none; min-height: 36px; padding: .3rem .7rem; font-size: .82rem }
-@media (max-width: 30rem) {
-  dialog.thm { top: auto; right: 0; bottom: 0; left: 0; width: 100%; max-width: 100%; max-height: 85dvh; border-radius: 10px 10px 0 0; border-width: 1px 0 0 }
-  .thm .thm-row select, .thm .thm-foot button, .thm .thm-head .thm-x { min-height: 44px; min-width: 44px }
-}
-@media (prefers-reduced-motion: no-preference) {
-  dialog.thm[open] { animation: thm-in .12s ease-out }
-  @keyframes thm-in { from { opacity: 0; transform: translateY(-4px) } }
 }
