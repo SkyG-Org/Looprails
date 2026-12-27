@@ -213,6 +213,100 @@ func mergeHook(groups []json.RawMessage, looprail string) ([]json.RawMessage, bo
 	return append(groups, json.RawMessage(add.marshal())), true, nil
 }
 
+// RemoveClaudeSettings removes looprail's PostToolUse hook and status line
+// from a Claude Code settings file while keeping every other key and hook.
+// When removing them leaves no keys in the file, out is nil with changed true.
+func RemoveClaudeSettings(old []byte, command string) ([]byte, bool, error) {
+	top, err := parseObject(old)
+	if err != nil {
+		return nil, false, err
+	}
+	changed := false
+	if _, hasHooks := top.get("hooks"); hasHooks {
+		hooks, err := top.child("hooks")
+		if err != nil {
+			return nil, false, err
+		}
+		groups, err := hooks.array("PostToolUse")
+		if err != nil {
+			return nil, false, err
+		}
+		if len(groups) > 0 {
+			keptGroups, removedHook := removeHook(groups, command)
+			if removedHook {
+				changed = true
+				if len(keptGroups) == 0 {
+					hooks = hooks.del("PostToolUse")
+				} else {
+					hooks = hooks.set("PostToolUse", keptGroups)
+				}
+				if len(hooks) == 0 {
+					top = top.del("hooks")
+				} else {
+					top = top.set("hooks", json.RawMessage(hooks.marshal()))
+				}
+			}
+		}
+	}
+	if line := statusLine(top); line != nil && runsStatusline(*line, command) {
+		top = top.del("statusLine")
+		changed = true
+	}
+	if !changed {
+		return old, false, nil
+	}
+	if len(top) == 0 {
+		return nil, true, nil
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, top.marshal(), "", "  "); err != nil {
+		return nil, false, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), true, nil
+}
+
+func removeHook(groups []json.RawMessage, looprail string) ([]json.RawMessage, bool) {
+	removed := false
+	var out []json.RawMessage
+	for _, raw := range groups {
+		group, err := parseObject(raw)
+		if err != nil {
+			out = append(out, raw)
+			continue
+		}
+		list, err := group.array("hooks")
+		if err != nil {
+			out = append(out, raw)
+			continue
+		}
+		matcher, _ := group.decode()["matcher"].(string)
+		var kept []json.RawMessage
+		groupChanged := false
+		for _, h := range list {
+			hook, err := parseObject(h)
+			if err != nil {
+				kept = append(kept, h)
+				continue
+			}
+			cmd, _ := hook.decode()["command"].(string)
+			if ownHook(cmd, matcher, looprail) {
+				removed = true
+				groupChanged = true
+				continue
+			}
+			kept = append(kept, h)
+		}
+		switch {
+		case !groupChanged:
+			out = append(out, raw)
+		case len(kept) > 0:
+			out = append(out, json.RawMessage(group.set("hooks", kept).marshal()))
+		}
+	}
+	return out, removed
+}
+
 func (o object) get(key string) (json.RawMessage, bool) {
 	for _, m := range o {
 		if m.key == key {

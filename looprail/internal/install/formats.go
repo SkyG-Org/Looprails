@@ -260,6 +260,16 @@ func (o object) set(key string, v any) object {
 	return append(o, member{key: key, val: val})
 }
 
+func (o object) del(key string) object {
+	out := make(object, 0, len(o))
+	for _, m := range o {
+		if m.key != key {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func (o object) marshal() []byte {
 	var b bytes.Buffer
 	b.WriteByte('{')

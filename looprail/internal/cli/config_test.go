@@ -360,6 +360,7 @@ func TestAManagedConfigIsNeverWritten(t *testing.T) {
 	for _, args := range [][]string{
 		{"config", "set", "notify.detail", "false"}, {"config", "unset", "notify.detail"}, {"config", "edit"},
 		{"telemetry", "off"}, {"notify", "off"}, {"notify", "detail", "off"}, {"notify", "command", "set", "x"},
+		{"install", "--harnesses", "codex"}, {"install", "--auto-update", "on"},
 	} {
 		code, _, errOut := runCLI(t, args...)
 		if args[1] == "edit" {
@@ -370,6 +371,9 @@ func TestAManagedConfigIsNeverWritten(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, "managed and read-only") || !strings.Contains(errOut, "where it is managed") {
 			t.Errorf("%v: exit %d, %q", args, code, errOut)
 		}
+	}
+	if code, _, errOut := runCLI(t, "install", "--global"); code != 0 {
+		t.Errorf("install --global on managed config: exit %d, %q", code, errOut)
 	}
 	if data, _ := os.ReadFile(target); string(data) != "[notify]\ndetail = true\n" {
 		t.Errorf("the managed file changed: %q", data)
@@ -398,7 +402,7 @@ func TestABadConfigStopsTheCommandsThatLoadSettings(t *testing.T) {
 			t.Setenv("HOME", home)
 			path := writeUserConfig(t, home, c.text)
 			os.Chmod(path, c.mode)
-			for _, args := range [][]string{{"run", "--std", wf}, {"config"}, {"notify", "status"}, {"telemetry", "status"}, {"runs", "resume", "--std", "nope"}} {
+			for _, args := range [][]string{{"run", "--std", wf}, {"config"}, {"install", "--check"}, {"notify", "status"}, {"telemetry", "status"}, {"runs", "resume", "--std", "nope"}} {
 				code, _, errOut := runCLI(t, args...)
 				if code != 2 || !strings.Contains(errOut, c.want) {
 					t.Errorf("%v: exit %d, %q; want 2 and %q", args, code, errOut, c.want)
