@@ -158,47 +158,19 @@ namespace looprail.theme {
       dlg.style.setProperty('--thm-top', Math.round(r.bottom + 8) + 'px');
       dlg.style.setProperty('--thm-right', Math.max(12, Math.round(document.documentElement.clientWidth - r.right)) + 'px');
     };
-    const open = (): void => {
+    const dialog = looprail.kit.headerDialog(opener, dlg);
+    opener.addEventListener('click', () => {
       look = read(root);
       paint();
       place();
-      dlg.showModal();
-      opener.setAttribute('aria-expanded', 'true');
+      dialog.open();
       sel.mode.focus();
-    };
-
-    // shut closes the dialog and gives the focus back to the button. Escape
-    // closes it on its own: its cancel event, which comes at once, does the
-    // rest, and the close event, which can come much later, too.
-    const closed = (): void => {
-      if (opener.getAttribute('aria-expanded') === 'false') return;
-      opener.setAttribute('aria-expanded', 'false');
-      opener.focus();
-    };
-    const shut = (): void => {
-      dlg.close();
-      closed();
-    };
-
-    opener.setAttribute('aria-controls', dlg.id);
-    opener.setAttribute('aria-expanded', 'false');
-    opener.addEventListener('click', open);
-    dlg.addEventListener('cancel', closed);
-    dlg.addEventListener('close', closed);
-    dlg.addEventListener('click', (e: MouseEvent) => {
-      const t = e.target instanceof Element ? e.target : null;
-      if (t === dlg) {
-        // A click on the dialog itself, outside its content, is on the
-        // backdrop.
-        const r = dlg.getBoundingClientRect();
-        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-        if (!inside) shut();
-      } else if (t?.closest('[data-thm-close]')) shut();
-      else if (t?.closest('[data-thm-reset]')) {
-        look = { ...defaults };
-        paint();
-        save();
-      }
+    });
+    for (const button of dlg.querySelectorAll('[data-thm-close]')) button.addEventListener('click', dialog.close);
+    dlg.querySelector('[data-thm-reset]')!.addEventListener('click', () => {
+      look = { ...defaults };
+      paint();
+      save();
     });
     for (const c of choices) {
       sel[c].addEventListener('change', () => {

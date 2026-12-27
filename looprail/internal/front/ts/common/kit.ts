@@ -39,6 +39,38 @@ namespace looprail.kit {
     });
   }
 
+  // Header dialogs share dismissal and focus. The native close event can
+  // arrive after the opener has already opened the dialog again.
+  export function headerDialog(opener: HTMLElement, dialog: HTMLDialogElement): { open(): void; close(): void } {
+    opener.setAttribute('aria-controls', dialog.id);
+    opener.setAttribute('aria-haspopup', 'dialog');
+    opener.setAttribute('aria-expanded', 'false');
+    const open = (): void => {
+      dialog.showModal();
+      opener.setAttribute('aria-expanded', 'true');
+    };
+    const closed = (): void => {
+      if (dialog.open || opener.getAttribute('aria-expanded') === 'false') return;
+      opener.setAttribute('aria-expanded', 'false');
+      opener.focus({ preventScroll: true });
+    };
+    const close = (): void => {
+      dialog.close();
+      closed();
+    };
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close();
+    });
+    dialog.addEventListener('close', closed);
+    dialog.addEventListener('click', (e) => {
+      if (e.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
+    });
+    return { open, close };
+  }
+
   export const esc = looprail.escape.esc;
 
   // mini is a small square picture of the kind, for lists, stops and chips,
