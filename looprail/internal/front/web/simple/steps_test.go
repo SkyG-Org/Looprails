@@ -1,7 +1,6 @@
 package simple
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"os"
@@ -511,81 +510,9 @@ func TestPressingAStopInThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := json.Marshal(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shut, err := json.Marshal(closed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := json.Marshal(another)
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := `<style>#steps { max-height: 90px; overflow: auto; }</style><script>window.streams = [];
-window.EventSource = class { constructor(u) { this.url = u; if (/^view/.test(u)) window.streams.push(this); } close() { this.closed = true; } };
-window.fetches = [];
-window.fetch = function (u) { window.fetches.push(u); return Promise.resolve({ ok: false, json: function () { return Promise.resolve({ error: 'the run names no output.log of setup' }); } }); };
-function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-document.addEventListener('DOMContentLoaded', function () { setTimeout(async function () {
-  var fail = function (why) { document.body.dataset.failure = why; };
-  var stop = document.querySelector('a.hlink[data-loop="setup"]');
-  if (!stop || !stop.getAttribute('aria-label').startsWith('setup, passed: pin and open its steps')) return fail('no link on the stop');
-  if (document.querySelector('#steps')) return fail('a panel before any press');
-  stop.focus();
-  stop.click();
-  await wait(50);
-  if (!location.search.includes('pin=setup')) return fail('the address is ' + location.search);
-  if (window.streams.length !== 2 || !window.streams[0].closed || window.streams[1].url !== 'view?pin=setup') return fail('the stream follows ' + window.streams.map(function (s) { return s.url; }));
-  window.streams[1].onmessage({ data: JSON.stringify(` + string(open) + `) });
-  await wait(50);
-  if (!document.activeElement || document.activeElement.id !== 'steps-h') return fail('the focus is on ' + (document.activeElement && document.activeElement.outerHTML.slice(0, 80)));
-  if (document.querySelector('[data-live]').textContent !== 'Steps of setup open') return fail('a screen reader hears ' + document.querySelector('[data-live]').textContent);
-  if (!document.querySelector('a.hlink[data-loop="setup"][aria-current="true"]')) return fail('the pressed stop is not current');
-  var at = document.querySelector('#steps time[data-at]');
-  if (!at || / UTC$/.test(at.textContent) || at.textContent !== looprail.format.dayTime(at.dateTime)) return fail('a time of the panel reads ' + (at && at.textContent));
-  document.querySelector('#steps').scrollTop = 30;
-  if (document.querySelector('#steps').scrollTop !== 30) return fail('the panel does not scroll');
-  document.querySelector('button[data-log]').click();
-  await wait(50);
-  if (window.fetches.join() !== 'content?of=output&step=setup') return fail('fetched ' + window.fetches.join());
-  var log = document.querySelector('[data-log-text]');
-  if (log.hidden || log.textContent !== 'no log for this step') return fail('the log says ' + log.textContent);
-  window.streams[1].onmessage({ data: JSON.stringify(` + string(open) + `).replace("lv-meta", "lv-meta ") });
-  await wait(50);
-  if (document.querySelector('[data-log-text]').textContent !== 'no log for this step') return fail('the log went as the panel was drawn again');
-  if (document.querySelector('#steps').scrollTop !== 30) return fail('the panel lost its scroll as it was drawn again');
-  if (document.documentElement.scrollWidth > innerWidth) return fail('the page is ' + document.documentElement.scrollWidth + 'px wide');
-  document.querySelector('a.hlink[data-loop="existing"]').click();
-  await wait(50);
-  window.streams[2].onmessage({ data: JSON.stringify(` + string(other) + `) });
-  await wait(50);
-  if (document.querySelector('#steps .ttl').textContent !== 'existing') return fail('the panel shows ' + document.querySelector('#steps .ttl').textContent);
-  if (document.querySelector('#steps').scrollTop !== 0) return fail('the panel of another stop opens scrolled to ' + document.querySelector('#steps').scrollTop);
-  document.querySelector('#steps a[data-unpin]').click();
-  await wait(50);
-  if (location.search.includes('pin=') || window.streams[3].url !== 'view') return fail('Close left the pin: ' + location.search);
-  window.streams[3].onmessage({ data: JSON.stringify(` + string(shut) + `) });
-  await wait(50);
-  if (document.querySelector('#steps')) return fail('the panel stayed');
-  if (!document.activeElement || document.activeElement.dataset.loop !== 'existing') return fail('the focus did not go back to the stop');
-  document.querySelector('a.hlink[data-loop="setup"]').focus();
-  document.querySelector('a.hlink[data-loop="setup"]').click();
-  await wait(50);
-  window.streams[4].onmessage({ data: JSON.stringify(` + string(shut) + `) });
-  await wait(50);
-  window.streams[4].onmessage({ data: JSON.stringify(` + string(open) + `) });
-  await wait(50);
-  if (document.activeElement && document.activeElement.id === 'steps-h') return fail('a pin that drew no panel pulled the focus to a later one');
-  document.body.dataset.test = 'passed';
-}, 0); });</script>`
-	dir := t.TempDir()
-	file := filepath.Join(dir, "page.html")
-	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+probe, 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	browsertest.Browse(t, 4*time.Second, "390,844", "file://"+file)
+	// The panel is styled low, so it scrolls, and testdata/stops.ts presses.
+	head := `<style>#steps { max-height: 90px; overflow: auto; }</style>` + fixture(t, map[string]any{"open": u, "shut": closed, "other": another}) + checks(t, "stops.ts")
+	browsertest.Shared(t).Browse(t, 4*time.Second, "390,844", pageFile(t, page, head))
 }
 
 // A step's output too long to draw whole is a chip whose viewer shows a

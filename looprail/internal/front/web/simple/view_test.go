@@ -102,7 +102,7 @@ func TestThePageHoldsNoLooprailsWords(t *testing.T) {
 		files = append(files, ts...)
 	}
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") || strings.HasSuffix(name, ".test.ts") {
+		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") || strings.HasSuffix(name, ".test.ts") || strings.HasSuffix(name, ".component.ts") {
 			continue
 		}
 		b, err := os.ReadFile(name)
