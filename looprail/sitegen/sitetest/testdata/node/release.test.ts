@@ -14,8 +14,11 @@ function label(p: Page): { version: string; url: string | null } {
   return { version: l.textContent || '', url: l.getAttribute('href') };
 }
 
-// asked opens Home with GitHub answering as answer, after 50 ms, and
-// returns the page and what the label showed when the page asked.
+// asked opens Home with GitHub answering as answer, 80 ms of the page's fake
+// clock after it asks, and returns the page and what the label showed when
+// the page asked. The delay runs on the window's timers, not Node's, so it
+// ends within the tick of 100 ms after open's own tick of 50 ms, however
+// fast the machine is.
 async function asked(answer: () => Promise<Response>): Promise<{ p: Page; before: { version: string; url: string | null } | null }> {
   let before: { version: string; url: string | null } | null = null;
   let win: Win | null = null;
@@ -25,9 +28,11 @@ async function asked(answer: () => Promise<Response>): Promise<{ p: Page; before
     },
     answer: (url) => {
       if (url !== fixtures.latest) return json(404, {});
-      const l = win?.document.getElementById('release');
+      const w: Win | null = win;
+      if (!w) throw new Error('the page asked GitHub before its window was set up');
+      const l = w.document.getElementById('release');
       before = { version: l?.textContent || '', url: l?.getAttribute('href') ?? null };
-      return new Promise((resolve, reject) => setTimeout(() => answer().then(resolve, reject), 50));
+      return new Promise((resolve, reject) => w.setTimeout(() => answer().then(resolve, reject), 80));
     },
   });
   await p.tick(100);
