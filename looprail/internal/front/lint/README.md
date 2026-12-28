@@ -1,6 +1,8 @@
 # The lint of the pages' TypeScript
 
-`../biome.json` lints every `.ts` file under `looprail/internal/front/`, wherever it lies, with the `biome` that `nix develop` provides. It leaves out `render/testdata/` and every git-ignored file. The compiled output is `.js`, which the config never reads. `render/tslint_test.go` runs it, as part of `looprail-dev check web`, and holds the same files to the rules biome has no rule for.
+`../biome.json` lints every `.ts` file under `looprail/internal/front/`, wherever it lies, the checks of each `testdata/` too, with the `biome` that `nix develop` provides. It leaves out only the git-ignored files. The compiled output is `.js`, which the config never reads, and Git holds no other `.js` but the vendored scripts (`TestRepoTracksNoRawJavaScript`).
+
+A check script of `render/testdata/checks/` runs in one global scope with the others, so what one leaves for the next, as `live-prelude.ts` does its helpers, it puts on `globalThis` and declares in a `.d.ts`, `checks/prelude.d.ts`. Each file then holds what it uses, and the lint finds what is unused in it. `render/tslint_test.go` runs it, as part of `looprail-dev check web`, and holds the same files to the rules biome has no rule for.
 
 ## The rules
 

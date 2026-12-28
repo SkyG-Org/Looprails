@@ -49,7 +49,7 @@ type JSDOMClass = new (
 ) => { window: Window; getInternalVMContext(): vm.Context };
 
 // jsdom is the shell's jsdom, from LOOPRAIL_PAGE_MODULES, which nix develop
-// sets, as dom.js loads it for the component tests.
+// sets, as dom.ts loads it for the component tests.
 function jsdom(): JSDOMClass {
   const modules = process.env.LOOPRAIL_PAGE_MODULES;
   if (!modules || !path.isAbsolute(modules)) throw new Error('LOOPRAIL_PAGE_MODULES must be an absolute directory: run the tests in nix develop');

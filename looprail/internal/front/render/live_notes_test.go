@@ -14,7 +14,7 @@ import (
 // what needs a real browser: the notes sit in the margin beside the column
 // of a wide Line pane, level with their rows, and under their nodes on a
 // narrow one and on a phone, and the toggle, kept over a reload, hides
-// them, as testdata/live-notes.ts checks. Under prefers-reduced-motion a
+// them, as testdata/checks/live-notes.ts checks. Under prefers-reduced-motion a
 // record pings its node with no animation, and the Line follows a stop in
 // the frame that painted it rather than gliding there. It waits only on
 // the page's own looprail-notes event.

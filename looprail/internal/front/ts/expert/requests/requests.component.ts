@@ -13,7 +13,7 @@
 // Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Ship, ship } from '../../dom.js';
+import { type Ship, ship } from '../../dom.ts';
 
 function need<T extends Element = HTMLElement>(root: ParentNode | null, selector: string): T {
   assert.ok(root, 'nothing to find ' + selector + ' in');

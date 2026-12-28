@@ -8,7 +8,7 @@ import "testing"
 // scrim, the head's button and Close each closing it and giving focus
 // back, open refused while another modal of the shell is open, and an
 // Answer closing it before its looprail-answer is heard, as
-// testdata/live-io.ts checks.
+// testdata/checks/live-io.ts checks.
 func TestLiveIO(t *testing.T) {
 	browserTest(t)
 	liveScenarioWith(t, "ship.toml", "live-io.ts")

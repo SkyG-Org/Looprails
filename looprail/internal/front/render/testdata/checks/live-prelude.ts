@@ -14,6 +14,10 @@
 // with looprailTest.runCheck of the testkit, or on DOMContentLoaded calling
 // pass() when every check holds; a thrown error marks the body
 // data-failure. It waits with until, never with a fixed sleep.
+//
+// The helpers the checks after it call, check, until, send and the rest,
+// it puts on globalThis, as prelude.d.ts declares them, so that a check
+// calls each by its bare name and each file holds what it uses.
 
 // LiveMessage is one message of the run's event stream, as the server
 // sends it.
@@ -85,25 +89,6 @@ interface Routed {
   params: URLSearchParams;
 }
 
-interface Window {
-  feed?: LiveFeed;
-  viewFeed?: LiveFeed;
-  testDesign?: LooprailDesignEvent | null;
-  heldDesign?: LooprailDesignEvent | null;
-  testBriefs: Record<string, string>;
-  testOutputs: Record<string, string>;
-  testStates: Record<string, unknown>;
-  testViews: string;
-  testSnapshot?: LiveSnapshot;
-  testRecords?: SearchRecord[];
-  testElements?: ParityElement[];
-  testStateRun?: TestStateRun;
-  searchRecords: SearchRecord[];
-  searchCap: number;
-  statusFed?: TestStatusFed;
-  stayed?: boolean;
-}
-
 // LiveFeed stands in for EventSource. The scenario feeds the run's events
 // through window.feed; a stream of the Simple page's changes, at view, is
 // window.viewFeed, and gets nothing unless the scenario sends it parts.
@@ -152,23 +137,23 @@ class LiveFeed {
   }
 }
 
-// testDesign is the design the server sends first, and fails when the
+// liveDesign is the design the server sends first, and fails when the
 // test gave the page none.
-const testDesign = (): LooprailDesignEvent => {
+globalThis.liveDesign = (): LooprailDesignEvent => {
   if (!window.testDesign) throw Error('the test gave the page no design');
   return window.testDesign;
 };
 
 // stateRun is the run of state.toml live-state-run.ts sets, and fails
 // before it ran.
-const stateRun = (): TestStateRun => {
+globalThis.stateRun = (): TestStateRun => {
   if (!window.testStateRun) throw Error('live-state-run.ts did not run before this check');
   return window.testStateRun;
 };
 
 // liveFeed is the run's event stream the page follows, and fails before
 // the page follows one.
-const liveFeed = (): LiveFeed => {
+globalThis.liveFeed = (): LiveFeed => {
   if (!window.feed) throw Error('the page follows no event stream');
   return window.feed;
 };
@@ -219,7 +204,7 @@ const controls: PostedReply[] = [];
 // the post without the fields that name the reply; or what it reads from
 // content, as search, note, transcript, lines, output, brief or state, with
 // its params.
-const route = (url: string, init?: RequestInit): Routed => {
+globalThis.route = (url: string, init?: RequestInit): Routed => {
   if (url === 'reply') {
     const { reply, operator, ...body } = JSON.parse(String(init?.body)) as PostedReply & { reply?: string; operator?: string };
     return { is: String(reply === 'operator' ? operator : reply), body, params: new URLSearchParams() };
@@ -261,34 +246,34 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response
 }) as typeof fetch;
 
 // posted are the answers the page posted, oldest first.
-const posted = (): PostedReply[] => answers.slice();
+globalThis.posted = (): PostedReply[] => answers.slice();
 
 // updates counts the paints of the page, each a looprail-update.
 let updates = 0;
 document.addEventListener('looprail-update', () => updates++);
 
 // check throws message unless ok holds.
-const check: (ok: unknown, message: string) => asserts ok = (ok, message) => {
+globalThis.check = (ok, message) => {
   if (!ok) throw Error(message);
 };
-const until = async (ok: () => unknown, what: string): Promise<void> => {
+globalThis.until = async (ok: () => unknown, what: string): Promise<void> => {
   for (const end = Date.now() + 3000; !ok(); ) {
     if (Date.now() > end) throw Error(`timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 };
 // $ and $$ are the element, or the elements, sel finds in el or the page.
-const $ = (sel: string, el?: ParentNode | null): HTMLElement | null => (el || document).querySelector<HTMLElement>(sel);
-const $$ = (sel: string, el?: ParentNode | null): HTMLElement[] => [...(el || document).querySelectorAll<HTMLElement>(sel)];
+globalThis.$ = (sel: string, el?: ParentNode | null): HTMLElement | null => (el || document).querySelector<HTMLElement>(sel);
+globalThis.$$ = (sel: string, el?: ParentNode | null): HTMLElement[] => [...(el || document).querySelectorAll<HTMLElement>(sel)];
 // click dispatches a click on e, and fails when there is none.
-const click = (e: Element | null | undefined): void => {
+globalThis.click = (e: Element | null | undefined): void => {
   if (!e) throw Error('nothing to click');
   e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
 };
 
 // send delivers one message from the server and waits until the page
 // painted it.
-const send = async (message: LiveMessage): Promise<void> => {
+globalThis.send = async (message: LiveMessage): Promise<void> => {
   await until(() => window.feed, 'the event source');
   const n = updates;
   liveFeed().message({ data: JSON.stringify(message) });
@@ -297,7 +282,7 @@ const send = async (message: LiveMessage): Promise<void> => {
 
 // push delivers one message from the server that paints nothing, as a
 // record, and waits a frame for its listeners.
-const push = async (message: LiveMessage): Promise<void> => {
+globalThis.push = async (message: LiveMessage): Promise<void> => {
   await until(() => window.feed, 'the event source');
   liveFeed().message({ data: JSON.stringify(message) });
   await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -306,7 +291,7 @@ const push = async (message: LiveMessage): Promise<void> => {
 // sendParts delivers one change of the Simple page, the HTML of each of
 // parts by its name, to the header of an Expert page served beside it, and
 // waits until the header drew each.
-const sendParts = async (parts: Record<string, string>): Promise<void> => {
+globalThis.sendParts = async (parts: Record<string, string>): Promise<void> => {
   await until(() => window.viewFeed?.onmessage, 'the view stream');
   const drawn = new Set<string>();
   const mark = (e: Event): void => {
@@ -318,7 +303,7 @@ const sendParts = async (parts: Record<string, string>): Promise<void> => {
   document.removeEventListener('looprail-header', mark);
 };
 
-const pass = (): void => {
+globalThis.pass = (): void => {
   if (!document.body.dataset.failure) document.body.dataset.test = 'passed';
 };
 
@@ -327,10 +312,10 @@ const pass = (): void => {
 // list, a hard break, strikethrough, fenced code and a link that opens in
 // a new tab, with the raw HTML as text, the image as its alt text and the
 // javascript: link as its text.
-const MARKDOWN =
+globalThis.MARKDOWN =
   '**Found** two bugs.\n\n| file | bug |\n|---|---|\n| a.go | nil |\n\n- one\n  - nested\n\nfirst\nsecond ~~old~~\n\n```\nx := 1\n```\n\n' +
   '<b>raw</b> ![chart](http://example.invalid/c.png) [bad](javascript:alert(1)) [doc](https://example.com/doc)';
-const markdownShows = (box: Element | null, what: string): void => {
+globalThis.markdownShows = (box: Element | null, what: string): void => {
   if (!box) throw Error(`${what} is not there`);
   const missing = ['strong', 'table th', 'td', 'ul ul li', 'br', 's', 'pre code'].filter((sel) => !box.querySelector(sel));
   const links = [...box.querySelectorAll('a')];

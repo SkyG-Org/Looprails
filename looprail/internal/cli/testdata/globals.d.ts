@@ -31,3 +31,7 @@ declare function posted(): unknown[];
 declare namespace looprail.records {
   function summary(k: string, loop: number): string;
 }
+
+declare namespace looprail.state {
+  function tracing(): { entry: string; path: string } | null;
+}

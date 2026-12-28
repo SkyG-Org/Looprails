@@ -305,7 +305,6 @@ func differences(els []element, page, screen shown) []string {
 // end. The offer shows in both while it waits, and in neither once
 // the design came and the confirmation, or the run, answered it.
 func TestTheSameRunShowsTheSameFacts(t *testing.T) {
-	browsertest.Chromium(t)
 	els := compared(t)
 	names := fixtureNames(t)
 	if len(names) < 3 {
@@ -360,7 +359,6 @@ func TestDifferencesNameTheElementAndTheFact(t *testing.T) {
 // A human step's typed question shows its kind and every option, past the
 // ninth and under each group's heading, on the page and in the TUI alike.
 func TestAStepsTypedQuestionShowsEveryOption(t *testing.T) {
-	browsertest.Chromium(t)
 	els := compared(t)
 	lines := eventLines(t, "human-input")
 	c := cuts(t, lines)[0]
@@ -766,8 +764,10 @@ var screenReaders = map[string]func(sc screen) []string{
 
 // pageFacts serves the run folder dir with the web front end, takes the
 // snapshot a page that connects gets and every record of the run, feeds
-// them to the live page in headless Chromium through the live prelude, and
-// has live-parity.ts read each fact off the element that shows it.
+// them to the live page in jsdom through the live prelude, and has
+// live-parity.ts read each fact off the element that shows it. The facts
+// are what the page's elements say, so no layout is read: the suite
+// expert/core/parity of ../ts runs the page and writes them out.
 func pageFacts(t *testing.T, dir string, els []element) shown {
 	t.Helper()
 	snapshot, records := served(t, dir)
@@ -803,17 +803,17 @@ func pageFacts(t *testing.T, dir string, els []element) shown {
 	head.WriteString(`<meta name="looprail-test-live" content="` + html.EscapeString(string(fixture)) + `">`)
 	head.WriteString(checkts.Script(checkts.CompileChecks(t, checks, "live-search.ts", "live-prelude.ts", "live-parity.ts")))
 	tmp := t.TempDir()
-	file := filepath.Join(tmp, "live.html")
+	file, facts := filepath.Join(tmp, "live.html"), filepath.Join(tmp, "facts.json")
 	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+head.String(), 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dump := browsertest.Browse(t, 20*time.Second, "1440,1000", "file://"+file)
-	m := regexp.MustCompile(`data-facts="([^"]*)"`).FindStringSubmatch(regexp.MustCompile(`<body[^>]*>`).FindString(dump))
-	if m == nil {
-		t.Fatal("the page put no facts on its body")
+	browsertest.Components(t, "../ts", "expert/core/parity", map[string]string{"page": file, "facts": facts})
+	b, err := os.ReadFile(facts)
+	if err != nil {
+		t.Fatalf("the page put no facts on its body: %v", err)
 	}
 	var out shown
-	if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &out); err != nil {
+	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
 	return out

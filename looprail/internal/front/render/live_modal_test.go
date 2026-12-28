@@ -12,7 +12,7 @@ import (
 // and back, Tab kept in, the page behind still, the sizes, the foot in
 // view, the body that scrolls, busy moving focus, and the queue and the
 // free callback once a dialog that is not the shell's closes, as
-// testdata/live-modal.ts checks. The rest is
+// testdata/checks/live-modal.ts checks. The rest is
 // ts/expert/shell/modal.component.ts's.
 func TestLiveModal(t *testing.T) {
 	browserTest(t)

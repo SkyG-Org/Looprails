@@ -41,7 +41,7 @@ The registry in `nix/dev/looprail-dev/check.nu` lists every check and its tier. 
 | Python                | `python-lint`, `python-format`, `python-types`, `python-unit`, `python-dist`    | Every Python file under `python/` and `nix/dev/` linted, formatted and typed by the package's rules, its unit tests, and the sdist, the pure wheel and one platform wheel per release target. Each must build and pass the archive rules. The host's wheel runs a looprail through its CLI |
 | The file format       | `lrp`, `format`, `generated`, `looprails`                                       | A format change has its LRP, the schema matches the loader, generated files match their sources, and every repo looprail loads         |
 | The protocols         | `std`, `mcp`, `acp`, `shell`                                                    | The `--std` wire, the MCP tools, the harness argv passed unchanged, and a shell step's environment                                      |
-| The front ends        | `parity`, `web`                                                                 | The page, the TUI and MCP show the same run, and the pages and the site work in headless Chromium                                       |
+| The front ends        | `parity`, `web`                                                                 | The page, the TUI and MCP show the same run, and the pages and the site work, in jsdom, with headless Chromium for layout              |
 | The module's design   | `structure`, `structure-vocabulary`                                             | No new copy, denied import or re-declared vocabulary, as [The structure checks](structure.md) say                                       |
 | The repo's own tools  | `tooling`, `nix-build`                                                          | The `looprail-dev` commands and hooks, and the Nix packages when what they are built from changed                                       |
 
@@ -73,9 +73,11 @@ It compares the checkout with its merge-base with origin/main, and passes on mai
 
 ### The web check
 
-- It type-checks and lints the pages' TypeScript, with the rules in `looprail/internal/front/lint/README.md`.
-- It drives the Expert page, the Simple page and the live page in headless Chromium, against faked and recorded runs.
+- It type-checks and lints the pages' TypeScript, with the rules in `looprail/internal/front/lint/README.md`. The lint covers every `.ts` under `front/`, the checks of each `testdata/` folder too.
+- `TestRepoTracksNoRawJavaScript`, in `looprail/internal/front/render/rawjs_test.go`, fails on a `.js`, `.mjs` or `.cjs` file that Git tracks or would track anywhere in the repo. Only the vendored scripts that `render/assets/vendor/README.md` lists pass.
+- It runs the Expert page, the Simple page and the live page in headless Chromium, against faked and recorded runs, only for what needs a layout: a fit, a scroll, real focus, a colour or a native dialog.
 - `TestPageModulesInNode` runs the pure modules. `TestLiveComponents`, `TestSimpleComponents`, `TestLineComponents`, `TestRowComponents` and `TestShellComponents` run the [component tests](../../looprail/internal/front/ts/README.md#component-tests) in Node with jsdom.
+- `front/parity`'s replay, `TestTheSameRunShowsTheSameFacts` and `TestAStepsTypedQuestionShowsEveryOption`, runs the page in jsdom the same way, through `ts/expert/core/parity/parity.component.ts`. `check parity` runs the second, and the first runs with the tests alone.
 - The dev shell sets `LOOPRAIL_PAGE_MODULES` and `LOOPRAIL_NODE_TYPES` from `nix/dev/page-tests/package-lock.json`. An unset path skips component tests, the unit tests that run in jsdom (the `*.test.ts` that call `loadWindow`) or the `tsconfig.test.json` unit-test type check locally, and fails them in CI. A path with missing modules or declarations fails in either case.
 - It builds the site and checks every page, as [The website](site.md#how-it-is-checked) says.
 - A missing `tsc`, `biome` or `node` skips its tests, or fails them when `CI` is set.

@@ -261,10 +261,10 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 }
 
 // TestPageScriptsTypeCheck type-checks the Node unit tests, the component
-// tests and load.ts via ../ts/tsconfig.test.json against fresh page
+// tests, dom.ts and load.ts via ../ts/tsconfig.test.json against fresh page
 // declarations and LOOPRAIL_NODE_TYPES, with the TypeScript compiler nix
-// develop provides, and fails a check of the browser tests that is still
-// JavaScript.
+// develop provides. TestRepoTracksNoRawJavaScript keeps every script
+// TypeScript.
 func TestPageScriptsTypeCheck(t *testing.T) {
 	tsc := lookTSC(t)
 	t.Run("tsconfig.test.json", func(t *testing.T) {
@@ -277,15 +277,6 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 			t.Errorf("tsc on tsconfig.test.json: %v\n%s", err, out)
 		}
 	})
-	// The checks the browser tests put on a page are strict TypeScript,
-	// which TestTheLiveChecksTypeCheck compiles: none is JavaScript.
-	js, err := filepath.Glob("testdata/*.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(js) > 0 {
-		t.Errorf("testdata holds checks in JavaScript, %v: write each as strict TypeScript in %s", js, checksDir)
-	}
 }
 
 // declarations are the files that declare what a test script may call:
@@ -331,7 +322,7 @@ func TestPageScriptsTypeCheckCatchesAnUnknownCall(t *testing.T) {
 	tsc := lookTSC(t)
 	decls := declarations(t, tsc)
 	for _, call := range []string{"looprail.nope();", "looprail.kit.nope();", "looprail.live.nope();", "looprail.live.run().nope;"} {
-		bad := filepath.Join(t.TempDir(), "bad.js")
+		bad := filepath.Join(t.TempDir(), "bad.ts")
 		if err := os.WriteFile(bad, []byte(call+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -427,11 +418,10 @@ func nodeTypes(t *testing.T) string {
 	return dir
 }
 
-// typeCheck runs tsc on files as one program of browser scripts. Strict
-// mode stays off: the test scripts are plain JavaScript, so an implicit any
-// is not an error, but a wrong property, call or argument is.
+// typeCheck runs tsc on files as one strict program of browser scripts, as
+// the checks of testdata/checks compile.
 func typeCheck(tsc string, files []string) ([]byte, error) {
-	args := append([]string{"--allowJs", "--checkJs", "--strict", "false", "--noEmit", "--noResolve", "--skipLibCheck",
+	args := append([]string{"--strict", "--noEmit", "--noResolve", "--skipLibCheck",
 		"--target", "es2020", "--lib", "es2020,dom,dom.iterable", "--types", ""}, files...)
 	return exec.Command(tsc, args...).CombinedOutput()
 }
@@ -511,7 +501,7 @@ func TestLineReturnPaths(t *testing.T) {
 // The Line view of a looprail with no inputs draws its first steps, and
 // its last steps that nothing joins, as stacked lanes, each on one spur,
 // with no rail above the first spur or below the last, as the live page
-// does and testdata/splits.ts checks.
+// does and testdata/checks/splits.ts checks.
 func TestLineSplits(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()

@@ -3,7 +3,7 @@
 // live-link.ts, on the page TestLiveComponents drew, at a phone's width
 // and a desktop's, and the scenario checks all it can with no browser.
 import { test } from 'node:test';
-import { live } from '../../dom.js';
+import { live } from '../../dom.ts';
 
 for (const scenario of ['flat', 'link']) {
   for (const width of [390, 1440]) {

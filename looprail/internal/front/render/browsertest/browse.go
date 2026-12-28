@@ -19,7 +19,7 @@
 // SiteHost resolves to this machine, so a page served at
 // http://looprails.io:<port>/ is served as the site.
 //
-// Components runs a suite of *.component.js or *.component.ts tests in
+// Components runs a suite of *.component.ts tests in
 // Node against Go-generated fixtures, using the pinned jsdom modules named
 // by LOOPRAIL_PAGE_MODULES; it skips locally when node or
 // LOOPRAIL_PAGE_MODULES is unset and fails in CI. Replay reports whether a comma-separated group

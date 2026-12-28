@@ -284,7 +284,7 @@ func TestLiveCore(t *testing.T) {
 // when the clipboard refuses,
 // and its description that opens; the bar's edge cases and every state of
 // the run, at a phone's width, about 900px and a desktop's, in both
-// themes, as testdata/live-header.ts checks.
+// themes, as testdata/checks/live-header.ts checks.
 func TestLiveHeader(t *testing.T) {
 	browserTest(t)
 	liveScenario(t, "ship.toml", "live-header.ts", "390,844", "900,900", "1400,1000")
@@ -295,7 +295,7 @@ func TestLiveHeader(t *testing.T) {
 // command to continue it, and no overflow, at 320px, about 900px and
 // 1600px wide; with no entrance on a page opened once the run was over,
 // nothing that animates under reduced motion, and no end for a run
-// looprail stopped following, as testdata/live-end.ts checks.
+// looprail stopped following, as testdata/checks/live-end.ts checks.
 func TestLiveEnd(t *testing.T) {
 	browserTest(t)
 	file := liveFile(t, "ship.toml", "live-end.ts")
@@ -350,7 +350,7 @@ func TestTheEmptyStatusBarHides(t *testing.T) {
 // The Expert page run --web serves shows the Simple page's Ask Operator
 // control, which the Simple page's changes bring as the header's op part,
 // with its badge, with the Simple page's look and within the screen, as
-// testdata/live-opctl.ts checks. Where it sits, its badge's count, the
+// testdata/checks/live-opctl.ts checks. Where it sits, its badge's count, the
 // view it opens and the view Close Operator returns to are
 // TestLiveComponents' (../ts/expert/op/opctl.component.ts).
 func TestLiveServedAskOperatorIsTheSimplePagesControl(t *testing.T) {
@@ -373,7 +373,7 @@ func liveServedScenario(t *testing.T, script string) {
 // On the Expert page run --web serves, the header's +N chip opens every
 // input of the run in a modal of its own, and over an open modal too: the
 // header's row of inputs stays pressable above the scrim, and Esc closes
-// the inputs modal alone, as testdata/live-inputs.ts checks.
+// the inputs modal alone, as testdata/checks/live-inputs.ts checks.
 func TestLiveServedInputsChipOpensEveryInput(t *testing.T) {
 	browserTest(t)
 	page, err := LiveServed("")
@@ -392,7 +392,7 @@ func TestLiveServedInputsChipOpensEveryInput(t *testing.T) {
 // On the Expert page run --web serves, scrolling the Outputs modal's body
 // leaves the header and the modal as they are, and scrolling the line
 // with no modal open drops the parts of the header that scroll away and
-// brings them back at its top, as testdata/live-scroll.ts checks.
+// brings them back at its top, as testdata/checks/live-scroll.ts checks.
 func TestLiveServedHeaderStaysWhileAModalScrolls(t *testing.T) {
 	browserTest(t)
 	liveServedScenario(t, "live-scroll.ts")
@@ -408,7 +408,7 @@ func TestLiveElementsAreFoundByTheirName(t *testing.T) {
 // desktop's: its size, its foot in view, focus on Close and back on the
 // button, and the value viewer, a native modal dialog above it, which
 // copies a secret as the mask until a reader reveals it, as
-// testdata/live-outputs.ts checks. What it shows and copies, and when it
+// testdata/checks/live-outputs.ts checks. What it shows and copies, and when it
 // opens by itself, is ts/expert/shell/outputs.component.ts's.
 func TestLiveOutputs(t *testing.T) {
 	browserTest(t)

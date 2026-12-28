@@ -12,7 +12,7 @@
 // rule, which TestTheEmptyStatusBarHides checks.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Case, type ComponentWindow, live } from '../../dom.js';
+import { type Case, type ComponentWindow, live } from '../../dom.ts';
 
 // Reply is how the fake server answers a control: its status and body.
 interface Reply {

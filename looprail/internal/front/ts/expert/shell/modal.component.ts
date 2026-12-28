@@ -1,23 +1,24 @@
 // The component tests of the shell of the live page's modals,
 // looprail.modal of common/live-modal.ts, which TestLiveComponents in
-// render runs in jsdom on a run of state.toml that live-state-run.js sets:
-// make refuses a modal with no data-el, and makes the failure modal a
-// wide, red one; a modal opens with the page behind inert and closes on
-// Esc, wherever focus is, and on the scrim; one modal is open at a time;
-// busy, with or without a close button; the toast; the queue, in arrival
-// order; the free callback, never in the middle of an open, and
-// unsubscribed; an onOpen that throws, which leaves nothing open; and,
-// while a modal of the shell is open, the trail's keys and Esc on a trace
-// of the state stand down and a failure that arrives does not open over
-// it. Focus, the Tab trap, sizes, scrolling and a dialog that is not the
-// shell's, which jsdom cannot lay out, stay in testdata/live-modal.ts, and
-// the tints in TestTheModalTintsColourTheEdgeAndTheHead.
+// render runs in jsdom on a run of state.toml that
+// render/testdata/checks/live-state-run.ts sets: make refuses a modal with
+// no data-el, and makes the failure modal a wide, red one; a modal opens
+// with the page behind inert and closes on Esc, wherever focus is, and on
+// the scrim; one modal is open at a time; busy, with or without a close
+// button; the toast; the queue, in arrival order; the free callback, never
+// in the middle of an open, and unsubscribed; an onOpen that throws, which
+// leaves nothing open; and, while a modal of the shell is open, the
+// trail's keys and Esc on a trace of the state stand down and a failure
+// that arrives does not open over it. Focus, the Tab trap, sizes,
+// scrolling and a dialog that is not the shell's, which jsdom cannot lay
+// out, stay in testdata/checks/live-modal.ts, and the tints in
+// TestTheModalTintsColourTheEdgeAndTheHead.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ComponentWindow, live } from '../../dom.js';
+import { type ComponentWindow, live } from '../../dom.ts';
 
 // StateWindow is the window of the state fixture, with the run
-// live-state-run.js put on it and the records the prelude's search reads.
+// live-state-run.ts put on it and the records the prelude's search reads.
 type StateWindow = ComponentWindow & {
   testStateRun: { steps: unknown[]; states: unknown[]; records: unknown[] };
   searchRecords: unknown[];

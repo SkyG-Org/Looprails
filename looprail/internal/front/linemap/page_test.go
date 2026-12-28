@@ -395,7 +395,7 @@ func TestEachRowIsDrawn(t *testing.T) {
 	}
 }
 
-// The shell at both widths, in jsdom (ts/linemap/shell/shell.component.js):
+// The shell at both widths, in jsdom (ts/linemap/shell/shell.component.ts):
 // the page an address opens and the address it writes back, the menu's
 // mark, the title, one history entry per click, Back and Forward, and no
 // element of a run's progress, on the page of testdata/shape/a.toml.

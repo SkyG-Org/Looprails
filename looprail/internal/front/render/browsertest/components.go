@@ -23,20 +23,15 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 		t.Skip("enter nix develop for node and jsdom")
 	}
 	dir := filepath.Join(root, suite)
-	// A suite is JavaScript, or strict TypeScript that node runs by
-	// stripping its types, as it runs load.ts.
-	tests, err := filepath.Glob(filepath.Join(dir, "*.component.js"))
-	if err == nil {
-		var typed []string
-		typed, err = filepath.Glob(filepath.Join(dir, "*.component.ts"))
-		tests = append(tests, typed...)
-	}
+	// A suite is strict TypeScript that node runs by stripping its types,
+	// as it runs dom.ts and load.ts.
+	tests, err := filepath.Glob(filepath.Join(dir, "*.component.ts"))
 	if err != nil || len(tests) == 0 {
 		t.Fatalf("component tests in %s: %v, %v", dir, tests, err)
 	}
 	// The Go test cache sees the globbed directories but cannot see
 	// which files the Node child opens. Track their metadata here.
-	for _, path := range append(tests, filepath.Join(root, "dom.js"), filepath.Join(root, "load.ts"), filepath.Join(root, "package.json")) {
+	for _, path := range append(tests, filepath.Join(root, "dom.ts"), filepath.Join(root, "load.ts"), filepath.Join(root, "package.json")) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}

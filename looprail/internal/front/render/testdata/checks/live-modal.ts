@@ -44,8 +44,14 @@
     const make = (name: string, size: string, tint: string): LooprailModalPart => {
       const m = M.make({ el: name, size, tint, label: `${name}-t`, close: '.x' });
       check(m, `${name} was not made`);
-      m.head.innerHTML = `<h2 id="${name}-t">${name}</h2><button type="button" class="x">Close</button>`;
-      m.body.innerHTML = `${Array.from({ length: 60 }, (_, i) => `<p>Line ${i} of ${name}.</p>`).join('')}<a href="#nowhere">a link</a>`;
+      const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text: string, attrs: Record<string, string> = {}): HTMLElementTagNameMap[K] => {
+        const e = document.createElement(tag);
+        e.textContent = text;
+        for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+        return e;
+      };
+      m.head.replaceChildren(el('h2', name, { id: `${name}-t` }), el('button', 'Close', { type: 'button', class: 'x' }));
+      m.body.replaceChildren(...Array.from({ length: 60 }, (_, i) => el('p', `Line ${i} of ${name}.`)), el('a', 'a link', { href: '#nowhere' }));
       m.foot.innerHTML = '<button type="button" data-answer>Yes</button><button type="button" data-answer>No</button>';
       return m;
     };

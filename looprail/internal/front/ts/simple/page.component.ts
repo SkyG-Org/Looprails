@@ -6,7 +6,7 @@
 // modals stay in web/simple's Chromium checks.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ComponentWindow, fixtures, page } from '../dom.js';
+import { type ComponentWindow, fixtures, page } from '../dom.ts';
 
 // Update is a change of the page's view stream, as simple.Update sends it.
 interface Update {

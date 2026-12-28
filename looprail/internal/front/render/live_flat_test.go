@@ -11,7 +11,7 @@ import (
 // below, the selected row opened to the rest, the step events hidden until
 // asked for; it keeps the trail's scope, follow-live, selection and bounds,
 // opens a row's node on the Line, draws two-line rows on a phone and keeps
-// the reader's view over a reload, as testdata/live-flat.ts checks.
+// the reader's view over a reload, as testdata/checks/live-flat.ts checks.
 func TestLiveFlat(t *testing.T) {
 	browserTest(t)
 	file := liveFile(t, "rows.toml", "live-flat.ts")

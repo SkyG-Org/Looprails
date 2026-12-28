@@ -38,8 +38,9 @@ interface SearchAnswer {
 
 // fakeSearch answers params from records, the run's records oldest first,
 // as the search contract says. It stops counting at cap, as the server
-// does at 10000.
-function fakeSearch(records: readonly SearchRecord[], cap: number, params: URLSearchParams): SearchAnswer {
+// does at 10000. It lies on globalThis, as prelude.d.ts declares it, for
+// live-prelude.ts and web's driver.
+globalThis.fakeSearch = (records: readonly SearchRecord[], cap: number, params: URLSearchParams): SearchAnswer => {
   const bad = (error: string): SearchAnswer => ({ status: 400, body: { error } });
   const get = (k: string): string => params.get(k) ?? '';
   const list = (v: string): ((x: string | undefined) => boolean) => {
@@ -99,4 +100,4 @@ function fakeSearch(records: readonly SearchRecord[], cap: number, params: URLSe
   };
   if (get('count') === '1') Object.assign(body, { count: Math.min(hits.length, cap), capped: hits.length > cap });
   return { status: 200, body };
-}
+};

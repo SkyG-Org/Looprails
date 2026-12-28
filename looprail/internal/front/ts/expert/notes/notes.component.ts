@@ -6,10 +6,10 @@
 // and the toggle that hides them and stores the choice. Where the notes
 // sit for a width, the pulse under prefers-reduced-motion, Follow live and
 // the choice kept over a reload need a real browser:
-// render/testdata/live-notes.ts.
+// render/testdata/checks/live-notes.ts.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Case, live } from '../../dom.js';
+import { type Case, live } from '../../dom.ts';
 
 const at = (s: number): string => new Date(Date.UTC(2026, 10, 12, 1, 0, 0) + s * 1000).toISOString();
 

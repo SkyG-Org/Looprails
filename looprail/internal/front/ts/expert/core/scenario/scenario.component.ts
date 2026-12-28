@@ -7,7 +7,7 @@
 // a scenario that has not passed after a minute of the page's clock
 // fails. Layout, real focus and scrolling stay in render's Chromium tests.
 import { test } from 'node:test';
-import { fixtures, live } from '../../../dom.js';
+import { fixtures, live } from '../../../dom.ts';
 
 const widths = fixtures.widths as number[];
 const query = fixtures.query as string;

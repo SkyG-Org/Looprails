@@ -7,7 +7,7 @@
     "root": "../../.."
   },
   "files": {
-    "includes": ["**/*.ts", "!render/testdata/**"]
+    "includes": ["**/*.ts"]
   },
   "formatter": { "enabled": false },
   "assist": { "enabled": false },
