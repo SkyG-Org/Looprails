@@ -32,8 +32,10 @@ if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 	const id = args[args.length - 1];
 	out({ event: "run", state: "running", dir: "/p/runs/" + id, controls: true });
 	out({ event: "step", step: "ask", status: "running", loops: 1, started_at: "2026-12-27T19:00:00Z" });
-	out({ event: "question", id: "q1", step: "ask", ask: "Go on?", choices: ["yes", "no"] });
-	if (id === "wf-4" && !fs.existsSync(path.join(process.cwd(), "resumed"))) process.exit(1);
+	// wf-4 asks again under a new id once it is resumed.
+	const resumed = fs.existsSync(path.join(process.cwd(), "resumed"));
+	out({ event: "question", id: id === "wf-4" && resumed ? "q2" : "q1", step: "ask", ask: "Go on?", choices: ["yes", "no"] });
+	if (id === "wf-4" && !resumed) process.exit(1);
 	const rl = readline.createInterface({ input: process.stdin });
 	rl.on("line", (line) => {
 		const r = JSON.parse(line);
@@ -166,9 +168,10 @@ process.exit(0);
 		"deadPause":    "refused",
 		"resumed":      "running",
 		"resumedPause": "paused",
-		// The first attach heard the dead run's question, the probe that
-		// found it resumed its question again.
-		"wf4":   []any{"opened wf-4 q1", "opened wf-4 q1"},
+		// The first attach heard the dead run's question. The dead run's
+		// probes say nothing new, and the probe that found it resumed tells
+		// only what changed: q1 is gone and q2 asked, never q1 again.
+		"wf4":   []any{"opened wf-4 q1", "closed wf-4 q1", "opened wf-4 q2"},
 		"path":  "not_found",
 		"heard": []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0", "opened wf-3 q1"},
 	}
