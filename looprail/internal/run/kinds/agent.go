@@ -132,6 +132,10 @@ func (a Agent) run(ctx context.Context, t *engine.Task, failure error) engine.Re
 			res.Err = fmt.Errorf("%w; and no other llm row ran: %v", res.Err, err)
 			break
 		}
+		if s.row != to {
+			warn(u, fmt.Errorf("llm[%d] (%s) of agent %s did not start, so the step runs on llm[%d] (%s)",
+				to, t.File.RowModelAt(named.Name, to, t.Step.Env), named.Name, s.row, t.File.RowModelAt(named.Name, s.row, t.Step.Env)))
+		}
 		switched := prompt + limitPrompt(res.Err)
 		keepTurn(u, switches, switched)
 		before := res.Usage
@@ -151,8 +155,9 @@ func (a Agent) run(ctx context.Context, t *engine.Task, failure error) engine.Re
 
 // nextRow is the llm row of named that startNamed would start once row
 // from failed with a provider error and is exhausted: the first row, in
-// order, that is another row than from, is not exhausted and has a harness
-// and a model looprail may start. A pinned agent has none.
+// order, that is another row than from, is not exhausted and that rowStart
+// finds no reason not to start. Whether its harness then starts is known
+// only once it runs. A pinned agent has none.
 func nextRow(u unit, named *spec.NamedAgent, from int) (int, bool) {
 	if named.Pinned() {
 		return 0, false
@@ -166,10 +171,7 @@ func nextRow(u unit, named *spec.NamedAgent, from int) (int, bool) {
 		if u.exhausted.Has(row) || sameRow(row, failed) {
 			continue
 		}
-		if _, err := harness.ResolveCommand(row.Provider, row.Command, harnessauth.Commands(u.t.File)); err != nil {
-			continue
-		}
-		if _, err := AllowedModel(row.Model); err != nil {
+		if _, _, _, err := rowStart(u, row); err != nil {
 			continue
 		}
 		return i, true
@@ -199,7 +201,7 @@ func mayMove(ctx context.Context, u unit, named *spec.NamedAgent, from, to int, 
 	decide := func(move bool, why string) (bool, error) {
 		verb := "the step fails"
 		if move {
-			verb = fmt.Sprintf("it moves to llm[%d]", to)
+			verb = "it switches to its next llm row"
 		}
 		u.log.Write([]byte(fmt.Sprintf("looprail: llm[%d] of agent %s failed with a provider error: %s; %s, so %s\n", from, named.Name, providerReason(failure), why, verb)))
 		return move, nil
@@ -755,21 +757,9 @@ func liveModel(t *engine.Task, s *live) {
 // startRow starts a session of row, continuing the session load names when
 // it is not "".
 func (a Agent) startRow(ctx context.Context, u unit, row spec.LLM, load string) (*live, error) {
-	command, err := harness.ResolveCommand(row.Provider, row.Command, harnessauth.Commands(u.t.File))
+	command, model, env, err := rowStart(u, row)
 	if err != nil {
 		return nil, err
-	}
-	model, err := AllowedModel(row.Model)
-	if err != nil {
-		return nil, err
-	}
-	var env map[string]string
-	if harness.IsClaude(row.Provider, row.Command) {
-		m, err := harness.ParseClaudeModel(model)
-		if err != nil {
-			return nil, err
-		}
-		model, env = m.Alias, m.Env()
 	}
 	config := map[string]string{}
 	for k, v := range row.Config {
@@ -780,6 +770,31 @@ func (a Agent) startRow(ctx context.Context, u unit, row spec.LLM, load string) 
 		return nil, fmt.Errorf("%s: %w", command[0], err)
 	}
 	return s, nil
+}
+
+// rowStart is what starting row takes, as far as looprail knows it before
+// the harness runs: its harness's command, the model it selects and the
+// variables a pinned Claude model adds. An error is a row that cannot start:
+// its harness does not resolve, LOOPRAIL_MODELS forbids its model, or its
+// Claude model has no alias.
+func rowStart(u unit, row spec.LLM) ([]string, string, map[string]string, error) {
+	command, err := harness.ResolveCommand(row.Provider, row.Command, harnessauth.Commands(u.t.File))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	model, err := AllowedModel(row.Model)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	var env map[string]string
+	if harness.IsClaude(row.Provider, row.Command) {
+		m, err := harness.ParseClaudeModel(model)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		model, env = m.Alias, m.Env()
+	}
+	return command, model, env, nil
 }
 
 // turns sends the prompt and reads the step's outputs from the reply,

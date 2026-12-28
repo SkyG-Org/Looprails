@@ -154,6 +154,7 @@ A provider error is a turn whose harness or provider failed, as [Agents](../../d
 
 - The question is a `question` event with the choices `switch` and `fail`, and no `failure`. Any other answer is refused, and the question still waits.
 - A switch spends no retry and no loop. A pinned row (`--set @<name> llm=<index>`) and a step with no remaining row are asked nothing.
+- The question names the next row that looprail finds no reason not to start. A harness can still fail to start: the next row that starts then runs, and the output and the step's log say `llm[<n>] (<model>) of agent <name> did not start, so the step runs on llm[<m>] (<model>)`.
 - A switch, or a held session moved off a row an earlier step exhausted, sets the step event's `session` and writes a `looprail:` line to the output and the step's log. The step's `model` shows the row the session runs on.
 
 A turn is `limited`, a usage limit or an API error, when:

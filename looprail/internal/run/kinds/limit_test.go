@@ -254,6 +254,32 @@ provider = "codex"
 model = "gpt-5"
 `
 
+// brokenRows is a coder whose second row runs on another harness than
+// its first and third.
+const brokenRows = `
+[harnesses.claude]
+command = %CLAUDE
+
+[harnesses.code]
+command = %CODE
+
+[harnesses.codex]
+command = %CODEX
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "claude"
+model = "claude-opus-5-5"
+
+[[agents.coder.llm]]
+provider = "code"
+
+[[agents.coder.llm]]
+provider = "codex"
+`
+
 // rowScript is what a fake harness does: refuse a model it does not offer,
 // fail to start, or answer each prompt.
 type rowScript struct {
@@ -489,6 +515,23 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 		check: func(t *testing.T, r agentRun, f *fakeRows) {
 			if code := r.st.get("code"); code.Status != engine.Passed || code.Outputs["message"] != "codex" || !strings.Contains(code.Session, "so it runs on llm[2]") {
 				t.Errorf("code %+v", code)
+			}
+		},
+	}, {
+		name: "a named row that does not start says which row runs",
+		text: brokenRows + namedCode, rows: map[string]rowScript{"claude": {limit: true}, "code": {start: errors.New("the harness is broken")}, "codex": {}},
+		onError: engine.OnProviderErrorAsk, answers: []string{"switch|"},
+		tried: []string{"claude opus", "code", "codex"},
+		check: func(t *testing.T, r agentRun, f *fakeRows) {
+			if len(r.asks) != 1 || !strings.Contains(r.asks[0].Ask, "Switch to llm[1] (code") {
+				t.Errorf("asks %+v", r.asks)
+			}
+			code := r.st.get("code")
+			if code.Status != engine.Passed || code.Outputs["message"] != "codex" || !strings.Contains(code.Session, "so it runs on llm[2]") {
+				t.Errorf("code %+v", code)
+			}
+			if !regexp.MustCompile(`llm\[1\] \(code[^)]*\) of agent coder did not start, so the step runs on llm\[2\] \(codex`).MatchString(r.output) {
+				t.Errorf("the output does not say the named row did not start:\n%s", r.output)
 			}
 		},
 	}, {
