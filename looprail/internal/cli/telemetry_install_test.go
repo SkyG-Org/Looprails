@@ -70,7 +70,7 @@ func wantInstallEvent(t *testing.T, f installFixture, scope string, failed int) 
 		harnesses = append(harnesses, h.(string))
 	}
 	// In project scope goose has no config file, but its skill is written.
-	want := []string{"claude", "codex", "goose", "grok", "pi"}
+	want := []string{"claude", "codex", "goose", "grok", "opencode", "pi"}
 	if !slices.Equal(harnesses, want) {
 		t.Errorf("harnesses %v, want %v", harnesses, want)
 	}
@@ -83,7 +83,7 @@ func wantInstallEvent(t *testing.T, f installFixture, scope string, failed int) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{f.project, f.home, filepath.Base(f.project), "Claude Code", "Codex", "Grok", "SKILL.md", "mcp.json"} {
+	for _, leak := range []string{f.project, f.home, filepath.Base(f.project), "Claude Code", "Codex", "Grok", "OpenCode", "SKILL.md", "mcp.json"} {
 		if strings.Contains(string(raw), leak) {
 			t.Errorf("the event holds %q: %s", leak, raw)
 		}

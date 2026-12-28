@@ -31,7 +31,7 @@ func TestInstallHarnessesFlagAndCheck(t *testing.T) {
 	if !slices.Equal(r.Selected, wantSelected) {
 		t.Errorf("selected = %+v, want %+v", r.Selected, wantSelected)
 	}
-	if wantDeselected := []string{"Grok", "goose", "pi"}; !slices.Equal(r.Deselected, wantDeselected) {
+	if wantDeselected := []string{"Grok", "goose", "pi", "OpenCode"}; !slices.Equal(r.Deselected, wantDeselected) {
 		t.Errorf("deselected = %v, want %v", r.Deselected, wantDeselected)
 	}
 	h := func(rel string) string { return filepath.Join(f.home, rel) }
@@ -50,7 +50,7 @@ func TestInstallHarnessesFlagAndCheck(t *testing.T) {
 			t.Errorf("%s = %q, want %q", path, gotFiles[path], want)
 		}
 	}
-	for _, absent := range []string{".claude/settings.json", ".grok/config.toml", ".config/goose/config.yaml", ".pi/agent/mcp.json"} {
+	for _, absent := range []string{".claude/settings.json", ".grok/config.toml", ".config/goose/config.yaml", ".pi/agent/mcp.json", ".config/opencode/opencode.jsonc"} {
 		if _, err := os.Stat(h(absent)); !os.IsNotExist(err) {
 			t.Errorf("%s should not have been created: %v", absent, err)
 		}
@@ -187,7 +187,7 @@ func TestInstallInvalidHarnessesExits2AndWritesNothing(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"unknown harness", []string{"--global", "--harnesses", "unknown"}, []string{"unknown", "claude", "codex", "grok", "goose", "pi", "full", "mcp"}},
+		{"unknown harness", []string{"--global", "--harnesses", "unknown"}, []string{"unknown", "claude", "codex", "grok", "goose", "pi", "opencode", "full", "mcp"}},
 		{"invalid mode", []string{"--global", "--harnesses", "codex:invalid"}, []string{"invalid", "codex", "mcp", "claude", "pi"}},
 		{"empty harnesses", []string{"--global", "--harnesses", ""}, []string{"empty", "claude", "codex"}},
 		{"with check", []string{"--global", "--harnesses", "codex", "--check"}, []string{"--check"}},
@@ -298,6 +298,7 @@ func TestInstallPickerModel(t *testing.T) {
 		"mode: mcp (MCP, skill)",
 		"-   Grok",
 		"-   pi",
+		"-   OpenCode",
 		"not found",
 	} {
 		if !strings.Contains(view, want) {
@@ -382,5 +383,75 @@ func TestWantsHarnessPickerOnManagedConfig(t *testing.T) {
 		if got := wantsHarnessPicker(&tc.opts, tc.managed); got != tc.want {
 			t.Errorf("%s: wantsHarnessPicker = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestInstallOpenCodeFlagCheckAndTextOutput(t *testing.T) {
+	t.Setenv("COLUMNS", "1000")
+	f := newInstallFixture(t)
+	r := f.install(t, "--harnesses", "opencode:mcp")
+	if want := []install.SelectedHarness{{ID: "opencode", Name: "OpenCode", Mode: install.ModeMCP}}; !slices.Equal(r.Selected, want) {
+		t.Errorf("selected = %+v, want %+v", r.Selected, want)
+	}
+	cfg := filepath.Join(f.project, "opencode.jsonc")
+	skill := filepath.Join(f.project, ".agents/skills/looprail/SKILL.md")
+	gotFiles := statuses(r)
+	if gotFiles[cfg] != "created mcp OpenCode" || gotFiles[skill] != "created skill OpenCode" || len(gotFiles) != 2 {
+		t.Errorf("files = %v", gotFiles)
+	}
+	if reg := openCodeEntry(t, cfg); reg.Command != selfCommand(t)[0] {
+		t.Errorf("opencode.jsonc entry = %+v", reg)
+	}
+
+	var out, errOut bytes.Buffer
+	code := runInstall([]string{"--project", f.project, "--check", "--json"}, nil, &out, &errOut, selfCommand(t), selfCommand(t))
+	if code != 0 {
+		t.Fatalf("--check exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	var checkRep install.Report
+	if err := json.Unmarshal(out.Bytes(), &checkRep); err != nil {
+		t.Fatal(err)
+	}
+	if checkRep.Outdated == nil || *checkRep.Outdated {
+		t.Errorf("immediate --check outdated = %v, files = %+v", checkRep.Outdated, checkRep.Files)
+	}
+
+	edited := strings.Replace(string(readBytes(t, cfg)), `"mcp"]`, `"mcp", "--extra"]`, 1)
+	writeFile(t, cfg, edited)
+	out.Reset()
+	errOut.Reset()
+	code = runInstall([]string{"--project", f.project, "--check", "--json"}, nil, &out, &errOut, selfCommand(t), selfCommand(t))
+	if code != 1 {
+		t.Fatalf("after edit --check exit %d, want 1: %s", code, out.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &checkRep); err != nil {
+		t.Fatal(err)
+	}
+	if len(checkRep.Files) != 1 || checkRep.Files[0].Status != install.Outdated || checkRep.Files[0].Reason != install.ReasonEdited {
+		t.Errorf("after edit --check files = %+v", checkRep.Files)
+	}
+
+	// Non-JSON text output for opencode:mcp emits the live-reload note and no restart note.
+	f2 := newInstallFixture(t)
+	out.Reset()
+	errOut.Reset()
+	code = runInstall([]string{"--project", f2.project, "--harnesses", "opencode:mcp"}, nil, &out, &errOut, selfCommand(t), selfCommand(t))
+	if code != 0 {
+		t.Fatalf("text install exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	text := out.String()
+	for _, want := range []string{
+		"opencode.jsonc",
+		"created, the MCP registration for OpenCode",
+		".agents/skills/looprail/SKILL.md",
+		"created, the skill for OpenCode",
+		"OpenCode reloads config changes live; no restart is required for OpenCode sessions.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text output missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Restart the harness sessions") {
+		t.Errorf("opencode-only text output should not emit restart note:\n%s", text)
 	}
 }
