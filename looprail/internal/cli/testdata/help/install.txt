@@ -1,8 +1,8 @@
 looprail install - Add looprail to your agents, and its schema to your editor
 
 Registers looprail mcp and writes the skill for selected harnesses (Claude Code,
-Codex, Grok and goose), in the project or --global home; Claude full mode adds
-the hook and status line.
+Codex, Grok, goose, pi and OpenCode), in the project or --global home; Claude
+full mode adds the hook and status line.
 
 At a terminal without --harnesses, --yes, --json, --check or --auto-update,
 opens a picker from install.harnesses in ~/.looprail/config.toml and saves the

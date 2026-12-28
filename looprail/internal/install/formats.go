@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -49,6 +50,7 @@ var (
 	piMCPFormat      = ConfigFormat{Merge: PiMCPJSON, Part: jsonPart, Want: mcpWant}
 	codexFormat      = ConfigFormat{Merge: CodexTOML, Part: codexPart, Want: mcpWant, Marker: codexMarker}
 	gooseFormat      = ConfigFormat{Merge: GooseYAML, Part: goosePart, Want: gooseWant, Marker: gooseMarker}
+	openCodeFormat   = ConfigFormat{Merge: OpenCodeJSONC, Part: openCodePart, Want: openCodeWant}
 )
 
 // mcpWant is the fields of an MCP entry install owns: the command and its
@@ -605,4 +607,720 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 	v := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, v)
 	return v
+}
+
+// OpenCodeJSONC is OpenCode V2's "mcp.servers.looprail" object in
+// opencode.json(c). Comments, trailing commas, line ends, $schema, every
+// other key and user-owned keys on looprail's entry stay.
+func OpenCodeJSONC(old []byte, e Entry) ([]byte, error) {
+	return keepLineEnding(old, e, openCodeJSONC)
+}
+
+func openCodeWant(e Entry) map[string]any {
+	cmd := make([]string, 0, 1+len(e.Args))
+	cmd = append(cmd, e.Command)
+	cmd = append(cmd, e.Args...)
+	return map[string]any{
+		"type":    "local",
+		"command": stringsAny(cmd),
+	}
+}
+
+func openCodePart(data []byte) (map[string]any, bool, error) {
+	root, commentOnly, err := parseJSONCObject(data)
+	if err != nil || commentOnly {
+		return nil, false, err
+	}
+	mcpM, ok := root.find("mcp")
+	if !ok || isJSONCNull(data, mcpM.val) {
+		return nil, false, nil
+	}
+	if mcpM.val.kind != '{' {
+		return nil, false, errors.New(`"mcp" is not a JSON object`)
+	}
+	srvM, ok := mcpM.val.find("servers")
+	if !ok || isJSONCNull(data, srvM.val) {
+		return nil, false, nil
+	}
+	if srvM.val.kind != '{' {
+		return nil, false, errors.New("mcp.servers is not a JSON object")
+	}
+	lrM, ok := srvM.val.find(ServerName)
+	if !ok || isJSONCNull(data, lrM.val) {
+		return nil, false, nil
+	}
+	if lrM.val.kind != '{' {
+		return nil, false, fmt.Errorf("mcp.servers.%s is not a JSON object", ServerName)
+	}
+	have, err := decodeJSONCObject(data[lrM.val.start:lrM.val.end])
+	if err != nil {
+		return nil, false, err
+	}
+	return pick(have, openCodeWant(Entry{})), true, nil
+}
+
+func openCodeJSONC(old []byte, e Entry) ([]byte, error) {
+	cmd := make([]string, 0, 1+len(e.Args))
+	cmd = append(cmd, e.Command)
+	cmd = append(cmd, e.Args...)
+	want := openCodeWant(e)
+
+	root, commentOnly, err := parseJSONCObject(old)
+	if err != nil {
+		return nil, err
+	}
+	if commentOnly {
+		fresh := formatNewOpenCode(cmd)
+		if len(bytes.TrimSpace(old)) == 0 {
+			return fresh, nil
+		}
+		out := string(old)
+		if !strings.HasSuffix(out, "\n") {
+			out += "\n"
+		}
+		return append([]byte(out), fresh...), nil
+	}
+
+	indent := detectJSONCIndent(old)
+	var edits []textEdit
+	mcpM, hasMCP := root.find("mcp")
+	switch {
+	case !hasMCP:
+		val := formatOpenCodeTree("mcp", cmd, memberIndent(old, root, indent), indent, isSingleLineObj(old, root))
+		edits = insertIntoJSONC(old, root, []jsoncKV{{key: "mcp", val: val}}, indent)
+	case isJSONCNull(old, mcpM.val):
+		val := formatOpenCodeTree("mcp", cmd, lineIndent(old, mcpM.keyStart), indent, isSingleLineObj(old, root))
+		edits = []textEdit{{start: mcpM.valStart, end: mcpM.valEnd, text: val}}
+	case mcpM.val.kind != '{':
+		return nil, errors.New(`"mcp" is not a JSON object`)
+	default:
+		srvM, hasSrv := mcpM.val.find("servers")
+		switch {
+		case !hasSrv:
+			val := formatOpenCodeTree("servers", cmd, memberIndent(old, mcpM.val, indent), indent, isSingleLineObj(old, mcpM.val))
+			edits = insertIntoJSONC(old, mcpM.val, []jsoncKV{{key: "servers", val: val}}, indent)
+		case isJSONCNull(old, srvM.val):
+			val := formatOpenCodeTree("servers", cmd, lineIndent(old, srvM.keyStart), indent, isSingleLineObj(old, mcpM.val))
+			edits = []textEdit{{start: srvM.valStart, end: srvM.valEnd, text: val}}
+		case srvM.val.kind != '{':
+			return nil, errors.New("mcp.servers is not a JSON object")
+		default:
+			lrM, hasLR := srvM.val.find(ServerName)
+			switch {
+			case !hasLR:
+				val := formatOpenCodeTree(ServerName, cmd, memberIndent(old, srvM.val, indent), indent, isSingleLineObj(old, srvM.val))
+				edits = insertIntoJSONC(old, srvM.val, []jsoncKV{{key: ServerName, val: val}}, indent)
+			case isJSONCNull(old, lrM.val):
+				val := formatOpenCodeTree(ServerName, cmd, lineIndent(old, lrM.keyStart), indent, isSingleLineObj(old, srvM.val))
+				edits = []textEdit{{start: lrM.valStart, end: lrM.valEnd, text: val}}
+			case lrM.val.kind != '{':
+				return nil, fmt.Errorf("mcp.servers.%s is not a JSON object", ServerName)
+			default:
+				have, err := decodeJSONCObject(old[lrM.val.start:lrM.val.end])
+				if err != nil {
+					return nil, err
+				}
+				if matches(have, want) {
+					return old, nil
+				}
+				var missing []jsoncKV
+				if tm, ok := lrM.val.find("type"); ok {
+					if have["type"] != "local" {
+						edits = append(edits, textEdit{start: tm.valStart, end: tm.valEnd, text: []byte(`"local"`)})
+					}
+				} else {
+					missing = append(missing, jsoncKV{key: "type", val: []byte(`"local"`)})
+				}
+				if cm, ok := lrM.val.find("command"); ok {
+					if !reflect.DeepEqual(have["command"], want["command"]) {
+						edits = append(edits, textEdit{start: cm.valStart, end: cm.valEnd, text: jsonStrings(cmd)})
+					}
+				} else {
+					missing = append(missing, jsoncKV{key: "command", val: jsonStrings(cmd)})
+				}
+				if len(missing) > 0 {
+					edits = append(edits, insertIntoJSONC(old, lrM.val, missing, indent)...)
+				}
+			}
+		}
+	}
+
+	out := applyTextEdits(old, edits)
+	have, found, err := openCodePart(out)
+	if err != nil || !found || !matches(have, want) {
+		return nil, fmt.Errorf("mcp.servers.%s could not be updated: set type to \"local\" and command to %s by hand", ServerName, jsonStrings(cmd))
+	}
+	return out, nil
+}
+
+type textEdit struct {
+	start, end int
+	text       []byte
+}
+
+func applyTextEdits(src []byte, edits []textEdit) []byte {
+	sorted := slices.Clone(edits)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].start != sorted[j].start {
+			return sorted[i].start > sorted[j].start
+		}
+		return sorted[i].end > sorted[j].end
+	})
+	out := slices.Clone(src)
+	for _, ed := range sorted {
+		next := make([]byte, 0, len(out)-(ed.end-ed.start)+len(ed.text))
+		next = append(next, out[:ed.start]...)
+		next = append(next, ed.text...)
+		next = append(next, out[ed.end:]...)
+		out = next
+	}
+	return out
+}
+
+type jsoncKV struct {
+	key string
+	val []byte
+}
+
+func jsonStrings(ss []string) []byte {
+	var b bytes.Buffer
+	b.WriteByte('[')
+	for i, s := range ss {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.Write(jsonCompact(s))
+	}
+	b.WriteByte(']')
+	return b.Bytes()
+}
+
+func jsonCompact(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
+	return bytes.TrimSpace(buf.Bytes())
+}
+
+func formatNewOpenCode(cmd []string) []byte {
+	var b bytes.Buffer
+	b.WriteString("{\n")
+	b.WriteString("  \"$schema\": \"https://opencode.ai/config.json\",\n")
+	b.WriteString("  \"mcp\": ")
+	b.Write(formatOpenCodeTree("mcp", cmd, "  ", "  ", false))
+	b.WriteString("\n}\n")
+	return b.Bytes()
+}
+
+func formatOpenCodeTree(level string, cmd []string, baseIndent, indentUnit string, singleLine bool) []byte {
+	if singleLine {
+		entry := fmt.Sprintf(`{"type": "local", "command": %s}`, jsonStrings(cmd))
+		switch level {
+		case ServerName:
+			return []byte(entry)
+		case "servers":
+			return []byte(fmt.Sprintf(`{%s: %s}`, jsonCompact(ServerName), entry))
+		default:
+			return []byte(fmt.Sprintf(`{"servers": {%s: %s}}`, jsonCompact(ServerName), entry))
+		}
+	}
+	var b bytes.Buffer
+	switch level {
+	case "mcp":
+		i1 := baseIndent + indentUnit
+		i2 := i1 + indentUnit
+		i3 := i2 + indentUnit
+		fmt.Fprintf(&b, "{\n%s\"servers\": {\n%s%s: {\n%s\"type\": \"local\",\n%s\"command\": %s\n%s}\n%s}\n%s}",
+			i1, i2, jsonCompact(ServerName), i3, i3, jsonStrings(cmd), i2, i1, baseIndent)
+	case "servers":
+		i1 := baseIndent + indentUnit
+		i2 := i1 + indentUnit
+		fmt.Fprintf(&b, "{\n%s%s: {\n%s\"type\": \"local\",\n%s\"command\": %s\n%s}\n%s}",
+			i1, jsonCompact(ServerName), i2, i2, jsonStrings(cmd), i1, baseIndent)
+	default:
+		i1 := baseIndent + indentUnit
+		fmt.Fprintf(&b, "{\n%s\"type\": \"local\",\n%s\"command\": %s\n%s}",
+			i1, i1, jsonStrings(cmd), baseIndent)
+	}
+	return b.Bytes()
+}
+
+func isSingleLineObj(src []byte, obj *jsoncNode) bool {
+	if len(obj.members) == 0 {
+		return false
+	}
+	return bytes.IndexByte(src[obj.open:obj.close], '\n') < 0
+}
+
+func lineStartOf(src []byte, pos int) int {
+	i := bytes.LastIndexByte(src[:pos], '\n')
+	if i < 0 {
+		return 0
+	}
+	return i + 1
+}
+
+func lineIndent(src []byte, pos int) string {
+	start := lineStartOf(src, pos)
+	end := start
+	for end < len(src) && (src[end] == ' ' || src[end] == '\t') {
+		end++
+	}
+	return string(src[start:end])
+}
+
+func memberIndent(src []byte, obj *jsoncNode, indentUnit string) string {
+	if len(obj.members) > 0 {
+		m := obj.members[len(obj.members)-1]
+		ls := lineStartOf(src, m.keyStart)
+		if len(bytes.TrimSpace(src[ls:m.keyStart])) == 0 {
+			return string(src[ls:m.keyStart])
+		}
+	}
+	if bytes.IndexByte(src[obj.open:obj.close], '\n') < 0 {
+		return lineIndent(src, obj.open) + indentUnit
+	}
+	return lineIndent(src, obj.close) + indentUnit
+}
+
+func detectJSONCIndent(src []byte) string {
+	for line := range strings.SplitSeq(string(src), "\n") {
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] == '\t' {
+			return "\t"
+		}
+		spaces := 0
+		for spaces < len(line) && line[spaces] == ' ' {
+			spaces++
+		}
+		if spaces > 0 && spaces < len(line) {
+			return strings.Repeat(" ", spaces)
+		}
+	}
+	return "  "
+}
+
+func insertIntoJSONC(src []byte, obj *jsoncNode, pairs []jsoncKV, indentUnit string) []textEdit {
+	mIndent := memberIndent(src, obj, indentUnit)
+	if len(obj.members) == 0 && bytes.IndexByte(src[obj.open:obj.close], '\n') < 0 {
+		// Empty single-line object {}: expand into multi-line.
+		base := lineIndent(src, obj.open)
+		mIndent = base + indentUnit
+		var b bytes.Buffer
+		b.WriteByte('\n')
+		for i, kv := range pairs {
+			if i > 0 {
+				b.WriteString(",\n")
+			}
+			b.WriteString(mIndent)
+			b.Write(jsonCompact(kv.key))
+			b.WriteString(": ")
+			b.Write(kv.val)
+		}
+		b.WriteByte('\n')
+		b.WriteString(base)
+		return []textEdit{{start: obj.open + 1, end: obj.close, text: b.Bytes()}}
+	}
+
+	if len(obj.members) > 0 && bytes.IndexByte(src[obj.open:obj.close], '\n') < 0 {
+		// Non-empty single-line object: keep single-line.
+		last := obj.members[len(obj.members)-1]
+		var b bytes.Buffer
+		at := last.valEnd
+		if obj.trailingComma {
+			at = obj.commaEnd
+		} else {
+			b.WriteByte(',')
+		}
+		for _, kv := range pairs {
+			b.WriteByte(' ')
+			b.Write(jsonCompact(kv.key))
+			b.WriteString(": ")
+			b.Write(kv.val)
+			b.WriteByte(',')
+		}
+		text := b.Bytes()
+		if !obj.trailingComma {
+			text = text[:len(text)-1]
+		}
+		return []textEdit{{start: at, end: at, text: text}}
+	}
+
+	// Multi-line object.
+	var edits []textEdit
+	if len(obj.members) > 0 && !obj.trailingComma {
+		last := obj.members[len(obj.members)-1]
+		edits = append(edits, textEdit{start: last.valEnd, end: last.valEnd, text: []byte(",")})
+	}
+	var block bytes.Buffer
+	for i, kv := range pairs {
+		block.WriteString(mIndent)
+		block.Write(jsonCompact(kv.key))
+		block.WriteString(": ")
+		block.Write(kv.val)
+		if i < len(pairs)-1 || obj.trailingComma {
+			block.WriteByte(',')
+		}
+		block.WriteByte('\n')
+	}
+	ls := lineStartOf(src, obj.close)
+	if len(bytes.TrimSpace(src[ls:obj.close])) == 0 {
+		edits = append(edits, textEdit{start: ls, end: ls, text: block.Bytes()})
+		return edits
+	}
+	closeIndent := lineIndent(src, obj.open)
+	var inline bytes.Buffer
+	inline.WriteByte('\n')
+	inline.Write(block.Bytes())
+	inline.WriteString(closeIndent)
+	edits = append(edits, textEdit{start: obj.close, end: obj.close, text: inline.Bytes()})
+	return edits
+}
+
+type jsoncNode struct {
+	kind          byte // '{', '[', '"', 'v'
+	start, end    int
+	open, close   int
+	trailingComma bool
+	commaEnd      int
+	members       []jsoncMember
+}
+
+type jsoncMember struct {
+	key      string
+	keyStart int
+	keyEnd   int
+	valStart int
+	valEnd   int
+	val      *jsoncNode
+}
+
+func (n *jsoncNode) find(key string) (jsoncMember, bool) {
+	for i := len(n.members) - 1; i >= 0; i-- {
+		if n.members[i].key == key {
+			return n.members[i], true
+		}
+	}
+	return jsoncMember{}, false
+}
+
+func isJSONCNull(src []byte, n *jsoncNode) bool {
+	return n.kind == 'v' && string(src[n.start:n.end]) == "null"
+}
+
+func decodeJSONCObject(src []byte) (map[string]any, error) {
+	var out map[string]any
+	if err := json.Unmarshal(stripJSONC(src), &out); err != nil {
+		return nil, fmt.Errorf("it is not valid JSON: %w", err)
+	}
+	return out, nil
+}
+
+func parseJSONCObject(src []byte) (*jsoncNode, bool, error) {
+	p := jsoncParser{src: src}
+	if err := p.skip(); err != nil {
+		return nil, false, err
+	}
+	if p.pos >= len(src) {
+		return nil, true, nil
+	}
+	if src[p.pos] != '{' {
+		return nil, false, errors.New("it is not a JSON object")
+	}
+	root, err := p.parseValue()
+	if err != nil {
+		return nil, false, err
+	}
+	if err := p.skip(); err != nil {
+		return nil, false, err
+	}
+	if p.pos < len(src) {
+		return nil, false, errors.New("it is not valid JSON: it goes on after the object")
+	}
+	return root, false, nil
+}
+
+type jsoncParser struct {
+	src []byte
+	pos int
+}
+
+func (p *jsoncParser) skip() error {
+	for p.pos < len(p.src) {
+		switch p.src[p.pos] {
+		case ' ', '\t', '\n', '\r':
+			p.pos++
+		case '/':
+			if p.pos+1 >= len(p.src) {
+				return nil
+			}
+			switch p.src[p.pos+1] {
+			case '/':
+				p.pos += 2
+				for p.pos < len(p.src) && p.src[p.pos] != '\n' {
+					p.pos++
+				}
+			case '*':
+				p.pos += 2
+				end := bytes.Index(p.src[p.pos:], []byte("*/"))
+				if end < 0 {
+					return errors.New("it is not valid JSON: unclosed comment")
+				}
+				p.pos += end + 2
+			default:
+				return nil
+			}
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func (p *jsoncParser) parseValue() (*jsoncNode, error) {
+	if err := p.skip(); err != nil {
+		return nil, err
+	}
+	if p.pos >= len(p.src) {
+		return nil, errors.New("it is not valid JSON: unexpected end of input")
+	}
+	switch p.src[p.pos] {
+	case '{':
+		return p.parseObject()
+	case '[':
+		return p.parseArray()
+	case '"':
+		start, end, _, err := p.parseString()
+		if err != nil {
+			return nil, err
+		}
+		return &jsoncNode{kind: '"', start: start, end: end}, nil
+	default:
+		start := p.pos
+		for p.pos < len(p.src) {
+			switch p.src[p.pos] {
+			case ' ', '\t', '\n', '\r', ',', '}', ']', ':', '/', '"', '{', '[':
+				goto done
+			default:
+				p.pos++
+			}
+		}
+	done:
+		if p.pos == start || !json.Valid(p.src[start:p.pos]) {
+			return nil, fmt.Errorf("it is not valid JSON near %q", string(p.src[start:min(len(p.src), start+16)]))
+		}
+		return &jsoncNode{kind: 'v', start: start, end: p.pos}, nil
+	}
+}
+
+func (p *jsoncParser) parseString() (int, int, string, error) {
+	start := p.pos
+	p.pos++ // skip opening '"'
+	for p.pos < len(p.src) {
+		b := p.src[p.pos]
+		p.pos++
+		if b == '\\' {
+			if p.pos >= len(p.src) {
+				return 0, 0, "", errors.New("it is not valid JSON: unclosed string")
+			}
+			p.pos++
+			continue
+		}
+		if b == '"' {
+			var s string
+			if err := json.Unmarshal(p.src[start:p.pos], &s); err != nil {
+				return 0, 0, "", fmt.Errorf("it is not valid JSON: %w", err)
+			}
+			return start, p.pos, s, nil
+		}
+	}
+	return 0, 0, "", errors.New("it is not valid JSON: unclosed string")
+}
+
+func (p *jsoncParser) parseObject() (*jsoncNode, error) {
+	open := p.pos
+	p.pos++ // skip '{'
+	if err := p.skip(); err != nil {
+		return nil, err
+	}
+	if p.pos < len(p.src) && p.src[p.pos] == '}' {
+		close := p.pos
+		p.pos++
+		return &jsoncNode{kind: '{', start: open, end: p.pos, open: open, close: close}, nil
+	}
+	var members []jsoncMember
+	for {
+		if err := p.skip(); err != nil {
+			return nil, err
+		}
+		if p.pos >= len(p.src) || p.src[p.pos] != '"' {
+			return nil, errors.New("it is not valid JSON: expected string key")
+		}
+		ks, ke, key, err := p.parseString()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.skip(); err != nil {
+			return nil, err
+		}
+		if p.pos >= len(p.src) || p.src[p.pos] != ':' {
+			return nil, errors.New("it is not valid JSON: expected ':'")
+		}
+		p.pos++
+		val, err := p.parseValue()
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, jsoncMember{
+			key: key, keyStart: ks, keyEnd: ke,
+			valStart: val.start, valEnd: val.end, val: val,
+		})
+		if err := p.skip(); err != nil {
+			return nil, err
+		}
+		if p.pos >= len(p.src) {
+			return nil, errors.New("it is not valid JSON: unexpected end of object")
+		}
+		if p.src[p.pos] == '}' {
+			close := p.pos
+			p.pos++
+			return &jsoncNode{kind: '{', start: open, end: p.pos, open: open, close: close, members: members}, nil
+		}
+		if p.src[p.pos] != ',' {
+			return nil, errors.New("it is not valid JSON: expected ',' or '}'")
+		}
+		p.pos++
+		commaEnd := p.pos
+		if err := p.skip(); err != nil {
+			return nil, err
+		}
+		if p.pos < len(p.src) && p.src[p.pos] == '}' {
+			close := p.pos
+			p.pos++
+			return &jsoncNode{
+				kind: '{', start: open, end: p.pos, open: open, close: close,
+				trailingComma: true, commaEnd: commaEnd, members: members,
+			}, nil
+		}
+	}
+}
+
+func (p *jsoncParser) parseArray() (*jsoncNode, error) {
+	start := p.pos
+	p.pos++ // skip '['
+	if err := p.skip(); err != nil {
+		return nil, err
+	}
+	if p.pos < len(p.src) && p.src[p.pos] == ']' {
+		p.pos++
+		return &jsoncNode{kind: '[', start: start, end: p.pos}, nil
+	}
+	for {
+		if _, err := p.parseValue(); err != nil {
+			return nil, err
+		}
+		if err := p.skip(); err != nil {
+			return nil, err
+		}
+		if p.pos >= len(p.src) {
+			return nil, errors.New("it is not valid JSON: unexpected end of array")
+		}
+		if p.src[p.pos] == ']' {
+			p.pos++
+			return &jsoncNode{kind: '[', start: start, end: p.pos}, nil
+		}
+		if p.src[p.pos] != ',' {
+			return nil, errors.New("it is not valid JSON: expected ',' or ']'")
+		}
+		p.pos++
+		if err := p.skip(); err != nil {
+			return nil, err
+		}
+		if p.pos < len(p.src) && p.src[p.pos] == ']' {
+			p.pos++
+			return &jsoncNode{kind: '[', start: start, end: p.pos}, nil
+		}
+	}
+}
+
+// stripJSONC strips comments and trailing commas from validated JSONC bytes.
+func stripJSONC(src []byte) []byte {
+	out := make([]byte, 0, len(src))
+	for i := 0; i < len(src); {
+		switch src[i] {
+		case '"':
+			j := i + 1
+			for j < len(src) {
+				if src[j] == '\\' {
+					j += 2
+					continue
+				}
+				if src[j] == '"' {
+					j++
+					break
+				}
+				j++
+			}
+			out = append(out, src[i:j]...)
+			i = j
+		case '/':
+			if i+1 < len(src) && src[i+1] == '/' {
+				i += 2
+				for i < len(src) && src[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(src) && src[i+1] == '*' {
+				if end := bytes.Index(src[i+2:], []byte("*/")); end >= 0 {
+					i = i + 2 + end + 2
+					continue
+				}
+			}
+			out = append(out, src[i])
+			i++
+		case ',':
+			j := skipJSONCWSAndComments(src, i+1)
+			if j < len(src) && (src[j] == '}' || src[j] == ']') {
+				i++
+				continue
+			}
+			out = append(out, ',')
+			i++
+		default:
+			out = append(out, src[i])
+			i++
+		}
+	}
+	return out
+}
+
+func skipJSONCWSAndComments(src []byte, i int) int {
+	for i < len(src) {
+		switch src[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+		case '/':
+			if i+1 < len(src) && src[i+1] == '/' {
+				i += 2
+				for i < len(src) && src[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(src) && src[i+1] == '*' {
+				if end := bytes.Index(src[i+2:], []byte("*/")); end >= 0 {
+					i = i + 2 + end + 2
+					continue
+				}
+			}
+			return i
+		default:
+			return i
+		}
+	}
+	return i
 }

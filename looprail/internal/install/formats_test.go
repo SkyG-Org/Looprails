@@ -1,8 +1,10 @@
 package install
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -171,5 +173,164 @@ func TestWriteGivesUpOnAFileThatKeepsChanging(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
 		t.Errorf("left temporary files: %v", entries)
+	}
+}
+
+func TestOpenCodeJSONCCreatesNew(t *testing.T) {
+	projOut, err := OpenCodeJSONC(nil, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProj := "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {\n    \"servers\": {\n      \"looprail\": {\n        \"type\": \"local\",\n        \"command\": [\"looprail\", \"mcp\"]\n      }\n    }\n  }\n}\n"
+	if string(projOut) != wantProj {
+		t.Errorf("project new:\n%s\nwant:\n%s", projOut, wantProj)
+	}
+	mustBeStable(t, OpenCodeJSONC, projOut)
+
+	globalEntry := Entry{Command: "/usr/local/bin/looprail", Args: []string{"mcp", "--global"}}
+	globOut, err := OpenCodeJSONC([]byte("  \n"), globalEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantGlob := "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {\n    \"servers\": {\n      \"looprail\": {\n        \"type\": \"local\",\n        \"command\": [\"/usr/local/bin/looprail\", \"mcp\", \"--global\"]\n      }\n    }\n  }\n}\n"
+	if string(globOut) != wantGlob {
+		t.Errorf("global new:\n%s\nwant:\n%s", globOut, wantGlob)
+	}
+}
+
+func TestOpenCodeJSONCPreservesContentAndComments(t *testing.T) {
+	old := `{
+  // top-level comment
+  "$schema": "https://opencode.ai/config.json",
+  "model": "anthropic/claude-sonnet-4",
+  "plugins": ["custom-plugin",], /* trailing comma in array */
+  "mcp": {
+    "servers": {
+      "other": {
+        "type": "remote",
+        "url": "https://example.com/mcp",
+      }, // keep other server comment
+      "looprail": {
+        // user comment
+        "type": "remote",
+        "command": ["/old/looprail", "mcp"],
+        "disabled": false,
+        "codemode": false,
+        "environment": {"KEEP": "a<b&c"},
+        "timeout": 30000,
+        "protocol": "stdio",
+        "pool": {"size": 2},
+      },
+    },
+  },
+}
+`
+	out, err := OpenCodeJSONC([]byte(old), entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{
+		"// top-level comment",
+		`"model": "anthropic/claude-sonnet-4"`,
+		`"plugins": ["custom-plugin",], /* trailing comma in array */`,
+		"// keep other server comment",
+		"// user comment",
+		`"type": "local",`,
+		`"command": ["looprail", "mcp"],`,
+		`"disabled": false,`,
+		`"codemode": false,`,
+		`"environment": {"KEEP": "a<b&c"},`,
+		`"timeout": 30000,`,
+		`"protocol": "stdio",`,
+		`"pool": {"size": 2},`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "/old/looprail") || strings.Contains(got, `"remote"`) && !strings.Contains(got, "\"other\": {\n        \"type\": \"remote\"") {
+		t.Errorf("old looprail fields remained:\n%s", got)
+	}
+	mustBeStable(t, OpenCodeJSONC, out)
+
+	part, ok, err := openCodePart(out)
+	if err != nil || !ok || !reflect.DeepEqual(part, openCodeWant(entry)) {
+		t.Errorf("openCodePart = %+v, ok=%v, err=%v", part, ok, err)
+	}
+}
+
+func TestOpenCodeJSONCMissingAndEdgeCases(t *testing.T) {
+	cases := map[string]string{
+		"empty object":          `{}`,
+		"comment in empty":      "{\n  // empty\n}\n",
+		"unrelated only":        "{\n  \"model\": \"o3\"\n}\n",
+		"null mcp":              `{"mcp": null}`,
+		"null servers":          `{"mcp": {"servers": null}}`,
+		"null looprail":         `{"mcp": {"servers": {"looprail": null}}}`,
+		"missing type and cmd":  "{\n  \"mcp\": {\n    \"servers\": {\n      \"looprail\": {\n        \"codemode\": false\n      }\n    }\n  }\n}\n",
+		"missing type only":     "{\n  \"mcp\": {\n    \"servers\": {\n      \"looprail\": {\n        \"command\": [\"/old\", \"mcp\"],\n        \"codemode\": false\n      }\n    }\n  }\n}\n",
+		"missing cmd only":      "{\n  \"mcp\": {\n    \"servers\": {\n      \"looprail\": {\n        \"type\": \"local\",\n        \"codemode\": false\n      }\n    }\n  }\n}\n",
+		"single line entry":     `{"mcp": {"servers": {"looprail": {"codemode": false}}}}`,
+		"single line trailing":  `{"mcp": {"servers": {"looprail": {"codemode": false, }}}}`,
+		"four space indent":     "{\n    \"model\": \"x\"\n}\n",
+		"tab indent":            "{\n\t\"model\": \"x\"\n}\n",
+		"crlf":                  "{\r\n  \"model\": \"x\"\r\n}\r\n",
+		"comment only":          "// comment\n",
+		"existing other server": "{\n  \"mcp\": {\n    \"servers\": {\n      \"other\": {\"type\": \"local\"}\n    }\n  }\n}\n",
+	}
+	for name, in := range cases {
+		out, err := OpenCodeJSONC([]byte(in), entry)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		part, ok, err := openCodePart(out)
+		if err != nil || !ok || !reflect.DeepEqual(part, openCodeWant(entry)) {
+			t.Errorf("%s: part=%+v ok=%v err=%v\nout:\n%s", name, part, ok, err, out)
+		}
+		if strings.Contains(in, "\r\n") && bareLF.Match(out) {
+			t.Errorf("%s: CRLF lost:\n%q", name, out)
+		}
+		mustBeStable(t, OpenCodeJSONC, out)
+	}
+
+	// Verify 4-space indent was preserved when inserting "mcp".
+	fourOut, err := OpenCodeJSONC([]byte(cases["four space indent"]), entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fourOut), "\n    \"mcp\": {\n        \"servers\": {") {
+		t.Errorf("4-space indent not used:\n%s", fourOut)
+	}
+
+	// Verify HTML characters in command are not escaped.
+	special := Entry{Command: "/bin/a<b&c>d", Args: []string{"mcp"}}
+	spOut, err := OpenCodeJSONC(nil, special)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(spOut), `"/bin/a<b&c>d"`) {
+		t.Errorf("HTML characters escaped:\n%s", spOut)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(spOut, &decoded); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, spOut)
+	}
+}
+
+func TestOpenCodeJSONCErrors(t *testing.T) {
+	for name, bad := range map[string]string{
+		"invalid json":        "{not json",
+		"unclosed comment":    "{ /* unclosed }",
+		"trailing garbage":    "{} extra",
+		"array root":          "[]",
+		"mcp not object":      `{"mcp": "bad"}`,
+		"servers not object":  `{"mcp": {"servers": []}}`,
+		"looprail not object": `{"mcp": {"servers": {"looprail": "bad"}}}`,
+		"double comma":        `{"a": 1,,}`,
+	} {
+		if _, err := OpenCodeJSONC([]byte(bad), entry); err == nil {
+			t.Errorf("%s: expected error for %q", name, bad)
+		}
 	}
 }
