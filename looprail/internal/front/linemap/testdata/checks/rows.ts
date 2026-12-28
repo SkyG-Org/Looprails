@@ -4,11 +4,13 @@
 // else what is wrong. The body gets the answers as JSON, in data-rows, and
 // data-dived when the page dived into a looprail step. TestRowComponents
 // runs every check in jsdom, on the page of every fixture and folder of
-// testdata/; TestEachRowIsDrawn runs the same checks in Chromium on a few
-// pages. What only a browser measures, layout boxes, computed style, SVG
-// geometry, scrolling and the Theme dialog, runs only there: browser
-// guards it, and the helpers big, fits, tallLinks, shown and tokensRight
-// answer for jsdom what it can tell without a layout.
+// testdata/, all but what only a browser measures: layout boxes, computed
+// style, SVG geometry, scrolling and the Theme dialog, which browser
+// guards, and which the helpers big, fits, tallLinks, shown and
+// tokensRight leave to it. TestEachRowIsDrawn runs in Chromium, on a few
+// pages, only the rows of measured, and of them only what a browser
+// measures: there is, same and once, the text and markup jsdom held,
+// answer ''.
 addEventListener('load', () => {
   // $, $$ and maybe are the testkit's, but a selector that starts with
   // an id and has no comma is looked for under the element of that id:
@@ -65,7 +67,11 @@ addEventListener('load', () => {
   const root: FileDef | undefined = d.files[firstKey];
   const theRoot = (): FileDef => must(root, 'the root looprail');
   const none = d.folder ? d.folder.path : '';
-  const is = (what: string, got: unknown, want: unknown) => (got === want ? '' : what + ' is ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
+  // jsdom holds the text and markup of every row on every fixture, so in
+  // Chromium is, same and once answer '' and the checks hold only what a
+  // browser measures; measure compares such a value, there alone.
+  const measure = (what: string, got: unknown, want: unknown) => (got === want ? '' : what + ' is ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
+  const is = (what: string, got: unknown, want: unknown) => (browser ? '' : measure(what, got, want));
   const big = (el: Element) => {
     if (!browser) return '';
     const r = el.getBoundingClientRect();
@@ -178,11 +184,12 @@ addEventListener('load', () => {
   const paths = (sel: string) => Array.from(map().querySelectorAll<SVGPathElement>(':scope ' + sel));
   const pairs = (sel: string) => paths(sel).map((p) => p.dataset.a + '>' + p.dataset.b);
   const same = (what: string, got: unknown[], want: unknown[]) => {
+    if (browser) return '';
     const a = [...new Set(got)].sort().join(', ');
     const b = [...new Set(want)].sort().join(', ');
     return a === b ? '' : what + ' are ' + JSON.stringify(a) + ', want ' + JSON.stringify(b);
   };
-  const once = (what: string, list: unknown[]) => (new Set(list).size === list.length ? '' : what + ' are drawn more than once: ' + list.join(', '));
+  const once = (what: string, list: unknown[]) => (browser || new Set(list).size === list.length ? '' : what + ' are drawn more than once: ' + list.join(', '));
   // pointsOf are n + 1 points along a path, as the window places them.
   const pointsOf = (path: SVGGeometryElement, n: number) => {
     const m = must(path.getScreenCTM(), 'the matrix of a path');
@@ -861,20 +868,20 @@ addEventListener('load', () => {
       if (!root) return '';
       const b = stopOf('inputs');
       if (!b.matches('.term.k-inputs') || !b.querySelector('.si svg.mini.k-inputs')) return 'inputs is not drawn as the inputs terminus';
-      return browser ? is("inputs' corners", css($('.si', b), 'border-top-left-radius'), '12px') : '';
+      return browser ? measure("inputs' corners", css($('.si', b), 'border-top-left-radius'), '12px') : '';
     },
     L3: () => {
       if (!root) return '';
       const b = stopOf('outputs');
       if (!b.matches('.term') || !b.querySelector('.si svg.end')) return 'outputs has no bullseye';
-      return browser ? is("outputs' corners", css($('.si', b), 'border-top-left-radius'), '12px') : '';
+      return browser ? measure("outputs' corners", css($('.si', b), 'border-top-left-radius'), '12px') : '';
     },
     L4: () => {
       if (!root) return '';
       const bad = same('the tracks', pairs('path.e.main'), [...tracks]);
       if (bad || !browser) return bad;
       const p = paths('path.e.main')[0];
-      return is('a track', css(p, 'stroke-width'), '5px') || is("a track's caps", css(p, 'stroke-linecap'), 'round');
+      return measure('a track', css(p, 'stroke-width'), '5px') || measure("a track's caps", css(p, 'stroke-linecap'), 'round');
     },
     L5: () => {
       if (!root) return '';
@@ -910,7 +917,7 @@ addEventListener('load', () => {
       const got = paths('path.gate').map((p) => p.dataset.step);
       const bad = same('the gate bars', got, steps.filter((s) => s.gate).map((s) => s.name)) || once('the gate bars', got);
       if (bad || !got.length || !browser) return bad;
-      return is('a gate bar', css(paths('path.gate')[0], 'stroke-width'), '4px');
+      return measure('a gate bar', css(paths('path.gate')[0], 'stroke-width'), '4px');
     },
     // L9 and L11 are drawn by the stylesheet alone: a dashed ring, a
     // stacked shadow.
@@ -1429,6 +1436,7 @@ addEventListener('load', () => {
       if (!dive) return '';
       location.hash = '#map&at=' + encodeURIComponent(dive.name);
       await tick();
+      document.body.dataset.dived = dive.name;
       try {
         if (!shown(head)) return 'dived in, the Line map has no head';
         return childHeader() || fits('with the head of a child');
@@ -2905,9 +2913,22 @@ addEventListener('load', () => {
     },
   };
 
+  // measured are the rows whose checks measure what only a browser can:
+  // layout boxes, computed style, SVG geometry, scrolling, real focus or
+  // the Theme dialog. Chromium runs these alone; TestEachRowIsDrawn reads
+  // them.
+  const measured = new Set([
+    'H2', 'H3', 'H4', 'B1', 'L1', 'L2', 'L3', 'L4', 'L5', 'L8', 'L9', 'L11', 'L12', 'L13', 'L14',
+    'G1', 'B4', 'P1', 'P2', 'P3', 'P8', 'K1', 'K3', 'K5', 'K6', 'K7', 'K10', 'K11', 'K12', 'V1',
+    'V2', 'V3', 'T1', 'T2', 'T3', 'B5', 'SP1', 'SP2', 'SP8', 'SP5', 'SP3', 'SP9', 'U1', 'U3', 'U4',
+    'U6', 'U7', 'U8', 'U9', 'U10', 'U13', 'U16', 'U11', 'U17', 'B2', 'C1', 'C3', 'C4', 'C5',
+    'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'F1', 'F2', 'F3', 'F4', 'F5', 'X1', 'X2', 'X3',
+  ]);
+
   const run = async () => {
     const out: Record<string, string> = {};
     for (const [id, check] of Object.entries(rows)) {
+      if (browser && !measured.has(id)) continue;
       try {
         const result: unknown = await check();
         out[id] = typeof result === 'string' ? result : 'missing check result';

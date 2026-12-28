@@ -157,7 +157,7 @@ LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Co
 
 - The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
-- The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture and in Chromium on four pages, and `TestWalkSelection` holds the files the walks load in Chromium.
+- The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
 
 To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
 
@@ -169,7 +169,7 @@ The initial comparisons used the scripts at `3562b31f` with the component proofs
 
 #### Line map
 
-The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom and in Chromium alike.
+The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom and only the measures of its set `measured` in Chromium.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |

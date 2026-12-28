@@ -240,11 +240,44 @@ func rowIDs(t *testing.T) []string {
 	return ids
 }
 
+// measuredRow is an id of the set measured of rows.ts.
+var measuredRow = regexp.MustCompile(`'([A-Z]+[0-9]+)'`)
+
+// measuredIDs are the ids of the rows whose checks measure what only a
+// browser can, the set measured of testdata/checks/rows.ts, which
+// Chromium runs alone.
+func measuredIDs(t *testing.T) []string {
+	t.Helper()
+	source := read(t, filepath.Join(checksDir, "rows.ts"))
+	_, body, ok := strings.Cut(source, "  const measured = new Set([\n")
+	if !ok {
+		t.Fatal("rows.ts has no set measured")
+	}
+	body, _, ok = strings.Cut(body, "\n  ]);")
+	if !ok {
+		t.Fatal("rows.ts does not close its set measured")
+	}
+	var ids []string
+	for _, m := range measuredRow.FindAllStringSubmatch(body, -1) {
+		ids = append(ids, m[1])
+	}
+	return ids
+}
+
 // Every row of VISUALS.md but those untested has one check, and every
-// check a row.
+// check a row; every row Chromium measures has a check.
 func TestEveryRowHasASubTest(t *testing.T) {
 	rows := visualRows(t)
 	checks := rowIDs(t)
+	measured := measuredIDs(t)
+	if len(measured) == 0 {
+		t.Error("rows.ts measures no row in Chromium")
+	}
+	for _, id := range measured {
+		if !slices.Contains(checks, id) {
+			t.Errorf("rows.ts measures %s, which has no check", id)
+		}
+	}
 	for _, id := range rows {
 		if _, skip := untested[id]; !skip && !slices.Contains(checks, id) {
 			t.Errorf("no check for %s", id)
@@ -286,8 +319,9 @@ var rowPages = []string{"layers/layers.toml", "lines/lines.toml", "env/env.toml"
 
 // Each row of VISUALS.md is drawn as the definition says in Chromium too,
 // where its check measures what jsdom cannot: on the pages of rowPages, at
-// both widths, one sub-test per row id, which reads what the row's check
-// found on each page.
+// both widths, the rows of the set measured of rows.ts alone, and of them
+// only what jsdom cannot hold, one sub-test per row id, which reads what
+// the row's check found on each page.
 func TestEachRowIsDrawn(t *testing.T) {
 	type found struct {
 		page, size string
@@ -298,7 +332,7 @@ func TestEachRowIsDrawn(t *testing.T) {
 		all []found
 	)
 	dived := map[string]bool{}
-	registered := rowIDs(t)
+	registered := measuredIDs(t)
 	var chosen []drawn
 	for _, p := range pages(t) {
 		if slices.Contains(rowPages, p.name) {

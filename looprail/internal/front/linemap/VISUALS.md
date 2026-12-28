@@ -5,7 +5,7 @@ Each row is one element the page draws: what it shows, where the looprail file s
 Every row id has one check in `testdata/checks/rows.ts`, which takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
 - `TestRowComponents` in `page_test.go` runs every check in jsdom on the pages of every fixture and folder of `testdata/`, at 390 px and at 1440 px. It holds all but what only a browser measures: position, size, computed colour and style, scrolling and real focus.
-- `TestEachRowIsDrawn` runs the same checks in Chromium, with those measures, on the four pages of `rowPages` only, at both widths, with a sub-test per row id.
+- `TestEachRowIsDrawn` runs in Chromium, on the four pages of `rowPages` only, at both widths, the rows of the set `measured` of `rows.ts`, those whose checks measure. It holds only those measures there, not the text and markup jsdom held, with a sub-test per row id.
 
 The checks under `testdata/checks/` are strict TypeScript on the shared testkit (`ts/testkit/`), compiled by their `tsconfig.json` when a test loads them; `TestTheChecksTypeCheck` compiles each, and `TestPageScriptsLint` in `render` lints them.
 
@@ -290,4 +290,4 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 ## Visual row pages
 
-`TestEachRowIsDrawn` loads in Chromium only the pages of `rowPages` in `page_test.go`: `layers/layers.toml`, `lines/lines.toml`, `env/env.toml` and the folder `nested/`. Between them they draw every layer, every kind of track, state keys, lifetimes, a Setup page with every group of variables, a dive two levels deep and a picker of several files. `TestRowComponents` runs every check on every fixture and folder in jsdom, so a row's text, markup, addresses and focus are held on all of them, and its geometry on those four.
+`TestEachRowIsDrawn` loads in Chromium only the pages of `rowPages` in `page_test.go`: `layers/layers.toml`, `lines/lines.toml`, `env/env.toml` and the folder `nested/`. Between them they draw every layer, every kind of track, state keys, lifetimes, a Setup page with every group of variables, a dive two levels deep and a picker of several files. `TestRowComponents` runs every check on every fixture and folder in jsdom, so a row's text, markup, addresses and focus are held on all of them, and its geometry on those four, in Chromium alone.
