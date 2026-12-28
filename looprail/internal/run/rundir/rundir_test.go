@@ -20,7 +20,6 @@ import (
 )
 
 func TestDefaultDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	t.Setenv(RunDirEnv, "")
 	a := DefaultDir("looprails/demo-change.toml", "demo-change", map[string]any{"issue": int64(1)})
 	if a != DefaultDir("looprails/demo-change.toml", "x", map[string]any{"issue": int64(1)}) {
@@ -68,7 +67,6 @@ func TestDefaultDirThroughASymlink(t *testing.T) {
 
 func TestRunsDirEnv(t *testing.T) {
 	project := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
 	t.Setenv(RunDirEnv, "")
 	want, err := filepath.Abs(DefaultRunDir)
 	if err != nil {

@@ -415,7 +415,6 @@ func TestARunKnownHereThatAnotherProcessResumesDropsWhatItsLastAttemptLeft(t *te
 }
 
 func TestStartContinueResumesARunAnotherProcessStoppedAfterTheFirstScan(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	project, runs := t.TempDir(), t.TempDir()
 	t.Setenv(rundir.RunDirEnv, runs)
 	wf := filepath.Join(project, "x.toml")

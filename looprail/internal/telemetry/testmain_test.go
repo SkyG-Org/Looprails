@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 )
 
@@ -11,5 +12,5 @@ import (
 // telemetrytest.
 func TestMain(m *testing.M) {
 	os.Setenv(telemetry.EnvTelemetry, "off")
-	os.Exit(m.Run())
+	os.Exit(hometest.Run(m.Run))
 }

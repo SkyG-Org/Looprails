@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -102,24 +104,43 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// TestMainIgnoresOuterHome starts the test binary again with HOME holding a
+// config.toml that breaks every command reading it, as one from another
+// branch does. The child proves the config breaks `config list` when read,
+// then that its own tests never read it: TestMain gave them a HOME of their
+// own under its runs folder. The child clears runDirOwnedEnv so it takes the
+// top-level path of TestMain, as `go test` started from a shell does.
 func TestMainIgnoresOuterHome(t *testing.T) {
 	t.Parallel()
 	const outer = "LR_TEST_OUTER_HOME"
 	if home := os.Getenv(outer); home != "" {
-		if os.Getenv("HOME") == home {
-			t.Fatal("TestMain kept the outer HOME")
+		var out, errOut bytes.Buffer
+		env := environ{vars: append(os.Environ(), "HOME="+home), wd: t.TempDir()}
+		if code := dispatch(context.Background(), env, []string{"config", "list"}, strings.NewReader(""), &out, &errOut, &telemetry.CommandEvent{}); code == 0 {
+			t.Fatalf("config list read the outer config and exited 0: %s", out.String())
+		}
+		got, err := filepath.Rel(os.Getenv(rundir.RunDirEnv), os.Getenv("HOME"))
+		if err != nil || !filepath.IsLocal(got) {
+			t.Fatalf("HOME %q is not under the runs folder TestMain made, %q", os.Getenv("HOME"), os.Getenv(rundir.RunDirEnv))
 		}
 		if code, _, stderr := runCLI(t, "config", "list"); code != 0 {
-			t.Fatalf("config list exited %d: %s", code, stderr)
+			t.Fatalf("config list exited %d under the isolated HOME: %s", code, stderr)
 		}
 		return
 	}
-	home := t.TempDir()
-	writeUserConfig(t, home, "[invalid")
-	// Clear the ownership marker so the child takes the top-level TestMain path.
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-	cmd.Env = append(os.Environ(), runDirOwnedEnv+"=", "HOME="+home, outer+"="+home)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+	for _, c := range []struct{ name, config string }{
+		{"invalid TOML", "[invalid"},
+		{"unknown table", "[install]\nharnesses = [\"claude\"]\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			writeUserConfig(t, home, c.config)
+			cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()[:strings.IndexByte(t.Name(), '/')]+"$")
+			cmd.Env = append(os.Environ(), runDirOwnedEnv+"=", "HOME="+home, outer+"="+home)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+		})
 	}
 }

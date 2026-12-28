@@ -79,7 +79,6 @@ func TestResumeRefusesARunItCannotContinue(t *testing.T) {
 }
 
 func TestResumeContinuesAStoppedRunInItsOwnFolder(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	project, runs := t.TempDir(), t.TempDir()
 	t.Setenv(rundir.RunDirEnv, runs)
 	wf := filepath.Join(project, "x.toml")
@@ -124,7 +123,6 @@ func TestResumeContinuesAStoppedRunInItsOwnFolder(t *testing.T) {
 }
 
 func TestResumeFailsTheRunWhenItsRunnerCannotStart(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	project, runs := t.TempDir(), t.TempDir()
 	t.Setenv(rundir.RunDirEnv, runs)
 	stoppedRun(t, runs, "x-1", rundir.State{Looprail: "x", File: "x.toml", Project: project}, `{"inputs":{}}`)
