@@ -39,6 +39,15 @@ func Hold(dir, name string) (*os.File, error) {
 	return f, nil
 }
 
+// Unhold gives back a lock Hold took, and closes its file. It unlocks before
+// it closes: a child this process forks at the same moment shares the file
+// until it starts its command, and a close alone would leave the lock held
+// through that copy, so the process's next Hold would fail.
+func Unhold(f *os.File) error {
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return f.Close()
+}
+
 // Claim is RunLock held for this process before the run's record opens,
 // as the runner holds it from its start. Open, in this process, records
 // into the claimed folder without taking the lock again, and Finish leaves
@@ -69,7 +78,7 @@ func ClaimRun(dir string) (*Claim, error) {
 		return nil, err
 	}
 	if err := recordPID(lock); err != nil {
-		lock.Close()
+		Unhold(lock)
 		return nil, err
 	}
 	claims.Lock()
@@ -87,7 +96,7 @@ func (c *Claim) Release() error {
 	delete(claims.dirs, c.dir)
 	claims.Unlock()
 	c.lock.Truncate(0)
-	return c.lock.Close()
+	return Unhold(c.lock)
 }
 
 func claimed(dir string) bool {

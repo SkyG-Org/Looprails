@@ -417,7 +417,7 @@ func TestAnInvestigationThatRunsOutGivesUp(t *testing.T) {
 		// slow is a turn long enough to see its slot held.
 		slow bool
 	}{
-		"over max_turn_seconds": {cfg: oprun.Config{TurnLimit: 300 * time.Millisecond}, play: acptest.Play{When: "## Failure: ci", Hang: true}, slow: true},
+		"over max_turn_seconds": {cfg: oprun.Config{TurnLimit: 2 * time.Second}, play: acptest.Play{When: "## Failure: ci", Hang: true}, slow: true},
 		"over the token cap":    {cfg: oprun.Config{TokenCap: 1000}, play: acptest.Play{When: "## Failure: ci", Context: 5000, Hang: true}},
 	} {
 		t.Run(name, func(t *testing.T) {

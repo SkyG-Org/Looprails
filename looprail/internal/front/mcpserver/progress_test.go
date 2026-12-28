@@ -158,9 +158,13 @@ func TestStatusWaitsByDefault(t *testing.T) {
 	if waited := time.Since(begin); waited < wait*9/10 || st.State != runRunning {
 		t.Errorf("without wait_seconds an unchanging run answered after %s, %s", waited, st.State)
 	}
+	// wait_seconds 0 answers at once, however long the default wait.
+	const long = time.Minute
+	h = startProgress(t, Options{DefaultWait: long})
+	st = h.started()
 	begin = time.Now()
 	h.call("get_looprail_status", map[string]any{"run_id": st.ID, "wait_seconds": 0}, nil)
-	if waited := time.Since(begin); waited >= wait*9/10 {
+	if waited := time.Since(begin); waited >= long/2 {
 		t.Errorf("wait_seconds 0 answered after %s", waited)
 	}
 }

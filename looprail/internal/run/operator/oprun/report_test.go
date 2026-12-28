@@ -293,11 +293,11 @@ func TestAReportTurnRunningAsTheRunEndsEndsWithIt(t *testing.T) {
 // The end's report waits in the notes lane behind the final note and a
 // step's note kept as the run ended, which take both its workers for their
 // whole turn once the notes running then ran out. It has a wait of its own
-// after theirs, so it lands all the same, and the exit is at most one note
-// turn and one report turn later.
+// after theirs, so it lands all the same. The notes that hang run out only
+// when the test fires their time limits, and the exit then needs no other
+// timer.
 func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
 	t.Parallel()
-	const noteLimit, reportLimit = 150 * time.Millisecond, 10 * time.Second
 	r := newFakeRun(t)
 	r.reports = true
 	r.play(
@@ -306,7 +306,8 @@ func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
 		acptest.Play{When: headRunEnded, Hang: true},
 		acptest.Play{When: headStepEnded, Hang: true},
 	)
-	o := r.start(Config{TurnLimit: noteLimit, ReportFirst: time.Hour, ReportLimit: reportLimit})
+	clock := &turnClock{}
+	o := r.start(Config{TurnLimit: turnLimit, ReportFirst: time.Hour, turnTimer: clock.after})
 	waitfor.WaitFor(t, "the first note", func() bool { return len(r.kinds(engine.OperatorNote)) == 1 })
 	now := time.Now()
 	// a's and b's notes take both workers, each a turn of its own, and c's
@@ -321,10 +322,26 @@ func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
 			return running && len(o.lanes[laneNotes].queue) == max(0, i+1-noteWorkers)
 		})
 	}
-	began := time.Now()
-	o.End(context.Background(), 0)
-	if took := time.Since(began); took > noteLimit+reportLimit {
-		t.Errorf("the end took %v, over one note turn of %v and one report turn of %v", took, noteLimit, reportLimit)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		o.End(context.Background(), 0)
+	}()
+	ranOut := 0
+	waitfor.WaitFor(t, "the end to close the operator", func() bool {
+		if f := clock.take(operator.TurnNote, turnLimit, nil); f != nil {
+			f()
+			ranOut++
+		}
+		select {
+		case <-ended:
+			return true
+		default:
+			return false
+		}
+	})
+	if ranOut != 4 {
+		t.Errorf("%d notes ran out, want a's, b's, c's and the final one", ranOut)
 	}
 	var order []operator.TurnKind
 	for _, turn := range r.turns() {

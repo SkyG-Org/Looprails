@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,11 +63,14 @@ const runDirOwnedEnv = "LR_TEST_RUN_DIR_OWNED"
 // from outside. A test binary that an MCP test starts again finds the marker
 // equal to the folder it inherited and reuses it, so only the process that
 // made the folder removes it.
-// Telemetry stays off unless a test turns it on with telemetrytest.
+// Telemetry stays off unless a test turns it on with telemetrytest. The
+// fake runners exit at once under the race detector, which otherwise sleeps
+// a second as each of them exits.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 5 && os.Args[1] == fakeRunner && os.Args[3] == runner.Command {
 		runFakeRunner(os.Args[2], os.Args[4])
 	}
+	os.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	os.Setenv(telemetry.EnvTelemetry, "off")
 	if dir := os.Getenv(rundir.RunDirEnv); dir != "" && os.Getenv(runDirOwnedEnv) == dir {
 		os.Exit(m.Run())
