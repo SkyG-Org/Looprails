@@ -43,3 +43,5 @@ result-*
 # Python bytecode
 __pycache__/
 *.pyc
+
+.opencode
