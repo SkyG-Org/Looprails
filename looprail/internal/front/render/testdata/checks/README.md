@@ -6,7 +6,7 @@ A scenario of the Expert page is a strict TypeScript check of this folder, on [t
 - `liveComponent` runs such a page in jsdom, by `expert/core/scenario/scenario.component.ts`, at each width it is given and with a query in its address: the scenario passes once it marks the body `data-test="passed"`. Each Go test runs its own, so a scenario keeps its test's name.
 - A scenario that measures no layout runs only there. What only a browser can measure, a fit at a width, an overflow or real focus order, stays in a slim Chromium test that runs the same check, or in a Go test that reads the CSS.
 - A check that also runs in Chromium guards what it measures with the page's `data-component`, which only the jsdom window sets.
-- `live-state-run.ts` is no scenario: it sets `window.testStateRun` and `window.testStates`, typed by `checks/state.d.ts`, for the state scenarios after it, and for `live-modal.js` and `live-state-line.js`. `internal/cli`'s `TestStatusWebPageDrawsTheRecordedStateRun` runs `live-state-io.ts` and `live-state-view.ts` on the page `status --web` serves.
+- `live-state-run.ts` is no scenario: it sets `window.testStateRun` and `window.testStates`, typed by `checks/state.d.ts`, for the state scenarios after it, `live-state-line.ts` and `live-modal.ts`. `internal/cli`'s `TestStatusWebPageDrawsTheRecordedStateRun` runs `live-state-io.ts` and `live-state-view.ts` on the page `status --web` serves.
 
 | Check | Its tests in jsdom | What stays in Chromium or in a CSS test |
 | --- | --- | --- |
@@ -25,3 +25,5 @@ A scenario of the Expert page is a strict TypeScript check of this folder, on [t
 | `live-state-view.ts` | `TestLiveStateViewOfALooprailWithNone` | `TestLiveStateView`, at 390, 820 and 1440: focus, themes, stacking, overflow, back and reload |
 | `live-state-io.ts` | `TestLiveStateIO`, `TestLiveStateIOOfAnAgentStep`, `TestLiveStateIOOfALooprailWithNone` | `TestLiveStateIOIsLegibleInEachTheme`: contrast and overflow |
 | `live-state-render.ts` | `TestThePageDrawsTheStateAsTheLivePage` | Nothing |
+| `live-state-line.ts` | `TestLiveStateOnTheLine`, `TestLiveStateOnTheLineOfALooprailWithNone` | `TestLiveStateOnTheLineInTheBrowser`: the fade, the bar's fit, the focus ring and the themes |
+| `live-modal.ts` | None | `TestLiveModal`: the shell of the modals, whose focus, inert page, sizes and themes need a layout |

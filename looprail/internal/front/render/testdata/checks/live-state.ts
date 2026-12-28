@@ -395,7 +395,7 @@
           .children.map((n) => n.name)
           .join(),
     );
-    // The Line's chips are live-state-line.js's, which testdata/live-state-line.js checks.
+    // The Line's chips are live-state-line.js's, which checks/live-state-line.ts checks.
     const drawn = ours().filter((e) => !e.closest('.railhost'));
     check(drawn.length === 0, 'the page shows ' + drawn.length + ' elements of the state it drew itself');
     pass();
