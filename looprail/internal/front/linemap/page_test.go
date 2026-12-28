@@ -361,13 +361,28 @@ func TestEachRowIsDrawn(t *testing.T) {
 	}
 }
 
+// The shell at both widths, in jsdom (ts/linemap/shell/shell.component.js):
+// the page an address opens and the address it writes back, the menu's
+// mark, the title, one history entry per click, Back and Forward, and no
+// element of a run's progress, on the page of testdata/shape/a.toml.
+func TestShellComponents(t *testing.T) {
+	page := filePage(t, filepath.Join(pkgDir, "testdata", "shape", "a.toml"))
+	if page == nil {
+		t.Fatal("the fixture does not load")
+	}
+	definition := definitionJSON(t, page)
+	t.Parallel()
+	browsertest.Components(t, "../ts", "linemap/shell", map[string]any{
+		"page": string(page), "definition": definition, "widths": widths,
+	})
+}
+
 // The shell on a phone, where only a browser measures it: on each page
 // the menu opens, nothing is wider than the window and the menu's controls
 // are 40 px square at least (testdata/checks/shell.ts). What page an
 // address opens and the address it writes back are cases of
 // ts/linemap/address.test.ts; the menu, the title, the history and what
-// the page leaves out are those of ts/linemap/shell.component.js, which
-// TestLineComponents runs.
+// the page leaves out are those of TestShellComponents.
 func TestTheShell(t *testing.T) {
 	page := filePage(t, filepath.Join(pkgDir, "testdata", "shape", "a.toml"))
 	if page == nil {

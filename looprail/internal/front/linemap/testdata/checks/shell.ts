@@ -3,7 +3,7 @@
 // than the window, and the menu's links and the Theme button are 40 px
 // square at least. What the menu shows and marks, the title, the history
 // and what the page leaves out are cases of
-// ts/linemap/shell.component.js. It runs first in the head, so it sees
+// ts/linemap/shell/shell.component.js. It runs first in the head, so it sees
 // every error and blocked request of the page's own scripts.
 (() => {
   const { $, $$ } = looprailTest;

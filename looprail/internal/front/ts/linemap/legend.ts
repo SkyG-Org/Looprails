@@ -46,16 +46,8 @@ namespace looprail.linemap.legend {
     );
   }
 
-  // drawn is the key draw last wrote into each element.
-  const drawn = new WeakMap<HTMLElement, string>();
-
-  // draw writes the key of f into el, folded unless it was open. Each
-  // render of the page draws it, so it leaves alone a key el holds
-  // already, which a pick or a layer does not change.
+  // G1-G5: draw writes the key of f into el, folded unless it was open.
   export function draw(el: HTMLElement, f: FileDef): void {
-    const key = html(f, !!el.querySelector('details[open]'));
-    if (drawn.get(el) === key && el.firstElementChild) return;
-    drawn.set(el, key);
-    looprail.markup.put(el, key);
+    looprail.markup.put(el, html(f, !!el.querySelector('details[open]')));
   }
 }

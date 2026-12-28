@@ -1,21 +1,19 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fixtures, page } from '../dom.js';
+import { fixtures, page } from '../../dom.js';
 
 // The page's shell, at both widths, on the page of testdata/shape/a.toml of
-// linemap, which TestLineComponents hands one of its batches: the address
-// names the page that opens, and the page writes it back; the menu marks
-// the page shown and the tab names it; a click on the menu is one entry of
-// the history, Back and Forward come back, and the name opens the Line map.
-// No element of a run's progress is drawn, and nothing is fetched (dom.js
-// refuses every request). TestTheShell measures the shell on a phone in
-// Chromium; the page each other address opens is a case of address.test.ts.
-const name = 'testdata/shape/a.toml';
-const d = fixtures.definitions[name];
+// linemap, which TestShellComponents hands it: the address names the page
+// that opens, and the page writes it back; the menu marks the page shown
+// and the tab names it; a click on the menu is one entry of the history,
+// Back and Forward come back, and the name opens the Line map. No element
+// of a run's progress is drawn, and nothing is fetched (dom.js refuses
+// every request). TestTheShell measures the shell on a phone in Chromium;
+// the page each other address opens is a case of address.test.ts.
 const names = { map: 'Line map', state: 'State', setup: 'Setup' };
 
 for (const size of fixtures.widths) {
-  test('the shell of ' + name + ' at ' + size, { skip: !d && 'not in this batch' }, () =>
+  test('the shell at ' + size, () =>
     page(fixtures.page, async ({ w, document, tick }) => {
       const showing = (want, when) => {
         const open = [...document.querySelectorAll('[data-page-of]')].filter(el => !el.hidden);
@@ -51,5 +49,5 @@ for (const size of fixtures.widths) {
       document.querySelector('.lmap-head h1 a').click();
       await settle();
       showing('map', 'after a click on the name');
-    }, Number(size.split(',')[0]), d));
+    }, Number(size.split(',')[0]), fixtures.definition));
 }
