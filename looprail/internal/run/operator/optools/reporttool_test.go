@@ -1,6 +1,7 @@
 package optools
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,13 +81,21 @@ func foldedRefs(steps []gen.OutlineStep) []string {
 
 // On the deepest recorded runs, at every moment, the outline a report turn
 // reads, and the outline with any one folded part opened, are whole and
-// within outlineBudget.
+// within outlineBudget. Each moment's outline is built from the events up
+// to it, which is all an outline reads: progress builds its tree from the
+// run alone, without its waits or its clock. The last moment of
+// single_ticket is also replayed into a run folder and read with
+// run.outline, which must send that same outline, whole; reading every
+// moment and every opened part through it would read the whole folder
+// again each time.
 func TestTheOutlineOfADeepRunFitsAReportTurn(t *testing.T) {
 	t.Parallel()
 	for _, rec := range []struct {
 		name  string
 		lines int
-	}{{"wave_tickets", 3777}, {"single_ticket", 2096}} {
+		// read says the last moment is read with run.outline too.
+		read bool
+	}{{"wave_tickets", 3777, false}, {"single_ticket", 2096, true}} {
 		lines := recordedLines(t, rec.name, rec.lines)
 		run := model.New()
 		for i, line := range lines {
@@ -106,7 +115,22 @@ func TestTheOutlineOfADeepRunFitsAReportTurn(t *testing.T) {
 					}
 					return o
 				}
-				for _, ref := range foldedRefs(fits(nil).Steps) {
+				whole := fits(nil)
+				if rec.read && n == len(lines) {
+					c, _, _, _ := replayRun(t, rec.name, n)
+					text := c.text("run.outline", nil)
+					if strings.HasSuffix(text, cutResult) || len(text) > outlineBudget {
+						t.Errorf("run.outline is %d bytes, over %d or cut", len(text), outlineBudget)
+					}
+					var sent gen.Outline
+					if err := json.Unmarshal([]byte(text), &sent); err != nil {
+						t.Fatal(err)
+					}
+					if got, want := data(t, sent), data(t, whole); string(got) != string(want) {
+						t.Errorf("run.outline sent %s, the events up to line %d make %s", got, n, want)
+					}
+				}
+				for _, ref := range foldedRefs(whole.Steps) {
 					fits([]string{ref})
 				}
 			})
