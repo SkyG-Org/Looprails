@@ -247,7 +247,7 @@ namespace looprail.outputs {
     // rout-close and rout-all have no CSS rule of their own: btn and btn
     // primary style them. They are hooks, rout-close for the shell's close
     // selector above, and both for the tests, outputs.component.ts and
-    // render's testdata/live-outputs.ts and live-end.js.
+    // render's testdata/checks/live-outputs.ts and live-end.ts.
     const close = button('Close', 'btn primary rout-close');
     close.addEventListener('click', () => {
       modal.close();
