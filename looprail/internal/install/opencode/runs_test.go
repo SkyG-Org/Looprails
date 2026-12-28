@@ -18,8 +18,9 @@ import (
 //
 // runs --json lists one live run, wf-1, and three whose process died, as
 // unfinished: wf-4 and wf-5 until the file resumed in the project says
-// another process resumed them, wf-4 asking its question again under a
-// new id and wf-5 under the same one, and wf-6 until the file finished
+// another process resumed them, wf-4, which waits on a sign-in too, asking
+// its question again under a new id and wf-5 under the same one, and wf-6
+// until the file finished
 // says it was resumed and passed. wf-7 to wf-10 end with no list showing
 // them, wf-9 failing and the others passing, until the file again says
 // wf-7 and wf-8 were resumed since and failed and wf-9 was resumed and is
@@ -99,6 +100,8 @@ if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 		const dir = "/p/runs/" + id;
 		begin(dir);
 		ask("q1");
+		// wf-4's session 1 waits on a sign-in too.
+		if (id === "wf-4") out({ event: "authorize", id: "a1", step: "ask", servers: [{ name: "gh", state: "needs-sign-in", link: "https://example.test/sign-in" }] });
 		if (["wf-4", "wf-5", "wf-6"].includes(id)) {
 			// Session 1 died waiting on q1, and is resumed only once the
 			// project's file says so.
@@ -270,10 +273,11 @@ process.exit(0);
 		"deadPause":    "refused",
 		"resumed":      "running",
 		"resumedPause": "paused",
-		// The first attach heard the dead run's question. The dead run's
-		// probes say nothing new, and the probe that found it resumed tells
-		// only what changed: q1 is gone and q2 asked, never q1 again.
-		"wf-4": []any{"opened wf-4 q1", "closed wf-4 q1", "opened wf-4 q2"},
+		// The first attach heard the dead run's question and sign-in. The
+		// dead run's probes say nothing new, and the probe that found it
+		// resumed tells only what changed: q1 and a1 are gone and q2 asked,
+		// never q1 again.
+		"wf-4": []any{"opened wf-4 q1", "opened wf-4 a1", "closed wf-4 q1", "closed wf-4 a1", "opened wf-4 q2"},
 		// wf-5 waits on q1 still once resumed: the panels hear of it once.
 		"resumedSame": "running",
 		"wf-5":        []any{"opened wf-5 q1"},
@@ -281,8 +285,8 @@ process.exit(0);
 		// panels hear it ended once.
 		"finished": "passed",
 		"wf-6":     []any{"opened wf-6 q1", "closed wf-6 q1", "ended wf-6 passed 0"},
-		// wf-4's session 2 begins by closing session 1's dead q1, and waits
-		// only on its own q2.
+		// wf-4's session 2 begins by closing session 1's dead q1 and a1,
+		// and waits only on its own q2.
 		"resumedPending": []any{"q2"},
 		// wf-7 to wf-10 ended before any list showed them. wf-7 and wf-8
 		// were resumed elsewhere and failed again before a list or the
