@@ -35,7 +35,7 @@
 namespace looprail.stateLine {
   looprail.kit.ready(() => {
     const L = looprail.state.source();
-    const drawn = looprail.line;
+    const drawn = looprail.pageLine.line;
     const host = document.querySelector<HTMLElement>('.railhost .line');
     if (!L || !drawn || !host) return;
     // line and root keep their types in the functions below, which a
@@ -378,7 +378,7 @@ namespace looprail.stateLine {
       location.hash = '#' + S.here() + '~line';
     }
 
-    function onTrace(e: CustomEvent): void {
+    function onTrace(e: LooprailEvents['looprail-state-trace']): void {
       if (!on()) return;
       if (e.detail) showLine();
       paint();
@@ -388,8 +388,7 @@ namespace looprail.stateLine {
     }
 
     document.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement | null;
-      const b = t && t.closest ? t.closest<HTMLElement>('.lsl-open, .lsl-bar-open, .lsl-bar-clear') : null;
+      const b = looprail.dom.closest(e.target, '.lsl-open, .lsl-bar-open, .lsl-bar-clear');
       if (!b) return;
       e.preventDefault();
       if (b.classList.contains('lsl-bar-clear')) {
@@ -409,7 +408,8 @@ namespace looprail.stateLine {
       if (e.key !== 'Escape' || e.defaultPrevented || !S.tracing()) return;
       // looprail.modal is the live page's: a page looprail render wrote
       // carries none, so it is a check at run time.
-      const M = (looprail as { modal?: typeof looprail.modal }).modal;
+      const page: looprail.Hooks = looprail;
+      const M = page.modal;
       if (M && M.openName()) return;
       e.preventDefault();
       S.trace(null, '');

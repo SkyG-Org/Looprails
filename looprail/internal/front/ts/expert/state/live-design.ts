@@ -12,7 +12,7 @@
 // TestThePageReadsWhatItConsumesOfTheDesign in front/parity reads this
 // file for each field of the design the page consumes, as a dot and its
 // name, so it reads each field of the design as one.
-namespace looprail.liveDesign {
+namespace looprail.design {
   // Runs is the looprail a looprail step runs, as the design event names
   // it: the fields of the DesignRuns of protocol/events the page reads.
   export interface Runs {

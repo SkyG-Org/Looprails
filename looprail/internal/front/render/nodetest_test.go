@@ -66,6 +66,14 @@ func TestPageModulesInNode(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
+	// The tests of a module that draws run in jsdom, which load.ts takes
+	// from LOOPRAIL_PAGE_MODULES, as the component tests do.
+	if os.Getenv("LOOPRAIL_PAGE_MODULES") == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("LOOPRAIL_PAGE_MODULES not set; nix develop sets it")
+		}
+		t.Skip("LOOPRAIL_PAGE_MODULES not set; run the test in nix develop")
+	}
 	checkDeclarationFreshness(t)
 	tests := unitTestFiles(t)
 	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {

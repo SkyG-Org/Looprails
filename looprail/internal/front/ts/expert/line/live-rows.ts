@@ -29,7 +29,7 @@
 // the run reported a list of at most STRIP items, a count and the toggle
 // of its rows, which open under the line, inside the lane's card. Its rows
 // start folded unless an item asks or failed.
-namespace looprail.liveRows {
+namespace looprail.rows {
   // A Rec is a run the rows draw; grouped marks one drawn inside the
   // group of its loop.
   type Rec = looprail.items.Run & { grouped?: boolean };
@@ -48,13 +48,14 @@ namespace looprail.liveRows {
     const T = looprail.track;
     const IO = looprail.io;
     const Kit = looprail.kit;
-    const hasLine = looprail.line;
+    const hasLine = looprail.pageLine.line;
     const hasRoot = document.querySelector('.railhost .line');
     if (!hasLine || !D || !M || !W || !T || !IO || !Kit || !hasRoot) return;
     const line: LooprailLine = hasLine;
     const root: Element = hasRoot;
     const E = looprail.escape.esc;
     const F = looprail.format;
+    const data = looprail.dom.data;
     const STRIP = 40;
     looprail.markup.add(root, 'afterbegin', '<svg class="rl-tdefs" width="0" height="0" aria-hidden="true">' + Kit.defs('rl-t') + '</svg>');
 
@@ -147,7 +148,7 @@ namespace looprail.liveRows {
     // cap and where it sits, then a line per round and what is left.
     function timeline(x: looprail.items.Gate, base: string, rec: Rec): string {
       // A gate of M.loops always has its on_fail.
-      const to = x.to ? x.to.name : (x.step.onFail as { to: string }).to;
+      const to = x.to ? x.to.name : x.step.onFail!.to;
       const cap = W.cap(x.max, x.n);
       const ids = line.kids(x.step.parent as string).map((t) => t.id);
       const ahead = !!x.to && ids.indexOf(x.to.id) > ids.indexOf(x.step.id);
@@ -415,7 +416,7 @@ namespace looprail.liveRows {
         const open = M.on(k, r.latest);
         const when = r.started ? clock(r.started) + (r.finished ? '–' + clock(r.finished) : '') : '';
         // The server sends every loop with its status.
-        const st = r.status as string;
+        const st = r.status ?? '';
         h +=
           '<div class="rl-loop st-' +
           E(st) +
@@ -562,12 +563,12 @@ namespace looprail.liveRows {
 
     function swap(host: HTMLElement, html: string): boolean {
       if (host.dataset.sig === html) return false;
-      const a = document.activeElement as HTMLInputElement | null;
+      const a = document.activeElement;
       let focus: string | null = null;
       let caret: number | null = null;
-      if (a && host.contains(a)) {
+      if ((a instanceof HTMLElement || a instanceof SVGElement) && host.contains(a)) {
         focus = a.dataset.tog ? '[data-tog="' + a.dataset.tog + '"]' : a.dataset.io ? '[data-io="' + a.dataset.io + '"]' : a.dataset.filter ? '[data-filter="' + a.dataset.filter + '"]' : null;
-        caret = a.selectionStart;
+        caret = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement ? a.selectionStart : null;
       }
       looprail.markup.put(host, html);
       host.querySelectorAll<HTMLElement>('[data-started]').forEach((t) => {
@@ -591,7 +592,8 @@ namespace looprail.liveRows {
     // html is empty.
     function summary(it: HTMLElement, html: string): boolean {
       // Every stop line.ts draws has its row and its text.
-      const tx = it.querySelector(':scope > .rl-row > .rl-tx') as HTMLElement;
+      const tx = it.querySelector(':scope > .rl-row > .rl-tx');
+      if (!tx) return false;
       let acts = tx.querySelector(':scope > .rl-acts');
       let host = acts && acts.querySelector<HTMLElement>(':scope > .rl-fe-line');
       if (!html) {
@@ -621,11 +623,11 @@ namespace looprail.liveRows {
     function paint(): void {
       let changed = false;
       root.querySelectorAll<HTMLElement>('.rl-item[data-foreach][data-path]').forEach((it) => {
-        const s = line.step(it.dataset.id as string);
-        const x = L.executions(it.dataset.path as string);
+        const s = line.step(data(it, 'id'));
+        const x = L.executions(data(it, 'path'));
         let host = it.querySelector<HTMLElement>(':scope > .rl-fes');
         // A stop in a lane that ran once sums its items up on its line.
-        const lane: Lane | null = x.length === 1 && (it.parentElement as HTMLElement).classList.contains('rl-lane') ? { line: '' } : null;
+        const lane: Lane | null = x.length === 1 && it.parentElement?.classList.contains('rl-lane') ? { line: '' } : null;
         const html = !s
           ? ''
           : x.length === 1
@@ -656,8 +658,8 @@ namespace looprail.liveRows {
       // line below its stop: those of its latest loop. Its loops before are
       // groups above them.
       root.querySelectorAll<HTMLElement>('.rl-item[data-path]:not([data-foreach])').forEach((it) => {
-        const s = line.step(it.dataset.id as string);
-        const x = L.executions(it.dataset.path as string);
+        const s = line.step(data(it, 'id'));
+        const x = L.executions(data(it, 'path'));
         let host = it.querySelector<HTMLElement>(':scope > .rl-lps');
         const v = s && s.kind === 'looprail' && x.length === 1 ? x[0] : null;
         const rs = v ? M.rounds(v) : [];
@@ -697,30 +699,28 @@ namespace looprail.liveRows {
     document.addEventListener(
       'click',
       (e) => {
-        const t = e.target as HTMLElement;
-        const b = t.closest ? t.closest<HTMLElement>('.railhost .line [data-tog]') : null;
+        const b = looprail.dom.closest(e.target, '.railhost .line [data-tog]');
         if (!b) return;
         e.stopPropagation();
         // The stop's toggle of the timelines sets every row's.
         if (b.dataset.forget) M.forget(b.dataset.forget);
-        M.flip(b.dataset.tog as string, b.dataset.on === '1');
+        M.flip(data(b, 'tog'), b.dataset.on === '1');
         document.dispatchEvent(new Event('looprail-rows'));
       },
       true,
     );
     // A step or a round of a timeline opens that run of its step.
     root.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement;
-      const b = t.closest ? t.closest<HTMLElement>('[data-goto]') : null;
+      const b = looprail.dom.closest(e.target, '[data-goto]');
       const N = looprail.nodes;
       if (!b || !N) return;
-      const go = b.dataset.goto as string;
+      const go = data(b, 'goto');
       const loop = b.dataset.gotoLoop === undefined ? null : +b.dataset.gotoLoop;
       if (!N.open(go, loop, 'detail') && loop !== null) N.open(go, null, 'detail');
     });
     document.addEventListener('input', (e) => {
-      const f = e.target as HTMLInputElement;
-      if (!f.dataset || !f.dataset.filter || !root.contains(f)) return;
+      const f = looprail.dom.asInput(e.target);
+      if (!f || !f.dataset.filter || !root.contains(f)) return;
       M.filters.set(f.dataset.filter, f.value);
       paint();
     });

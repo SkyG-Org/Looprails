@@ -119,6 +119,11 @@ namespace looprail.modal {
   // pressable, so its fold, a value chip or +N works above the modal.
   const KEEP = 'header.top .inrow';
 
+  // canFocus says x is an element that takes focus, HTML or SVG.
+  function canFocus(x: Element | null | undefined): x is HTMLElement | SVGElement {
+    return x instanceof HTMLElement || x instanceof SVGElement;
+  }
+
   function kept(t: EventTarget | null): boolean {
     return t instanceof Element && !!t.closest(KEEP);
   }
@@ -127,20 +132,31 @@ namespace looprail.modal {
   // body but the shell's own, and around the header's row of inputs every
   // sibling on the way down to it, so it alone stays pressable. A page
   // fills the parts it swaps in in place, so they stay inert.
-  function around(): HTMLElement[] {
+  function around(): Element[] {
     const keep = document.querySelector(KEEP);
-    const out: HTMLElement[] = [];
-    let kids = Array.from(document.body.children) as HTMLElement[];
+    const out: Element[] = [];
+    let kids: Element[] = Array.from(document.body.children);
     for (;;) {
-      let down: HTMLElement | null = null;
+      let down: Element | null = null;
       for (const e of kids) {
-        if (e === keep || e.inert || e.classList.contains('lm-ov') || e.classList.contains('lm-toast') || e.matches(EPHEMERAL)) continue;
+        if (e === keep || isInert(e) || e.classList.contains('lm-ov') || e.classList.contains('lm-toast') || e.matches(EPHEMERAL)) continue;
         if (keep && e.contains(keep)) down = e;
         else out.push(e);
       }
       if (!down) return out;
-      kids = Array.from(down.children) as HTMLElement[];
+      kids = Array.from(down.children);
     }
+  }
+
+  // isInert and setInert read and set inert on e: an HTMLElement's, and
+  // on any other element, such as the sprite's <svg>, a property of that
+  // name, which says the modal took it.
+  function isInert(e: Element): boolean {
+    return Reflect.get(e, 'inert') === true;
+  }
+
+  function setInert(e: Element, on: boolean): void {
+    Reflect.set(e, 'inert', on);
   }
 
   let watched: Element | null = null;
@@ -267,7 +283,7 @@ namespace looprail.modal {
     document.body.append(ov);
 
     let opener: Element | null = null;
-    let inerted: HTMLElement[] = [];
+    let inerted: Element[] = [];
     let disabled: HTMLButtonElement[] = [];
     const m: LooprailModalPart = { ov, scrim, sheet, head, body, foot, name: o.el, open, close, isOpen, focusIn, busy: goBusy, key };
 
@@ -284,9 +300,10 @@ namespace looprail.modal {
     }
 
     function focusIn(): void {
-      // first may give any element; the callers give one that takes focus.
-      const f = ((o.first && o.first()) || closer() || focusables()[0] || null) as HTMLElement | null;
-      if (f) f.focus({ preventScroll: true });
+      // first may give any element; the callers give one that takes focus,
+      // an HTML or SVG one.
+      const f = (o.first && o.first()) || closer() || focusables()[0] || null;
+      if (canFocus(f)) f.focus({ preventScroll: true });
     }
 
     function open(from?: Element | null): boolean {
@@ -302,7 +319,7 @@ namespace looprail.modal {
         opener = from && from !== document.body ? from : null;
         inerted = around();
         inerted.forEach((e) => {
-          e.inert = true;
+          setInert(e, true);
         });
         ov.hidden = false;
         document.body.classList.add('lm-open');
@@ -344,16 +361,16 @@ namespace looprail.modal {
       ov.hidden = true;
       document.body.classList.remove('lm-open', 'lm-keep');
       inerted.forEach((e) => {
-        e.inert = false;
+        setInert(e, false);
       });
       inerted = [];
       enable();
       // from and fallback may give any element; the callers give one that
-      // takes focus.
-      let back = opener as HTMLElement | null;
+      // takes focus, an HTML or SVG one.
+      let back = opener;
       opener = null;
-      if ((!back || !back.isConnected) && o.fallback) back = o.fallback() as HTMLElement | null;
-      if (back && back.isConnected && (!quiet || inside)) back.focus({ preventScroll: true });
+      if ((!back || !back.isConnected) && o.fallback) back = o.fallback();
+      if (canFocus(back) && back.isConnected && (!quiet || inside)) back.focus({ preventScroll: true });
     }
 
     function enable(): void {
@@ -371,9 +388,9 @@ namespace looprail.modal {
       }
       sheet.setAttribute('aria-busy', 'true');
       const them = Array.from(sheet.querySelectorAll<HTMLButtonElement>(o.answers || '[data-answer]'));
-      const a = document.activeElement as HTMLButtonElement | null;
+      const a = document.activeElement;
       const x = closer();
-      if (x && (!sheet.contains(a) || (a && them.indexOf(a) >= 0) || (a && a.disabled))) x.focus({ preventScroll: true });
+      if (x && (!sheet.contains(a) || them.some((b) => b === a) || (a && 'disabled' in a && a.disabled))) x.focus({ preventScroll: true });
       them.forEach((b) => {
         if (b.disabled) return;
         b.disabled = true;
@@ -424,13 +441,13 @@ namespace looprail.modal {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (current && !current.ov.contains(e.target as Node | null) && !ephemeral()) current.key(e);
+      if (current && !current.ov.contains(e.target instanceof Node ? e.target : null) && !ephemeral()) current.key(e);
     },
     true,
   );
 
   document.addEventListener('focusin', (e) => {
-    if (current && !current.ov.contains(e.target as Node | null) && !ephemeral() && !kept(e.target)) current.focusIn();
+    if (current && !current.ov.contains(e.target instanceof Node ? e.target : null) && !ephemeral() && !kept(e.target)) current.focusIn();
   });
 
   // A section of the header folded or unfolded, or a part of it drawn
