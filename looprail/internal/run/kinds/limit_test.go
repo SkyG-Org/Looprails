@@ -280,6 +280,19 @@ provider = "code"
 provider = "codex"
 `
 
+// notesStep is a step of the coder after code, whose prompt asks for notes.
+const notesStep = `
+[[step.notes]]
+kind = "agent"
+description = "Writes notes."
+agent = { name = "coder" }
+brief = "brief.md"
+needs = ["code"]
+
+[step.notes.outputs]
+notes = { description = "The notes.", schema = { type = "string" } }
+`
+
 // rowScript is what a fake harness does: refuse a model it does not offer,
 // fail to start, or answer each prompt.
 type rowScript struct {
@@ -437,8 +450,7 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 	}, {
 		name: "a retry after a usage limit runs the last row once",
 		text: limitFile(), rows: limited, answers: []string{"retry|"},
-		// The retry goes into the step's session on the last row.
-		tried: []string{"claude opus", "codex"},
+		tried: []string{"claude opus", "codex", "codex"},
 		check: func(t *testing.T, r agentRun, f *fakeRows) {
 			if st := r.st.get("code"); st.Status != engine.Failed || st.Outcome != engine.Limited || st.Retry != 1 || len(r.asks) != 2 {
 				t.Errorf("%+v, asks %+v", st, r.asks)
@@ -515,6 +527,22 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 		check: func(t *testing.T, r agentRun, f *fakeRows) {
 			if code := r.st.get("code"); code.Status != engine.Passed || code.Outputs["message"] != "codex" || !strings.Contains(code.Session, "so it runs on llm[2]") {
 				t.Errorf("code %+v", code)
+			}
+		},
+	}, {
+		name: "a retry after a fail runs the row that failed, not one exhausted before",
+		text: brokenRows + namedCode + notesStep, rows: map[string]rowScript{"claude": {limit: true}, "code": {limitOn: "- notes:"}, "codex": {}},
+		onError: engine.OnProviderErrorAsk, answers: []string{"switch|", "fail|", "retry|", "fail|"},
+		tried: []string{"claude opus", "code", "code", "code"},
+		check: func(t *testing.T, r agentRun, f *fakeRows) {
+			if code := r.st.get("code"); code.Status != engine.Passed || code.Outputs["message"] != "code" {
+				t.Errorf("code %+v", code)
+			}
+			if notes := r.st.get("notes"); notes.Status != engine.Failed || notes.Outcome != engine.Limited || notes.Retry != 1 {
+				t.Errorf("notes %+v", notes)
+			}
+			if len(r.asks) != 5 || !strings.Contains(r.asks[3].Ask, "llm[1] (code") || !strings.Contains(r.asks[3].Ask, "Switch to llm[2]") {
+				t.Errorf("asks %+v", r.asks)
 			}
 		},
 	}, {

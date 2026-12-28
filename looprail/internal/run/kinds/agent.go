@@ -107,12 +107,19 @@ func (a Agent) run(ctx context.Context, t *engine.Task, failure error) engine.Re
 	}
 	for switches := 1; (res.Limited || res.Provider) && s != nil && s.agent != nil && turnCtx.Err() == nil; switches++ {
 		named, from := s.agent, s.row
+		scope := engine.AgentScope(named.Name, t.Within)
 		to, ok := nextRow(u, named, from)
 		if !ok {
 			// With no row to switch to, a usage limit or an API error
-			// still exhausts the row, and failover is next.
+			// still exhausts the row, and failover is next. Off a pinned
+			// row, its session closes, as before, so a person's retry
+			// starts the row afresh.
 			if res.Limited {
-				u.exhausted.Exhaust(engine.AgentScope(named.Name, t.Within), from, named.Row(from))
+				u.exhausted.Exhaust(scope, from, named.Row(from))
+				if !named.Pinned() {
+					closeSession(ctx, u, s, own)
+					s = nil
+				}
 			}
 			break
 		}
@@ -122,9 +129,17 @@ func (a Agent) run(ctx context.Context, t *engine.Task, failure error) engine.Re
 			break
 		}
 		if !move {
+			// A limited failure fails as on a single row: its session
+			// closes, and a person's retry starts this row afresh. The row
+			// is not exhausted.
+			if res.Limited {
+				u.exhausted.Limited(scope, from)
+				closeSession(ctx, u, s, own)
+				s = nil
+			}
 			break
 		}
-		u.exhausted.Exhaust(engine.AgentScope(named.Name, t.Within), from, named.Row(from))
+		u.exhausted.Exhaust(scope, from, named.Row(from))
 		var next *live
 		next, own, err = a.switchRow(ctx, u, s, own)
 		s = next
@@ -272,12 +287,7 @@ func providerReason(err error) string {
 // say so.
 func (a Agent) switchRow(ctx context.Context, u unit, s *live, own bool) (*live, bool, error) {
 	t, named, from := u.t, s.agent, s.row
-	if own {
-		s.end(ctx)
-	} else {
-		s.b.bind(nil)
-		t.Session.Drop()
-	}
+	closeSession(ctx, u, s, own)
 	next, err := a.startNamed(ctx, u, named, -1)
 	if err != nil {
 		return nil, own, err
@@ -291,6 +301,17 @@ func (a Agent) switchRow(ctx context.Context, u unit, s *live, own bool) (*live,
 	t.Session.Keep(sessionSpec(u), next)
 	t.Session.Renewed(why)
 	return next, false, nil
+}
+
+// closeSession closes s, the unit's session, which it owns when own is set,
+// and is otherwise the lease's, which drops it.
+func closeSession(ctx context.Context, u unit, s *live, own bool) {
+	if own {
+		s.end(ctx)
+		return
+	}
+	s.b.bind(nil)
+	u.t.Session.Drop()
 }
 
 // switchWhy says why the step's session of named moved from llm row from to
