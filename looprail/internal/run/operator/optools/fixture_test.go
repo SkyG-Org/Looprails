@@ -276,19 +276,19 @@ func newLargeFixture(t *testing.T) fixture {
 	t.Helper()
 	f := newFixture(t)
 
-	// A 2 MB file, committed and then changed, for fs.read and a large
+	// A 300 KB file, committed and then changed, for fs.read and a large
 	// diff.
 	var file strings.Builder
-	for i := range 500 {
+	for i := range 75 {
 		fmt.Fprintf(&file, "%04d %s\n", i, strings.Repeat("b", 4000))
 	}
 	writeFile(t, filepath.Join(f.project, bigFile), file.String())
 	gitInit(t, f.project)
 	writeFile(t, filepath.Join(f.project, bigFile), strings.ReplaceAll(file.String(), "b", "c"))
-	writeMany(t, f.project, 300)
+	writeMany(t, f.project, maxItems+1)
 
-	growState(t, f.runDir, 120, 300)
-	for i := 1; i <= 25; i++ {
+	growState(t, f.runDir, 8, 24)
+	for i := 1; i <= 8; i++ {
 		writeFile(t, filepath.Join(f.runDir, "steps", "code", strconv.Itoa(i), engine.FailureSummaryFile), bigText(30<<10))
 	}
 
@@ -297,15 +297,19 @@ func newLargeFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	run := l.Run(nil)
-	writeOperatorEvents(run, 500)
+	writeOperatorEvents(run, 12)
 	for i := range 5 {
 		run.Write(logs.Entry{Source: logs.SourceLooprail, Kind: logs.KindQuestion, Step: "code", Text: bigText(50 << 10),
 			Data: logs.QuestionData{ID: fmt.Sprintf("2-%d", i), Choices: engine.FailureChoices,
 				Failure: bigText(50 << 10), Output: bigText(50 << 10), Summary: bigText(50 << 10)}})
 	}
 	step := l.Step(noisyStep, 0, nil, nil)
-	for i := range 300 {
-		step.Write(logs.Entry{Source: logs.SourceAgent, Kind: logs.KindMessage, Text: fmt.Sprintf("noise %d %s", i, bigText(10<<10))})
+	for i := range 80 {
+		size := 2 << 10
+		if i == 0 {
+			size = maxLineBytes + 1
+		}
+		step.Write(logs.Entry{Source: logs.SourceAgent, Kind: logs.KindMessage, Text: fmt.Sprintf("noise %d %s", i, bigText(size))})
 	}
 	step.Close()
 	run.Close()
@@ -317,32 +321,33 @@ func newLargeFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appendNotes(t, folder, 60)
-	src := "def main(input):\n    for i in range(60):\n        print(\"p\" * 1000)\n    return \"y\" * 200000\n"
-	if _, err := folder.WriteScript(bigScript, src); err != nil {
-		t.Fatal(err)
-	}
+	appendNotes(t, folder, 6)
+	writeBigScript(t, folder)
 	startTurn(t, f.runDir, operator.TurnInvestigation)
 	return f
 }
 
-// newPagingFixture is the fixture of a run whose long lists, its values,
-// steps, notes, files and events, each take a few pages. Paging to the end
-// calls a tool once a page, and each run tool reads the whole of
-// state.json, so it holds far fewer of each than the large fixture. A turn
-// is marked, as in the large fixture.
+func writeBigScript(t *testing.T, folder *operator.Folder) {
+	t.Helper()
+	src := "def main(input):\n    for i in range(60):\n        print(\"p\" * 1000)\n    return \"y\" * 200000\n"
+	if _, err := folder.WriteScript(bigScript, src); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each list in the paging fixture takes several pages at the byte cap.
 func newPagingFixture(t *testing.T) fixture {
 	t.Helper()
 	f := newFixture(t)
-	writeMany(t, f.project, 120)
-	growState(t, f.runDir, 20, 40)
+	writeMany(t, f.project, 60)
+	growState(t, f.runDir, 8, 24)
 
 	l, err := logs.Open(f.runDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := l.Run(nil)
-	writeOperatorEvents(run, 60)
+	writeOperatorEvents(run, 12)
 	run.Close()
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
@@ -352,7 +357,7 @@ func newPagingFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appendNotes(t, folder, 12)
+	appendNotes(t, folder, 6)
 	startTurn(t, f.runDir, operator.TurnInvestigation)
 	return f
 }
@@ -431,6 +436,12 @@ func connectWith(t *testing.T, runDir string, extra func(*Server, *mcp.Server)) 
 		ss.Wait()
 	})
 	return &client{t: t, sess: sess, srv: srv}
+}
+
+// A subtest shares the MCP session but reports failures to its own test.
+func (c client) forTest(t *testing.T) *client {
+	c.t = t
+	return &c
 }
 
 // call calls the tool LRP-0025 names lrpName, and decodes its result into

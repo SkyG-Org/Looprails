@@ -24,6 +24,7 @@ import (
 )
 
 func TestNamesAreTheTicketsTools(t *testing.T) {
+	t.Parallel()
 	want := []string{
 		"run.status", "run.events", "run.question", "run.capacity", "run.inputs", "run.outputs", "run.file", "run.brief",
 		"run.progress", "run.timing", "run.eta", "step.activity", "run.limits", "run.outline",
@@ -83,12 +84,14 @@ func TestServerListsItsTools(t *testing.T) {
 }
 
 func TestNewNeedsARunRecord(t *testing.T) {
+	t.Parallel()
 	if _, err := New(t.Context(), t.TempDir()); err == nil {
 		t.Error("New on a folder with no state.json did not fail")
 	}
 }
 
 func TestRunTools(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 
@@ -167,6 +170,7 @@ func TestRunTools(t *testing.T) {
 }
 
 func TestLogTools(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 
@@ -233,6 +237,7 @@ func joinText(l Lines) string {
 }
 
 func TestNotesTools(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	args := map[string]any{"step": "code", "text": "It stopped.", "issues": []string{"no tests"}}
@@ -263,6 +268,7 @@ func TestNotesTools(t *testing.T) {
 // refusal with no turn, the path it answers with, and a journal entry per
 // title holding the cleaned text.
 func TestNotesTitleSetsAndReplacesTheTitle(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	if msg := c.fails("notes.title", map[string]any{"title": "x"}); !strings.Contains(msg, "no operator turn") {
@@ -295,6 +301,7 @@ func TestNotesTitleSetsAndReplacesTheTitle(t *testing.T) {
 // title in the journal, and answers that a person set the title, with it;
 // once the person's title is cleared it sets the title again.
 func TestNotesTitleLeavesAPersonsTitleAlone(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	turn := startTurn(t, f.runDir, operator.TurnNote)
@@ -471,6 +478,7 @@ func TestAnEmptySecretIsNamed(t *testing.T) {
 }
 
 func TestProposeTools(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	turn := startTurn(t, f.runDir, operator.TurnInvestigation)
@@ -545,6 +553,7 @@ func TestProposeTools(t *testing.T) {
 }
 
 func TestProposeValueChecksTheValueAgainstTheQuestion(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	turn := startTurn(t, f.runDir, operator.TurnProposal)
@@ -770,15 +779,39 @@ func TestEveryToolResultFitsTheCap(t *testing.T) {
 			t.Errorf("%s has no calls in toolCalls", name)
 			continue
 		}
-		for _, args := range append(calls.defaults, calls.most...) {
-			text, isErr := c.try(name, args)
-			if calls.reads && isErr {
-				t.Errorf("%s %v failed: %s", name, args, text)
+		t.Run(name, func(t *testing.T) {
+			if calls.reads {
+				t.Parallel()
 			}
-			if len(text) > maxResultBytes {
-				t.Errorf("%s %v sent %d bytes", name, args, len(text))
+			c := c.forTest(t)
+			for _, args := range append(calls.defaults, calls.most...) {
+				text, isErr := c.try(name, args)
+				if calls.reads && isErr {
+					t.Errorf("%s %v failed: %s", name, args, text)
+				}
+				if len(text) > maxResultBytes {
+					t.Errorf("%s %v sent %d bytes", name, args, len(text))
+				}
+				switch name {
+				case "fs.read", "log.read", "session.transcript":
+					var page Lines
+					if err := json.Unmarshal([]byte(text), &page); err != nil {
+						t.Fatal(err)
+					}
+					if page.Next == 0 || page.More == "" || !strings.Contains(text, "… (cut: ") {
+						t.Errorf("%s %v: expected a clipped line and another page", name, args)
+					}
+				case "log.summary":
+					var out summaryOut
+					if err := json.Unmarshal([]byte(text), &out); err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(out.Note, "older summaries left out") {
+						t.Errorf("log.summary: expected omitted summaries, got %q", out.Note)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -788,6 +821,7 @@ func TestEveryToolResultFitsTheCap(t *testing.T) {
 // runs in parallel on its own fixture, since every call adds a line to the
 // turn's tools.jsonl.
 func TestAListStopsAtThePageCapAndSaysHowToGetTheRest(t *testing.T) {
+	t.Parallel()
 	type page struct {
 		Total  int             `json:"total"`
 		Steps  int             `json:"total_steps"`
@@ -924,6 +958,7 @@ func TestAListStopsAtThePageCapAndSaysHowToGetTheRest(t *testing.T) {
 // TestTheBackstopCutsAResultPastTheCap serves a tool whose result is 200 KB
 // and finds it sent cut, as text that ends with the cut line.
 func TestTheBackstopCutsAResultPastTheCap(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connectWith(t, f.runDir, func(s *Server, m *mcp.Server) {
 		typed(func(context.Context, struct{}) (any, error) {
@@ -947,6 +982,7 @@ func TestTheBackstopCutsAResultPastTheCap(t *testing.T) {
 // and one that fails, and finds a line of each in the turn's tools.jsonl;
 // with no turn marked, a call writes nothing.
 func TestAToolRecordsItsResultSize(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	c.call("run.status", nil, nil)
@@ -973,15 +1009,14 @@ func TestAToolRecordsItsResultSize(t *testing.T) {
 		t.Errorf("tools.jsonl = %+v", calls)
 	}
 
-	f = newLargeFixture(t)
-	c = connect(t, f.runDir)
-	folder, _ := operator.Open(f.runDir)
-	cur, err := folder.Current("")
+	folder, err := operator.Open(f.runDir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	writeBigScript(t, folder)
+	turn = startTurn(t, f.runDir, operator.TurnInvestigation)
 	text, _ = c.try("script.run", map[string]any{"name": bigScript})
-	b, err = os.ReadFile(filepath.Join(folder.TurnDir(cur.N), operator.ToolsFile))
+	b, err = os.ReadFile(filepath.Join(folder.TurnDir(turn.N), operator.ToolsFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -994,6 +1029,7 @@ func TestAToolRecordsItsResultSize(t *testing.T) {
 // TestWrapUpClosesTheReadToolsButNotRespond marks a turn wrap_up and finds
 // run.status closed, and notes.write, respond and give_up open.
 func TestWrapUpClosesTheReadToolsButNotRespond(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	folder, _ := operator.Open(f.runDir)
@@ -1152,6 +1188,7 @@ func TestAWorktreeIsAGitWorkTree(t *testing.T) {
 // journal, leaves the run's own title alone, and leaves a person's title of
 // that run alone too.
 func TestNotesTitleTitlesALooprailStepsItemRun(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	st, err := rundir.Read(f.runDir)
 	if err != nil {

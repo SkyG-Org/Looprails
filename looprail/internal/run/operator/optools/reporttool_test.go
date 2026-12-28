@@ -1,7 +1,6 @@
 package optools
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/gen"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/model"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/progress"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/operator"
 )
 
@@ -18,10 +19,11 @@ import (
 // of its looprail, of each step and of each nested looprail, with the refs
 // a report copies; a looprail step that passed is folded unless asked for.
 func TestRunOutlineGivesThisRunsWords(t *testing.T) {
+	t.Parallel()
 	c, _, _, _ := replayRun(t, "ci_fix", 186)
 	var o gen.Outline
 	c.call("run.outline", nil, &o)
-	b, _ := json.Marshal(o)
+	b := data(t, o)
 	for _, want := range []string{`"looprail":"ci-fix"`, `"ref":"status"`, `"ref":"passing"`, `"sends_back_to":"fix"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the outline has no %s", want)
@@ -30,9 +32,14 @@ func TestRunOutlineGivesThisRunsWords(t *testing.T) {
 	if o.Description == "" || strings.Contains(string(b), `"ref":"checks[0]/list"`) {
 		t.Errorf("the outline of an ended run: description %q, a passed looprail step unfolded", o.Description)
 	}
+	var opened gen.Outline
+	c.call("run.outline", map[string]any{"open": []string{"checks"}}, &opened)
+	if !strings.Contains(string(data(t, opened)), `"ref":"checks[0]/list"`) {
+		t.Error("opening checks did not list its steps")
+	}
 	var whole gen.Outline
 	c.call("run.outline", map[string]any{"all": true}, &whole)
-	b, _ = json.Marshal(whole)
+	b = data(t, whole)
 	for _, want := range []string{`"ref":"checks[0]/list"`, `"description":"Lists the checks to run."`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the whole outline has no %s", want)
@@ -75,31 +82,34 @@ func foldedRefs(steps []gen.OutlineStep) []string {
 // reads, and the outline with any one folded part opened, are whole and
 // within outlineBudget.
 func TestTheOutlineOfADeepRunFitsAReportTurn(t *testing.T) {
+	t.Parallel()
 	for _, rec := range []struct {
 		name  string
 		lines int
 	}{{"wave_tickets", 3777}, {"single_ticket", 2096}} {
-		for at := 100; at < rec.lines+400; at += 400 {
-			lines := min(at, rec.lines)
-			c, _, _, _ := replayRun(t, rec.name, lines)
-			fits := func(open []string) string {
-				args := map[string]any{}
-				if open != nil {
-					args["open"] = open
+		lines := recordedLines(t, rec.name, rec.lines)
+		run := model.New()
+		for i, line := range lines {
+			run.Apply(line.value)
+			n := i + 1
+			if n%400 != 100 && n != len(lines) {
+				continue
+			}
+			snapshot := run.Clone()
+			t.Run(rec.name+"/"+strconv.Itoa(n), func(t *testing.T) {
+				t.Parallel()
+				page := progress.New(snapshot, nil, time.Time{}, progress.Options{})
+				fits := func(open []string) gen.Outline {
+					o := gen.OutlineOf(page, open, false)
+					if n := len(data(t, o)); n > outlineBudget {
+						t.Errorf("open %v: the outline is %d bytes, over %d", open, n, outlineBudget)
+					}
+					return o
 				}
-				text := c.text("run.outline", args)
-				if strings.HasSuffix(text, cutResult) || len(text) > outlineBudget {
-					t.Errorf("%s at line %d, open %v: the outline is %d bytes, over %d or cut", rec.name, lines, open, len(text), outlineBudget)
+				for _, ref := range foldedRefs(fits(nil).Steps) {
+					fits([]string{ref})
 				}
-				return text
-			}
-			var o gen.Outline
-			if err := json.Unmarshal([]byte(fits(nil)), &o); err != nil {
-				t.Fatalf("%s at line %d: %v", rec.name, lines, err)
-			}
-			for _, ref := range foldedRefs(o.Steps) {
-				fits([]string{ref})
-			}
+			})
 		}
 	}
 }
@@ -109,6 +119,7 @@ func TestTheOutlineOfADeepRunFitsAReportTurn(t *testing.T) {
 // with what it dropped and warns of and the live steps the page does not
 // draw, and posts at most three times a turn.
 func TestReportPostAnswersWithItsDropsAndWarnings(t *testing.T) {
+	t.Parallel()
 	c, dir, now, _ := replayRun(t, "ci_fix", 186)
 	report := map[string]any{"v": 3, "matters": "Whether main turns green.", "now": "Reading the checks of main", "because": "All of it passed.",
 		"focus": map[string]any{"shape": "fact", "ref": "status", "value": "{clock:status}", "label": "reading the checks"}}
@@ -146,6 +157,7 @@ func TestReportPostAnswersWithItsDropsAndWarnings(t *testing.T) {
 // third. Each counts as a try, a report that fails its check too, and the
 // count is the turn journal's, so a restarted tool server keeps it.
 func TestReportPostRefusesThenCuts(t *testing.T) {
+	t.Parallel()
 	c, dir, now, _ := replayRun(t, "ci_fix", 186)
 	turn := startTurn(t, dir, operator.TurnReport)
 	because := strings.Repeat("The checks wait on one flaky test. ", 8)
@@ -199,6 +211,7 @@ func savedReports(t *testing.T, dir string) []gen.Report {
 // limit, it redraws. A first picture after a report with none is never
 // held.
 func TestReportPostHoldsARedrawThatComesTooSoon(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	draft := &gen.Focus{Shape: gen.ShapeFact, Ref: "draft", Value: "{clock:draft}", Label: "drafting"}
 	review := &gen.Focus{Shape: gen.ShapeFact, Ref: "review", Value: "{clock:review}", Label: "under review"}

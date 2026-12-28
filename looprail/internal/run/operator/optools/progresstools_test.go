@@ -27,10 +27,7 @@ import (
 func replayRun(t *testing.T, name string, lines int) (*client, string, time.Time, *progress.Snapshot) {
 	t.Helper()
 	dir, now, page := replayFolder(t, name, lines)
-	run, err := appliedEvents(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	run := page.Run
 	st := rundir.State{Looprail: name, Started: now.Add(-time.Hour), Limits: map[string]engine.Usage{}}
 	for k, l := range run.Limits {
 		u := engine.Usage{Max: l.Max, InUse: l.InUse}
@@ -64,6 +61,7 @@ func replayRun(t *testing.T, name string, lines int) (*client, string, time.Time
 // it live shows it: the same progress, timings and estimates, a first pass
 // of a step not seen to end unknown, and every read tool answers.
 func TestProgressToolsReadAReplayedRunAsThePage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		run   string
 		lines int
@@ -75,62 +73,71 @@ func TestProgressToolsReadAReplayedRunAsThePage(t *testing.T) {
 		{"single_ticket", 300, "unknown", progress.NoSamples},
 		{"wave_tickets", 2200, "unknown", progress.NoSamples},
 	} {
-		c, _, now, page := replayRun(t, tc.run, tc.lines)
+		t.Run(tc.run+"/"+strconv.Itoa(tc.lines), func(t *testing.T) {
+			t.Parallel()
+			c, _, now, page := replayRun(t, tc.run, tc.lines)
 
-		var eta etaOut
-		c.call("run.eta", nil, &eta)
-		for _, e := range []struct {
-			what string
-			got  estimateView
-			want progress.Estimate
-		}{{"step", eta.Step, page.Estimate()}, {"run", eta.Run, page.RunEstimate()}} {
-			if e.got.Kind != strings.ToLower(string(e.want.Kind)) || e.got.Lo != seconds(e.want.Lo) || e.got.Hi != seconds(e.want.Hi) ||
-				e.got.Why != string(e.want.Why) || e.got.Step != e.want.Key {
-				t.Errorf("%s line %d: run.eta's %s %+v, want %+v", tc.run, tc.lines, e.what, e.got, e.want)
+			want := page.Progress()
+			wantTm := page.Timing()
+			t.Run("eta", func(t *testing.T) {
+				t.Parallel()
+				var eta etaOut
+				c.forTest(t).call("run.eta", nil, &eta)
+				for _, e := range []struct {
+					what string
+					got  estimateView
+					want progress.Estimate
+				}{{"step", eta.Step, page.Estimate()}, {"run", eta.Run, page.RunEstimate()}} {
+					if e.got.Kind != strings.ToLower(string(e.want.Kind)) || e.got.Lo != seconds(e.want.Lo) || e.got.Hi != seconds(e.want.Hi) ||
+						e.got.Why != string(e.want.Why) || e.got.Step != e.want.Key {
+						t.Errorf("%s line %d: run.eta's %s %+v, want %+v", tc.run, tc.lines, e.what, e.got, e.want)
+					}
+					if e.want.Kind != progress.Unknown && (e.got.From == nil || !e.got.From.Equal(now.Add(e.want.Lo)) || e.got.Basis == nil || e.got.Says == "") {
+						t.Errorf("%s line %d: run.eta's %s gives no ends or basis: %+v", tc.run, tc.lines, e.what, e.got)
+					}
+				}
+				if eta.Step.Kind != tc.kind || eta.Step.Why != string(tc.why) {
+					t.Errorf("%s line %d: run.eta's step %+v, want %s %s", tc.run, tc.lines, eta.Step, tc.kind, tc.why)
+				}
+				if tc.kind == "unknown" && (eta.Step.Text != "unknown" || eta.Step.Reason == "" || eta.Step.From != nil) {
+					t.Errorf("%s line %d: an unknown estimate %+v", tc.run, tc.lines, eta.Step)
+				}
+			})
+			t.Run("progress", func(t *testing.T) {
+				t.Parallel()
+				var p progressOut
+				c.forTest(t).call("run.progress", nil, &p)
+				if p.Done != want.Done || p.Total != want.Total || p.Step != want.Key || p.State != want.State || len(p.Items) != len(want.Items) ||
+					len(p.Rounds) != len(want.Rounds) || len(p.SentBack) != len(want.SentBack) {
+					t.Errorf("%s line %d: run.progress %+v, want %+v", tc.run, tc.lines, p, want)
+				}
+			})
+			t.Run("timing", func(t *testing.T) {
+				t.Parallel()
+				var tm timingOut
+				c.forTest(t).call("run.timing", map[string]any{"limit": maxItems}, &tm)
+				if tm.Total != len(wantTm.Steps) || len(tm.Steps) != len(wantTm.Steps) || tm.Elapsed != seconds(wantTm.Elapsed) || tm.Waited != seconds(wantTm.Waited) {
+					t.Errorf("%s line %d: run.timing %+v, want %+v", tc.run, tc.lines, tm, wantTm)
+				}
+				for i := range min(len(tm.Steps), len(wantTm.Steps)) {
+					if got, w := tm.Steps[i], viewStepTime(wantTm.Steps[i]); got.Step != w.Step || got.Took != w.Took || len(got.Passes) != len(w.Passes) || len(got.Items) != len(w.Items) {
+						t.Errorf("%s line %d: run.timing step %d %+v, want %+v", tc.run, tc.lines, i, got, w)
+					}
+				}
+			})
+			var limits limitsOut
+			c.call("run.limits", nil, &limits)
+			if len(limits.Limits) == 0 {
+				t.Errorf("%s line %d: run.limits gives no limit: %+v", tc.run, tc.lines, limits)
 			}
-			if e.want.Kind != progress.Unknown && (e.got.From == nil || !e.got.From.Equal(now.Add(e.want.Lo)) || e.got.Basis == nil || e.got.Says == "") {
-				t.Errorf("%s line %d: run.eta's %s gives no ends or basis: %+v", tc.run, tc.lines, e.what, e.got)
+			if want.Key != "" && !strings.Contains(want.Key, "/") {
+				var act activityOut
+				c.call("step.activity", map[string]any{"step": want.Key}, &act)
+				if act.Status != engine.Running || act.Doing == "not_running" {
+					t.Errorf("%s line %d: step.activity of %s %+v", tc.run, tc.lines, want.Key, act)
+				}
 			}
-		}
-		if eta.Step.Kind != tc.kind || eta.Step.Why != string(tc.why) {
-			t.Errorf("%s line %d: run.eta's step %+v, want %s %s", tc.run, tc.lines, eta.Step, tc.kind, tc.why)
-		}
-		if tc.kind == "unknown" && (eta.Step.Text != "unknown" || eta.Step.Reason == "" || eta.Step.From != nil) {
-			t.Errorf("%s line %d: an unknown estimate %+v", tc.run, tc.lines, eta.Step)
-		}
-
-		var p progressOut
-		c.call("run.progress", nil, &p)
-		want := page.Progress()
-		if p.Done != want.Done || p.Total != want.Total || p.Step != want.Key || p.State != want.State || len(p.Items) != len(want.Items) ||
-			len(p.Rounds) != len(want.Rounds) || len(p.SentBack) != len(want.SentBack) {
-			t.Errorf("%s line %d: run.progress %+v, want %+v", tc.run, tc.lines, p, want)
-		}
-
-		var tm timingOut
-		c.call("run.timing", map[string]any{"limit": maxItems}, &tm)
-		wantTm := page.Timing()
-		if tm.Total != len(wantTm.Steps) || len(tm.Steps) != len(wantTm.Steps) || tm.Elapsed != seconds(wantTm.Elapsed) || tm.Waited != seconds(wantTm.Waited) {
-			t.Errorf("%s line %d: run.timing %+v, want %+v", tc.run, tc.lines, tm, wantTm)
-		}
-		for i := range min(len(tm.Steps), len(wantTm.Steps)) {
-			if got, w := tm.Steps[i], viewStepTime(wantTm.Steps[i]); got.Step != w.Step || got.Took != w.Took || len(got.Passes) != len(w.Passes) || len(got.Items) != len(w.Items) {
-				t.Errorf("%s line %d: run.timing step %d %+v, want %+v", tc.run, tc.lines, i, got, w)
-			}
-		}
-
-		var limits limitsOut
-		c.call("run.limits", nil, &limits)
-		if len(limits.Limits) == 0 {
-			t.Errorf("%s line %d: run.limits gives no limit: %+v", tc.run, tc.lines, limits)
-		}
-		if want.Key != "" && !strings.Contains(want.Key, "/") {
-			var act activityOut
-			c.call("step.activity", map[string]any{"step": want.Key}, &act)
-			if act.Status != engine.Running || act.Doing == "not_running" {
-				t.Errorf("%s line %d: step.activity of %s %+v", tc.run, tc.lines, want.Key, act)
-			}
-		}
+		})
 	}
 }
 
@@ -160,6 +167,7 @@ func appendRecords(t *testing.T, dir string, recs ...logs.Record) {
 // pass, is left out of how far in the pass is, so run.eta's range is that
 // much later, and run.timing gives the wait apart.
 func TestRunETALeavesOutTheTimeWaitingForAPerson(t *testing.T) {
+	t.Parallel()
 	c, dir, now, _ := replayRun(t, "single_ticket", 1500)
 	var before etaOut
 	c.call("run.eta", nil, &before)
@@ -307,88 +315,92 @@ func TestStatusPost(t *testing.T) {
 		lines     int
 		stepKnown bool
 	}{{1500, true}, {300, false}} {
-		c, dir, now, page := replayRun(t, "single_ticket", tc.lines)
-		if msg := c.fails("status.post", args); !strings.Contains(msg, "no operator turn") {
-			t.Errorf("status.post with no turn: %s", msg)
-		}
-		startTurn(t, dir, operator.TurnNote)
-		if msg := c.fails("status.post", args); !strings.Contains(msg, "status") || !strings.Contains(msg, "note turn") {
-			t.Errorf("status.post in a note turn: %s", msg)
-		}
-		failed := startTurn(t, dir, operator.TurnStatus)
-		if msg := c.fails("status.post", map[string]any{"headline": "x", "confidence": "sure"}); !strings.Contains(msg, "confidence") {
-			t.Errorf("status.post with a bad confidence: %s", msg)
-		}
-		statusPath := filepath.Join(dir, operator.Dir, "status.jsonl")
-		if err := os.MkdirAll(statusPath, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if msg := c.fails("status.post", args); !strings.Contains(msg, "none is saved") {
-			t.Errorf("status.post with status.jsonl unwritable: %s", msg)
-		}
-		if err := os.Remove(statusPath); err != nil {
-			t.Fatal(err)
-		}
-		if msg := c.fails("status.post", args); !strings.Contains(msg, "already used") {
-			t.Errorf("status.post after a failed post in its turn: %s", msg)
-		}
-		if _, err := os.Stat(statusPath); !os.IsNotExist(err) {
-			t.Errorf("a refused retry wrote status.jsonl: %v", err)
-		}
-		if entries := journal(t, dir, failed); len(entries) != 0 {
-			t.Errorf("a failed post journaled %+v", entries)
-		}
-		turn := startTurn(t, dir, operator.TurnStatus)
-		withETA := func(from, to string) map[string]any {
-			m := maps.Clone(args)
-			m["eta_from"], m["eta_to"], m["eta_basis"] = from, to, "build took 10m"
-			return m
-		}
-		if msg := c.fails("status.post", withETA("20m", "169h")); !strings.Contains(msg, "eta_to, 169h, is more than 7 days from now") {
-			t.Errorf("status.post with eta_to past the bound: %s", msg)
-		}
-		if msg := c.fails("status.post", withETA(now.Add(-time.Minute).Format(time.RFC3339), "40m")); !strings.Contains(msg, "eta_from") || !strings.Contains(msg, "is before now") {
-			t.Errorf("status.post with eta_from past: %s", msg)
-		}
-		var out statusPostOut
-		c.call("status.post", args, &out)
-		if msg := c.fails("status.post", args); !strings.Contains(msg, "already posted") {
-			t.Errorf("a second status.post: %s", msg)
-		}
-		saved := out.Status
-		if !saved.Time.Equal(now) || saved.Headline != "Coding with [env.OPTOOLS_TOKEN]" || saved.Confidence != "medium" || len(saved.Worries) != 1 {
-			t.Errorf("line %d: status.post saved %+v", tc.lines, saved)
-		}
-		if page.RunEstimate().Kind != progress.Unknown || (page.Estimate().Kind != progress.Unknown) != tc.stepKnown {
-			t.Fatalf("line %d: the page's estimates are run %+v, step %+v", tc.lines, page.RunEstimate(), page.Estimate())
-		}
-		if saved.ETA != nil || out.ETA.Kind != "unknown" || out.ETA.Why != string(page.RunEstimate().Why) {
-			t.Errorf("line %d: an unknown estimate saved as %+v, %+v", tc.lines, saved.ETA, out.ETA)
-		}
-		folder, err := operator.Open(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		all, err := folder.Statuses()
-		if err != nil || len(all) != 1 || all[0].Headline != saved.Headline || (all[0].ETA == nil) != (saved.ETA == nil) {
-			t.Errorf("line %d: status.jsonl %+v, %v", tc.lines, all, err)
-		}
-		entries := journal(t, dir, turn)
-		if len(entries) != 1 || entries[0].Kind != operator.EntryStatus || entries[0].Status.Headline != saved.Headline {
-			t.Errorf("line %d: journal %+v", tc.lines, entries)
-		}
-		for _, rel := range []string{"status.jsonl", filepath.Join("turns", strconv.Itoa(turn.N), "journal.jsonl")} {
-			b, err := os.ReadFile(filepath.Join(dir, operator.Dir, rel))
-			if err != nil || strings.Contains(string(b), "s3cret-value") {
-				t.Errorf("%s = %q, %v", rel, b, err)
+		t.Run(strconv.Itoa(tc.lines), func(t *testing.T) {
+			t.Parallel()
+			c, dir, now, page := replayRun(t, "single_ticket", tc.lines)
+			if msg := c.fails("status.post", args); !strings.Contains(msg, "no operator turn") {
+				t.Errorf("status.post with no turn: %s", msg)
 			}
-		}
+			startTurn(t, dir, operator.TurnNote)
+			if msg := c.fails("status.post", args); !strings.Contains(msg, "status") || !strings.Contains(msg, "note turn") {
+				t.Errorf("status.post in a note turn: %s", msg)
+			}
+			failed := startTurn(t, dir, operator.TurnStatus)
+			if msg := c.fails("status.post", map[string]any{"headline": "x", "confidence": "sure"}); !strings.Contains(msg, "confidence") {
+				t.Errorf("status.post with a bad confidence: %s", msg)
+			}
+			statusPath := filepath.Join(dir, operator.Dir, "status.jsonl")
+			if err := os.MkdirAll(statusPath, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if msg := c.fails("status.post", args); !strings.Contains(msg, "none is saved") {
+				t.Errorf("status.post with status.jsonl unwritable: %s", msg)
+			}
+			if err := os.Remove(statusPath); err != nil {
+				t.Fatal(err)
+			}
+			if msg := c.fails("status.post", args); !strings.Contains(msg, "already used") {
+				t.Errorf("status.post after a failed post in its turn: %s", msg)
+			}
+			if _, err := os.Stat(statusPath); !os.IsNotExist(err) {
+				t.Errorf("a refused retry wrote status.jsonl: %v", err)
+			}
+			if entries := journal(t, dir, failed); len(entries) != 0 {
+				t.Errorf("a failed post journaled %+v", entries)
+			}
+			turn := startTurn(t, dir, operator.TurnStatus)
+			withETA := func(from, to string) map[string]any {
+				m := maps.Clone(args)
+				m["eta_from"], m["eta_to"], m["eta_basis"] = from, to, "build took 10m"
+				return m
+			}
+			if msg := c.fails("status.post", withETA("20m", "169h")); !strings.Contains(msg, "eta_to, 169h, is more than 7 days from now") {
+				t.Errorf("status.post with eta_to past the bound: %s", msg)
+			}
+			if msg := c.fails("status.post", withETA(now.Add(-time.Minute).Format(time.RFC3339), "40m")); !strings.Contains(msg, "eta_from") || !strings.Contains(msg, "is before now") {
+				t.Errorf("status.post with eta_from past: %s", msg)
+			}
+			var out statusPostOut
+			c.call("status.post", args, &out)
+			if msg := c.fails("status.post", args); !strings.Contains(msg, "already posted") {
+				t.Errorf("a second status.post: %s", msg)
+			}
+			saved := out.Status
+			if !saved.Time.Equal(now) || saved.Headline != "Coding with [env.OPTOOLS_TOKEN]" || saved.Confidence != "medium" || len(saved.Worries) != 1 {
+				t.Errorf("line %d: status.post saved %+v", tc.lines, saved)
+			}
+			if page.RunEstimate().Kind != progress.Unknown || (page.Estimate().Kind != progress.Unknown) != tc.stepKnown {
+				t.Fatalf("line %d: the page's estimates are run %+v, step %+v", tc.lines, page.RunEstimate(), page.Estimate())
+			}
+			if saved.ETA != nil || out.ETA.Kind != "unknown" || out.ETA.Why != string(page.RunEstimate().Why) {
+				t.Errorf("line %d: an unknown estimate saved as %+v, %+v", tc.lines, saved.ETA, out.ETA)
+			}
+			folder, err := operator.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all, err := folder.Statuses()
+			if err != nil || len(all) != 1 || all[0].Headline != saved.Headline || (all[0].ETA == nil) != (saved.ETA == nil) {
+				t.Errorf("line %d: status.jsonl %+v, %v", tc.lines, all, err)
+			}
+			entries := journal(t, dir, turn)
+			if len(entries) != 1 || entries[0].Kind != operator.EntryStatus || entries[0].Status.Headline != saved.Headline {
+				t.Errorf("line %d: journal %+v", tc.lines, entries)
+			}
+			for _, rel := range []string{"status.jsonl", filepath.Join("turns", strconv.Itoa(turn.N), "journal.jsonl")} {
+				b, err := os.ReadFile(filepath.Join(dir, operator.Dir, rel))
+				if err != nil || strings.Contains(string(b), "s3cret-value") {
+					t.Errorf("%s = %q, %v", rel, b, err)
+				}
+			}
+		})
 	}
 }
 
 // A status update saves the run's estimate as run.eta views it, and never
 // the running step's in its place.
 func TestStatusOfSavesOnlyTheRunsEstimate(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	in := statusPostIn{Headline: "Testing", Confidence: operator.ConfidenceHigh}
 	step := progress.Estimate{Kind: progress.Range, Key: "test", Lo: 10 * time.Minute, Hi: 20 * time.Minute,
@@ -407,6 +419,7 @@ func TestStatusOfSavesOnlyTheRunsEstimate(t *testing.T) {
 // The operator's own estimate wins over run.eta's, is saved with its
 // source, and is checked against run.eta's range when that is known.
 func TestStatusOfSavesTheOperatorsOwnEstimate(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	run := progress.Estimate{Kind: progress.Range, Key: "test", Lo: 10 * time.Minute, Hi: 20 * time.Minute,
 		Basis: progress.Basis{From: progress.Passes, Samples: []time.Duration{15 * time.Minute, 25 * time.Minute}, Fastest: 15 * time.Minute, Slowest: 25 * time.Minute, In: 5 * time.Minute}}

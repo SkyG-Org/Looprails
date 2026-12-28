@@ -10,8 +10,19 @@ import (
 	"testing"
 )
 
-func TestOsTools(t *testing.T) {
+func TestOsEnvNames(t *testing.T) {
 	t.Setenv("OPTOOLS_SOME_NAME", "optools-some-value")
+	c := connect(t, newFixture(t).runDir)
+	text, _ := c.try("os.env_names", nil)
+	var env envNamesOut
+	c.call("os.env_names", nil, &env)
+	if !slices.Contains(env.Names, "OPTOOLS_SOME_NAME") || !slices.IsSorted(env.Names) || strings.Contains(text, "optools-some-value") {
+		t.Errorf("os.env_names = %s", text)
+	}
+}
+
+func TestOsTools(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 
@@ -37,13 +48,6 @@ func TestOsTools(t *testing.T) {
 	}
 	if runtime.GOOS == "linux" && (res.Memory == nil || res.Memory.Total == 0 || len(res.Load) != 3) {
 		t.Errorf("os.resources on Linux = %+v", res)
-	}
-
-	text, _ := c.try("os.env_names", nil)
-	var env envNamesOut
-	c.call("os.env_names", nil, &env)
-	if !slices.Contains(env.Names, "OPTOOLS_SOME_NAME") || !slices.IsSorted(env.Names) || strings.Contains(text, "optools-some-value") {
-		t.Errorf("os.env_names = %s", text)
 	}
 
 	var which whichOut
@@ -88,6 +92,7 @@ func TestOsWhichRunsNoUnknownTool(t *testing.T) {
 }
 
 func TestHideArgsAndElapsed(t *testing.T) {
+	t.Parallel()
 	got := hideArgs([]string{"cmd", "--token", "abc", "--api-key=x", "-v", "--password", "-x", "plain"})
 	if want := []string{"cmd", "--token", "[redacted]", "--api-key=x", "-v", "--password", "-x", "plain"}; !slices.Equal(got, want) {
 		t.Errorf("hideArgs = %v, want %v", got, want)

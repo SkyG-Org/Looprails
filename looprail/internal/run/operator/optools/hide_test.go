@@ -79,6 +79,7 @@ func (c *client) text(lrpName string, args any) string {
 // merely looks like a secret reaches the operator as it is, and the fs, git
 // and os tools hide both.
 func TestOnlyTheFileGitAndOSToolsHideLookAlikes(t *testing.T) {
+	t.Parallel()
 	s := &Server{hide: func(t string) string { return strings.ReplaceAll(t, "own-s3cret-value", "[env.OWN]") }}
 	text := "token_budget = 1000000000\nKeys: abcdefghij\nown-s3cret-value"
 	for _, name := range []string{"run.file", "run.status", "run.question", "log.read", "log.search", "notes.read", "session.transcript"} {
@@ -95,6 +96,7 @@ func TestOnlyTheFileGitAndOSToolsHideLookAlikes(t *testing.T) {
 }
 
 func TestHideJSONHidesValuesAndKeepsKeys(t *testing.T) {
+	t.Parallel()
 	in := map[string]any{"api_token": `say "hi" API_TOKEN: tokvalue-0987654321`, "n": 1, "list": []string{"sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "<&>"}}
 	b, err := json.Marshal(in)
 	if err != nil {

@@ -212,6 +212,7 @@ func TestGitRepoTools(t *testing.T) {
 }
 
 func TestParseWorktrees(t *testing.T) {
+	t.Parallel()
 	out := "worktree /a\x00HEAD 1\x00branch refs/heads/main\x00\x00worktree /b\x00HEAD 2\x00detached\x00locked moving\x00prunable\x00\x00worktree /c\x00bare\x00\x00"
 	got := parseWorktrees(out)
 	if len(got) != 3 || got[0].Branch != "main" || got[0].Locked != nil || !got[1].Detached || got[1].Locked == nil || *got[1].Locked != "moving" ||
