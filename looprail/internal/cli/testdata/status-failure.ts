@@ -21,11 +21,15 @@ looprailTest.runCheck(async () => {
   await send(fed.snapshot);
 
   // ---- the bar: a row, and the modal it opens on its own ----
+  // The bar shows and hides with its hidden attribute, which the page sets.
+  // That a shown row has a box, from render's requests.css that status
+  // --web serves too, is TestLiveRequests' check in Chromium.
   const row = $('#requests .lrq-row');
+  const bar = $('#requests .lrq-bar');
   const ov = $('.lrq-ov');
   const sheet = $('.lrq-sheet');
   looprailTest.check(
-    !row.closest('[hidden]') && !maybe('#requests [data-kind="question"]'),
+    bar.contains(row) && !bar.hidden && !row.closest('[hidden]') && !maybe('#requests [data-kind="question"]'),
     `the failure is not a row of the bar: ${$('#requests').outerHTML.slice(0, 300)}`,
   );
   looprailTest.check(
