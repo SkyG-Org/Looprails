@@ -9,7 +9,7 @@
 // question is as large, as bold and as dark as its options; and a tall
 // modal, of the default size or the bottom one, starts below the inputs
 // and keeps its head and foot in the window. The jsdom tests of
-// ts/simple/page.component.js check what these modals answer and post.
+// ts/simple/page.component.ts check what these modals answer and post.
 looprailTest.runCheck(async () => {
   const { $, $$, maybe, until } = looprailTest;
   const { box, shown } = simpleTest;

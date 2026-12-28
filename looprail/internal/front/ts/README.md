@@ -62,7 +62,7 @@ Two things are left out on purpose:
   - It is a file, not a served page: it fetches nothing, and its Content-Security-Policy allows no host.
   - It carries no script of `expert/` but `theme-head`, and none of the old render's page sheets; `TestThePageCarriesNothingOfTheOldPage` in `linemap` holds both. It leaves its compiled `common/` out of its pack, as `web/simple` does.
 - The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/authorize.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
-  - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last comes `simple/page.js`.
+  - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last come `simple/model.js` and `simple/page.js`, which put what they share under `looprail.simple`, as `TestTheSimpleScriptsDefineNoGlobalButTheRoot` holds.
 - `common/theme.ts` is the Theme dialog of both pages, which the Expert page carries as `theme.js` among its `pageScripts`. `expert/theme/theme-head.ts` applies a stored look before a page the server does not serve paints.
 - The Simple page's body is `data-page="simple"`, which runs `live.js` headless: it follows the run's events and starts the scripts that draw the Expert page's requests, modals, controls, outputs and Ask Operator view, and paints none of the header, which the server draws.
 - A shared module is carried by each page that lists it. The Expert page carries `escape.js`, `markup.js` and `format.js` first, so every script after them can use them, and `values.js`, `json.js`, `content.js` and `authorize.js` after `kit.js`.
@@ -125,7 +125,7 @@ A module that decides with no page under it has its tests beside it, as `<name>.
   - `json` is the JSON the page writes of the value, which the run reads as the same value.
   - `error` is the run's message, where the page's check fails too.
   - A case with `page: "unchecked"` has a pattern only Go reads, such as `\A`, `(?P<n>…)` or `[[:alpha:]]`: the page cannot compile it and passes over it, as it never refuses on a schema rule.
-- `TestPageScriptsTypeCheck` checks `load.ts` and all `**/*.test.ts` files with `tsc -p ../ts/tsconfig.test.json --noEmit --typeRoots "$LOOPRAIL_NODE_TYPES"` against `@types/node` pinned in `nix/dev/page-tests/package-lock.json` and the pages' emitted declarations, and `TestPageScriptsLint` lints them with Biome.
+- `TestPageScriptsTypeCheck` checks `load.ts`, `dom.d.ts` and all `**/*.test.ts` and `**/*.component.ts` files with `tsc -p ../ts/tsconfig.test.json --noEmit --typeRoots "$LOOPRAIL_NODE_TYPES"` against `@types/node` pinned in `nix/dev/page-tests/package-lock.json` and the pages' emitted declarations, and `TestPageScriptsLint` lints them with Biome.
 
 ## Component tests
 
@@ -133,7 +133,7 @@ Run `looprail-dev test affected` in the dev shell. For a narrow run, use `loopra
 
 The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`, passing that module path only to the Node child. Re-enter the shell after a dependency change; no test installs packages. CI fails if Node or the pinned modules are missing.
 
-- Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.js`, which runs each check script of `internal/cli` on the page and records `status --web` served.
+- Each Go test batches generated fixtures for `node --test`. Put `*.component.js`, or strict `*.component.ts` typed by `dom.d.ts`, in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.js`, which runs each check script of `internal/cli` on the page and records `status --web` served.
 - `dom.js` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
 - The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
 - [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
@@ -147,7 +147,7 @@ LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Co
 ```
 
 - The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
-- Simple has `updates` and `chips`. Run `TestSimpleComponents` and `TestTheHeaderChipsCopyTheirPaths` to include the old browser probes on their original Go fixtures.
+- Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
 - `walks` restores both full walks for every input. `map-rows` and `detail-rows` add the respective checks back to `TestEachRowIsDrawn`, including T3 and V1. Keep `TestWalkSelection` and `TestEveryRowHasASubTest` as checks of the default selection.
 
 To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
@@ -183,16 +183,19 @@ The new layer matrix separately caught hiding state marks only when State and Fa
 
 #### Simple
 
-The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.js`.
+The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.ts`. A row whose Chromium test is gone retains no assertion.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
-| `TestAnUpdateSwapsThePartsIn`, now and title | Running page, partial update | The served page subscribes to the relative view URL with its query and applies an SSE message | Review, running demo, write wrong instead of the update title. Both failed. |
+| `TestAnUpdateSwapsThePartsIn`, now and title | Running page, view stream and partial update; `viewURL` in `simple/model.test.ts`; `TestTheViewStreamDrawsThePinnedStop` in `front/web` | None, removed | Review, running demo, write wrong instead of the update title. Both failed. |
 | `TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing`, identical first update | Identical update, mutations and node identity | Served update | `wave_tickets` at q1, bypass the first fragment comparison. Both failed on unwanted replacements. |
 | Same case, changed update replaces only now | Identical update, second message | Served update | Review, `wave_tickets` at q1, discard the changed now part. Both failed on zero replacements. |
-| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock | Served focus, click, path, announcement and blur | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
+| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock | None, removed | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
 | `TestTheHeaderKeepsItsChipsAsItIsDrawnAnew`, hover through redraw | Copy and defer, tip and identity | Served focus and blur | Review, `single_ticket` at line 400, omit chip resynchronisation. Both lost the tip. |
 | Same case, defer redraw until feedback ends | Copy and defer, Second and Third titles | Served copy feedback | `single_ticket` at line 400, bypass the flashing guard. Both failed on premature replacement. |
+| `TestTheEstimateExplainsItselfOnlyInItsTip`, open, hush and forget through redraws | Estimate, aria-expanded and data-hush | None, removed; that the focus shows the tip is `page.css` alone | `single_ticket` at line 400. Not compared against a faulty script; a forced failure showed the case runs to its end. |
+| `TestReleaseOnThePageAsksAndPostsTheSignal`, Release… and its post | Release… on the Steps panel | None, removed | Wait on until.signal, pinned. Not compared against a faulty script; a forced failure showed the case runs to its end. |
+| `TestTheExpertModalsAnswerTheRunOnThePage`, Stop, request, failure, grid, step question, sign-in and Outputs | Expert controls and requests | `web/simple/testdata/modals.ts`, below | `build` failed and asking, pinned. Not compared against a faulty script; a forced failure showed the case runs to its end. |
 
 #### Expert
 
@@ -222,15 +225,13 @@ Confirm runs at 390×844 and 1400×1000, keeping the c2 edited review and refusa
 
 ### Simple and Gen cases kept in Chromium
 
-None of these has a matching component journey with the same fault demonstrated. The Simple tests are in `web/simple/page_test.go` and the Gen test is in `web/simple/gen_test.go`.
+None of these has a matching component journey with the same fault demonstrated. The Simple tests are in `web/simple/page_test.go` and the Gen test is in `web/simple/gen_test.go`. Their checks are strict TypeScript in `web/simple/testdata/`, which `internal/browsertest` compiles with `testkit/`.
 
 | Test | Browser obligation |
 | --- | --- |
 | `TestAValueOpensInTheViewer` | Inline fit, native viewer and focus return after redraw |
 | `TestTheRunDetailsCardAndEveryInput` | Nested dialogs, phone fit and scroll position |
-| `TestTheEstimateExplainsItselfOnlyInItsTip` | Focus, Escape and tip visibility through redraw |
-| `TestTheExpertModalsAnswerTheRunOnThePage` | Simple page integration with Expert modals and controls |
-| `TestReleaseOnThePageAsksAndPostsTheSignal` | Server-rendered wait, Release modal and signal post |
+| `TestTheExpertModalsAnswerTheRunOnThePage` | Native `:modal` viewer, +N chip hit test below `.inrow`, group heading colours and tall-modal fit, at a phone's and a desktop's width |
 | `TestTheGenViewAtAPhonesWidthInEachTheme` | Phone and desktop overflow, screen height and themes |
 
 ### Migration evidence and pending benchmarks

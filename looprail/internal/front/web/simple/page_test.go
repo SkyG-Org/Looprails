@@ -107,7 +107,7 @@ func TestTheSimpleChecksTypeCheck(t *testing.T) {
 // what to do, pinned, with the Expert page's scripts it carries fed by
 // render's live-prelude.js: testdata/modals.ts checks in a browser what
 // only a browser lays out of the Expert page's modals there, and
-// ts/simple/page.component.js what they answer and post.
+// ts/simple/page.component.ts what they answer and post.
 func modalsPage(t *testing.T) []byte {
 	t.Helper()
 	started := time.Now()
@@ -128,7 +128,7 @@ func modalsPage(t *testing.T) []byte {
 // signalPage is the Simple page of a run whose wait step go waits on
 // until.signal, pinned, after render's live-prelude.js: Release… on the
 // Steps panel the server drew asks in the Expert page's modal, which
-// ts/simple/page.component.js checks.
+// ts/simple/page.component.ts checks.
 func signalPage(t *testing.T) []byte {
 	t.Helper()
 	at := time.Now()
@@ -152,7 +152,7 @@ func signalPage(t *testing.T) []byte {
 // is pressable above the failure modal, which starts below the inputs,
 // a group's heading reads as its options, and a tall modal keeps its head
 // and foot in the window. What they answer and post is
-// ts/simple/page.component.js's.
+// ts/simple/page.component.ts's.
 func TestTheExpertModalsAnswerTheRunOnThePage(t *testing.T) {
 	browsertest.Chromium(t)
 	html := strings.Replace(string(modalsPage(t)), "</head>", checks(t, "modals.ts")+"</head>", 1)
@@ -293,7 +293,7 @@ func TestThePageAtADesktopsWidthAndAPhones(t *testing.T) {
 	}
 }
 
-// TestSimpleComponents runs ts/simple/page.component.js in jsdom against
+// TestSimpleComponents runs ts/simple/page.component.ts in jsdom against
 // pages drawn here: the parts a change swaps in, the header's chips, the
 // estimate's tip, the Expert page's modals the page carries, which answer
 // and post as on the Expert page, and Release… of a wait on until.signal.
