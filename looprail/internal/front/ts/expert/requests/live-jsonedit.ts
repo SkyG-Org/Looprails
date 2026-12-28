@@ -260,10 +260,7 @@ namespace looprail.jsonedit {
         parts.push(document.createTextNode(t.s));
         continue;
       }
-      const s = document.createElement('span');
-      s.className = 'lje-' + t.k;
-      s.textContent = t.s;
-      parts.push(s);
+      parts.push(looprail.dom.el('span', { class: 'lje-' + t.k }, t.s));
     }
     box.replaceChildren(...parts);
   }
@@ -271,9 +268,8 @@ namespace looprail.jsonedit {
   let seq = 0;
 
   function part<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
-    const e = document.createElement(tag);
+    const e = looprail.dom.el(tag, null, text);
     e.className = cls;
-    if (text !== undefined) e.textContent = text;
     return e;
   }
 
@@ -365,8 +361,6 @@ namespace looprail.jsonedit {
   }
 
   export function make(text: string, label: string): Editor {
-    const area = document.createElement('textarea');
-    area.value = text;
-    return wrap(area, label);
+    return wrap(looprail.dom.el('textarea', { value: text }), label);
   }
 }

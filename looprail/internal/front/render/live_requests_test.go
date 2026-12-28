@@ -1,11 +1,11 @@
 package render
 
 import (
+	"regexp"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 )
 
 // The live page carries the script and the styles that answer the run,
@@ -22,73 +22,95 @@ func TestLiveRequestsAssets(t *testing.T) {
 	}
 }
 
-// The live page answers a question, a checkpoint, a proceed, a sign-in
-// and failed steps through the failure bar and modal, as
-// testdata/live-requests.js says.
+// The live page's modals of a run's requests lay out as a browser shows
+// them: the page behind each is inert, focus goes back to what had it, the
+// foot of a tall modal stays in the window, the failure modal keeps Tab
+// inside it, and the rows and the modals read in both themes, as
+// testdata/checks/requests.ts checks. What each request shows, answers and
+// posts is checked in jsdom, by ts/expert/requests/requests.component.ts.
 func TestLiveRequests(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "ship.toml", "live-requests.js")
+	liveScenario(t, "ship.toml", "requests.ts")
 }
 
-// The live page reviews a new run before it starts, in the request modal:
-// the inputs, the models and the limits filled in, each section edited in
-// place and reset, Failover or Pin model of the configured models, a wrong
-// value that keeps Start from sending, a refusal beside its field, Start
-// unchanged, Cancel, the command line, closing it with the run left
-// waiting, and the inputs a run asks for in the same modal, with Cancel, as
-// testdata/live-confirm.js says.
+// The review of a new run lays out as a browser shows it: with every
+// section open the body scrolls on a phone and the foot stays in the
+// window, and Esc gives focus back, as testdata/checks/confirm.ts checks.
+// What it shows, checks and posts is checked in jsdom, by
+// ts/expert/confirm/confirm.component.ts.
 func TestLiveConfirm(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "ship.toml", "live-confirm.js", "390,844", "1400,1000")
+	liveScenario(t, "ship.toml", "confirm.ts", "390,844", "1400,1000")
 }
 
-// The live page draws the offer to update the files before any design: a
-// modal over an empty Line with each file, its counts and its diff, which
-// Update and start answers, and the Line once the design comes, as
-// testdata/live-migrate.js says.
-func TestLiveMigrate(t *testing.T) {
+// A typed question's modal shows, and a proposal's value opens the value
+// viewer above it, a native modal Esc closes alone, as
+// testdata/checks/ask.ts checks. What a typed question shows, answers and
+// posts is checked in jsdom, by ts/expert/requests/ask.component.ts.
+func TestLiveAsk(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "ship.toml", "live-migrate.js", "390,844", "1400,1000")
+	liveScenario(t, "ship.toml", "ask.ts")
 }
 
-// The offer with a step left by hand lists the place and its guide step
-// and offers to stop, Cancel posts update false, and a run that ends there
-// with no design says it ended and why, as testdata/live-migrate-end.js
-// says.
-func TestLiveMigrateEnd(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-migrate-end.js")
-}
-
-// A page opened after the run ended at the offer, which the snapshot holds
-// only as the run's view of it, says the run ended and why: that the run
-// was cancelled, or what the update wrote and the places left by hand, as
-// testdata/live-migrate-reload.js says.
-func TestLiveMigrateReload(t *testing.T) {
-	browserTest(t)
-	file := liveFile(t, "ship.toml", "live-migrate-reload.js")
-	tab := browsertest.NewTab(t)
-	for _, chose := range []string{"cancel", "update"} {
-		t.Run(chose, func(t *testing.T) {
-			tab.Browse(t, 20*time.Second, "1440,1000", "file://"+file+"?chose="+chose)
-		})
+// The checks of testdata/checks/ compile under strict mode with the shared
+// testkit, even where no browser runs them.
+func TestTheLiveChecksTypeCheck(t *testing.T) {
+	t.Parallel()
+	if js := checkts.CompileChecks(t, checksDir); js == "" {
+		t.Error("testdata/checks/ compiled to nothing")
 	}
 }
 
-// The live page draws a question of each kind a step's agent asks with its
-// own control, its files, a file sent with the answer and the operator's
-// proposal, and answers each in its kind's shape, as testdata/live-ask.js
-// says.
-func TestLiveAsk(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-ask.js")
+// lrmSheet is the class of the dialog of the offer to update the files,
+// in the last compound of a selector, which then styles the dialog itself.
+var lrmSheet = regexp.MustCompile(`\.lrm-sheet(?:[^\w\-]|$)`)
+
+// The dialog of the offer to update the files is drawn on the theme's
+// card, whose colour differs in the light and the dark mode, so the dialog
+// follows the theme: every rule of the live page's sheets that styles the
+// dialog itself, in any @media, paints its background, if it paints one,
+// with var(--card), so no later or more specific rule draws it in a colour
+// of its own. What the offer shows and posts is checked in jsdom, by
+// ts/expert/confirm/migrate.component.ts.
+func TestTheOfferToUpdateFollowsTheTheme(t *testing.T) {
+	painted := 0
+	for _, r := range cssRules(pageAssets().LiveCSS) {
+		sel := r.selector[strings.LastIndex(r.selector, " / ")+1:]
+		if !stylesTheSheet(sel) {
+			continue
+		}
+		for _, d := range r.decls {
+			if d[0] != "background" && d[0] != "background-color" {
+				continue
+			}
+			painted++
+			if d[1] != "var(--card)" {
+				t.Errorf("%s sets %s: %s, not the theme's card", r.selector, d[0], d[1])
+			}
+		}
+	}
+	if painted == 0 {
+		t.Error("no rule of the live page paints the background of .lrm-sheet")
+	}
+	root := readThemeBlocks(t)[0]
+	if light, dark := root.light["--card"], root.dark["--card"]; light == "" || light == dark {
+		t.Errorf("--card is %q in light and %q in dark, so the dialog looks the same in both", light, dark)
+	}
 }
 
-// The live page draws a human step's typed question as it does an agent's,
-// worded for the step, with its options under their groups' headings and
-// the selected ones picked, and with no Let the agent decide and no Add
-// files, as testdata/live-ask-human.js says.
-func TestLiveAskHuman(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-ask-human.js")
+// stylesTheSheet says whether one of selectors styles the dialog of the
+// offer itself: .lrm-sheet in its last compound, with no pseudo-element
+// such as ::backdrop.
+func stylesTheSheet(selectors string) bool {
+	for _, sel := range strings.Split(selectors, ",") {
+		parts := strings.Fields(strings.NewReplacer(">", " ", "+", " ", "~", " ").Replace(sel))
+		if len(parts) == 0 {
+			continue
+		}
+		last := parts[len(parts)-1]
+		if lrmSheet.MatchString(last) && !strings.Contains(last, "::") {
+			return true
+		}
+	}
+	return false
 }

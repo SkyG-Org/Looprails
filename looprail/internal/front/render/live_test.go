@@ -112,7 +112,9 @@ func TestStaticPageIsNotLive(t *testing.T) {
 
 // liveFile writes the live page with the design the runner sends for
 // fixture, the text of the briefs it names, the prelude that fakes the
-// server and then each of scripts from testdata, and answers its path.
+// server and then each of scripts: a .js from testdata, or a check in
+// strict TypeScript from testdata/checks, compiled with the shared
+// testkit. It answers its path.
 func liveFile(t *testing.T, fixture string, scripts ...string) string {
 	t.Helper()
 	page, err := Live("")
@@ -184,7 +186,8 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 
 // checksDir holds the strict TypeScript checks the page's tests put on it,
 // on the shared testkit, ts/testkit, after testdata/live-prelude.js on a
-// live page. internal/browsertest compiles them once per test binary.
+// live page, whether they run in jsdom or in Chromium.
+// internal/browsertest compiles them once per test binary.
 const checksDir = "testdata/checks"
 
 // testScript is the test script name as an inline script element: a

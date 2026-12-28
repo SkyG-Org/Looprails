@@ -1,11 +1,11 @@
-// Tests of live-grid.ts that need no page: how a cell's text is read as its
+// Tests of live-grid-model.ts, which needs no page: how a cell's text is read as its
 // column's type, the list rows give and its problems, a list given as JSON,
 // the rows that show a list, a pasted block and where a server's error is.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const G = load('expert/requests/live-jsonedit', 'expert/requests/live-grid').grid;
+const G = load('expert/requests/live-jsonedit', 'expert/requests/live-grid-model').grid;
 
 const ints: looprail.grid.Spec = { type: 'integer', unique: true, min: 2, max: 3 };
 const envs = G.specOf({ name: 'envs', type: 'array', enum: ['dev', 'prod'], items: { type: 'string', enum: ['dev', 'prod'] }, unique_items: true });
@@ -256,4 +256,27 @@ test('a field gives the spec of its grid', () => {
   assert.deepEqual(plain(G.columns(G.specOf({ name: 'p', type: 'array', items: { type: 'string', pattern: '^a' } }))), [{ name: '', type: 'string', pattern: '^a' }]);
   assert.deepEqual(plain(envs), { type: 'string', enum: ['dev', 'prod'], unique: true });
   assert.deepEqual(plain(G.specOf({ name: 'old', type: 'array', enum: ['x'] })), { type: 'string', enum: ['x'] }, 'a field of an older server');
+});
+
+test('a column a person adds takes the type of its values, and offers the values it may hold', () => {
+  const open: looprail.grid.Spec = { type: 'object', extra: { type: '' } };
+  assert.deepEqual(plain(G.freeColumn(open, 'n', [1, 2.5])), { name: 'n', type: 'number', free: true });
+  assert.deepEqual(plain(G.freeColumn(open, 'b', [true, false])), { name: 'b', type: 'boolean', free: true });
+  assert.deepEqual(plain(G.freeColumn(open, 'm', [1, 'x'])), { name: 'm', type: 'json', free: true }, 'values of two types');
+  assert.deepEqual(plain(G.freeColumn(open, 'e')), { name: 'e', type: 'auto', free: true }, 'no values');
+  assert.deepEqual(plain(G.freeColumn({ type: 'object', extra: { type: 'integer', minimum: 0 } }, 'k', ['x'])), { type: 'integer', minimum: 0, name: 'k', free: true }, "the schema's type of the other keys");
+  assert.deepEqual(plain(G.columns(open)), [{ name: '', type: 'auto', free: true }], 'an object of open keys starts with one column');
+
+  assert.equal(G.kindOf({ name: 'a', type: 'string', enum: ['x'] }), 'choice');
+  assert.equal(G.kindOf({ name: 'a', type: 'number' }), 'number');
+  assert.deepEqual(G.choices({ name: 'a', type: 'string', enum: ['x', 'y'] }), ['x', 'y']);
+  assert.deepEqual(G.choices({ name: 'a', type: 'boolean' }), ['true', 'false']);
+  assert.deepEqual(G.choices({ name: 'a', type: 'string' }), []);
+  assert.deepEqual(
+    G.kinds.map(([k]) => k),
+    ['auto', 'string', 'number', 'boolean', 'json', 'choice'],
+  );
+  assert.equal(G.quoted('a"b'), '"a\\"b"');
+  assert.ok(G.blankRow(['', '  ', '\t']));
+  assert.ok(!G.blankRow(['', 'x']));
 });
