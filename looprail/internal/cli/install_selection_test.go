@@ -520,3 +520,90 @@ func TestInstallOpenCodeNativeWritesAndRemovesPlugin(t *testing.T) {
 		}
 	}
 }
+
+// opencode:embedded writes the embedded plugin and --check finds it
+// current; opencode:native then removes the files only the embedded mode
+// has and rewrites package.json, and opencode:mcp removes the rest.
+func TestInstallOpenCodeEmbeddedSwitchesModes(t *testing.T) {
+	embedded, native := fsFiles(t, opencode.Embedded), fsFiles(t, opencode.Files)
+	for _, global := range []bool{false, true} {
+		f := newInstallFixture(t)
+		scope, dir := []string{"--project", f.project}, filepath.Join(f.project, ".opencode/plugins/looprail")
+		if global {
+			scope, dir = []string{"--global"}, filepath.Join(f.home, ".config/opencode/plugins/looprail")
+		}
+		r := f.install(t, append(slices.Clone(scope), "--harnesses", "opencode:embedded")...)
+		if want := []install.SelectedHarness{{ID: "opencode", Name: "OpenCode", Mode: install.ModeEmbedded}}; !slices.Equal(r.Selected, want) {
+			t.Errorf("global=%v: selected = %+v, want %+v", global, r.Selected, want)
+		}
+		got := statuses(r)
+		for rel, want := range embedded {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if got[p] != "created extension OpenCode" {
+				t.Errorf("global=%v: %s = %q", global, rel, got[p])
+			}
+			if have := string(readBytes(t, p)); !strings.Contains(have, want) {
+				t.Errorf("global=%v: %s is not the embedded file", global, rel)
+			}
+		}
+		checkCurrent(t, scope)
+		r = f.install(t, append(slices.Clone(scope), "--harnesses", "opencode:native")...)
+		got = statuses(r)
+		for rel := range embedded {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			_, kept := native[rel]
+			_, err := os.Stat(p)
+			switch {
+			case !kept && (got[p] != "removed extension OpenCode" || !os.IsNotExist(err)):
+				t.Errorf("global=%v: after opencode:native %s = %q, %v", global, rel, got[p], err)
+			case kept && err != nil:
+				t.Errorf("global=%v: opencode:native removed %s", global, rel)
+			}
+		}
+		if have := string(readBytes(t, filepath.Join(dir, "package.json"))); !strings.Contains(have, native["package.json"]) {
+			t.Errorf("global=%v: package.json is not the native one after opencode:native", global)
+		}
+		checkCurrent(t, scope)
+		f.install(t, append(slices.Clone(scope), "--harnesses", "opencode:mcp")...)
+		for rel := range native {
+			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+				t.Errorf("global=%v: %s still exists after opencode:mcp", global, rel)
+			}
+		}
+		checkCurrent(t, scope)
+	}
+}
+
+// fsFiles is every file of fsys, by its path.
+func fsFiles(t *testing.T, fsys fs.FS) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(fsys, rel)
+		out[rel] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// checkCurrent says install --check under scope finds nothing outdated.
+func checkCurrent(t *testing.T, scope []string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := runInstall(append(slices.Clone(scope), "--check", "--json"), nil, &out, &errOut, selfCommand(t), selfCommand(t)); code != 0 {
+		t.Fatalf("--check exit %d: %s %s", code, out.String(), errOut.String())
+	}
+	var check install.Report
+	if err := json.Unmarshal(out.Bytes(), &check); err != nil {
+		t.Fatal(err)
+	}
+	if check.Outdated == nil || *check.Outdated {
+		t.Errorf("%v --check outdated = %v, files %+v", scope, check.Outdated, check.Files)
+	}
+}

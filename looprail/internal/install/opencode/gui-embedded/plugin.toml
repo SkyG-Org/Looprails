@@ -1,0 +1,10 @@
+# The OpenCode Desktop part of looprail's embedded plugin. It follows the
+# runs through the server part's Plugin RPC, registered as "looprail", and
+# embeds the run's looprail runs status --web page, or its terminal UI in a
+# terminal surface.
+id = "looprail"
+name = "Looprail"
+description = "Looprail's own web page and terminal UI for a run, with its pause, resume, kill and start."
+contract = "1.22"
+capabilities = ["server-rpc", "embeds", "terminal"]
+entry = "init.ts"
