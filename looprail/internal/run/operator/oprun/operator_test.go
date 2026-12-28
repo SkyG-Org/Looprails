@@ -22,6 +22,7 @@ import (
 )
 
 func TestFixSteps(t *testing.T) {
+	t.Parallel()
 	for step, want := range map[string]bool{"fix-1": true, "w/fix-12": true, "fix-": false, "fix-a": false, "fixer-1": false, "w/fix-1/code": false, "code": false} {
 		if got := isFixStep(step); got != want {
 			t.Errorf("isFixStep(%q) = %v", step, got)
@@ -30,6 +31,7 @@ func TestFixSteps(t *testing.T) {
 }
 
 func TestIsGitRepo(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -52,6 +54,7 @@ func TestIsGitRepo(t *testing.T) {
 // check, then the oldest, with the steps that ended taken together, at
 // most batchSteps a turn.
 func TestEachLaneTakesItsJobsInItsOrder(t *testing.T) {
+	t.Parallel()
 	o := blank(Config{})
 	o.lanes[laneNotes].hold = true
 	at := time.Now()
@@ -100,6 +103,7 @@ func TestEachLaneTakesItsJobsInItsOrder(t *testing.T) {
 // with no retry and no error, and others, and finds only the others wait
 // for a note turn.
 func TestACleanStepGetsAPlainNote(t *testing.T) {
+	t.Parallel()
 	o := blank(Config{})
 	now := time.Now()
 	later := now.Add(3 * time.Second)
@@ -127,6 +131,7 @@ func TestACleanStepGetsAPlainNote(t *testing.T) {
 }
 
 func TestTheRunStartedPromptAsksForATitleFromTheInputs(t *testing.T) {
+	t.Parallel()
 	p := runStartedPrompt(false)
 	for _, want := range []string{"run.inputs", "notes.title", "title"} {
 		if !strings.Contains(p, want) {
@@ -140,6 +145,7 @@ func TestTheRunStartedPromptAsksForATitleFromTheInputs(t *testing.T) {
 
 // With a person's title standing, the run-started turn sets no title.
 func TestTheRunStartedPromptLeavesAPersonsTitleAlone(t *testing.T) {
+	t.Parallel()
 	p := runStartedPrompt(true)
 	if strings.Contains(p, "notes.title") || !strings.Contains(p, "leave it alone") || !strings.Contains(p, "notes.write") {
 		t.Errorf("the prompt with a person's title:\n%s", p)
@@ -153,6 +159,7 @@ func TestTheRunStartedPromptLeavesAPersonsTitleAlone(t *testing.T) {
 // TestTitleDropsControlCharacters: the event cleans a journal's title, which
 // a hand-edited journal could fill with escape codes, and hides a secret in it.
 func TestATitleEventDropsControlCharacters(t *testing.T) {
+	t.Parallel()
 	ts := &turnState{hide: func(s string) string { return strings.ReplaceAll(s, "s3cret", "[env.TOKEN]") }}
 	ev, ok := ts.event(operator.Entry{Kind: operator.EntryTitle, Title: &operator.Title{Text: "\x1b[2JFix\nit s3cret"}})
 	if !ok || ev.Kind != engine.OperatorTitle || ev.Text != "[2JFix it [env.TOKEN]" {
@@ -161,6 +168,7 @@ func TestATitleEventDropsControlCharacters(t *testing.T) {
 }
 
 func TestALimitedStepsPromptGivesTheResetTime(t *testing.T) {
+	t.Parallel()
 	p := stepLimitedPrompt(engine.Event{Step: "code", Error: "the harness hit a usage limit: You've hit your limit · resets 5pm (UTC)"})
 	if !strings.HasPrefix(p, headStepLimited+"code") || !strings.Contains(p, "When the limit resets: resets 5pm (UTC).") {
 		t.Errorf("prompt:\n%s", p)
@@ -175,6 +183,7 @@ func TestALimitedStepsPromptGivesTheResetTime(t *testing.T) {
 // it with the fix step that failed for it, and counts the investigations
 // queued.
 func TestARetrysFailureIsInvestigatedAgain(t *testing.T) {
+	t.Parallel()
 	o := blank(Config{})
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -212,6 +221,7 @@ func TestARetrysFailureIsInvestigatedAgain(t *testing.T) {
 }
 
 func TestTheInvestigationPromptSaysWhatAFailedFixStepLeaves(t *testing.T) {
+	t.Parallel()
 	q := engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}}
 	if p := investigationPrompt(q, 300, 1000); strings.Contains(p, "Fix step") || !strings.Contains(p, "a shell step\nwith exact commands, else an agent step") {
 		t.Errorf("the first prompt:\n%s", p)
@@ -228,6 +238,7 @@ func TestTheInvestigationPromptSaysWhatAFailedFixStepLeaves(t *testing.T) {
 }
 
 func TestAProposalsScriptIsTheFixStepsOneCommand(t *testing.T) {
+	t.Parallel()
 	got := fixProposal(4, operator.Proposal{Kind: operator.ProposalShell, Description: "d", Script: "set -e\ncp a b", Verify: []string{"test -f b"},
 		Reverts: "rm b", Checked: []string{"a exists"}})
 	want := &engine.FixProposal{Number: 4, Kind: "shell", Description: "d", Commands: []string{"set -e\ncp a b"}, Script: true, Verify: []string{"test -f b"},
@@ -272,6 +283,7 @@ func (w *watched) queued() []operator.TurnRecord {
 // answers with a stopped response the run records, the note dropped, and
 // both told to the watcher as stopped.
 func TestAStoppedInvestigationLeavesTheFailureAlone(t *testing.T) {
+	t.Parallel()
 	w := &watched{}
 	var mu sync.Mutex
 	var events []engine.OperatorEvent
@@ -317,6 +329,7 @@ func TestAStoppedInvestigationLeavesTheFailureAlone(t *testing.T) {
 }
 
 func TestATranscriptHearsEachBlockWhole(t *testing.T) {
+	t.Parallel()
 	var heard []string
 	tr, err := newTranscript(filepath.Join(t.TempDir(), "transcript.md"), func(s string) string { return strings.ReplaceAll(s, "s3cret", "[env.T]") }, len("s3cret"))
 	if err != nil {
@@ -340,6 +353,7 @@ func TestATranscriptHearsEachBlockWhole(t *testing.T) {
 // its end: what each chunk hides stays the same however long the block
 // grows, and a secret the window starts inside never shows.
 func TestATranscriptHidesALongBlockByItsEnd(t *testing.T) {
+	t.Parallel()
 	hidden := 0
 	hide := func(s string) string { hidden += len(s); return strings.ReplaceAll(s, "s3cret", "[env.T]") }
 	tr, err := newTranscript(filepath.Join(t.TempDir(), "transcript.md"), hide, len("s3cret"))
@@ -382,6 +396,7 @@ func TestATranscriptHidesALongBlockByItsEnd(t *testing.T) {
 // no title, with their inputs, and those that run titled, to title again;
 // a title the journal records for one is an event on its step and item.
 func TestTheOperatorTitlesALooprailStepsItemRunsAndTitlesThemAgain(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{"`step`", "`French`", "`batch 3`", "title it again"} {
 		if !strings.Contains(defaultBrief, want) {
 			t.Errorf("the default brief does not say %s", want)

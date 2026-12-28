@@ -57,6 +57,7 @@ func readTasks(t *testing.T, r agentRun) []bgtask.Update {
 // with the outputs of the autonomous turn's JSON, reply.md holds that turn's
 // message, and the run folder holds the task records.
 func TestAgentPassesWithTheJSONOfItsAutonomousTurn(t *testing.T) {
+	t.Parallel()
 	r := runBackground(t, "", "-air",
 		"-before", acptest.Script("spawn:b1:shell:looprail-dev test affected"),
 		"-reply", "I'll wait for the background notification.",
@@ -80,6 +81,7 @@ func TestAgentPassesWithTheJSONOfItsAutonomousTurn(t *testing.T) {
 // reaches the harness, the step's error and its Waiting status name the
 // tasks, and the run folder holds the task records.
 func TestAgentFailsAfterItsIdleLimit(t *testing.T) {
+	t.Parallel()
 	r := runBackground(t, `idle_limit = "300ms"`, "-air",
 		"-before", acptest.Script("spawn:b1:shell:sleep 600", "spawn:b2:monitor:watch the CI run", "progress:b2:watch the CI run of #654"),
 		"-reply", "I'll wait.")
@@ -115,6 +117,7 @@ func TestAgentFailsAfterItsIdleLimit(t *testing.T) {
 // and says something in it: the step neither waits for that turn nor takes
 // its message for the answer.
 func TestAnAnsweredStepAbandonsItsTasks(t *testing.T) {
+	t.Parallel()
 	gate := strings.Replace(reviewStep, `accept = "no blockers"`, "accept = \"no blockers\"\nidle_limit = \"300ms\"", 1)
 	for _, tt := range []struct {
 		name, step, id, agent, reply string
@@ -123,6 +126,7 @@ func TestAnAnsweredStepAbandonsItsTasks(t *testing.T) {
 		{"agent-gate", gate, "review", "REVIEW", `{"verdict":"no blockers","findings":[]}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			runners := Runners()
 			runners[spec.KindAgent] = Agent{grace: 50 * time.Millisecond}
 			runners[spec.KindAgentGate] = Agent{grace: 50 * time.Millisecond}
@@ -146,6 +150,7 @@ func TestAnAnsweredStepAbandonsItsTasks(t *testing.T) {
 // says whether the harness reported background tasks, and the run folder
 // holds no task records.
 func TestAgentWithoutJSONAndNothingLiveFails(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		flags  []string
 		suffix bool
@@ -154,6 +159,7 @@ func TestAgentWithoutJSONAndNothingLiveFails(t *testing.T) {
 		"no capability":    {[]string{"-reply", "I'll wait for the background notification."}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := runBackground(t, "", tt.flags...)
 			st := r.st.get("code")
 			if r.code != 1 || st.Status != engine.Failed || !strings.Contains(st.Error, ": the agent's last message does not end with a JSON object") {

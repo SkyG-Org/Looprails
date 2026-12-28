@@ -105,6 +105,7 @@ func golden(t *testing.T, rv runView) string {
 // it that testdata/runs/<run>.json holds, unless the format changes:
 // go test -run TestEachRecordedRunKeepsItsGolden -update rewrites them.
 func TestEachRecordedRunKeepsItsGolden(t *testing.T) {
+	t.Parallel()
 	if *updateGolden {
 		if err := os.MkdirAll(goldens, 0o755); err != nil {
 			t.Fatal(err)
@@ -112,6 +113,7 @@ func TestEachRecordedRunKeepsItsGolden(t *testing.T) {
 	}
 	for _, fixture := range recordedNames(t) {
 		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
 			got, file := golden(t, goldenStop(t, fixture)), filepath.Join(goldens, fixture+".json")
 			if *updateGolden {
 				if err := os.WriteFile(file, []byte(got), 0o644); err != nil {

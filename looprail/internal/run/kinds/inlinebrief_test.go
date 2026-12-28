@@ -99,6 +99,7 @@ func inlinePrompts(t *testing.T, code, review string) ([]string, *states) {
 // outputs, the failover's failure, the retry, and the gate's verdict, which
 // accepts it either way.
 func TestAnInlineBriefPromptsAsABriefFileDoes(t *testing.T) {
+	t.Parallel()
 	files, fileStates := inlinePrompts(t, `brief = "code.md"`, `brief = "review.md"`)
 	inline, inlineStates := inlinePrompts(t, "brief_text = '''\n"+codeBrief+"'''", "brief_text = '''"+reviewBrief+"'''")
 	for i := range files {
@@ -125,6 +126,7 @@ func TestAnInlineBriefPromptsAsABriefFileDoes(t *testing.T) {
 // A file that gives one step's brief in a file and the other's inline
 // prompts as one with both in files does.
 func TestBriefsOfEachKindInOneFile(t *testing.T) {
+	t.Parallel()
 	files, _ := inlinePrompts(t, `brief = "code.md"`, `brief = "review.md"`)
 	mixed, _ := inlinePrompts(t, `brief = "code.md"`, "brief_text = '''"+reviewBrief+"'''")
 	if strings.Join(mixed, "\x00") != strings.Join(files, "\x00") {

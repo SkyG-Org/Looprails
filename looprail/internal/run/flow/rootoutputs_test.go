@@ -63,6 +63,7 @@ func runRoot(t *testing.T, dir string, mode Mode) (int, Report) {
 // its record say, a failed run's those of its passed steps, and a run
 // continued from a checkpoint the outputs of the steps that passed before.
 func TestARootRunReportsItsDeclaredOutputs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	code, report := runRoot(t, dir, Fresh)
 	if code != 1 {

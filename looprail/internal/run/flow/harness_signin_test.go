@@ -58,6 +58,7 @@ func (f *harnessFront) steps() []string {
 // that it refused, which then runs its row again; an unattended run fails
 // before any step when an agent has no row that may run.
 func TestHarnessesAreSignedInToBeforeAndDuringTheSteps(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	run := func(refuse string, unattended bool) (int, *harnessFront, error) {
 		t.Helper()

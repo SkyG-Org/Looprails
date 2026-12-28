@@ -54,6 +54,7 @@ until = {
 // "signal", and a second signal is refused, as the step has settled. A
 // failure fails it at once, with its text as the reason.
 func TestASignalReleasesOrFailsTheWaitingStep(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		fail    bool
@@ -63,6 +64,7 @@ func TestASignalReleasesOrFailsTheWaitingStep(t *testing.T) {
 		{name: "failure", fail: true, message: "the device test failed on batch 12"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			sig := engine.NewSignals()
 			att := &shower{shown: func(w engine.Wait) {
 				if w.Until != spec.UntilSignal || w.Step != "q" {
@@ -98,6 +100,7 @@ func TestASignalReleasesOrFailsTheWaitingStep(t *testing.T) {
 // signal wait, until its timeout, as LRP-0044 has only a signal, the
 // timeout or a stop end the wait, and its retries wait again.
 func TestASignalWaitNoSignalCanReachWaitsUntilItsTimeout(t *testing.T) {
+	t.Parallel()
 	runners := Runners()
 	runners[spec.KindWait] = Wait{within: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
 		return context.WithTimeoutCause(ctx, 20*time.Millisecond, errTimedOut)
@@ -121,6 +124,7 @@ func TestASignalWaitNoSignalCanReachWaitsUntilItsTimeout(t *testing.T) {
 // A failure signal taken as the attempt's time runs out fails the step
 // with its text, as its sender was told it was taken, and not as timed out.
 func TestAFailureSignalTakenAtTheTimeoutFailsWithItsText(t *testing.T) {
+	t.Parallel()
 	runners := Runners()
 	runners[spec.KindWait] = Wait{within: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
 		return context.WithTimeoutCause(ctx, 0, errTimedOut)
@@ -140,6 +144,7 @@ func TestAFailureSignalTakenAtTheTimeoutFailsWithItsText(t *testing.T) {
 // failure signal fails an attempt at once, and the next waits for a new
 // signal, which a release passes.
 func TestASignalWaitTakesOnlySignalsSentWhileItWaits(t *testing.T) {
+	t.Parallel()
 	runners := Runners()
 	runners[spec.KindWait] = Wait{within: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
 		return context.WithTimeoutCause(ctx, 20*time.Millisecond, errTimedOut)
@@ -192,6 +197,7 @@ until = { signal = true }
 // last one before the step waits again; with none kept, the step goes back
 // to waiting for a new signal.
 func TestASignalKeptForAStoppedRunIsAppliedOnResume(t *testing.T) {
+	t.Parallel()
 	work, unit, runDir := t.TempDir(), t.TempDir(), t.TempDir()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n"+signalStep), spec.Source{Dir: work})
 	if err != nil {
@@ -244,6 +250,7 @@ func TestASignalKeptForAStoppedRunIsAppliedOnResume(t *testing.T) {
 // taken, is kept for the resume; when the run folder cannot keep it, the
 // step's output says so, rather than the resume waiting with no trace.
 func TestASignalThatCannotBeKeptAsTheRunStopsLeavesATrace(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		spoil func(signals string) error
@@ -252,6 +259,7 @@ func TestASignalThatCannotBeKeptAsTheRunStopsLeavesATrace(t *testing.T) {
 		{"writing the signal", func(signals string) error { return os.MkdirAll(filepath.Join(signals, "q.json", "full"), 0o755) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			runDir := t.TempDir()
 			if err := tt.spoil(filepath.Join(runDir, "signals")); err != nil {
 				t.Fatal(err)

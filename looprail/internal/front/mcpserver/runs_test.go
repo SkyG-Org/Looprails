@@ -120,6 +120,7 @@ func startTracker(t *testing.T, runs Runs) *tracker {
 // one that starts after the change answers at once, so no change is missed
 // between two calls.
 func TestTheServerFollowsARunAndItsCursorCountsItsChanges(t *testing.T) {
+	t.Parallel()
 	dir, w, _ := liveFolder(t)
 	runs := newFakeRuns(Facts{ID: "r-1", Dir: dir, Events: dir, Live: true, Gen: 1})
 	tr := startTracker(t, runs)
@@ -171,6 +172,7 @@ func TestTheServerFollowsARunAndItsCursorCountsItsChanges(t *testing.T) {
 // it is the full status rather than the changes after a version it never
 // had.
 func TestACursorFromBeforeARestartIsUnknown(t *testing.T) {
+	t.Parallel()
 	dir, w, _ := liveFolder(t)
 	runs := newFakeRuns(Facts{ID: "r-1", Dir: dir, Events: dir, Live: true, Gen: 1})
 	before := startTracker(t, runs)
@@ -199,6 +201,7 @@ func TestACursorFromBeforeARestartIsUnknown(t *testing.T) {
 // A run's events are numbered across its processes: the follow of the
 // next one goes on with the same model.
 func TestEventsAreNumberedAcrossProcesses(t *testing.T) {
+	t.Parallel()
 	first, w1, claim := liveFolder(t)
 	runs := newFakeRuns(Facts{ID: "r-1", Dir: first, Events: first, Live: true, Gen: 1})
 	tr := startTracker(t, runs)
@@ -242,6 +245,7 @@ func TestEventsAreNumberedAcrossProcesses(t *testing.T) {
 // The server logs each state a run enters once: a run first seen live
 // enters its state then, and one first read once it stopped does not.
 func TestEachStateARunEntersIsLoggedOnce(t *testing.T) {
+	t.Parallel()
 	dir, w, _ := liveFolder(t)
 	stopped := t.TempDir()
 	if err := os.WriteFile(filepath.Join(stopped, rundir.EventsFile), []byte(`{"event":"run","state":"running"}`+"\n"+`{"event":"done","exit":1,"end":"failed"}`+"\n"), 0o644); err != nil {
@@ -280,6 +284,7 @@ func TestEachStateARunEntersIsLoggedOnce(t *testing.T) {
 // waits; one it takes closes it. An answer that does not fit the question
 // never goes out.
 func TestProvideAnswersAQuestionThroughAReply(t *testing.T) {
+	t.Parallel()
 	dir, w, _ := liveFolder(t)
 	runs := newFakeRuns(Facts{ID: "r-1", Dir: dir, Events: dir, Live: true, Gen: 1})
 	tr := startTracker(t, runs)
@@ -346,6 +351,7 @@ func TestProvideAnswersAQuestionThroughAReply(t *testing.T) {
 // A run started by the server and the same run folder read as one it
 // found give the same status, apart from the server facts.
 func TestARunReadFromItsFolderShowsAsItsLiveFollowDid(t *testing.T) {
+	t.Parallel()
 	lines := eventLines(t, filepath.Join(parityData, "failure"))
 	dir, w, claim := liveFolder(t)
 	live := startTracker(t, newFakeRuns(Facts{ID: "r-1", Dir: dir, Events: dir, Live: true, Gen: 1}))
@@ -406,6 +412,7 @@ func eventLines(t *testing.T, dir string) [][]byte {
 // takes the wake channel before it reads the run waits for a real change
 // and does not spin; a change of the server facts still wakes it.
 func TestAReadThatChangesNothingWakesNoWaiter(t *testing.T) {
+	t.Parallel()
 	dir, w, _ := liveFolder(t)
 	runs := newFakeRuns(Facts{ID: "r-1", Dir: dir, Events: dir, Live: true, Gen: 1})
 	tr := startTracker(t, runs)
@@ -442,6 +449,7 @@ func TestAReadThatChangesNothingWakesNoWaiter(t *testing.T) {
 // with why it cannot be followed, and a status that reads it again does
 // not follow it again while the same process runs it.
 func TestARunFolderWithNoEventsIsReportedWithWhy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, rundir.StateFile), []byte(`{"looprail":"demo"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)

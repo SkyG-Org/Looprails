@@ -29,6 +29,7 @@ const shRuntime = "\n[runtimes.sh]\ncommand = [\"sh\", \"-eu\"]\n"
 // runs with the rendered input on stdin, a reference alone keeping its
 // type; its result sets the outputs it declares, which state_update puts.
 func TestAScriptRunsItsTextWithTheInputAndSetsItsOutputs(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	text := "# {{ state.x }}\ninput=$(cat)\nprintf '{\"got\": %s, \"cwd\": \"%s\"}' \"$input\" \"$(pwd)\"\necho to-stderr >&2\n"
 	r := runLooprail(t, `
@@ -83,6 +84,7 @@ cwd = { description = "Where it ran.", schema = { type = "string" } }
 // killed by its timeout, prints two JSON values or prints text that is not
 // JSON, and when its result does not match the outputs it declares.
 func TestAScriptStepFailsSayingWhy(t *testing.T) {
+	t.Parallel()
 	outputs := "\n[step.s.outputs]\nn = { description = \"A number.\", schema = { type = \"integer\", minimum = 0 } }\n"
 	for _, c := range []struct {
 		name, script, timeout string
@@ -101,6 +103,7 @@ func TestAScriptStepFailsSayingWhy(t *testing.T) {
 		{"not an object", "echo '[1]'", "", true, "printed an array, not an object holding the outputs n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			text := shRuntime + "\n[[step.s]]\nkind = \"script\"\ndescription = \"Runs s.\"\nruntime = \"sh\"\nscript = \"" + strings.ReplaceAll(c.script, "\"", "\\\"") + "\"\n"
 			if c.timeout != "" {
 				text += "timeout = \"" + c.timeout + "\"\n"
@@ -128,11 +131,13 @@ func TestAScriptStepFailsSayingWhy(t *testing.T) {
 // of what its command printed, and a command that prints past the cap fails
 // saying so.
 func TestAScriptsRejectedOutputIsInItsLog(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, script, want, log string }{
 		{"not JSON", "echo hello world", "printed text that is not JSON", "looprail: the command printed:\nhello world\nlooprail: "},
 		{"too much", "yes a | head -c 17825792", "printed more than 16 MiB", "looprail: the rest of what it printed is cut, after 64 KiB\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r := runLooprail(t, shRuntime+"\n[[step.s]]\nkind = \"script\"\ndescription = \"Runs s.\"\nruntime = \"sh\"\nscript = \""+c.script+"\"\n", nil)
 			if r.code != 1 || !strings.Contains(r.st.get("s").Error, c.want) {
 				t.Fatalf("exit %d, error %q; want it to fail holding %q", r.code, r.st.get("s").Error, c.want)
@@ -200,6 +205,7 @@ script = '''
 // A script step that declares no outputs ignores its result, which must
 // still be one JSON value.
 func TestAScriptWithNoOutputsIgnoresItsResult(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, shRuntime+`
 [[step.s]]
 kind = "script"
@@ -215,6 +221,7 @@ script = "echo '[1, 2]'"
 // The items of a for_each script step take a slot each of [limits.script],
 // and of the home's script kind limit.
 func TestScriptItemsKeepToTheLimits(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		limits map[string]int
@@ -225,6 +232,7 @@ func TestScriptItemsKeepToTheLimits(t *testing.T) {
 		{"kind limit", nil, 1, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			work := t.TempDir()
 			f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
@@ -245,7 +253,7 @@ input = "{{ each }}"
 script = '''
 mkdir "run.$$"
 ls | grep -c '^run\.' >> counts
-sleep 0.1
+sleep 0.03
 rmdir "run.$$"
 echo '{}'
 '''
@@ -280,6 +288,7 @@ echo '{}'
 // A script file is saved under its own name, so a runtime that goes by the
 // extension still knows it.
 func TestAScriptFileKeepsItsName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "count.sh"), []byte("echo '{\"n\": 1}'\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -315,6 +324,7 @@ n = { description = "A number.", schema = { type = "integer" } }
 // saved in its own folder, so the step's start-state.json still holds the
 // start state.
 func TestAScriptFileNamedAsAFileOfTheStepsFolderMeetsNone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	script := "echo '{}'\n"
 	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {

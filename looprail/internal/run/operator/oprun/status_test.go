@@ -74,6 +74,7 @@ func (o *Operator) dropStatus(t *testing.T) {
 // moved, each an operator status event of its own turn, and never two
 // status turns at once.
 func TestAStatusTurnPostsEachIntervalWhileAStepRuns(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: headStatus, Calls: r.status("Coding.")})
 	o := r.start(Config{StatusEvery: 20 * time.Millisecond})
@@ -130,6 +131,7 @@ func TestAStatusTurnPostsEachIntervalWhileAStepRuns(t *testing.T) {
 // ran again or a known estimate where the last update had none one, and
 // none while the run waits only for a person or once it ended.
 func TestATickQueuesAStatusTurnOnlyWhenTheRunMoved(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: headRunStarted, Wait: r.gate})
 	o := r.start(Config{StatusEvery: time.Hour})
@@ -209,6 +211,7 @@ func TestATickQueuesAStatusTurnOnlyWhenTheRunMoved(t *testing.T) {
 // to the status turn queued, without a second one, a slash in its name or
 // not, all without waiting for status_every.
 func TestAUnitsEndWantsAStatusTurn(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: headRunStarted, Wait: r.gate})
 	o := r.start(Config{StatusEvery: time.Hour})
@@ -269,6 +272,7 @@ func TestAUnitsEndWantsAStatusTurn(t *testing.T) {
 // from its start to its end, less the time any question under it was open,
 // each span counted once however many were open, and from a start again.
 func TestAUnitsWorkLeavesOutItsWaitsForAPerson(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	o := blank(Config{})
 	ask := func(key string, from, to time.Duration) {
@@ -325,6 +329,7 @@ func TestAUnitsWorkLeavesOutItsWaitsForAPerson(t *testing.T) {
 // the running turn ends, the revision waits for statusGap from its start,
 // and then one status turn names both.
 func TestALongEndWaitsForTheRunningStatusTurnAndTheGap(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	gate := filepath.Join(r.work, "status-gate")
 	r.play(acptest.Play{When: headStatus, Wait: gate})
@@ -394,6 +399,7 @@ func TestALongEndWaitsForTheRunningStatusTurnAndTheGap(t *testing.T) {
 }
 
 func TestTheEstimateMovesByATenth(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	now := at.Add(10 * time.Minute)
 	// The last update gave 100 minutes left: a tenth is 10 minutes.
@@ -443,6 +449,7 @@ func TestTheEstimateMovesByATenth(t *testing.T) {
 // flow names them, and finds the run waits only for a person when each
 // running unit is asked or has an asked unit under it.
 func TestTheRunWaitsOnlyForAPersonWhenEachRunningUnitDoes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		running, asking []string
 		want            bool
@@ -476,6 +483,7 @@ func TestTheRunWaitsOnlyForAPersonWhenEachRunningUnitDoes(t *testing.T) {
 // update sent as an event, as status.jsonl keeps it, and not taken as
 // posting what changed.
 func TestAStatusSavedAsTheRunEndsIsHeard(t *testing.T) {
+	t.Parallel()
 	f, err := operator.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -514,6 +522,7 @@ func TestAStatusSavedAsTheRunEndsIsHeard(t *testing.T) {
 // TestStatusEverySetsTheTrigger finds a file that leaves status_every out
 // ticks every 10 minutes, and "off" never, an override for tests or not.
 func TestStatusEverySetsTheTrigger(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		field string
 		cfg   Config
@@ -526,6 +535,7 @@ func TestStatusEverySetsTheTrigger(t *testing.T) {
 		"left, overridden": {cfg: Config{StatusEvery: time.Second}, want: time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "w.toml")
 			text := "[metadata]\nspec_version = \"1.1.2\"\nname = \"w\"\n\n[operator]\nagent = { name = \"ops\" }\n" + tc.field +
@@ -554,6 +564,7 @@ func TestStatusEverySetsTheTrigger(t *testing.T) {
 // and finds the turn cancelled, no status event, the operator not failed
 // and the final note written in the notes lane the status turn held.
 func TestEndCancelsARunningStatusTurn(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: headStatus, Hang: true}, acptest.Play{When: headRunEnded, Calls: []acptest.PlayCall{r.note("", "The run ended.")}})
 	o := r.start(Config{StatusEvery: time.Hour})
@@ -590,6 +601,7 @@ func TestEndCancelsARunningStatusTurn(t *testing.T) {
 // session whose context already passed 50,000 tokens, and finds it done:
 // its cap is what its context grew by.
 func TestAStatusTurnCountsOnlyWhatItSpends(t *testing.T) {
+	t.Parallel()
 	const window = 1000000
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: headRunStarted, Context: 2 * statusTokens, Window: window},
@@ -621,6 +633,7 @@ func TestAStatusTurnCountsOnlyWhatItSpends(t *testing.T) {
 // tokens of its own, or past its time, and finds no status event, no give
 // up, the operator not failed and the turn ran out.
 func TestAStatusTurnPastItsCapPostsNothing(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		play acptest.Play
 		cfg  Config
@@ -629,6 +642,7 @@ func TestAStatusTurnPastItsCapPostsNothing(t *testing.T) {
 		"over its time":      {play: acptest.Play{When: headStatus, Hang: true}, cfg: Config{StatusEvery: time.Hour, StatusLimit: 100 * time.Millisecond}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newFakeRun(t)
 			r.play(tc.play)
 			o := r.start(tc.cfg)
@@ -655,6 +669,7 @@ func TestAStatusTurnPastItsCapPostsNothing(t *testing.T) {
 // a step runs for its end to queue a status turn to longStep, and how long
 // a status turn waits after the latest to statusGap.
 func TestTheOperatorPageSaysLongStep(t *testing.T) {
+	t.Parallel()
 	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "site", "mds", "operator.md"))
 	if err != nil {
 		t.Fatal(err)

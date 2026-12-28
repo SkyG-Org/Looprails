@@ -40,8 +40,10 @@ func investigate(t *testing.T, r *fakeRun) *engine.OperatorResponse {
 // investigation answers, its turn is done, and the calls are in its turn's
 // transcript and in the access it did not have.
 func TestAnInvestigationGoesOnAfterRefusedCalls(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{1, 3, 5} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
 			r := newFakeRun(t)
 			r.play(acptest.Play{When: "## Failure: ci", Calls: append(refusedCalls(n), r.respond("It was a typo."))})
 			resp := investigate(t, r)
@@ -79,6 +81,7 @@ func TestAnInvestigationGoesOnAfterRefusedCalls(t *testing.T) {
 // journalled before kept, as a give-up that lists the calls. Its session
 // is not replaced and the turn is not tried again.
 func TestAnInvestigationThatKeepsAskingForRefusedCallsGivesUp(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	calls := append([]acptest.PlayCall{r.note("ci", "Read the log.")}, refusedCalls(8)...)
 	r.play(acptest.Play{When: "## Failure: ci", Calls: calls})
@@ -115,6 +118,7 @@ func TestAnInvestigationThatKeepsAskingForRefusedCallsGivesUp(t *testing.T) {
 // with what it journalled before kept, as a give-up that names the call and
 // its error. Its session is not replaced and the turn is not tried again.
 func TestAnInvestigationThatRepeatsAFailingCallGivesUp(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	calls := []acptest.PlayCall{r.note("ci", "Read the log.")}
 	for range 12 {

@@ -20,6 +20,7 @@ import (
 // command wrote. Its commands get the outputs and state files, and no
 // state updates file.
 func TestACommandWaitPassesWithItsOutputsAndHoldsNoSlot(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
@@ -76,6 +77,7 @@ run = ["sleep 0.2", "touch done"]
 // commands after it do not run. Each attempt runs the list again from the
 // first, and on_fail applies only after the last attempt.
 func TestACommandWaitFailsAtOnceOnAnExitAndLoopsAfterTheLastAttempt(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	start := time.Now()
 	r := runLooprailAsking(t, `
@@ -117,6 +119,7 @@ until = { command = ["echo ran >> ran", "exit 1", "touch never"] }
 // A command still running at the timeout is stopped as a timed-out shell
 // command is, and the attempt fails as timed out, naming it.
 func TestACommandWaitStopsItsCommandAtTheTimeout(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	runners := Runners()
 	runners[spec.KindWait] = Wait{grace: 10 * time.Millisecond, within: func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
@@ -146,6 +149,7 @@ until = { command = ["sleep 30", "touch never"] }
 // A declared output the commands do not write fails the step as on a shell
 // step, with no retry, as none would write it either.
 func TestACommandWaitMissingAnOutputFails(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprailAsking(t, `
 [[step.ci]]
@@ -170,6 +174,7 @@ pr = { description = "The pull request.", schema = { type = "integer" } }
 // A run stopped while the second of two commands runs, then resumed, runs
 // only the second again, and keeps the outputs the first wrote.
 func TestAResumedCommandWaitRunsOnlyTheCommandUnderWayAgain(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
@@ -234,6 +239,7 @@ pr = { description = "The pull request.", schema = { type = "integer" } }
 // as a shell step's does: a retry forgets them, and the last attempt's
 // failure keeps them. The saves before the first command exits are left out.
 func TestACommandWaitCheckpointsItsCommandsAsAShellStepDoes(t *testing.T) {
+	t.Parallel()
 	units := func(step string) []string {
 		work := t.TempDir()
 		f, err := spec.Parse([]byte(`[metadata]

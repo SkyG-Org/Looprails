@@ -28,6 +28,7 @@ func (f *answers) Ask(_ context.Context, q engine.Question) (engine.Answer, erro
 // failure, and not when it answers an agent's question. The question
 // reaches the front end with its hooks.
 func TestStopAnsweringAnAgentsQuestionDoesNotStopTheRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		source  string
 		stopped bool
@@ -66,6 +67,7 @@ func (f refuses) Ask(context.Context, engine.Question) (engine.Answer, error) {
 // A question that gets no answer is closed in the run's log, with why, so
 // it is no longer open, and the asker gets the error unchanged.
 func TestAQuestionNobodyAnswersIsClosedInTheLog(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err  error
 		text string

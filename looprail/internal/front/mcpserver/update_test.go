@@ -8,6 +8,7 @@ import (
 // Each line shows once a session, but every answer asks for them, so a
 // stale cache is checked again after a line was shown.
 func TestTheUpdateLineShowsOnceASession(t *testing.T) {
+	t.Parallel()
 	line := ""
 	asked := 0
 	h := &handlers{o: Options{UpdateNotice: func() string {

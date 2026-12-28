@@ -14,6 +14,7 @@ import (
 // refreshing while a field has the focus, which it gets back by its data-key,
 // and an empty number is left out rather than sent as null.
 func TestRunAppRefreshesWhileAFieldIsHeld(t *testing.T) {
+	t.Parallel()
 	page := AppHTML(RunAppURI)
 	if page == "" {
 		t.Fatal("no page for the run app")
@@ -36,6 +37,7 @@ func TestRunAppRefreshesWhileAFieldIsHeld(t *testing.T) {
 // The run view draws a JSON value with the pages' own looprail.json and
 // json.css, inlined: it may load nothing from elsewhere.
 func TestRunAppCarriesTheJSONView(t *testing.T) {
+	t.Parallel()
 	page := AppHTML(RunAppURI)
 	for _, want := range []string{"function view(", "function keep(", ".jt-tree {", "looprail.json.view(e, ", "looprail.json.view(p.schema, "} {
 		if !strings.Contains(page, want) {
@@ -51,6 +53,7 @@ func TestRunAppCarriesTheJSONView(t *testing.T) {
 // its options under their groups, the selected ones picked, and stop in
 // place of decline.
 func TestRunAppShowsAStepsTypedQuestion(t *testing.T) {
+	t.Parallel()
 	page := AppHTML(RunAppURI)
 	for _, want := range []string{`p.source === "agent" || p.question_kind`, "function groupedOptions", `said("div", "muted", g)`,
 		"groupedOptions(p.options, ", `o.selected ? "primary"`, "filter((o) => o.selected)", `" asks a "`, `provide({ text: "stop" })`, "appendChildNodes(target, k)"} {
@@ -64,6 +67,7 @@ func TestRunAppShowsAStepsTypedQuestion(t *testing.T) {
 // stands, the methods, link and terminal lines of the harness acted on,
 // and its input a password field emptied once sent.
 func TestRunAppShowsASignIn(t *testing.T) {
+	t.Parallel()
 	page := AppHTML(RunAppURI)
 	for _, want := range []string{`p.kind === "authorize"`, "function harnessActions", "function actingHarness", `{ action: "method", method: m.id }`,
 		`type: "password", autocomplete: "off"`, `text.value = "";`, `d.raw.input = "";`, `{ action: "skip" }`, `h.terminal.join(`} {
@@ -78,6 +82,7 @@ var scriptTag = regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`)
 // app.html carries only placeholder script tags and injects render.Tokens()
 // instead of duplicating :root color tokens.
 func TestAppHTMLUsesCompiledScriptsAndSharedTokens(t *testing.T) {
+	t.Parallel()
 	if strings.Contains(appHTML, ":root") {
 		t.Error("app.html still defines a :root block instead of using render.Tokens()")
 	}
@@ -108,6 +113,7 @@ func TestAppHTMLUsesCompiledScriptsAndSharedTokens(t *testing.T) {
 // which it leaves out of its pack: they are the same scripts, compiled from
 // the same sources with the same options.
 func TestTheAppCarriesTheSharedModulesItCompiles(t *testing.T) {
+	t.Parallel()
 	for _, name := range appShared {
 		own, err := os.ReadFile(filepath.Join(filepath.FromSlash(builtDir), filepath.FromSlash(name)))
 		if err != nil {

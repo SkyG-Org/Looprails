@@ -24,11 +24,14 @@ func WaitFor(t testing.TB, what string, cond func() bool) {
 // to the test's goroutine to check.
 func Until(cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
+	delays := [...]time.Duration{1, 2, 5, 10, 20}
+	i := 0
 	for !cond() {
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(delays[i] * time.Millisecond)
+		i = min(i+1, len(delays)-1)
 	}
 	return true
 }

@@ -136,6 +136,7 @@ func result(t *testing.T, r toolResult) askhuman.Result {
 func askStep() *spec.Step { return &spec.Step{Name: "fix", Kind: spec.KindAgent} }
 
 func TestAskHumanAsksEachKindAndReturnsTheAnswer(t *testing.T) {
+	t.Parallel()
 	p := &person{answer: func(_ context.Context, q engine.Question) (engine.Answer, error) {
 		switch {
 		case q.Ask == "Leave it to me?":
@@ -197,6 +198,7 @@ func TestAskHumanAsksEachKindAndReturnsTheAnswer(t *testing.T) {
 }
 
 func TestAskHumanRefusesABadRequestAndAsksNothing(t *testing.T) {
+	t.Parallel()
 	p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) { return engine.Answer{Text: "x"}, nil }}
 	bench := newAskBench(t, askStep(), p, 0)
 	for _, args := range []map[string]any{
@@ -216,6 +218,7 @@ func TestAskHumanRefusesABadRequestAndAsksNothing(t *testing.T) {
 }
 
 func TestAskHumanRefusesAValueOfTheWrongShapeAndStillWaits(t *testing.T) {
+	t.Parallel()
 	var refused []error
 	p := &person{answer: func(_ context.Context, q engine.Question) (engine.Answer, error) {
 		for _, bad := range []engine.Answer{{Values: map[string]any{"count": "many"}}, {Values: "nope"}} {
@@ -272,6 +275,7 @@ func (o *openAll) Ask(ctx context.Context, q engine.Question) (engine.Answer, er
 }
 
 func TestAskHumanHoldsAQuestionPerStepAndItem(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n"+`
 [[step.list]]
 kind = "shell"
@@ -339,6 +343,7 @@ brief = "brief.md"
 }
 
 func TestAskHumanEndsWhenTheRunIsCancelledOrTheCallWithdrawn(t *testing.T) {
+	t.Parallel()
 	withdrawn := make(chan error, 1)
 	p := &person{answer: func(ctx context.Context, q engine.Question) (engine.Answer, error) {
 		<-ctx.Done()
@@ -393,6 +398,7 @@ func TestAskHumanEndsWhenTheRunIsCancelledOrTheCallWithdrawn(t *testing.T) {
 // A failure to ask that is no cancel is not the person cancelling: the agent
 // gets it as a tool error, not a cancelled result telling it to guess on.
 func TestAskHumanGivesAFailureToAskAsAToolError(t *testing.T) {
+	t.Parallel()
 	p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) {
 		return engine.Answer{}, errors.New("boom")
 	}}
@@ -413,6 +419,7 @@ func waitFor(t *testing.T, ok func() bool) {
 }
 
 func TestAskHumanRefusesAttachmentsOutsideTheRoots(t *testing.T) {
+	t.Parallel()
 	p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) { return engine.Answer{Text: "seen"}, nil }}
 	bench := newAskBench(t, askStep(), p, 0)
 	outside := filepath.Join(t.TempDir(), "secret.txt")
@@ -478,6 +485,7 @@ func TestAskHumanHidesTheStepsSecrets(t *testing.T) {
 }
 
 func TestAskHumanStopsTheUnitWhenNobodyCanBeAsked(t *testing.T) {
+	t.Parallel()
 	nobody := &engine.NobodyError{Step: "fix", Ask: "Which?"}
 	p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) { return engine.Answer{}, nobody }}
 	bench := newAskBench(t, askStep(), p, 0)
@@ -493,6 +501,7 @@ func TestAskHumanStopsTheUnitWhenNobodyCanBeAsked(t *testing.T) {
 }
 
 func TestAskHumanAnswersPendingWhenTheHarnessCapsACall(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) {
 		<-release
@@ -517,6 +526,7 @@ func TestAskHumanAnswersPendingWhenTheHarnessCapsACall(t *testing.T) {
 }
 
 func TestAskHumanStoresTheAnswersFiles(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(file, []byte("notes"), 0o644); err != nil {
 		t.Fatal(err)
@@ -542,6 +552,7 @@ func TestAskHumanStoresTheAnswersFiles(t *testing.T) {
 }
 
 func TestOnlyAStepsOwnTurnGetsAskHuman(t *testing.T) {
+	t.Parallel()
 	att := &person{}
 	for _, tt := range []struct {
 		kind string
@@ -623,6 +634,7 @@ func (c *askingConv) Exited() bool               { return false }
 func (c *askingConv) Close() error               { return nil }
 
 func TestAnAgentStepStopsWhenNobodyCanBeAsked(t *testing.T) {
+	t.Parallel()
 	conv := &askingConv{}
 	var servers []string
 	agent := Agent{self: []string{"/bin/looprail"}, spawn: func(_ context.Context, sp harness.Spec) (conversation, error) {
@@ -661,6 +673,7 @@ func TestAnAgentStepStopsWhenNobodyCanBeAsked(t *testing.T) {
 }
 
 func TestATurnOnAPendingQuestionIsFollowedByItsAnswer(t *testing.T) {
+	t.Parallel()
 	tk := &engine.Task{Step: &spec.Step{Name: "code", Kind: spec.KindAgent}, Dir: t.TempDir()}
 	a := newAsker(context.Background(), func(error) {}, tk, nil, t.TempDir())
 	defer a.end()

@@ -81,6 +81,7 @@ func runState(t *testing.T, text string, over map[string]engine.Runner) (int, *s
 }
 
 func TestEveryKindKeepsTheStateItStartedWith(t *testing.T) {
+	t.Parallel()
 	r := &toolRunner{calls: func(c *mcp.ClientSession) []toolResult {
 		return []toolResult{call(c, StateSetTool, map[string]any{"name": "passes", "value": 4})}
 	}}
@@ -141,6 +142,7 @@ brief = "brief.md"
 }
 
 func TestShellChangesTheState(t *testing.T) {
+	t.Parallel()
 	seen := filepath.Join(t.TempDir(), "seen.json")
 	code, st, out := runState(t, stateDecls+`
 [[step.check]]
@@ -181,6 +183,7 @@ run = ["cp $LOOPRAIL_STATE `+seen+`"]
 }
 
 func TestABadStateLineFailsTheStepAtItsCommand(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ line, want string }{
 		{"errors=oops", `line 2: state errors: "oops" is not an array`},
 		{`errors+={"file": "a.go"}`, "line 2: state errors is an array: [0]: has no message"},
@@ -190,6 +193,7 @@ func TestABadStateLineFailsTheStepAtItsCommand(t *testing.T) {
 		{"no equals sign", `line 2: "no equals sign" is not KEY=value or KEY+=value`},
 	} {
 		t.Run(tt.line, func(t *testing.T) {
+			t.Parallel()
 			lines := filepath.Join(t.TempDir(), "lines")
 			if err := os.WriteFile(lines, []byte("passes=2\n"+tt.line+"\npasses=3\n"), 0o644); err != nil {
 				t.Fatal(err)
@@ -231,6 +235,7 @@ accept_exit = [0]
 }
 
 func TestAFileWithNoStateGetsEmptyStateFiles(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -318,6 +323,7 @@ func call(c *mcp.ClientSession, name string, args map[string]any) toolResult {
 }
 
 func TestTheStateToolsChangeTheState(t *testing.T) {
+	t.Parallel()
 	r := &toolRunner{calls: func(c *mcp.ClientSession) []toolResult {
 		return []toolResult{
 			call(c, StateSetTool, map[string]any{"name": "errors", "value": "oops"}),
@@ -369,6 +375,7 @@ brief = "brief.md"
 // entry takes only those, and sets a string that holds none, or one of
 // another type, as it came: it fails with the error that names the type.
 func TestStateSetReadsAStringAsTheTrueFalseOrNumberItHolds(t *testing.T) {
+	t.Parallel()
 	r := &toolRunner{calls: func(c *mcp.ClientSession) []toolResult {
 		return []toolResult{
 			call(c, StateSetTool, map[string]any{"name": "approved", "value": "true"}),
@@ -431,6 +438,7 @@ brief = "brief.md"
 // failing state call 10 times in a row ends with the tool's own name, and
 // not one that makes it 9 times, or that makes another call between.
 func TestTheSameFailingStateCallTenTimesInARowEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	yes := map[string]any{"name": "approved", "value": "yes"}
 	no := map[string]any{"name": "approved", "value": "no"}
 	repeat := func(n int, args map[string]any) []map[string]any {
@@ -450,6 +458,7 @@ func TestTheSameFailingStateCallTenTimesInARowEndsTheTurn(t *testing.T) {
 		{"another call between", append(append(repeat(9, yes), no), repeat(9, yes)...), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := &toolRunner{calls: func(c *mcp.ClientSession) []toolResult {
 				var got []toolResult
 				for _, args := range tc.calls {
@@ -496,6 +505,7 @@ command = ["claude-agent-acp"]
 `
 
 func TestAnAgentGateGetsNoStateTools(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n"+stateDecls+`
 [[step.fix]]
 kind = "agent"
@@ -549,6 +559,7 @@ accept = "yes"
 }
 
 func TestStateToolsJoinTheSession(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n"+stateDecls+"\n[[step.fix]]\nkind = \"agent\"\ndescription = \"Fixes.\"\nagent = { name = \"claude\" }\nbrief = \"brief.md\"\n"+claudeAgent), spec.Source{Dir: briefDir(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -602,6 +613,7 @@ func (s *allSaves) Save(cp engine.Checkpoint) error {
 }
 
 func TestAContinuedShellStepNeverRunsACommandAgainOnTheStateItChanged(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	ran, pass := filepath.Join(tmp, "ran"), filepath.Join(tmp, "pass")
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n"+stateDecls+`
@@ -660,6 +672,7 @@ run = ["P={{ state.passes }}; echo passes=$((P + 1)) >> $LOOPRAIL_STATE_UPDATES;
 }
 
 func TestShellRetriesApplyTheUpdateOnceForTheLastAttempt(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "tried")
 	code, st, out := runState(t, stateDecls+`
 [[step.check]]
@@ -684,6 +697,7 @@ found = `+foundFiles+`
 }
 
 func TestARejectedShellGateKeepsItsOutputsForItsUpdate(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "rejected")
 	code, st, out := runState(t, stateDecls+`
 [[step.code]]
@@ -721,6 +735,7 @@ found = `+foundFiles+`
 // The tools ask from an agent step of a run, whose state they may change,
 // so set and append reach the declaration check, not the read-only one.
 func TestTheStateToolsAndTheSpecNameAnUndeclaredEntryAlike(t *testing.T) {
+	t.Parallel()
 	for _, decls := range []string{stateDecls, ""} {
 		for _, req := range []stateRequest{
 			{Op: stateGet, Name: "nope"},
@@ -787,6 +802,7 @@ func (c *stateConv) Close() error               { return nil }
 // A turn about a failure, which the engine binds to a task holding the
 // state, is served by the session's state tools while it lasts.
 func TestTheStateToolsServeATurnAboutAFailure(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n"+stateDecls+"\n[[step.fix]]\nkind = \"agent\"\ndescription = \"Fixes.\"\nagent = { name = \"claude\" }\nbrief = \"brief.md\"\n"+claudeAgent), spec.Source{Dir: briefDir(t)})
 	if err != nil {
 		t.Fatal(err)

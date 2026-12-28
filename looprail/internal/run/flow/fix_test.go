@@ -90,6 +90,7 @@ func (f *fixFront) Ask(ctx context.Context, q engine.Question) (engine.Answer, e
 func (f *fixFront) Revise(q engine.Question) { f.revised <- q }
 
 func TestAFixStepIsOfTheRunOnly(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	marker, count := filepath.Join(work, "fixed"), filepath.Join(work, "count")
 	f := loadFile(t, fmt.Sprintf(`

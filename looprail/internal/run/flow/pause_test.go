@@ -48,6 +48,7 @@ func (a *stepRunner) Run(ctx context.Context, t *engine.Task) engine.Result {
 // pause while a nested step runs starts no nested step after it, the run's
 // record and front end hear the pause, and the run ends once resumed.
 func TestAPauseHoldsTheNestedSteps(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		path := filepath.Join(dir, name)

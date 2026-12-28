@@ -56,9 +56,10 @@ const wrapUpLine = "the turn passed 3/4 of its token budget"
 // wrap_up while it runs and its transcript says why; a context of 700 sets
 // nothing.
 func TestAnInvestigationPastThreeQuartersOfItsBudgetIsAskedToRespond(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Context: 800, Hang: true})
-	o := r.start(Config{TokenCap: 1000, TurnLimit: 2 * time.Second})
+	o := r.start(Config{TokenCap: 1000, TurnLimit: 300 * time.Millisecond})
 	ctx := context.Background()
 	done := make(chan struct{})
 	go func() {
@@ -98,11 +99,13 @@ func TestAnInvestigationPastThreeQuartersOfItsBudgetIsAskedToRespond(t *testing.
 // then reports a context over the cap, and once more then hangs past
 // max_turn_seconds: both keep their answer, as done turns.
 func TestAConcludedInvestigationKeepsItsResponsePastTheBudget(t *testing.T) {
+	t.Parallel()
 	for name, hang := range map[string]bool{"over the token cap": false, "over max_turn_seconds": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newFakeRun(t)
 			r.play(acptest.Play{When: "## Failure: ci", Calls: []acptest.PlayCall{r.respond("ci could not find its fixture.")}, Context: 5000, Window: 10000, Hang: hang})
-			resp, inv := investigateWith(t, r, Config{TokenCap: 1000, TurnLimit: 2 * time.Second})
+			resp, inv := investigateWith(t, r, Config{TokenCap: 1000, TurnLimit: 300 * time.Millisecond})
 			if resp == nil || resp.Verdict != engine.VerdictAnswer || resp.WhatHappened != "ci could not find its fixture." {
 				t.Errorf("the investigation answered %+v", resp)
 			}
@@ -120,6 +123,7 @@ func TestAConcludedInvestigationKeepsItsResponsePastTheBudget(t *testing.T) {
 // tokens of input and output against a cap of 10, with no context reported
 // and no response: it ended without a response, and did not run out.
 func TestTheEndOfTurnCheckCountsContextNotInputPlusOutput(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Reply: "Looking."})
 	resp, inv := investigateWith(t, r, Config{TokenCap: 10})
@@ -138,6 +142,7 @@ func TestTheEndOfTurnCheckCountsContextNotInputPlusOutput(t *testing.T) {
 // 1000 against a cap of 100000: 3/4 of the window is the limit, so the turn
 // runs out.
 func TestTheBudgetIsCappedByTheWindow(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Context: 800, Window: 1000, Hang: true})
 	resp, inv := investigateWith(t, r, Config{TokenCap: 100000})
@@ -153,6 +158,7 @@ func TestTheBudgetIsCappedByTheWindow(t *testing.T) {
 // passes the cap: the end of the message is in the response and in the
 // give-up event.
 func TestARanOutInvestigationKeepsItsLastWords(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	said := strings.Repeat("x", 3000) + " The cause: check.nu differs from looprail-dev on PATH."
 	r.play(acptest.Play{When: "## Failure: ci", Say: said, Context: 5000, Hang: true})
@@ -176,9 +182,10 @@ func TestARanOutInvestigationKeepsItsLastWords(t *testing.T) {
 // max_turn_seconds: the harness reports nothing of a cancelled turn, so its
 // give-up and investigation events say its tokens are unknown.
 func TestARanOutTurnRecordsUnknownTokens(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Hang: true})
-	resp, inv := investigateWith(t, r, Config{TurnLimit: 2 * time.Second})
+	resp, inv := investigateWith(t, r, Config{TurnLimit: 300 * time.Millisecond})
 	if resp == nil || resp.Verdict != engine.VerdictGiveUp || inv.Outcome != operator.OutcomeRanOut {
 		t.Fatalf("the investigation answered %+v, its turn %+v", resp, inv)
 	}
@@ -220,13 +227,14 @@ func (r *fakeRun) investigation() operator.TurnRecord {
 }
 
 // TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond hangs an
-// investigation with a max_turn_seconds of 2: at 1.5s its marker says
+// investigation with a limit of 300ms: at 225ms its marker says
 // wrap_up and its transcript says why. One that responded at once gets
 // neither.
 func TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Hang: true})
-	o := r.start(Config{TurnLimit: 2 * time.Second})
+	o := r.start(Config{TurnLimit: 300 * time.Millisecond})
 	ctx := context.Background()
 	done := make(chan struct{})
 	go func() {
@@ -236,13 +244,13 @@ func TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond(t *testing.T) {
 	waitfor.WaitFor(t, "the turn's marker to say wrap_up", r.wrappedUp)
 	<-done
 	o.End(ctx, 1)
-	if text := r.transcript(r.investigation().N); !strings.Contains(text, timeWrapUpLine+" (1.5s of 2s): its tools now ask it to respond") {
+	if text := r.transcript(r.investigation().N); !strings.Contains(text, timeWrapUpLine+" (0.225s of 0.3s): its tools now ask it to respond") {
 		t.Errorf("the transcript:\n%s", text)
 	}
 
 	r = newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Calls: []acptest.PlayCall{r.respond("ci could not find its fixture.")}, Hang: true})
-	o = r.start(Config{TurnLimit: 2 * time.Second})
+	o = r.start(Config{TurnLimit: 300 * time.Millisecond})
 	o.Investigate(ctx, engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}})
 	if r.wrappedUp() {
 		t.Error("a concluded turn's marker says wrap_up")
@@ -257,9 +265,10 @@ func TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond(t *testing.T) {
 // wrap-up and then responds: the turn ends done, with the tokens its
 // harness reported.
 func TestATurnThatRespondsAfterTheTimeWrapUpKeepsItsTokens(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Wait: r.gate, Calls: []acptest.PlayCall{r.respond("ci could not find its fixture.")}, Reply: "Found it."})
-	o := r.start(Config{TurnLimit: 6 * time.Second})
+	o := r.start(Config{TurnLimit: 300 * time.Millisecond})
 	ctx := context.Background()
 	responses := make(chan *engine.OperatorResponse, 1)
 	go func() {
@@ -288,6 +297,7 @@ func TestATurnThatRespondsAfterTheTimeWrapUpKeepsItsTokens(t *testing.T) {
 // says the failure once, and the armed retry then marks the turn. Once the
 // turn finished, a late retry marks nothing.
 func TestAFailedWrapUpMarkerWriteIsRetried(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f, err := operator.Open(dir)
 	if err != nil {

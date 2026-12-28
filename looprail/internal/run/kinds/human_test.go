@@ -26,6 +26,7 @@ func (a *askNobody) Ask(context.Context, engine.Question) (engine.Answer, error)
 // be options, or a file that is not there, fails the step without stopping
 // the run, so its failover applies, and nobody is asked.
 func TestAHumanStepFailsOnWhatItsInputNames(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte(`
 [metadata]
 spec_version = "`+spec.Version+`"

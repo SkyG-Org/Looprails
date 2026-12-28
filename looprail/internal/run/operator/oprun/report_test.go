@@ -25,6 +25,7 @@ import (
 // apart, and at most gen.max_reports, the end's left out. With both
 // triggers off a run has its first alone.
 func TestReportTurnsKeepTheirLimits(t *testing.T) {
+	t.Parallel()
 	g := userconfig.DefaultGen()
 	start := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
@@ -70,6 +71,7 @@ func TestReportTurnsKeepTheirLimits(t *testing.T) {
 // A report turn is due after the fifth update since the last started,
 // even before five minutes passed.
 func TestTheFifthUpdateMakesAReportDue(t *testing.T) {
+	t.Parallel()
 	g := userconfig.DefaultGen()
 	p := reportPlan{first: reportFirst, gap: reportGap, every: g.ReportEvery, after: g.ReportAfterUpdates, most: g.MaxReports}
 	start := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
@@ -85,6 +87,7 @@ func TestTheFifthUpdateMakesAReportDue(t *testing.T) {
 // What counts as an update is a step or an item, nested ones included,
 // that passed, failed, was retried or was sent back.
 func TestWhatCountsAsAnUpdate(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	for _, c := range []struct {
 		ev  engine.Event
@@ -157,6 +160,7 @@ func notesIn(t *testing.T, dir string) int {
 // before it. Each report is an operator event of its own, and the run's
 // end takes one more.
 func TestAReportTurnRevisesFromTheNotesSinceTheLast(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	r.play(
@@ -205,6 +209,7 @@ func TestAReportTurnRevisesFromTheNotesSinceTheLast(t *testing.T) {
 
 // A request that opens inside a nested looprail makes a report due.
 func TestARequestInANestedLooprailMakesAReportDue(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	o := r.start(Config{ReportFirst: time.Hour})
@@ -224,6 +229,7 @@ func TestARequestInANestedLooprailMakesAReportDue(t *testing.T) {
 // childOperator names it, gets its note: by rule for a clean pass, and in a
 // note turn for any other end.
 func TestAStepOfANestedLooprailGetsANote(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: headRunStarted, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
@@ -252,6 +258,7 @@ func TestAStepOfANestedLooprailGetsANote(t *testing.T) {
 // A report turn that runs as the run ends is ended with it, and the end's
 // own report runs after it.
 func TestAReportTurnRunningAsTheRunEndsEndsWithIt(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	// A new session's first prompt holds the brief, whose "Progress
@@ -289,7 +296,8 @@ func TestAReportTurnRunningAsTheRunEndsEndsWithIt(t *testing.T) {
 // after theirs, so it lands all the same, and the exit is at most one note
 // turn and one report turn later.
 func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
-	const noteLimit, reportLimit = time.Second, 10 * time.Second
+	t.Parallel()
+	const noteLimit, reportLimit = 150 * time.Millisecond, 10 * time.Second
 	r := newFakeRun(t)
 	r.reports = true
 	r.play(
@@ -348,6 +356,7 @@ func (r *fakeRun) writeDesign() {
 // under which part of the run; with none off it, the prompt asks for no
 // redraw.
 func TestStepsOffThePictureMakeAReportDue(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	o := r.start(Config{ReportFirst: time.Hour})
 	defer o.End(context.Background(), 0)
@@ -379,6 +388,7 @@ func TestStepsOffThePictureMakeAReportDue(t *testing.T) {
 // failed stays live, a gate whose rejection sends the run back does not,
 // and a step that runs no looprail is live while one of its items is.
 func TestTheOperatorCountsLiveStepsAsThePage(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	o := r.start(Config{ReportFirst: time.Hour})
 	defer o.End(context.Background(), 0)
@@ -416,6 +426,7 @@ func TestTheOperatorCountsLiveStepsAsThePage(t *testing.T) {
 // running longest. A step that asks a person or failed is in what asks a
 // person, so it is never off the picture.
 func TestTheOperatorCountsThePagesAgentStep(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	o := r.start(Config{ReportFirst: time.Hour})
 	defer o.End(context.Background(), 0)
@@ -449,6 +460,7 @@ func TestTheOperatorCountsThePagesAgentStep(t *testing.T) {
 // minute between report turns and for the redraw limit since the scene
 // was drawn, and none is due once the run took its most.
 func TestAReportDueOffThePictureKeepsTheLimits(t *testing.T) {
+	t.Parallel()
 	p := reportPlan{first: reportFirst, gap: reportGap, most: 2}
 	at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	if soon, ok := p.soon(at, at, 3*time.Minute, 1); !ok || !soon.Equal(at.Add(3*time.Minute)) {
@@ -465,6 +477,7 @@ func TestAReportDueOffThePictureKeepsTheLimits(t *testing.T) {
 // The same looprail run twice: the second run's first report prompt holds
 // its design and nothing of the first run's scene.
 func TestASecondRunStartsFromABlankSlate(t *testing.T) {
+	t.Parallel()
 	var firsts []string
 	for i := range 2 {
 		r := newFakeRun(t)
@@ -495,6 +508,7 @@ func TestASecondRunStartsFromABlankSlate(t *testing.T) {
 // at most once gen.agent_report_minutes after the last, and none for that
 // trigger while it wrote nothing new; with 0 the trigger is off.
 func TestTheAgentsWordsMakeAReportDue(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	last := start.Add(reportFirst)
 	p := reportPlan{first: reportFirst, gap: reportGap, every: 5 * time.Minute, agent: 2 * time.Minute, most: 60}
@@ -526,6 +540,7 @@ func TestTheAgentsWordsMakeAReportDue(t *testing.T) {
 // started, and leaves the step not quiet. A call with no result past its
 // quiet_ok makes one due, and so does the call's end.
 func TestAnAgentsSilenceMakesAReportDue(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	o := r.start(Config{ReportFirst: time.Hour})

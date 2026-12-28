@@ -136,6 +136,7 @@ func seatOperator(cfg oprun.Config, got chan<- *oprun.Operator) func(OperatorSea
 }
 
 func TestTheOperatorNotesTheRunAndEachStep(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	r.play(
 		acptest.Play{When: "## Run started", Calls: []acptest.PlayCall{r.note("", "The run started.")}},
@@ -207,8 +208,10 @@ run = ["true"]
 // the flag features.gen: off, it writes no report, and on, its run's end
 // takes the last one.
 func TestTheOperatorReportsOnlyWithTheGenFlag(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{false, true} {
 		t.Run(fmt.Sprintf("gen=%v", on), func(t *testing.T) {
+			t.Parallel()
 			r := newOpRun(t)
 			line := `{"v":1,"title":"Done","body":[]}`
 			report, err := json.Marshal(operator.Entry{Kind: operator.EntryReport, Report: []byte(line)})
@@ -306,6 +309,7 @@ func (s investigating) Run(ctx context.Context, t *engine.Task) engine.Result {
 }
 
 func TestTheOperatorInvestigatesAFailureOnce(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	proposal := filepath.Join(r.dir, operator.Dir, "proposals", "1.toml")
 	r.play(
@@ -406,16 +410,18 @@ type runnerFunc func(context.Context, *engine.Task) engine.Result
 func (f runnerFunc) Run(ctx context.Context, t *engine.Task) engine.Result { return f(ctx, t) }
 
 func TestAnInvestigationThatRunsOutGivesUp(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		cfg  oprun.Config
 		play acptest.Play
 		// slow is a turn long enough to see its slot held.
 		slow bool
 	}{
-		"over max_turn_seconds": {cfg: oprun.Config{TurnLimit: 2 * time.Second}, play: acptest.Play{When: "## Failure: ci", Hang: true}, slow: true},
+		"over max_turn_seconds": {cfg: oprun.Config{TurnLimit: 300 * time.Millisecond}, play: acptest.Play{When: "## Failure: ci", Hang: true}, slow: true},
 		"over the token cap":    {cfg: oprun.Config{TokenCap: 1000}, play: acptest.Play{When: "## Failure: ci", Context: 5000, Hang: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newOpRun(t)
 			r.play(acptest.Play{When: tc.play.When, Context: tc.play.Context, Hang: true, Calls: []acptest.PlayCall{
 				r.journal("script_write", operator.Entry{Kind: operator.EntryScriptWritten, Script: &operator.ScriptEffect{Name: "count"}}),
@@ -483,6 +489,7 @@ run = ["true"]
 }
 
 func TestAnOperatorThatFailsToStartLeavesTheRunAlone(t *testing.T) {
+	t.Parallel()
 	const steps = `
 [[step.ci]]
 kind = "shell"
@@ -525,6 +532,7 @@ run = ["exit 3"]
 }
 
 func TestTheRunsTokensAreTheSameWithTheOperatorOnAndOff(t *testing.T) {
+	t.Parallel()
 	tokens := map[bool]*engine.Tokens{}
 	for _, on := range []bool{false, true} {
 		r := newOpRun(t)
@@ -568,6 +576,7 @@ command = %s
 }
 
 func TestAQuietStepGetsAStuckCheck(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	r.play(acptest.Play{When: "## Stuck check: slow", Calls: []acptest.PlayCall{r.note("slow", "slow has said nothing.")}})
 	f := r.file(`
@@ -638,6 +647,7 @@ func (f *operatorFront) statuses() []engine.OperatorEvent {
 // other, under a short status_every, and finds an update posted while each
 // runs: recorded in the run's log and its state, and heard by the front.
 func TestARunPostsAStatusUpdateWhileAStepRuns(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	s := operator.Status{Time: time.Now().UTC(), Headline: "Coding.", Confidence: operator.ConfidenceMedium}
 	line, err := json.Marshal(s)
@@ -701,6 +711,7 @@ run = ["true"]
 }
 
 func TestAskAndReflect(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	r.play(
 		acptest.Play{When: "## Question", Calls: []acptest.PlayCall{r.journal("respond", operator.Entry{Kind: operator.EntryResponse,
@@ -802,11 +813,13 @@ headers = { Authorization = "Bearer {{ env.OPRUN_TOKEN }}" }
 }
 
 func TestNoOperatorStartsWithoutAnEnabledTable(t *testing.T) {
+	t.Parallel()
 	for name, table := range map[string]string{
 		"no table":        "",
 		"enabled = false": "[operator]\nenabled = false\nagent = { name = \"ops\" }\n",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newOpRun(t)
 			r.play()
 			f := r.file(table + `
@@ -887,6 +900,7 @@ func runStartedTurn(t *testing.T, folder *operator.Folder) string {
 // continues the stopped run, whose title comes from the run folder before
 // the operator sets one again.
 func TestTheOperatorTitlesTheRunAndAResumeKeepsIt(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	const title = "Fix flaky trail test"
 	r.play(acptest.Play{When: "## Run started", Calls: []acptest.PlayCall{
@@ -1104,6 +1118,7 @@ headers = { Authorization = "Bearer {{ env.OPRUN_TOKEN }}" }
 // turn as current with no start while it waits for the slot, and a Stop by
 // its id stops it there.
 func TestATurnStartingIsCurrentAndStops(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	r.play()
 	f := r.file(`

@@ -94,7 +94,6 @@ func runAgentsOn(t *testing.T, runners map[string]engine.Runner, text string, fl
 // engine before it runs.
 func runEngine(t *testing.T, runners map[string]engine.Runner, text string, flags map[string][]string, prepare func(*spec.File) error, configure func(*engine.Engine), answers ...string) agentRun {
 	t.Helper()
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	dir := t.TempDir()
 	prompts := filepath.Join(dir, "prompts")
 	for name, f := range flags {
@@ -194,6 +193,7 @@ command = %FIX
 )
 
 func TestAgentOutputsMatch(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "small,big", "-reply", `{"message":"fixed it"}`}})
 	st := r.st.get("code")
 	if r.code != 0 || st.Status != engine.Passed || st.Outputs["message"] != "fixed it" {
@@ -226,6 +226,7 @@ func TestAgentOutputsMatch(t *testing.T) {
 }
 
 func TestAgentStartsTheHarnessItsProviderNames(t *testing.T) {
+	t.Parallel()
 	text := "\n[harnesses.fake]\ncommand = %CODE\n" + strings.Replace(codeStep, "command = %CODE", `provider = "fake"`, 1)
 	r := runAgents(t, text, map[string][]string{"CODE": {"-models", "small,big", "-reply", `{"message":"fixed it"}`}})
 	if st := r.st.get("code"); r.code != 0 || st.Status != engine.Passed || len(r.prompts) != 1 {
@@ -234,6 +235,7 @@ func TestAgentStartsTheHarnessItsProviderNames(t *testing.T) {
 }
 
 func TestAgentOutputsMismatch(t *testing.T) {
+	t.Parallel()
 	for name, reply := range map[string]string{
 		"too long":   `{"message":"this is far too long"}`,
 		"wrong type": `{"message":5}`,
@@ -242,6 +244,7 @@ func TestAgentOutputsMismatch(t *testing.T) {
 		"no JSON":    `all done`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "big", "-reply", reply}})
 			st := r.st.get("code")
 			if r.code != 1 || st.Status != engine.Failed || st.Outcome != "" {
@@ -255,6 +258,7 @@ func TestAgentOutputsMismatch(t *testing.T) {
 }
 
 func TestAgentAsksAgainForJSONItCannotUse(t *testing.T) {
+	t.Parallel()
 	calls := filepath.Join(t.TempDir(), "calls")
 	replies := strings.Join([]string{"Done.\n```json\n{\"message\": \"fixed it\",\n}\n```", `{"message": 5}`, `{"message": "fixed it"}`}, acptest.ReplySeparator)
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "big", "-calls", calls, "-replies", replies}})
@@ -279,6 +283,7 @@ func TestAgentAsksAgainForJSONItCannotUse(t *testing.T) {
 }
 
 func TestAgentFailsWhenAskingAgainForJSONDoesNotHelp(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "big", "-reply", "all done"}})
 	st := r.st.get("code")
 	if r.code != 1 || st.Status != engine.Failed || !strings.Contains(st.Error, "does not end with a JSON object") || !strings.Contains(st.Error, "still after asking 2 times") {
@@ -290,6 +295,7 @@ func TestAgentFailsWhenAskingAgainForJSONDoesNotHelp(t *testing.T) {
 }
 
 func TestLastJSONSaysWhyItsJSONDoesNotParse(t *testing.T) {
+	t.Parallel()
 	_, err := LastJSON("Found two.\n```json\n{\"findings\": [{\"title\": \"a\",\n}]}\n```")
 	if err == nil || !errors.Is(err, errNoJSON) || !strings.Contains(err.Error(), "its JSON does not parse: invalid character '}'") {
 		t.Errorf("err %v", err)
@@ -300,6 +306,7 @@ func TestLastJSONSaysWhyItsJSONDoesNotParse(t *testing.T) {
 }
 
 func TestAgentModelNotApplied(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "small,big", "-no-apply", "-reply", `{"message":"x"}`}})
 	st := r.st.get("code")
 	if st.Status != engine.Failed || !strings.Contains(st.Error, "model big was not applied") {
@@ -323,6 +330,7 @@ findings = { description = "The findings.", schema = { type = "array" } }
 ` + reviewAgent
 
 func TestAgentGate(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, reviewStep, map[string][]string{"REVIEW": {"-reply", `{"verdict":"no blockers","findings":[{"n":1}]}`}})
 	st := r.st.get("review")
 	if r.code != 0 || !st.Accepted || st.Outputs["verdict"] != "no blockers" {
@@ -346,6 +354,7 @@ func TestAgentGate(t *testing.T) {
 }
 
 func TestAgentGateMayMakeAnyCallForNow(t *testing.T) {
+	t.Parallel()
 	for _, flags := range [][]string{{"-edit"}, {"-ask", "execute"}, {"-ask", "other"}} {
 		r := runAgents(t, reviewStep, map[string][]string{"REVIEW": append(flags, "-reply", `{"verdict":"no blockers","findings":[]}`)})
 		if st := r.st.get("review"); st.Status != engine.Passed || !st.Accepted || len(r.asks) != 0 {
@@ -358,6 +367,7 @@ func TestAgentGateMayMakeAnyCallForNow(t *testing.T) {
 }
 
 func TestAgentReportsTokens(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, reviewStep, map[string][]string{"REVIEW": {"-context", "4321", "-reply", `{"verdict":"no blockers","findings":[]}`}})
 	if got := r.st.get("review").Tokens; got == nil || *got != (engine.Tokens{In: 110, Out: 5}) {
 		t.Errorf("tokens %+v", got)
@@ -377,8 +387,10 @@ var limitCases = map[string][]string{
 }
 
 func TestAgentLimited(t *testing.T) {
+	t.Parallel()
 	for name, flags := range limitCases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := runAgents(t, `
 [[step.code]]
 kind = "agent"
@@ -410,6 +422,7 @@ on_fail = "code"
 }
 
 func TestAgentCrashIsNotLimited(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "big", "-crash"}})
 	st := r.st.get("code")
 	if st.Status != engine.Failed || st.Outcome != "" || !strings.Contains(st.Error, "the harness exited") {
@@ -418,6 +431,7 @@ func TestAgentCrashIsNotLimited(t *testing.T) {
 }
 
 func TestPromptDescribesListItems(t *testing.T) {
+	t.Parallel()
 	s := &spec.Step{Kind: spec.KindAgentGate, Accept: "ok", Out: map[string]*spec.Declaration{
 		"verdict": schemaDecl(t, map[string]any{"type": "string"}),
 		"findings": schemaDecl(t, map[string]any{"type": "array", "items": map[string]any{
@@ -436,6 +450,7 @@ func TestPromptDescribesListItems(t *testing.T) {
 }
 
 func TestPromptShowsOutputDescriptions(t *testing.T) {
+	t.Parallel()
 	s := &spec.Step{Kind: spec.KindAgent, Out: map[string]*spec.Declaration{
 		"summary": schemaDecl(t, map[string]any{"type": "string"}),
 		"n":       schemaDecl(t, map[string]any{"type": "integer"}),
@@ -530,6 +545,7 @@ func lines(t *testing.T, path string) int {
 }
 
 func TestReviewLoopFixesThenPasses(t *testing.T) {
+	t.Parallel()
 	r, reviews, fixes := runReviewLoop(t, blockers, `{"verdict": "no blockers", "findings": []}`)
 	if r.code != 0 || reviews != 2 || fixes != 2 || len(r.asks) != 0 {
 		t.Fatalf("exit %d, %d reviews, %d fixes, asks %+v\n%s", r.code, reviews, fixes, r.asks, r.output)
@@ -546,6 +562,7 @@ func TestReviewLoopFixesThenPasses(t *testing.T) {
 }
 
 func TestReviewLoopStopsAtTheCapAndAsks(t *testing.T) {
+	t.Parallel()
 	r, reviews, fixes := runReviewLoop(t, blockers)
 	if reviews != 3 || fixes != 6 {
 		t.Fatalf("%d reviews, %d fixes\n%s", reviews, fixes, r.output)
@@ -562,6 +579,7 @@ func TestReviewLoopStopsAtTheCapAndAsks(t *testing.T) {
 }
 
 func TestAgentEnv(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("LOOPRAIL_TEST_KEPT", "kept")
 	t.Setenv("WF_TEST_SHADOW", "old")
 	envFile := filepath.Join(t.TempDir(), "env")
@@ -609,6 +627,7 @@ env = { FAKE_RELAY = "http://relay", EMPTY = "", WF_TEST_SHADOW = "new", GOCACHE
 }
 
 func TestKindsEnvIsReserved(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{OutputsEnv, CurrentRunDirEnv} {
 		if !spec.EnvReserved(name) {
 			t.Errorf("%s, which looprail sets itself, is not reserved for a step's env", name)
@@ -617,6 +636,7 @@ func TestKindsEnvIsReserved(t *testing.T) {
 }
 
 func TestARetriedAgentGetsTheErrorAndTheFeedback(t *testing.T) {
+	t.Parallel()
 	r := runAgentsAnswering(t, `
 [[step.code]]
 kind = "agent"
@@ -647,6 +667,7 @@ message = { description = "The message.", schema = { type = "string" } }
 }
 
 func TestARetriedShellStepRunsAgain(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "marker")
 	r := runAgentsAnswering(t, fmt.Sprintf(`
 [[step.ci]]
@@ -684,6 +705,7 @@ func (f *failingOver) Run(ctx context.Context, t *engine.Task) engine.Result {
 // session of the run between AskPrompt and RetryPrompt, on its first run and
 // on a failover, and a step with none gets the prompt it got before.
 func TestAnAgentStepGetsTheQuestionsAlreadyAnswered(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n"+strings.ReplaceAll(codeStep, "%CODE", `["fake-acp"]`)), spec.Source{Dir: briefDir(t)})
 	if err != nil {
 		t.Fatal(err)
@@ -743,6 +765,7 @@ func TestAnAgentStepGetsTheQuestionsAlreadyAnswered(t *testing.T) {
 }
 
 func TestRetryPrompt(t *testing.T) {
+	t.Parallel()
 	if got := RetryPrompt(nil); got != "" {
 		t.Errorf("no retry: %q", got)
 	}
@@ -759,6 +782,7 @@ func TestRetryPrompt(t *testing.T) {
 // harness reports nothing of the cancelled turn, so the step's usage.json,
 // its result's usage and the run's tokens say they are unknown.
 func TestATimedOutAgentStepRecordsUnknownTokens(t *testing.T) {
+	t.Parallel()
 	play := filepath.Join(t.TempDir(), "play.json")
 	acptest.WritePlays(t, play, acptest.Plays{Plays: []acptest.Play{{When: "Fix issue", Context: 4321, Hang: true}}})
 	runners := Runners()

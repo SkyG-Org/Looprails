@@ -129,6 +129,7 @@ channel = {
 `
 
 func TestAliasesListTheLooprailsWithTheirInputs(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	release := writeLooprail(t, project, "release.toml", looprailText("release", "Cuts a release.", releaseInputs))
 	writeLooprail(t, project, "bad.toml", "[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"bad\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ inputs.tag }}\"]\n")
@@ -180,6 +181,7 @@ func TestAliasesListTheLooprailsWithTheirInputs(t *testing.T) {
 }
 
 func TestAliasSchemaTakesRunIDAloneOrTheRequiredInputs(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	writeLooprail(t, project, "release.toml", looprailText("release", "Cuts a release.", releaseInputs))
 	writeLooprail(t, project, "tidy.toml", looprailText("tidy", "Tidies.", ""))
@@ -220,6 +222,7 @@ func TestAliasSchemaTakesRunIDAloneOrTheRequiredInputs(t *testing.T) {
 }
 
 func TestAliasProjectShadowsHomeAndGlobalUsesHome(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	mine := writeLooprail(t, project, "release.toml", looprailText("release", "Project release.", ""))
 	theirs := writeLooprail(t, home, "release.toml", looprailText("release", "Home release.", ""))
@@ -243,6 +246,7 @@ func TestAliasProjectShadowsHomeAndGlobalUsesHome(t *testing.T) {
 }
 
 func TestAliasesFollowTheFolder(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	h := startAliases(t, project, home, false)
 	if got := h.aliasNames(); len(got) != 0 {
@@ -295,6 +299,7 @@ func TestAliasesFollowTheFolder(t *testing.T) {
 }
 
 func TestAliasNeverReplacesABuiltIn(t *testing.T) {
+	t.Parallel()
 	for _, name := range toolNames {
 		if strings.HasPrefix(name, AliasPrefix) {
 			t.Errorf("the built-in %s starts with the alias prefix", name)
@@ -308,6 +313,7 @@ func TestAliasNeverReplacesABuiltIn(t *testing.T) {
 }
 
 func TestAliasRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	writeLooprail(t, project, "release.toml", looprailText("release", "Cuts a release.", releaseInputs))
 	h := startAliases(t, project, home, false)
@@ -328,6 +334,7 @@ func TestAliasRefusesBadArguments(t *testing.T) {
 }
 
 func TestAliasNameIsNeverBareOrShared(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 200)
 	names := []string{"!!!", "ünï", long + "x", long + "y", "release"}
 	seen := map[string]string{}
@@ -350,6 +357,7 @@ func TestAliasNameIsNeverBareOrShared(t *testing.T) {
 }
 
 func TestAliasBrokenProjectFileShadowsHome(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	broken := writeLooprail(t, project, "release.toml", "[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"release\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ inputs.tag }}\"]\n")
 	theirs := writeLooprail(t, home, "release.toml", looprailText("release", "Home release.", ""))
@@ -363,6 +371,7 @@ func TestAliasBrokenProjectFileShadowsHome(t *testing.T) {
 }
 
 func TestAliasInputsAreTheirSchemasWithDescriptionAndDefault(t *testing.T) {
+	t.Parallel()
 	project, home := t.TempDir(), t.TempDir()
 	writeLooprail(t, project, "mix.toml", looprailText("mix", "Mixes.", `
 [inputs.static]
@@ -406,6 +415,7 @@ dry = { description = "Only show.", schema = { type = "boolean" }, default = fal
 }
 
 func TestInputSchemaKeepsAnArraySchemaAsWritten(t *testing.T) {
+	t.Parallel()
 	table := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	got := inputSchema([]std.Field{{Name: "tags", Description: "Labels.", Schema: table}})
 	prop := got["properties"].(map[string]any)["tags"].(map[string]any)

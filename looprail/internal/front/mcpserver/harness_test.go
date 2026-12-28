@@ -20,6 +20,7 @@ import (
 // are replies of the run; an input's text goes to the form's intake, and
 // never into the run's replies.
 func TestASignInToHarnessesTakesMethodInputAndSkip(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var typed []events.AuthorizeChoice
 	var run *scriptedRun

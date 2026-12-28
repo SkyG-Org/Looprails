@@ -144,6 +144,7 @@ func structured(t *testing.T, res *mcp.CallToolResult) any {
 // capability says a client may subscribe to them and be told the list
 // changed.
 func TestTheResourcesNameEveryPartOfARun(t *testing.T) {
+	t.Parallel()
 	runs := recordedRuns(t)
 	_, cs := resourceSession(t, newFakeRuns(runs...), 0)
 	caps := cs.InitializeResult().Capabilities.Resources
@@ -214,10 +215,12 @@ func TestTheResourcesNameEveryPartOfARun(t *testing.T) {
 // that of get_looprail_events, and every run that of the listing. Foreign
 // runs and the server's own are read the same way.
 func TestARunResourceIsTheJSONOfItsTool(t *testing.T) {
+	t.Parallel()
 	runs := recordedRuns(t)
 	_, cs := resourceSession(t, newFakeRuns(runs...), 0)
 	for _, f := range runs {
 		t.Run(f.ID, func(t *testing.T) {
+			t.Parallel()
 			status := callTool(t, cs, "get_looprail_status", map[string]any{"run_id": f.ID, "wait_seconds": 0})
 			if got, want := asValue(t, readText(t, cs, RunURI+f.ID)), structured(t, status); !reflect.DeepEqual(got, want) {
 				t.Errorf("the run's resource differs from its status:\n%v\n%v", got, want)
@@ -244,6 +247,7 @@ func TestARunResourceIsTheJSONOfItsTool(t *testing.T) {
 // Each part of a run reads what the run has, and a part the run does not
 // have is a resource-not-found error that names it.
 func TestEachPartOfARecordedRunReads(t *testing.T) {
+	t.Parallel()
 	// The foreach run, with a [state] and an output log of its own.
 	foreach := appendedRun(t, "foreach", `{"event":"state","run":"","values":{"n":1},"change":{"step":"plan","loop":1,"op":"set","name":"n","at":"2026-11-24T23:42:26Z"}}`)
 	// The passed run, with a looprail step w on its second loop, whose
@@ -368,6 +372,7 @@ func appendedRun(t *testing.T, from string, lines ...string) string {
 // resources/list pages the runs with a cursor, and following it lists each
 // run once, newest first.
 func TestResourcesListPagesTheRuns(t *testing.T) {
+	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join(parityData, "passed"))
 	if err != nil {
 		t.Fatal(err)
@@ -425,6 +430,7 @@ func TestResourcesListPagesTheRuns(t *testing.T) {
 // subscriptions/listen stream of the latest protocol, which subscribes
 // once the stream is open and unsubscribes once it ends.
 func TestAClientSubscribesToEachResource(t *testing.T) {
+	t.Parallel()
 	uris := []string{RunsURI, GuideURI}
 	for _, r := range RunResources() {
 		u := strings.NewReplacer("{id}", "foreach", "{+path}", "rollout[1]", "{request}", "q1", "{+key}", "w@1[0]", "{turn}", "1", "{+step}", "plan").Replace(r.URITemplate)
@@ -433,6 +439,7 @@ func TestAClientSubscribesToEachResource(t *testing.T) {
 	ctx := context.Background()
 	for _, version := range []string{"2025-11-25", ""} {
 		t.Run(cmp.Or(version, "latest"), func(t *testing.T) {
+			t.Parallel()
 			s, cs := resourceSessionAt(t, newFakeRuns(recordedRuns(t)...), 0, version)
 			for _, u := range uris {
 				if err := cs.Subscribe(ctx, &mcp.SubscribeParams{URI: u}); err != nil {
@@ -484,6 +491,7 @@ func (r brokenRuns) Runs(id string) ([]Facts, error) {
 // A run that cannot be read is an internal error that says why, not a run
 // the server does not know.
 func TestAnUnreadableRunIsAnInternalError(t *testing.T) {
+	t.Parallel()
 	_, cs := resourceSession(t, brokenRuns{newFakeRuns(recordedRuns(t)...)}, 0)
 	for _, part := range []string{"", "/steps", "/events"} {
 		uri := RunURI + "passed" + part

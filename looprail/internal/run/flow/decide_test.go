@@ -7,6 +7,7 @@ import (
 )
 
 func TestDecideWithNoCheckpoint(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, c := range []struct {
 		name  string
