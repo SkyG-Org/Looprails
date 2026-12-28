@@ -11,7 +11,7 @@ migration:
 
 ## Motivation
 
-Agent and agent-gate steps need to say which agent they prompt and with what. One step may want a fresh harness of its own; several may want to share one session, so the reviewer remembers the code it read, and fall back to another model when the first will not start or a live row hits a usage limit or another provider failure. The prompt itself is long text that belongs in a file of its own, checked like any template.
+Agent and agent-gate steps need to say which agent they prompt and with what. One step may want a fresh harness of its own; several may want to share one session, so the reviewer remembers the code it read, and fall back to another model when the first will not start or a live row hits a usage limit or another provider error. The prompt itself is long text that belongs in a file of its own, checked like any template.
 
 ## Specification
 
@@ -22,7 +22,7 @@ Agent and agent-gate steps need to say which agent they prompt and with what. On
   - A claude-agent-acp row's `model` may be a versioned id, `claude-<family>-<version>` or `<family>-<version>`, of the family `opus`, `sonnet` or `haiku`.
   - A provider is an ACP harness, or a backend looprail calls itself (`openrouter`, `openai`, `openai-compatible`, `ollama`, `goinfer` or `commandcode`).
   - A `commandcode` row cannot use `typesafe/jev` or `typesafe/jev-<version>`. These are decision models.
-  - Use the first row that starts. On a usage limit, or another provider failure that [LRP-0039](#lrp-0039-provider-errors-switch-llm-rows) covers, the agent may continue with the next available row and the original brief plus the failure. All named agents skip rows with the exhausted `provider`, `model` and `command` combination for the rest of the run.
+  - Use the first row that starts. On a usage limit, or another provider error that [LRP-0039](#lrp-0039-provider-errors-switch-llm-rows) covers, the agent may continue with the next available row and the original brief plus the failure. All named agents skip rows with the exhausted `provider`, `model` and `command` combination for the rest of the run.
   - A row pinned for the run never switches. After the last row, failover applies as [LRP-0022](#lrp-0022-failure).
 - A step that names an agent sets neither `provider`, `command`, `model` nor `lifetime`. Every named agent must be named by a step, here or in a looprail this one runs, and a looprail that defines the name again must define it the same.
 - `brief` is the path of the step's prompt, relative to the looprail file. It is read at load, its references are checked, and its text, rendered as plain text, is the prompt.
