@@ -43,3 +43,10 @@ result-*
 # Python bytecode
 __pycache__/
 *.pyc
+
+.opencode
+.pi
+.claude
+.codex
+.grok
+.commandcode
