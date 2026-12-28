@@ -20,7 +20,7 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `dom.d.ts` | What `dom.js` gives a strict `*.component.ts` suite: `page`, `live`, `ship`, `fixtures`, and the types `Case`, `Ship` and `ComponentWindow`. |
 | `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts`, `dom.d.ts`, `**/*.test.ts` and `**/*.component.ts` against emitted page declarations and `@types/node`. |
 
-Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
+Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/` and `expert/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` and `render/testdata/checks/tsconfig.json` include their own `**/*.ts` plus the testkit's `**/*.ts`.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
@@ -39,6 +39,7 @@ Each page file is a script, not a module, and puts what it exports in a namespac
 
 - Each file of `common/` and `expert/` declares one namespace, `looprail.<name>`, named for what it does, with no `live` prefix: `live-control.ts` is `looprail.control`, `live-answer.ts` `looprail.answer`, `page/line.ts` `looprail.pageLine`. Two files may add to one namespace, as `page/design.ts` and `state/live-design.ts` do to `looprail.design`, but one file opens it once.
 - A script builds its elements with `looprail.dom` (`common/dom.ts`): `el(tag, attrs, ...children)` makes an element, its properties, classes, `dataset`, attributes, style and listeners typed by its tag, and writes every string child as text; `frag(...children)` makes a fragment, so a part is drawn in one repaint with `replaceChildren(frag(...))`. Nothing it is given is parsed as markup, so it needs no escape. `looprail.markup` is left for HTML a server or markdown-it rendered, and for the markup and SVG the views still build as strings ([the lint](../lint/README.md)).
+- What a script decides with no page under it goes in a pure module beside it, `live-<name>-model.ts`, under `looprail.<name>Model`, with its own `*.test.ts`. It reads no document, and loads right before the script that draws with it, since `-` sorts before `.`. The Simple page carries it when it carries that script (`simpleScripts`). They are `notes/live-notes-model.ts`, `confirm/live-confirm-model.ts` and `live-migrate-model.ts`, and `requests/live-requests-model.ts`, `live-ask-model.ts` and `live-grid-model.ts`, which adds to `looprail.grid`.
 - `looprail.dom` narrows what the DOM gives, so a script asks rather than casts: `asElement(x, Kind?)`, `asInput`, `target(e)`, `closest`, `one` and `all` give elements of a type, `data(e, key)` a data- attribute as a string, and `isRecord` says a value is a plain object.
 
 - `tsc` 7, which the dev shell pins at 7.0.2, has no `amd` or `system` for `--module`, so the files cannot be modules joined by a loader.
@@ -156,7 +157,7 @@ Set `LOOPRAIL_BROWSER_REPLAY` to a comma-separated list for one uncached run. Ea
 LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Components)$' ./internal/front/render
 ```
 
-- The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
+- The Expert groups are `core`, `records`, `state-history`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
 - The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
 
@@ -209,7 +210,7 @@ The browser cases are in `web/simple/page_test.go`. The replacements are in `sim
 
 #### Expert
 
-The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Records, Trail and Keys, `state.toml` for history and `ship.toml` for the other cases. Trail and Keys run at both widths.
+The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Records, Trail and Keys, `state.toml` for history, `waits.toml` for the wait steps and `ship.toml` for the other cases. Its fixture `undesigned` serves `ship.toml` with the design held back as `window.heldDesign`, for the offer to update the files. Trail and Keys run at both widths.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
@@ -222,16 +223,13 @@ The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.to
 | `live-state-history.js`, eviction after 50,000 records | State history, missing count and window | Visible truncated history | Review, double the page limit. Both failed on missing truncation. |
 | `live-trail.js`, quiet items, grouping and bound after expansion | Trail, fold and expand | Grouping, scrolling, raw value dialog and initial bound | Reverse groups or raise the budget to 600. Both failed. Review phone expansion exposed 500 browser and 498 component rows. |
 | `live-keys.js`, bracket movement | Keys, next and previous episode | Search, G, scrolling and dispatch | Review, reverse the ] direction. Both failed on the first episode move. Both also caught G going to row zero. |
-| `live-requests.js`, c2 Start over | `requests/ship.component.js`, checkpoint | c1 Continue and real reply journey | Send continue true. Both failed on c2. |
-| `live-requests.js`, identity, refusal and handoff | `requests/ship.component.js`, refused reply and late success | q1 submit, refuse, reopen and resubmit, q6/q7 handoff, focus and Tab | Wrong id, cleared draft or late success closing the next request. Both failed on each fault. |
-| `live-ask.js`, a1 confirmation, a2 choice and a4 form | `requests/ship.component.js`, agent choices | All cases, including forms, proposals, attachments, validation, focus and reopening | Send pg instead of lite or count 4 instead of 3. Both failed. |
-| `live-ask-human.js`, h1 selected options, h2 default and h3 text | `requests/ship.component.js`, human answers | All cases, including file link, group order and first focus | Reverse d, b. Both failed. |
-| `live-confirm.js`, c4 required field and blocked Start | `confirm/ship.component.js`, required inputs | Other validation, native controls and handoff | Change is required to required. Both failed on c4. |
-| `live-confirm.js`, c2 edits, payload, busy state and refusal | `confirm/ship.component.js`, edited review | Start, Cancel, command line, scrolling and handoff | Duplicate Start, corrupt payload or clear the refused limit. Both failed on each fault. |
+| `live-requests.js`, every request, the failure bar and modal, handoffs and `looprail-answer` | `requests/requests.component.ts` and `ship.component.js`; rows, payloads and the next request in `live-requests-model.test.ts` | `testdata/checks/requests.ts`: inert page, focus back on Esc, feet in view, slim failure row, output at its end, Tab trap, contrast in both themes | No faulty script compared; a forced failure showed each case runs to its end. |
+| `live-ask.js` and `live-ask-human.js`, every kind, grids, the JSON editor, files, proposals and refusals | `requests/ask.component.ts` and `ship.component.js`; options, defaults and answers in `live-ask-model.test.ts`, cells in `live-grid-model.test.ts` | `testdata/checks/ask.ts`: the value viewer, a native `:modal` over the request modal, which Esc closes alone | No faulty script compared; a forced failure showed each case runs to its end. |
+| `live-confirm.js`, the review, its sections, edits, refusals, command line, inputs and handoffs | `confirm/confirm.component.ts` and `ship.component.js`; fields, problems, command line and posts in `live-confirm-model.test.ts` | `testdata/checks/confirm.ts`: inert page, the foot in view with every section open, the body that scrolls on a phone, focus back on Esc | No faulty script compared; a forced failure showed each case runs to its end. |
+| `live-wait.js`, the waits, their facts, and Release… and Fail… | `requests/wait.component.ts`, on `waits.toml` | None, removed | No faulty script compared; a forced failure showed the case runs to its end. |
+| `live-migrate.js`, `live-migrate-end.js` and `live-migrate-reload.js`, the offer, its diffs, card, answers and the end of a run at it | `confirm/migrate.component.ts` on `undesigned`; words, diffs and the note of the end in `live-migrate-model.test.ts` | None, removed. `TestTheOfferToUpdateFollowsTheTheme` holds the dialog to the theme's card in the live CSS. | No faulty script compared; a forced failure showed each case runs to its end. |
 
-Requests, Ask and Ask Human still run at 390×844 and 1440×1000. Requests keeps q1 through refusal, Escape, reopen and Ctrl+Enter, the checkpoint's Continue, and the q6/q7 handoff. The component owns the c2 Start over permutation.
-
-Confirm runs at 390×844 and 1400×1000, keeping the c2 edited review and refusal, c3 JSON editor, c6 busy dismissal, c11 checkpoint handoff, command line, inputs and Cancel. The component owns the c4 empty required field. Migration and reload retain their browser tests.
+Requests and Ask run their checks at 390×844 and 1440×1000, and Confirm at 390×844 and 1400×1000. The checks are strict TypeScript in `render/testdata/checks/`, which `internal/browsertest` compiles with `testkit/` to run after `live-prelude.js`. `TestTheLiveChecksTypeCheck` compiles them where no browser runs, and jsdom has no modal dialog, so `migrate.component.ts` gives `<dialog>` a `showModal` and a `close` that set `open`.
 
 ### Simple and Gen cases kept in Chromium
 

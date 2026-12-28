@@ -61,28 +61,56 @@ func TestTheLiveChecksTypeCheck(t *testing.T) {
 	}
 }
 
-// lrmSheet is the rule of requests.css that draws the dialog of the offer
-// to update the files.
-var lrmSheet = regexp.MustCompile(`(?s)\n\.lrm-sheet \{\n(.*?)\n\}`)
+// lrmSheet is the class of the dialog of the offer to update the files,
+// in the last compound of a selector, which then styles the dialog itself.
+var lrmSheet = regexp.MustCompile(`\.lrm-sheet(?:[^\w\-]|$)`)
 
 // The dialog of the offer to update the files is drawn on the theme's
 // card, whose colour differs in the light and the dark mode, so the dialog
-// follows the theme. What the offer shows and posts is checked in jsdom,
-// by ts/expert/confirm/migrate.component.ts.
+// follows the theme: every rule of the live page's sheets that styles the
+// dialog itself, in any @media, paints its background, if it paints one,
+// with var(--card), so no later or more specific rule draws it in a colour
+// of its own. What the offer shows and posts is checked in jsdom, by
+// ts/expert/confirm/migrate.component.ts.
 func TestTheOfferToUpdateFollowsTheTheme(t *testing.T) {
-	css, err := assetFiles.ReadFile("assets/css/requests.css")
-	if err != nil {
-		t.Fatal(err)
+	painted := 0
+	for _, r := range cssRules(pageAssets().LiveCSS) {
+		sel := r.selector[strings.LastIndex(r.selector, " / ")+1:]
+		if !stylesTheSheet(sel) {
+			continue
+		}
+		for _, d := range r.decls {
+			if d[0] != "background" && d[0] != "background-color" {
+				continue
+			}
+			painted++
+			if d[1] != "var(--card)" {
+				t.Errorf("%s sets %s: %s, not the theme's card", r.selector, d[0], d[1])
+			}
+		}
 	}
-	m := lrmSheet.FindSubmatch(css)
-	if m == nil {
-		t.Fatal("requests.css has no .lrm-sheet rule")
-	}
-	if !regexp.MustCompile(`(^|[\s;])background: var\(--card\);`).Match(m[1]) {
-		t.Errorf(".lrm-sheet is not drawn on the theme's card:\n%s", m[1])
+	if painted == 0 {
+		t.Error("no rule of the live page paints the background of .lrm-sheet")
 	}
 	root := readThemeBlocks(t)[0]
 	if light, dark := root.light["--card"], root.dark["--card"]; light == "" || light == dark {
 		t.Errorf("--card is %q in light and %q in dark, so the dialog looks the same in both", light, dark)
 	}
+}
+
+// stylesTheSheet says whether one of selectors styles the dialog of the
+// offer itself: .lrm-sheet in its last compound, with no pseudo-element
+// such as ::backdrop.
+func stylesTheSheet(selectors string) bool {
+	for _, sel := range strings.Split(selectors, ",") {
+		parts := strings.Fields(strings.NewReplacer(">", " ", "+", " ", "~", " ").Replace(sel))
+		if len(parts) == 0 {
+			continue
+		}
+		last := parts[len(parts)-1]
+		if lrmSheet.MatchString(last) && !strings.Contains(last, "::") {
+			return true
+		}
+	}
+	return false
 }
