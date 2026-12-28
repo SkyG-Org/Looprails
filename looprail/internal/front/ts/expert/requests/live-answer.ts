@@ -97,7 +97,10 @@ namespace looprail.answer {
     return x;
   }
 
-  // cross is the close button's mark, an SVG of two strokes.
+  // cross is the close button's mark, an SVG of two strokes. looprail.dom
+  // builds HTML elements only, by their tag names, so the SVG is made in its
+  // namespace here, as the state view's marks are, until common/dom.ts
+  // builds SVG too; like el, it parses no markup.
   function cross(): SVGSVGElement {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
