@@ -300,14 +300,15 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 }
 
 // pageTestScripts are the scripts the page's browser tests put on it: every
-// testdata/*.js but site.js, which TestSiteScriptsTypeCheck checks.
+// testdata/*.js. The website's scripts and their tests are TypeScript, which
+// sitegen/sitetest checks.
 func pageTestScripts(t *testing.T) []string {
 	t.Helper()
 	all, err := filepath.Glob("testdata/*.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.DeleteFunc(all, func(p string) bool { return filepath.Base(p) == "site.js" })
+	return all
 }
 
 // declarations are the files that declare what a test script may call:

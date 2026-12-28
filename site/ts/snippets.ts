@@ -20,8 +20,9 @@ namespace looprail.site.snippets {
   }
 
   // copyButton has b copy text() on a click and confirm on itself for a
-  // moment, Copied or Not copied, saying so as label names what it copied.
-  export function copyButton(b: HTMLElement, text: () => string, label?: string): void {
+  // moment, Copied or Not copied, and tells a screen reader so, as the
+  // cheat sheet's and the Docs' snippets both did.
+  export function copyButton(b: HTMLElement, text: () => string): void {
     const was = b.textContent;
     let t = 0;
     b.addEventListener('click', () => {
@@ -29,7 +30,7 @@ namespace looprail.site.snippets {
         b.textContent = ok ? 'Copied' : 'Not copied';
         b.classList.toggle('copied', ok);
         b.classList.toggle('uncopied', !ok);
-        say(ok ? 'Copied ' + (label || 'the snippet') : 'Could not copy');
+        say(ok ? 'Copied the snippet' : 'Could not copy');
         clearTimeout(t);
         t = setTimeout(() => {
           b.textContent = was;

@@ -55,3 +55,14 @@ Each script that calls it is a row below, with the number of its calls and why i
 | `ts/linemap/card.ts` | 1 | It writes the full card, or empties it. Every name, key and description goes through `looprail.escape.esc`, and every value through the escaping tokenizers of `syntax.ts`, as the lines of `source.ts` do. The rest is shapes of `marks.ts` and `looprail.kit`, and its own tags. |
 | `ts/linemap/app.ts` | 1 | It writes the Show chips: the names and titles of the layers of `address.ts`, its own fixed words, each through `looprail.escape.esc`. |
 | `ts/linemap/legend.ts` | 1 | It draws the key to the map. Every kind of the definition document goes through `looprail.escape.esc`, or into `looprail.kit.mini`, which escapes it. The rest is its own fixed words and marks. |
+
+### The site's scripts
+
+The website's TypeScript, `site/ts/`, is linted with the same rules and plugin by `site/ts/biome.json`, and calls `looprail.markup` the same way. Its scripts are rows of this table, which `TestEverySiteMarkupCallIsARowOfTheLintReadme` in `sitegen/sitetest/scripts_test.go` holds to the calls in `site/ts/`. Every page of the site is the site's own text: no visitor's or run's value reaches these strings.
+
+| Script | Calls | Why its HTML is safe |
+| --- | --- | --- |
+| `site/ts/landing/landing.ts` | 4 | It draws the kinds' shapes, the rail, the mock's list and the mock's Line from its own fixed steps, names and states. Each name, subtitle and state goes through `looprail.escape.esc`, a kind into `looprail.kit.mini`, which escapes it, and the rest is numbers and its own tags. |
+| `site/ts/docs/demo.ts` | 9 | Table names, state words and terminal commands go through `looprail.escape.esc`; the player's bar and the robot's rail are its own tags and numbers. The captions and outputs its helpers take are the Docs scripts' own fixed HTML. |
+| `site/ts/docs/cookbook.ts` | 3 | It draws fixed steps through `demo.step`, which escapes their names, and a checkpoint line that is one of its own fixed strings. |
+| `site/ts/docs/pictures.ts` | 9 | It draws the pictures from its own fixed words, numbers and kinds: each word a visitor can pick, as a command's, goes through `looprail.escape.esc`, a kind into `looprail.kit.mini`, and a state's icon through `demo.sti`, from its own fixed state names. |

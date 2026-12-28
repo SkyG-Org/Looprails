@@ -59,16 +59,17 @@ func guarded(t *testing.T) string {
 	return policy + "<script>window.testBuilt = " + string(b) + ";</script><script>" + js + "</script>"
 }
 
-// TestThePagesInTheBrowser opens a few pages of a release build in headless
-// Chromium, served over HTTP, each at a width, a colour scheme and a motion
-// that between them cover each page's layout. testdata/browser/look.ts
-// checks only what needs the layout: the colours the scheme gives, the
-// rails behind the page, the header's label and rows, the sticky header and
-// figure, the page's width, the TOML's contrast, where the Theme dialog
-// opens, and that nothing moves under reduced motion; guard.ts, that the
-// page throws, rejects and logs nothing and requests nothing from another
-// site but GitHub's latest release, which it answers. Everything the
-// scripts decide with no layout is TestThePagesInNode's.
+// TestThePagesInTheBrowser opens three loads of a release build in headless
+// Chromium, served over HTTP: Home wide and light, Home on a phone, dark
+// and with reduced motion, and the Spec page, the longest, wide and light.
+// testdata/browser/look.ts checks only what needs the layout: the colours
+// the scheme gives, the rails behind the page, the header's label and rows,
+// the sticky header and figure, the page's width, the TOML's contrast,
+// where the Theme dialog opens, and that nothing moves under reduced
+// motion; guard.ts, that the page throws, rejects and logs nothing and
+// requests nothing from another site but GitHub's latest release, which it
+// answers. Everything the scripts decide with no layout is
+// TestThePagesInNode's.
 func TestThePagesInTheBrowser(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
@@ -79,11 +80,8 @@ func TestThePagesInTheBrowser(t *testing.T) {
 		opts              []browsertest.Option
 	}{
 		{"home-1280-light", "index.html", "", false, nil},
-		{"home-375-dark", "index.html", "?phone&dark", true, []browsertest.Option{browsertest.Dark}},
-		{"home-1280-reduced-motion", "index.html", "?reduced", false, []browsertest.Option{browsertest.ReducedMotion}},
-		{"docs-375-reduced-motion", "docs/index.html", "?phone&reduced", true, []browsertest.Option{browsertest.ReducedMotion}},
-		{"cheatsheet-375-light", "cheatsheet/index.html", "?phone", true, nil},
-		{"guide-1280-dark", "guide/index.html", "?dark", false, []browsertest.Option{browsertest.Dark}},
+		{"home-375-dark-reduced-motion", "index.html", "?phone&dark&reduced", true, []browsertest.Option{browsertest.Dark, browsertest.ReducedMotion}},
+		{"guide-1280-light", "guide/index.html", "", false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

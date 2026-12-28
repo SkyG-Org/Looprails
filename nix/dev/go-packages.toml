@@ -16,6 +16,7 @@ site_sources = [
   "site/mds",
   "site/templates",
   "site/static",
+  "site/ts",
   "docs/examples",
   "assets/diagrams",
   "looprail/go.mod",

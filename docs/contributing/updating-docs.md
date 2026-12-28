@@ -34,7 +34,7 @@ These rules the check does not enforce:
 | Where | Holds | Published |
 | ----- | ----- | --------- |
 | `site/mds/` | The guides: running and watching looprails, the glossary, configuration, the examples page, and Docs' Quick start and Install | On the site |
-| `site/templates/`, `site/static/` | The pages' markup, styles and scripts: Home, Docs' recipes, the cheat sheet, and the layout they share | On the site |
+| `site/templates/`, `site/static/`, `site/ts/` | The pages' markup, styles and scripts: Home, Docs' recipes, the cheat sheet, and the layout they share | On the site |
 | `looprail/internal/docgen/specdoc/` | The spec's page templates, its field descriptions and its examples | On the site, and by `looprail spec` |
 | `looprail/lrp/` | The proposals, LRPs, in `proposals/`, and the migration guides in `migrations/` | On the site, and by `looprail spec` |
 | `looprail/sitegen/guide/pages/` | The reference's templates: the command line, the MCP server, the stdio protocol and telemetry | On the site |
@@ -55,7 +55,7 @@ These rules the check does not enforce:
 | A spec page: the file format, a kind or a load rule | Its template in `looprail/internal/docgen/specdoc/pages/`, or a field's description in `fields.go` there, as [Generated files](development.md#generated-files) lays out |
 | A proposal or a migration guide | `looprail/lrp/proposals/<NNNN>-<slug>.md` or `looprail/lrp/migrations/<version>.md` |
 | A reference page: the command line, the MCP server, the stdio protocol or telemetry | Its template in `looprail/sitegen/guide/pages/` for its prose, and the code for its facts, as [Generated files](development.md#generated-files) lists |
-| Home, Docs' recipes or the cheat sheet | `site/templates/<page>/body.html`, and its `site/static/<page>/` |
+| Home, Docs' recipes or the cheat sheet | `site/templates/<page>/body.html`, and its `site/static/<page>/` and `site/ts/<page>/` |
 | An example a page shows | The file of `docs/examples/` that a `<div data-file="path"></div>` line or an `{{example}}` names |
 | A JSON Schema, `python/src/looprail/protocol.py`, `python/src/looprail/looprail_model.py` or `python/src/looprail/options.py` | Never the file: the source its entry of [`nix/dev/generated-files.toml`](../../nix/dev/generated-files.toml) names. The two schemas, `protocol.py`, `looprail_model.py` and `options.py` are the only five generated files |
 | Anything else | The file itself |
