@@ -15,10 +15,11 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
 | `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled on demand into temp folders by `internal/browsertest` rather than stamped into page packs. |
 | `load.ts` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
-| `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
-| `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts` and `**/*.test.ts` against emitted page declarations and `@types/node`. |
+| `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests, `*.component.js` and `*.component.ts` alike: fresh window, fake clock, blocked network and generated fixtures. |
+| `dom.d.ts` | What `dom.js` gives a strict `*.component.ts` suite: `page`, `live`, `ship`, `fixtures`, and the types `Case`, `Ship` and `ComponentWindow`. |
+| `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts`, `dom.d.ts`, `**/*.test.ts` and `**/*.component.ts` against emitted page declarations and `@types/node`. |
 
-Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts`, and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
+Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
