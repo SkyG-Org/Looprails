@@ -23,7 +23,7 @@ func init() {
 		name: "install", group: "Setup", position: 10,
 		summary: "Add looprail to your agents, and its schema to your editor", example: "looprail install --global",
 		details: []string{
-			"Registers looprail mcp and writes the skill for selected harnesses (Claude Code, Codex, Grok, goose, pi and OpenCode), in the project or --global home; Claude full mode adds the hook and status line.",
+			"Registers looprail mcp and writes the skill for selected harnesses (Claude Code, Codex, Grok, goose and OpenCode), in the project or --global home; Claude full mode adds the hook and status line.",
 			"At a terminal without --harnesses, --yes, --json, --check or --auto-update, opens a picker from install.harnesses in ~/.looprail/config.toml and saves the confirmed choice.",
 			"In a project at a terminal it offers to add the JSON Schema to tombi.toml, for completion, field docs on hover and checks as you type; --tombi answers without asking.",
 			"Each file has a looprail-install marker or an entry in ~/.looprail/install/manifest.json. A managed file this build or selection no longer writes is removed.",
