@@ -13,17 +13,22 @@ import (
 // fakeLooprail stands in for looprail: runs --json lists one live run,
 // wf-1; runs status --std prints its events and answers each reply on stdin
 // as the run would, refusing a kill; run --std starts wf-2, which passes.
-const fakeLooprail = `import * as readline from "node:readline";
-const args = process.argv.slice(2);
+const fakeLooprail = `import * as fs from "node:fs";
+import * as path from "node:path";
+import * as readline from "node:readline";
+// The plugin ends its flags with --, which looprail takes and drops.
+const args = process.argv.slice(2).filter((a) => a !== "--");
 const out = (e) => process.stdout.write(JSON.stringify(e) + "\n");
 if (args[0] === "runs" && args[1] === "--json") {
-	out([{ run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
+	const later = fs.existsSync(path.join(args[3], "later")) ? [{ run: "wf-3", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T20:00:00Z" }] : [];
+	out([...later, { run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
 	process.exit(0);
 }
 if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 	out({ event: "run", state: "starting" });
 	out({ event: "design", looprail: "wf", path: "/p/wf.toml", steps: [{ step: "ask", kind: "human" }] });
-	out({ event: "run", state: "running", dir: "/p/runs/wf-1", controls: true });
+	const id = args[args.length - 1];
+	out({ event: "run", state: "running", dir: "/p/runs/" + id, controls: true });
 	out({ event: "step", step: "ask", status: "running", loops: 1, started_at: "2026-12-27T19:00:00Z" });
 	out({ event: "question", id: "q1", step: "ask", ask: "Go on?", choices: ["yes", "no"] });
 	const rl = readline.createInterface({ input: process.stdin });
@@ -102,6 +107,15 @@ const started = await runs.startRun("/p/two.toml", { n: 2 }, "ses_1");
 out.started = started.run.id + " " + started.run.sessionId;
 await new Promise((r) => setTimeout(r, 300));
 out.ended = runs.followed.get("wf-2")?.run.state;
+try {
+	await runs.getRun("../../etc");
+} catch (e) {
+	out.path = e instanceof RpcError ? e.code : String(e);
+}
+// A run that starts after the plugin loads is followed once it is listed.
+(await import("node:fs")).writeFileSync(process.argv[4] + "/later", "");
+runs.discover(50);
+await new Promise((r) => setTimeout(r, 400));
 out.keys = [...runs.followed.keys()].sort();
 out.heard = heard;
 runs.close();
@@ -129,8 +143,9 @@ process.exit(0);
 		"answered": 0.0,
 		"started":  "wf-2 ses_1",
 		"ended":    "passed",
-		"keys":     []any{"wf-1", "wf-2"},
-		"heard":    []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0"},
+		"keys":     []any{"wf-1", "wf-2", "wf-3"},
+		"path":     "not_found",
+		"heard":    []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0", "opened wf-3 q1"},
 	}
 	for k, w := range want {
 		if !reflect.DeepEqual(got[k], w) {

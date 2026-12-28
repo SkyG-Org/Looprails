@@ -88,8 +88,7 @@ logs/
 
 - A step's retries and its [failover](glossary.md#failover) write to the log of the same step run. A summary or fix session's records go to the log of the agent step whose session answers.
 - A looprail step's run has its own `logs/`, in its own run folder. The readers show its records with the parent's, with the step names prefixed, as in `checks[1]/probe`. They also give each `loop_path`, the name with the loop of each looprail step in it, as `checks@2[1]/probe`, so the records of two loops of a looprail step stay apart. The files hold no `loop_path`.
-- A file closes at 100,000 lines or 10 MiB, and the producer goes on in the next number.
-- `seq` orders the records of a run folder, across sessions, producers and files.
+- A file closes at 100,000 lines or 10 MiB, and the producer goes on in the next number. `seq` orders the records of a run folder, across sessions, producers and files.
 
 Every record has these twelve keys. An empty value is `""`, `0` or `null`; no key is left out.
 
@@ -246,6 +245,7 @@ A brief is hashed by its absolute path with its symlinks resolved, so a project 
 | `runs status --json` | Prints the record, `state.json`, and the checkpoint. Its `pause` holds only while the run goes; [`runs resume`](#listing-and-resuming-runs) continues a run that died paused. `waiting` lists the open questions and waits, `signals` the [signals kept](run-control.md#signalling-a-wait-step). |
 | `runs status --watch` | Attaches a stream to the run from any terminal, for a harness such as Zed that shows no progress. At a terminal it shows the last log records too. |
 | `runs status --web` | Serves [the Simple and Expert pages](running.md#the-simple-and-expert-pages) in the browser, for a run started by any front end, such as `looprail mcp`. |
+| `runs status --std` | Attaches a program as `run --std` does: stdout is the run's `events.jsonl` line for line, and each JSON line of stdin goes to `replies.jsonl`, or to stderr when refused. The end of stdin, Ctrl-C or SIGTERM detach with exit 130; the run's end exits 0 when it passed, 1 when it failed or died. |
 
 Any number of these attach to one run, and a question one answers closes on the others. Leaving one never ends the run, except the prompt of [`run`](running.md#leaving-a-run). The commands that still read `state.json` are those that find or list runs, and `runs status` and `runs answer` for what the record alone holds: `runs`, `runs resume`, `runs status --json` and its plain print, `runs answer`, `statusline`, `hook post-tool-use` and `looprail mcp`'s list.
 

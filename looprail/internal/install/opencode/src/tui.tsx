@@ -89,6 +89,10 @@ export default Plugin.define({
 			if (run.previousId && selected() === run.previousId) setSelected(run.id);
 			if (run.previousId) for (const f of forms.values()) if (f.runId === run.previousId) f.runId = run.id;
 			setRuns((all) => [...all.filter((r) => r.id !== run.id && r.id !== run.previousId), run].sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? "")));
+			// Each request of a session's run gets its form, also one that
+			// waited before this TUI connected or before the run's session
+			// was known.
+			for (const request of run.pending) openForm(run, request);
 		};
 		const current = () => runs().find((r) => r.id === selected()) ?? runs().find(isLive) ?? runs()[0];
 		const sessionNow = (): string | undefined => {
@@ -101,10 +105,14 @@ export default Plugin.define({
 		// that gives it forms, or another TUI that made the form first keeps
 		// it: this one's create fails and it lets go.
 		const forms = new Map<string, { sessionID: string; runId: string; request: PendingRequest }>();
+		// tried is every form id this TUI asked for, made or refused, so a
+		// form another made is not asked for again on each update.
+		const tried = new Set<string>();
 		const openForm = (run: RunDetail, request: PendingRequest) => {
 			const sessionID = run.sessionId;
 			const id = formId(run.id, request.id);
-			if (!sessionID || forms.has(id)) return;
+			if (!sessionID || tried.has(id)) return;
+			tried.add(id);
 			forms.set(id, { sessionID, runId: run.id, request });
 			Promise.resolve(
 				ctx.client.session.form.create({ sessionID, id, title: formTitle(run.id, request), metadata: { looprail: run.id, request: request.id }, fields: formFields(request) }),
@@ -147,10 +155,7 @@ export default Plugin.define({
 			const list = await call<{ runs: RunSummary[] }>("listRuns", {});
 			for (const r of list?.runs ?? []) {
 				const got = await call<{ run: RunDetail }>("getRun", { runId: r.id });
-				if (!got) continue;
-				upsert(got.run);
-				// A request that waited before this TUI connected gets its form too.
-				for (const request of got.run.pending) openForm(got.run, request);
+				if (got) upsert(got.run);
 			}
 		})();
 

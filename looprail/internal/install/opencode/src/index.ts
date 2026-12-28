@@ -142,6 +142,8 @@ export default Plugin.define({
 			project,
 			listener: {
 				updated(run: RunDetail) {
+					// A run's session goes with it, so a TUI makes its forms too.
+					run.sessionId ??= sessions.get(run.id);
 					send("run.updated", { run });
 					const s = sessionOf(run);
 					if (s) tell(s);
@@ -234,16 +236,25 @@ export default Plugin.define({
 				const m = RUN_ID.exec(JSON.stringify(event.output ?? event.result ?? ""));
 				if (!m?.[1]) return;
 				sessions.set(m[1], sessionID);
-				runs.getRun(m[1]).then(() => tell(sessionID), () => {});
+				runs.getRun(m[1]).then(
+					({ run }) => {
+						run.sessionId ??= sessionID;
+						send("run.updated", { run });
+						// A request it opened before the session was known gets its form.
+						for (const request of run.pending) openForm(run, request);
+						tell(sessionID);
+					},
+					() => {},
+				);
 			});
 			disposers.push(() => dispose(hook));
 		} catch {
 			// A host without tool hooks still serves the runs.
 		}
 
-		// Follow the project's live runs from the start, so a run the CLI or
-		// a detached run started shows at once.
-		runs.listRuns().catch(() => {});
+		// Follow the project's live runs from the start, and every run that
+		// starts after, so a run the CLI or a detached run started shows.
+		runs.discover();
 
 		return async () => {
 			disposed = true;

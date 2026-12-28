@@ -5,6 +5,10 @@
 // every change comes back as an rpc.looprail.* event. plugin.toml declares
 // only the server-rpc capability, so this works against a remote server.
 
+import { typedValues as typed } from "../src/forms.ts";
+import type { Looprail } from "../src/runs.ts";
+import { duration, type PendingRequest, type RunDetail, tokenText as tokens } from "../src/state.ts";
+
 // The host's globals, as contract 1.22 of the Desktop plugin API gives them.
 declare const Server: {
 	RpcAsync(id: string, method: string, input: unknown): Promise<unknown>;
@@ -21,22 +25,10 @@ type Ctx = {
 	AddDialog(dialog: { id: string; title: string; render: (close: () => void) => unknown }): { open(): void; refresh(): void };
 };
 
-type Step = { name: string; kind: string; status: string; model?: string; tokensIn?: number; tokensOut?: number; durationMs?: number; note?: string; error?: string };
-type Request = {
-	id: string;
-	kind: string;
-	step?: string;
-	ask: string;
-	questionKind?: string;
-	choices?: string[];
-	options?: { id: string; label?: string }[];
-	schema?: { properties?: Record<string, { title?: string; description?: string; default?: unknown }> };
-	links?: string[];
-	actions?: string[];
-	fields?: { name: string; description?: string; default?: unknown }[];
-};
-type Run = { id: string; previousId?: string; looprail: string; title?: string; state: string; controls: boolean; steps: Step[]; pending: Request[]; exit?: number; summary?: string };
-type Looprail = { name: string; file: string; scope: string; description?: string; inputs?: { name: string; description?: string; default?: unknown }[] };
+// The RPC's shapes, and the helpers that format them, are the server
+// part's own, so the panel reads what the contract sends.
+type Request = PendingRequest;
+type Run = RunDetail;
 
 const RPC = "looprail";
 const STATUS_ICON: Record<string, string> = { passed: "✓", running: "●", failed: "✗", pending: "○", skipped: "–", limited: "◌" };
@@ -158,7 +150,8 @@ export function init(ctx: Ctx): void {
 						body = (r.options ?? []).map((o) => button(o.label ?? o.id, { values: o.id }));
 						break;
 					case "form": {
-						const props = Object.entries(r.schema?.properties ?? {});
+						const schema = (r.schema ?? {}) as { properties?: Record<string, { title?: string; description?: string; default?: unknown }> };
+						const props = Object.entries(schema.properties ?? {});
 						body = [...props.map(([k, p]) => field(k, p.title ?? k, p.description, p.default)), ui.button({ label: "Answer", tone: "primary", onClick: () => submit({ values: typed(values) }) })];
 						break;
 					}
@@ -290,30 +283,4 @@ export function init(ctx: Ctx): void {
 		}
 		refresh();
 	})();
-}
-
-// typed reads each field as JSON when it parses, as a number or a list,
-// and as the text it is otherwise; empty fields are left out, so their
-// defaults hold.
-function typed(values: Record<string, string>): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(values)) {
-		if (v === "") continue;
-		try {
-			out[k] = JSON.parse(v);
-		} catch {
-			out[k] = v;
-		}
-	}
-	return out;
-}
-
-function duration(ms: number | undefined): string {
-	if (ms === undefined || ms < 0) return "-";
-	const s = Math.round(ms / 1000);
-	return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
-}
-
-function tokens(n: number): string {
-	return n <= 0 ? "-" : n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
 }

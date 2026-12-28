@@ -69,6 +69,17 @@ export type Options = {
 // LIVE_STATES are the states looprail runs --json gives a run that may be
 // live: unfinished is one that is not paused, live or interrupted, which
 // runs status --std tells apart by ending at once.
+// RUN_ID is what a run id is: the name of its folder under the project's
+// runs folder, or the key of a run the plugin started before it had one.
+// A path, or a word looprail would read as a flag, is none.
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// checkId refuses a run id that is not one, before it reaches looprail's
+// command line.
+function checkId(runId: string): void {
+	if (!RUN_ID.test(runId)) throw new RpcError("not_found", `${JSON.stringify(runId)} is not a run id`);
+}
+
 const LIVE_STATES = new Set(["unfinished", "running", "starting", "paused", "pausing"]);
 
 export class Runs {
@@ -76,6 +87,7 @@ export class Runs {
 	readonly followed = new Map<string, Followed>();
 	private replies = 0;
 	private starts = 0;
+	private discovering?: ReturnType<typeof setInterval>;
 
 	constructor(opts: Options) {
 		this.opts = { wait: 5000, ...opts };
@@ -135,6 +147,7 @@ export class Runs {
 	// getRun gives the run as its events say, once the process following it
 	// printed what was written so far.
 	async getRun(runId: string): Promise<{ run: RunDetail }> {
+		checkId(runId);
 		const f = this.followed.get(runId) ?? (await this.known(runId)) ?? this.attach(runId);
 		await this.caughtUp(f);
 		if (f.exited && f.run.steps.length === 0 && f.run.state === "starting") {
@@ -145,7 +158,7 @@ export class Runs {
 	}
 
 	async startRun(file: string, inputs?: Record<string, unknown>, sessionId?: string): Promise<{ run: RunDetail }> {
-		const args = ["run", "--std", file];
+		const args = ["run", "--std", "--", file];
 		if (inputs && Object.keys(inputs).length > 0) args.push(JSON.stringify(inputs));
 		const f = this.follow(`starting-${++this.starts}`, args);
 		f.run.sessionId = sessionId;
@@ -164,6 +177,7 @@ export class Runs {
 	// resumeRun continues a run that is not live from its checkpoint; a
 	// paused live run resumes through its controls.
 	async resumeRun(runId: string, force?: boolean): Promise<{ run: RunDetail }> {
+		checkId(runId);
 		const f = this.followed.get(runId);
 		if (f && !f.exited && isLive(f.run)) {
 			if (f.run.state === "paused" || f.run.state === "pausing") return this.controlRun(runId, "resume");
@@ -171,7 +185,7 @@ export class Runs {
 		}
 		const args = ["runs", "resume", "--std", "--project", this.opts.project];
 		if (force) args.push("--force");
-		args.push(runId);
+		args.push("--", runId);
 		const sessionId = f?.run.sessionId;
 		this.followed.delete(runId);
 		const next = this.follow(runId, args);
@@ -190,7 +204,8 @@ export class Runs {
 	}
 
 	async signalStep(runId: string, step: string, fail?: boolean, message?: string): Promise<{ outcome: string; text: string }> {
-		const args = ["runs", "signal", "--json", "--project", this.opts.project, runId, step, fail ? "fail" : "release"];
+		checkId(runId);
+		const args = ["runs", "signal", "--json", "--project", this.opts.project, "--", runId, step, fail ? "fail" : "release"];
 		if (message) args.push(message);
 		const { stdout } = await this.exec(args, [0, 1]);
 		const out = JSON.parse(stdout) as { outcome: string; text: string; reason?: string };
@@ -199,7 +214,8 @@ export class Runs {
 	}
 
 	async askOperator(runId: string, question: string): Promise<{ answer: string }> {
-		const { stdout, exit } = await this.exec(["runs", "ask", "--project", this.opts.project, runId, question], [0, 1]);
+		checkId(runId);
+		const { stdout, exit } = await this.exec(["runs", "ask", "--project", this.opts.project, "--", runId, question], [0, 1]);
 		if (exit !== 0) throw new RpcError("refused", stdout.trim() || `${runId}'s operator gave no answer`);
 		return { answer: stdout.trim() };
 	}
@@ -248,12 +264,36 @@ export class Runs {
 	// close stops following every run: a run this process started goes on
 	// until its stdin's end reaches it, as with run --std.
 	close(): void {
+		if (this.discovering) clearInterval(this.discovering);
+		this.discovering = undefined;
 		for (const f of this.followed.values()) f.child?.stdin?.end();
+	}
+
+	// discover lists the project's runs now and every everyMs after, so a
+	// run a terminal, a detached run or another front end starts later is
+	// followed too, and its events reach the panels. A listing still going
+	// when the next is due is not started again.
+	discover(everyMs = 3000): void {
+		if (this.discovering) return;
+		let listing = false;
+		const list = () => {
+			if (listing) return;
+			listing = true;
+			this.listRuns()
+				.catch(() => {})
+				.finally(() => {
+					listing = false;
+				});
+		};
+		list();
+		this.discovering = setInterval(list, everyMs);
+		this.discovering.unref?.();
 	}
 
 	// attach follows a run another process runs.
 	attach(runId: string): Followed {
-		return this.follow(runId, ["runs", "status", "--std", "--project", this.opts.project, runId]);
+		checkId(runId);
+		return this.follow(runId, ["runs", "status", "--std", "--project", this.opts.project, "--", runId]);
 	}
 
 	// known is a run this process follows under another key: one it started
@@ -264,6 +304,7 @@ export class Runs {
 	}
 
 	private async live(runId: string): Promise<Followed> {
+		checkId(runId);
 		let f = this.followed.get(runId) ?? (await this.known(runId));
 		if (!f) {
 			f = this.attach(runId);

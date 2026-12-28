@@ -122,3 +122,19 @@ export function formId(runId: string, requestId: string): string {
 export function formTitle(runId: string, r: PendingRequest): string {
 	return `Looprail ${runId}: ${r.kind}${r.step ? ` (${r.step})` : ""}${r.kind === "authorize" && r.links?.length ? ` · open ${r.links.join(" , ")}` : ""}`;
 }
+
+// typedValues reads each field a panel typed as JSON when it parses, as a
+// number or a list, and as the text it is otherwise; empty fields are left
+// out, so their defaults hold.
+export function typedValues(values: Record<string, string>): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(values)) {
+		if (v === "") continue;
+		try {
+			out[k] = JSON.parse(v);
+		} catch {
+			out[k] = v;
+		}
+	}
+	return out;
+}
