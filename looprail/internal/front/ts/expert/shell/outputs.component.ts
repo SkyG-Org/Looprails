@@ -15,7 +15,7 @@
 // TestTheModalTintsColourTheEdgeAndTheHead.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Case, type ComponentWindow, live } from '../../dom.js';
+import { type Case, type ComponentWindow, live } from '../../dom.ts';
 
 // Outputs is a case on the live page of ship.toml with what it copies.
 interface Outputs extends Case {

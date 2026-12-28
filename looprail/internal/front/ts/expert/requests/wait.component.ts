@@ -9,7 +9,7 @@
 // details say how it ended.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { live } from '../../dom.js';
+import { live } from '../../dom.ts';
 
 // need is what selector finds under root, which the case cannot go
 // without.

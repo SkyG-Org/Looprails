@@ -9,7 +9,7 @@
 // always agree. window.testStates holds, by start_state, the state that
 // run saw at its start, which the prelude's content?of=state answers.
 (() => {
-  const design = testDesign();
+  const design = liveDesign();
   const at = (t: number): string => new Date(Date.UTC(2026, 10, 25, 10, 0, 0) + Math.round(t * 1000)).toISOString();
   const T412 = { id: '412', title: 'Retry the billing webhook on a timeout' };
   const T415 = { id: '415', title: 'Round invoice totals half to even' };

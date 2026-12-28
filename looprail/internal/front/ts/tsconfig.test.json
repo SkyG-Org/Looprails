@@ -18,9 +18,10 @@
   },
   "include": [
     "load.ts",
-    "dom.d.ts",
+    "dom.ts",
     "**/*.test.ts",
     "**/*.component.ts",
+    "../../cli/testdata/*.component.ts",
     "common/**/*.d.ts",
     "expert/**/*.d.ts",
     "../render/assets/gen/common/**/*.d.ts",

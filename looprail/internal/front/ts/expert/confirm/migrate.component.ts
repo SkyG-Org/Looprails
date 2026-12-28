@@ -11,7 +11,7 @@
 // close that set open; the dialog's top layer is Chromium's.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ComponentWindow, live } from '../../dom.js';
+import { type ComponentWindow, live } from '../../dom.ts';
 
 function need<T extends Element = HTMLElement>(root: ParentNode, selector: string): T {
   const e = root.querySelector<T>(selector);

@@ -104,6 +104,7 @@ type tsconfig struct {
 		RootDir string `json:"rootDir"`
 	} `json:"compilerOptions"`
 	Include []string `json:"include"`
+	Exclude []string `json:"exclude"`
 }
 
 func readTSConfig(absDir string) (tsconfig, error) {
@@ -128,7 +129,7 @@ func touchSources(t testing.TB, absDir string) {
 	if err != nil {
 		t.Fatalf("browsertest: %v", err)
 	}
-	files, err := collectSources(absDir, cfg.Include)
+	files, err := collectSources(absDir, cfg)
 	if err != nil {
 		t.Fatalf("browsertest: %v", err)
 	}
@@ -139,17 +140,38 @@ func touchSources(t testing.TB, absDir string) {
 	}
 }
 
-func collectSources(absDir string, includes []string) ([]string, error) {
+// collectSources lists the TypeScript files cfg includes and does not
+// exclude, as tsc does for the forms a check folder's tsconfig.json uses:
+// an include of a file, of a folder's *.ts or of its **/*.ts, and an
+// exclude of a folder's *<suffix> or **/*<suffix>.
+func collectSources(absDir string, cfg tsconfig) ([]string, error) {
+	excluded := func(p string) bool {
+		for _, pattern := range cfg.Exclude {
+			deep := strings.Contains(pattern, "**/")
+			dir, suffix, ok := strings.Cut(strings.Replace(pattern, "**/", "", 1), "*")
+			if !ok {
+				continue
+			}
+			rel, err := filepath.Rel(filepath.Join(absDir, filepath.FromSlash(dir)), p)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			if strings.HasSuffix(rel, suffix) && (deep || !strings.ContainsRune(rel, filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
 	seen := map[string]bool{}
 	var files []string
 	add := func(p string) {
 		p = filepath.Clean(p)
-		if !seen[p] {
+		if !seen[p] && !excluded(p) {
 			seen[p] = true
 			files = append(files, p)
 		}
 	}
-	for _, pattern := range includes {
+	for _, pattern := range cfg.Include {
 		if base, ok := strings.CutSuffix(pattern, "**/*.ts"); ok {
 			root := filepath.Join(absDir, filepath.FromSlash(base))
 			err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -194,7 +216,7 @@ func compileSuite(tsc, absDir, outDir string) (*compiledSuite, error) {
 	if err != nil {
 		return nil, err
 	}
-	allSources, err := collectSources(absDir, cfg.Include)
+	allSources, err := collectSources(absDir, cfg)
 	if err != nil {
 		return nil, err
 	}

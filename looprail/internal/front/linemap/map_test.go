@@ -104,7 +104,7 @@ func looprails(t *testing.T) []drawn {
 // Every looprail of looprails renders a page whose definition document
 // shows a looprail. This test loads no page, so run alone it does not
 // check how a page draws: TestLineComponents does, in jsdom, for each of
-// them at each width (ts/linemap/walk.component.js): no script error, both
+// them at each width (ts/linemap/walk.component.ts): no script error, both
 // termini, one stop per step in the line's order, with no stop picked and
 // with one, and the same in every looprail step dived into, at any depth,
 // and the line left back after Back. TestTheKeyboardWalksTheLine measures

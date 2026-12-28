@@ -10,9 +10,9 @@
 // that scrolls on a desktop, is render/testdata/live-opwork.ts.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ComponentWindow, live } from '../../dom.js';
+import { type ComponentWindow, live } from '../../dom.ts';
 
-// NOW is the page's fake clock as dom.js starts it.
+// NOW is the page's fake clock as dom.ts starts it.
 const NOW = Date.UTC(2026, 10, 12, 1, 1, 5);
 const iso = (ms: number): string => new Date(NOW + ms).toISOString();
 

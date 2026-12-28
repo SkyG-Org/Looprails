@@ -14,5 +14,6 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["**/*.ts", "../../front/ts/testkit/**/*.ts"]
+  "include": ["**/*.ts", "../../front/ts/testkit/**/*.ts"],
+  "exclude": ["*.component.ts"]
 }

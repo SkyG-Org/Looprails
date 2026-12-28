@@ -10,7 +10,7 @@
 // under it, is render/testdata/live-title.ts's, in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Case, live } from '../../dom.js';
+import { type Case, live } from '../../dom.ts';
 
 // Title is what a case gets: the window, the titles the page posted, the
 // refusal the server answers with while it is set, and helpers.

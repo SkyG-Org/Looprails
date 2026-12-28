@@ -569,23 +569,14 @@ func statusFixture(t *testing.T, url, sub string, snap, states map[string]any) s
 
 func statusCheck(t *testing.T, page, script string) string {
 	t.Helper()
-	var js string
-	if strings.HasSuffix(script, ".ts") {
-		// A check with no folder is one of testdata's; one with a folder,
-		// such as render's testdata/checks, is compiled with the project
-		// of its folder.
-		dir, name := filepath.Split(script)
-		if dir == "" {
-			dir = "testdata"
-		}
-		js = checkts.CompileChecks(t, dir, name)
-	} else {
-		b, err := os.ReadFile(script)
-		if err != nil {
-			t.Fatal(err)
-		}
-		js = string(b)
+	// A check with no folder is one of testdata's; one with a folder,
+	// such as render's testdata/checks, is compiled with the project of
+	// its folder.
+	dir, name := filepath.Split(script)
+	if dir == "" {
+		dir = "testdata"
 	}
+	js := checkts.CompileChecks(t, dir, name)
 	return strings.Replace(page, "</head>", "<script>"+js+"</script></head>", 1)
 }
 
@@ -610,7 +601,7 @@ func drawStatus(t *testing.T, url string, snap map[string]any, script string) {
 // testkit, even when Chromium tests are skipped.
 func TestStatusWebCheckScriptsTypeCheck(t *testing.T) {
 	t.Parallel()
-	for _, script := range []string{"status.ts", "status-simple-switch.ts", "status-header.ts", "status-failure.ts", "status-gone.ts"} {
+	for _, script := range []string{"status.ts", "status-simple-switch.ts", "status-header.ts", "status-failure.ts", "status-gone.ts", "status-state-line.ts"} {
 		if js := checkts.CompileChecks(t, "testdata", script); js == "" {
 			t.Errorf("%s compiled to empty output", script)
 		}

@@ -29,7 +29,7 @@ func sources(t *testing.T) []string {
 				return filepath.SkipDir
 			}
 			base := d.Name()
-			if d.IsDir() || strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, ".test.ts") || base == "ts_gen.go" || !slices.Contains(ownSources, filepath.Ext(base)) {
+			if d.IsDir() || strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, ".test.ts") || strings.HasSuffix(base, ".component.ts") || base == "ts_gen.go" || !slices.Contains(ownSources, filepath.Ext(base)) {
 				return nil
 			}
 			out = append(out, p)

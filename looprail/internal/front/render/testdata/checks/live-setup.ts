@@ -12,7 +12,7 @@
 // TestTheSetupCardKeepsItsFolderAndChipsInIt holds.
 (() => {
   const looprails = '/home/someone/project/.agents/looprails/';
-  (testDesign().agents ??= []).push({
+  (liveDesign().agents ??= []).push({
     name: 'operator',
     lifetime: 'run',
     llm: [

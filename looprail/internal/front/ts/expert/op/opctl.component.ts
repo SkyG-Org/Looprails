@@ -13,7 +13,7 @@
 // fits the screen is render/testdata/live-opctl.ts's, in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { live } from '../../dom.js';
+import { live } from '../../dom.ts';
 
 // op is the part as web/simple's op template draws it, for the updates
 // marked updates, of the run run.

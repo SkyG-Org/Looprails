@@ -6,7 +6,7 @@
 // themes is detail.css's, which TestTheStepListStatesRead checks.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { live } from '../../dom.js';
+import { live } from '../../dom.ts';
 
 const kinds: Record<string, string> = { code: 'agent', lint: 'shell', join: 'shell-gate', review: 'agent-gate', 'docs/stale': 'decision-model' };
 

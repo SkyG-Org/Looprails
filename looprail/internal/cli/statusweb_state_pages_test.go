@@ -47,7 +47,7 @@ func startStates(snap map[string]any) []string {
 //     three tickets by their labels and the checks under each, opens on the
 //     run, shows the 13 changes of ticket 415's errors in their History,
 //     oldest first, and offers the three runs of its checks.
-//   - status-state-line.js checks that the Line shows the state chips the run
+//   - status-state-line.ts checks that the Line shows the state chips the run
 //     gives plan and ticket, the same kinds on the line of single-ticket
 //     opened with Go inside, the pips of the item rows, and the trace of
 //     errors of single-ticket, which Clear, the same chip and Esc end.
@@ -60,7 +60,7 @@ func TestStatusWebPageDrawsTheRecordedStateRun(t *testing.T) {
 		statusComponents(t, map[string]string{
 			"../front/render/testdata/checks/live-state-io.ts":   page,
 			"../front/render/testdata/checks/live-state-view.ts": page,
-			"testdata/status-state-line.js":                      page,
+			"status-state-line.ts":                               page,
 		})
 	})
 	r.release()

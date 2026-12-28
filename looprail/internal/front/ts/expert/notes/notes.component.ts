@@ -9,7 +9,7 @@
 // render/testdata/live-notes.ts.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Case, live } from '../../dom.js';
+import { type Case, live } from '../../dom.ts';
 
 const at = (s: number): string => new Date(Date.UTC(2026, 10, 12, 1, 0, 0) + s * 1000).toISOString();
 

@@ -3,7 +3,7 @@
 // phone's width and a desktop's: each passes once it marks the body
 // data-test="passed".
 import { test } from 'node:test';
-import { live } from '../../dom.js';
+import { live } from '../../dom.ts';
 
 for (const scenario of ['keys', 'trail']) {
   for (const width of [390, 1440]) {

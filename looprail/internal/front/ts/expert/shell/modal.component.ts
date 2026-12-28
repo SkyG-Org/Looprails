@@ -14,7 +14,7 @@
 // the tints in TestTheModalTintsColourTheEdgeAndTheHead.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ComponentWindow, live } from '../../dom.js';
+import { type ComponentWindow, live } from '../../dom.ts';
 
 // StateWindow is the window of the state fixture, with the run
 // live-state-run.js put on it and the records the prelude's search reads.
