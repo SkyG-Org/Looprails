@@ -183,7 +183,7 @@ func nextRow(u unit, named *spec.NamedAgent, from int) (int, bool) {
 			continue
 		}
 		row := named.Row(i)
-		if u.exhausted.Has(row) || sameRow(row, failed) {
+		if u.exhausted.Has(row) || engine.SameRow(row, failed) {
 			continue
 		}
 		if _, _, _, err := rowStart(u, row); err != nil {
@@ -192,12 +192,6 @@ func nextRow(u unit, named *spec.NamedAgent, from int) (int, bool) {
 		return i, true
 	}
 	return 0, false
-}
-
-// sameRow says whether a and b run the same harness and model, which one
-// exhaustion holds both of.
-func sameRow(a, b spec.LLM) bool {
-	return a.Provider == b.Provider && a.Model == b.Model && slices.Equal(a.Command, b.Command)
 }
 
 // The answers to the question mayMove asks.
