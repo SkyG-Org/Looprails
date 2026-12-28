@@ -147,6 +147,7 @@ func TestDiscoverAdoptsAProjectThroughASymlink(t *testing.T) {
 }
 
 func TestSpawnTellsTheRunnerItRunsForMCP(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	project := t.TempDir()
 	t.Setenv(rundir.RunDirEnv, t.TempDir())
 	t.Setenv(telemetry.EnvVia, "")

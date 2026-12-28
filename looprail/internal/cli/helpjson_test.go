@@ -30,6 +30,7 @@ func helpJSONDoc(t *testing.T, args ...string) HelpDoc {
 }
 
 func TestHelpJSONCoversEveryCommand(t *testing.T) {
+	t.Parallel()
 	doc := helpJSONDoc(t, "--json")
 	if doc.SchemaVersion != helpSchemaVersion || doc.Version != version || doc.SpecVersion == "" {
 		t.Errorf("schema_version %d, version %q, spec_version %q", doc.SchemaVersion, doc.Version, doc.SpecVersion)
@@ -57,6 +58,7 @@ var helpFlagRE = regexp.MustCompile(`(?m)^  (?:\x1b\[[0-9;]*m)*(--[a-z0-9-]+)`)
 // TestHelpJSONHasEveryFlag checks each command's entry against the flags
 // its flag set registers and its --help lists.
 func TestHelpJSONHasEveryFlag(t *testing.T) {
+	t.Parallel()
 	doc := helpJSONDoc(t, "--json")
 	for _, c := range doc.Commands {
 		var inJSON []string
@@ -77,6 +79,7 @@ func TestHelpJSONHasEveryFlag(t *testing.T) {
 }
 
 func TestHelpJSONOutputSchemasAreValid(t *testing.T) {
+	t.Parallel()
 	for _, c := range helpJSONDoc(t, "--json").Commands {
 		if c.JSONOutput == nil {
 			continue
@@ -351,6 +354,7 @@ func nonEmptyAt(v any, path string) bool {
 // TestHelpJSONOutputArraysAreNotNull checks that no json_output lets a
 // list be null, since no command prints null for one.
 func TestHelpJSONOutputArraysAreNotNull(t *testing.T) {
+	t.Parallel()
 	_, out, _ := runCLI(t, "help", "--json")
 	var doc struct {
 		Commands []struct {
@@ -392,6 +396,7 @@ func TestHelpJSONOutputArraysAreNotNull(t *testing.T) {
 }
 
 func TestHelpJSONResumeStdNeedsTheRun(t *testing.T) {
+	t.Parallel()
 	c := helpJSONDoc(t, "--json", "runs", "resume").Commands[0]
 	if len(c.Arguments) != 1 || !strings.Contains(c.Arguments[0].Description, "Needed with --std.") {
 		t.Errorf("arguments %+v", c.Arguments)
@@ -404,6 +409,7 @@ func TestHelpJSONResumeStdNeedsTheRun(t *testing.T) {
 }
 
 func TestHelpJSONArraysAreNeverNull(t *testing.T) {
+	t.Parallel()
 	_, out, _ := runCLI(t, "help", "--json")
 	var doc struct {
 		Commands []map[string]any `json:"commands"`
@@ -433,6 +439,7 @@ func TestHelpJSONArraysAreNeverNull(t *testing.T) {
 }
 
 func TestHelpJSONNamesOneCommand(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"--json", "runs", "resume"}, {"runs", "resume", "--json"}} {
 		doc := helpJSONDoc(t, args...)
 		if len(doc.Commands) != 1 || doc.Commands[0].Name != "runs resume" {
@@ -470,6 +477,7 @@ func TestHelpJSONNamesOneCommand(t *testing.T) {
 }
 
 func TestHelpJSONUnknownCommand(t *testing.T) {
+	t.Parallel()
 	code, out, _ := runCLI(t, "help", "--json", "nope")
 	var e helpError
 	if err := json.Unmarshal([]byte(out), &e); code != 2 || err != nil || e.Error != `"nope" is not a command` || !slices.Contains(e.Commands, "run") {
@@ -481,6 +489,7 @@ func TestHelpJSONUnknownCommand(t *testing.T) {
 // help --json says it takes, and checks the command's parser takes them all
 // as the flag's.
 func TestHelpJSONValueCountIsWhatTheFlagTakes(t *testing.T) {
+	t.Parallel()
 	for _, c := range helpJSONDoc(t, "--json").Commands {
 		for _, f := range c.Flags {
 			if len(f.ValueNames) != f.ValueCount {

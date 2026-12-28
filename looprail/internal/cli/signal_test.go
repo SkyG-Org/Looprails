@@ -97,6 +97,7 @@ func stepOf(t *testing.T, dir, name string) engine.StepState {
 // exit 3, releases a waiting step, fails one with its message as the
 // reason, and refuses anything else with exit 1 and why.
 func TestSignalReleasesAndFailsAWaitStepOfALiveRun(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir, _, _ := runInAnother(t, fmt.Sprintf(signalled, work, spec.Version))
 	waitFile(t, filepath.Join(work, "started"))
@@ -138,14 +139,15 @@ func TestSignalReleasesAndFailsAWaitStepOfALiveRun(t *testing.T) {
 	waitfor.WaitFor(t, "bad to fail with the signal's message", func() bool {
 		return stepOf(t, dir, "bad").Error == "The tests failed."
 	})
-	if s := stepOf(t, dir, "ok"); s.Status != engine.Passed {
-		t.Errorf("ok after its release: %+v", s)
-	}
+	waitfor.WaitFor(t, "ok to pass after its release", func() bool {
+		return stepOf(t, dir, "ok").Status == engine.Passed
+	})
 }
 
 // A signal to a stopped run is kept for the step that was waiting, a
 // second replaces it, and the run applies the last one when it resumes.
 func TestSignalToAStoppedRunIsKeptAndAppliedOnResume(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "run")
 	wf := writeLooprail(t, fmt.Sprintf(signalled, work, spec.Version))
@@ -192,6 +194,7 @@ func TestSignalToAStoppedRunIsKeptAndAppliedOnResume(t *testing.T) {
 // A signal reply on the stdin of looprail run --std releases a waiting
 // step, and the signal event answers it.
 func TestASignalReplyOnStdinReleasesAWaitStep(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "run")
 	cmd := exec.Command(os.Args[0], "run", "--std", "--dir", dir, writeLooprail(t, fmt.Sprintf(signalled, work, spec.Version)))

@@ -14,6 +14,7 @@ import (
 )
 
 func TestChecksLooprail(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Load(filepath.Join("..", "..", "..", ".agents", "looprails", "checks.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestChecksLooprail(t *testing.T) {
 // its shell scripts on a good and a bad answer of its agent gate, so it keeps
 // working as the format changes without calling an agent.
 func TestDemoLooprail(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("testdata", "demo")
 	f, err := spec.Load(filepath.Join(dir, "demo.toml"))
 	if err != nil {
@@ -80,6 +82,7 @@ func TestDemoLooprail(t *testing.T) {
 // on a good sub-ask and on sub-ask 4, which fails on purpose, so it keeps
 // working without calling an agent.
 func TestParallelDemoLooprail(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("testdata", "demo")
 	parent, err := spec.Load(filepath.Join(dir, "parallel.toml"))
 	if err != nil {
@@ -103,7 +106,12 @@ func TestParallelDemoLooprail(t *testing.T) {
 		}
 	}
 	check := func(id string) (string, error) {
-		out, err := exec.Command("sh", filepath.Join(dir, "check.sh"), id, "light.a lock.b", "light.a", "turn_on").CombinedOutput()
+		cmd := exec.Command("sh", filepath.Join(dir, "check.sh"), id, "light.a lock.b", "light.a", "turn_on")
+		cmd.Env = append(os.Environ(), "PARALLEL_DEMO_FAST=")
+		if id == "4" {
+			cmd.Env = append(cmd.Env, "PARALLEL_DEMO_FAST=1")
+		}
+		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
 	t.Run("a good sub-ask passes after one to three seconds", func(t *testing.T) {
@@ -130,6 +138,7 @@ func TestParallelDemoLooprail(t *testing.T) {
 // its plan, the check and the probe that fail once, so it keeps working without
 // the page.
 func TestForeachDemoLooprail(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("testdata", "demo")
 	top, err := spec.Load(filepath.Join(dir, "foreach.toml"))
 	if err != nil {
@@ -175,7 +184,7 @@ func TestForeachDemoLooprail(t *testing.T) {
 	stage := func(args ...string) (string, map[string]any, error) {
 		out := filepath.Join(t.TempDir(), "outputs.json")
 		cmd := exec.Command("sh", append([]string{filepath.Join(dir, "rollout.sh")}, args...)...)
-		cmd.Env = append(os.Environ(), "LOOPRAIL_OUTPUTS="+out, "LOOPRAIL_CURRENT_RUN_DIR="+runDir)
+		cmd.Env = append(os.Environ(), "LOOPRAIL_OUTPUTS="+out, "LOOPRAIL_CURRENT_RUN_DIR="+runDir, "FOREACH_DEMO_FAST=1")
 		stdout, err := cmd.CombinedOutput()
 		var outputs map[string]any
 		if data, _ := os.ReadFile(out); len(data) > 0 {
@@ -231,6 +240,7 @@ func TestForeachDemoLooprail(t *testing.T) {
 // over every wave, and the ci that fails once, so it keeps working without the
 // page. WAVE_DEMO_FAST skips the stages' waits.
 func TestWaveDemoLooprail(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("testdata", "demo")
 	top, err := spec.Load(filepath.Join(dir, "wave.toml"))
 	if err != nil {
@@ -349,6 +359,7 @@ func TestWaveDemoLooprail(t *testing.T) {
 // a backend documented there cannot be left out of it. It runs hello.sh, with
 // a fake looprail, and report.sh on a skipped, a passed and a failed backend.
 func TestHelloProvidersLooprail(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "..", "..", "docs", "examples", "hello-providers")
 	doc, err := os.ReadFile(filepath.Join("..", "..", "..", "site", "mds", "agent-setup.md"))
 	if err != nil {
@@ -446,6 +457,7 @@ func TestHelloProvidersLooprail(t *testing.T) {
 // TestCodeLoopLooprail validates the named-agent code loop in testdata, and
 // the --set of a named agent against it.
 func TestCodeLoopLooprail(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join("testdata", "code-loop", "code-loop.toml")
 	for _, tt := range []struct {
 		args []string

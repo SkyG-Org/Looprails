@@ -361,6 +361,7 @@ func init() {
 // spellings are hidden, name what replaces them and say until when they
 // work.
 func TestNotifyAndTelemetryActionsAreCommands(t *testing.T) {
+	t.Parallel()
 	actions := []string{"notify on", "notify off", "notify status", "notify test", "telemetry off", "telemetry on", "telemetry status", "telemetry show"}
 	for _, path := range actions {
 		code, out, errOut := runCLI(t, append([]string{"help"}, strings.Fields(path)...)...)

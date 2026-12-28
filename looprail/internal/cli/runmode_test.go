@@ -51,6 +51,7 @@ func noCI(t *testing.T) {
 }
 
 func TestAskModeTakesEachChoice(t *testing.T) {
+	t.Parallel()
 	for answer, want := range map[string]string{"\n": modeWeb, "1\n": modeWeb, " 2 \n": modeTUI, "3\n": modeDetach, "3": modeDetach} {
 		var opts runOptions
 		var out bytes.Buffer
@@ -71,6 +72,7 @@ func TestAskModeTakesEachChoice(t *testing.T) {
 }
 
 func TestAskModeRefusesWhatIsNoChoice(t *testing.T) {
+	t.Parallel()
 	for answer, want := range map[string]string{
 		"4\n":   `"4" is not a number from 1 to 3`,
 		"0\n":   `"0" is not a number from 1 to 3`,
@@ -89,6 +91,7 @@ func TestAskModeRefusesWhatIsNoChoice(t *testing.T) {
 }
 
 func TestAskModeStopsOnCtrlC(t *testing.T) {
+	t.Parallel()
 	r, w := io.Pipe()
 	defer w.Close()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -171,6 +174,7 @@ func TestPickModeLeavesDevNullAlone(t *testing.T) {
 }
 
 func TestRunTakesOneModeFlag(t *testing.T) {
+	t.Parallel()
 	flags := []string{"--web", "--tui", "--std", "--detach"}
 	for i, a := range flags {
 		if _, err := parseRunArgs([]string{a, "wf.toml"}, io.Discard); err != nil {
@@ -211,6 +215,7 @@ func TestRunAsksForAModeBeforeAnyRunner(t *testing.T) {
 // with the URL printed when no browser opens, the terminal UI as run with
 // no flag, and detach as run --detach.
 func TestThePickedModeRuns(t *testing.T) {
+	t.Parallel()
 	pick := func(t *testing.T, answer string, args ...string) runOptions {
 		t.Helper()
 		opts, err := parseRunArgs(args, io.Discard)
@@ -223,6 +228,7 @@ func TestThePickedModeRuns(t *testing.T) {
 		return opts
 	}
 	t.Run("web", func(t *testing.T) {
+		t.Parallel()
 		wf := writeLooprail(t, passingLooprail)
 		opts := pick(t, "\n", "--yes", "--dir", filepath.Join(t.TempDir(), "run"), wf, "{}")
 		served := make(chan string, 1)
@@ -237,6 +243,7 @@ func TestThePickedModeRuns(t *testing.T) {
 		}
 	})
 	t.Run("web opens the Simple page first", func(t *testing.T) {
+		t.Parallel()
 		wf := writeLooprail(t, passingLooprail)
 		opts := pick(t, "1\n", "--yes", "--dir", filepath.Join(t.TempDir(), "run"), wf, "{}")
 		page := make(chan string, 1)
@@ -253,6 +260,7 @@ func TestThePickedModeRuns(t *testing.T) {
 		}
 	})
 	t.Run("terminal UI", func(t *testing.T) {
+		t.Parallel()
 		opts := pick(t, "2\n", "wf.toml")
 		var stderr bytes.Buffer
 		if code := runMode(t.Context(), opts, strings.NewReader(""), io.Discard, &stderr, webHooks{}); code != 2 || !strings.Contains(stderr.String(), "stdin and stdout are not a terminal") {
@@ -260,6 +268,7 @@ func TestThePickedModeRuns(t *testing.T) {
 		}
 	})
 	t.Run("detach", func(t *testing.T) {
+		t.Parallel()
 		wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -283,6 +292,7 @@ run = ["echo {{ inputs.slug }}"]
 }
 
 func TestWithModePutsThePickFirst(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(".agents", "looprails", "checks.toml")
 	args := []string{"--dir", "d", "checks", "--", `{"a":1}`}
 	opts := runOptions{picked: "checks", path: file, chosen: modeDetach}

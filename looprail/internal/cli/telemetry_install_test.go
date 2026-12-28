@@ -121,6 +121,7 @@ func TestInstallRecordsFailedFiles(t *testing.T) {
 }
 
 func TestInstallEventHarnessNames(t *testing.T) {
+	t.Parallel()
 	r := install.Report{
 		Scope:      "project",
 		Deselected: []string{"Claude Code"},

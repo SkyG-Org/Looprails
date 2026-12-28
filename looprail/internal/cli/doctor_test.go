@@ -235,6 +235,7 @@ func writeExec(t *testing.T, path string) {
 }
 
 func TestDoctorRowChoice(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "brief.md"), "x")
 	wf := filepath.Join(dir, "wf.toml")
@@ -270,6 +271,7 @@ brief = "brief.md"
 		{"--set @coder llm=1 pins another row", "llm=1", "", 1, "", "-:--set @coder llm=1 pins another row ok", []string{"codex"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f, err := spec.Load(wf)
 			if err != nil {
 				t.Fatal(err)
@@ -358,6 +360,7 @@ accept = "ok"
 }
 
 func TestExplainError(t *testing.T) {
+	t.Parallel()
 	again := "looprail doctor --verbose wf.toml"
 	auth := func(raw string) error {
 		return fmt.Errorf("session/new: %w", &harness.AuthRequiredError{Err: errors.New(raw)})
@@ -385,6 +388,7 @@ func TestExplainError(t *testing.T) {
 		{"no JSON-RPC error", []string{"codex-acp"}, errors.New("codex-acp: model huge is not offered; the harness offers small, big"), "codex-acp: model huge is not offered; the harness offers small, big", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			if msg, fix := explainError(tt.cmd, tt.err, again); msg != tt.msg || fix != tt.fix {
 				t.Errorf("got %q, %q; want %q, %q", msg, fix, tt.msg, tt.fix)
 			}
@@ -468,6 +472,7 @@ var ansiCode = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 // counting the broken row once, the live frame having named the harness's
 // first 8 models.
 func TestDoctorLiveView(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	lines, _ := doctorTestLines(release)
 	var out bytes.Buffer
@@ -531,6 +536,7 @@ func TestDoctorLiveView(t *testing.T) {
 // checklist once, in the live layout with the plain symbols and no escape,
 // naming every model of a harness.
 func TestDoctorViewPlain(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	close(release)
 	lines, p := doctorTestLines(release)

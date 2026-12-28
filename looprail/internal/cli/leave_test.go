@@ -72,8 +72,10 @@ func leavingOf(p *runner.Process, answers chan string, out *lockedBuffer) leavin
 // end with y and yes, and checks the run keeps going with its keep marker,
 // and the command that attaches again is printed.
 func TestLeavingKeepsTheRunOnlyOnYes(t *testing.T) {
+	t.Parallel()
 	for _, answer := range []string{"y", "yes", " Yes "} {
 		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
 			p, dir := askingRunner(t)
 			answers, out := fakeTerminal(answer)
 			if !leavingOf(p, answers, out).leave() {
@@ -97,9 +99,11 @@ func TestLeavingKeepsTheRunOnlyOnYes(t *testing.T) {
 // text, and nothing at all, and checks each kills the run and frees its
 // run.lock.
 func TestLeavingKillsTheRunOnAnythingButYes(t *testing.T) {
+	t.Parallel()
 	cases := map[string][]string{"n": {"n"}, "enter": {""}, "other text": {"keep it"}, "no answer": nil}
 	for name, lines := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			p, dir := askingRunner(t)
 			answers, out := fakeTerminal(lines...)
 			if leavingOf(p, answers, out).leave() {
@@ -127,6 +131,7 @@ func TestLeavingKillsTheRunOnAnythingButYes(t *testing.T) {
 // takes no reply and no SIGINT, and checks it is killed once the wait
 // after the control kill is over.
 func TestLeavingSignalsARunnerThatIgnoresTheKill(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	self, err := os.Executable()
 	if err != nil {
@@ -172,6 +177,7 @@ func TestLeavingSignalsARunnerThatIgnoresTheKill(t *testing.T) {
 // checks it prints only the run id and returns, while the run, kept, goes
 // on in the background, listed by runs, until a reply ends it.
 func TestDetachLeavesTheRunGoing(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, askingLooprail)
 	self, err := os.Executable()
 	if err != nil {
@@ -241,6 +247,7 @@ func TestDetachLeavesTheRunGoing(t *testing.T) {
 // TestDetachFailsOnMissingInputs checks run --detach of a run that needs
 // inputs nobody gave ends it, and is exit 2.
 func TestDetachFailsOnMissingInputs(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -266,6 +273,7 @@ run = ["echo {{ inputs.slug }}"]
 // run whose server needs a sign-in is exit 2 before the server, or its
 // authorization server, is asked anything (LRP-0046).
 func TestDetachRefusesASignInBeforeAskingTheServer(t *testing.T) {
+	t.Parallel()
 	var asked atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		asked.Add(1)
@@ -296,6 +304,7 @@ tool = "search"
 
 // TestHelpJSONListsDetach checks help --json lists run --detach.
 func TestHelpJSONListsDetach(t *testing.T) {
+	t.Parallel()
 	for _, c := range helpJSONDoc(t, "--json", "run").Commands {
 		for _, f := range c.Flags {
 			if f.Name == "--detach" {

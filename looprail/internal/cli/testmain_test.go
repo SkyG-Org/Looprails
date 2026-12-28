@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -85,6 +86,13 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	home, err := os.MkdirTemp(dir, "home-")
+	if err != nil {
+		os.RemoveAll(dir)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("HOME", home)
 	os.Setenv(rundir.RunDirEnv, dir)
 	os.Setenv(runDirOwnedEnv, dir)
 	// A run's temp folders go under the cache, never the developer's own.
@@ -92,4 +100,26 @@ func TestMain(m *testing.M) {
 	code := browsertest.Run(m)
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func TestMainIgnoresOuterHome(t *testing.T) {
+	t.Parallel()
+	const outer = "LR_TEST_OUTER_HOME"
+	if home := os.Getenv(outer); home != "" {
+		if os.Getenv("HOME") == home {
+			t.Fatal("TestMain kept the outer HOME")
+		}
+		if code, _, stderr := runCLI(t, "config", "list"); code != 0 {
+			t.Fatalf("config list exited %d: %s", code, stderr)
+		}
+		return
+	}
+	home := t.TempDir()
+	writeUserConfig(t, home, "[invalid")
+	// Clear the ownership marker so the child takes the top-level TestMain path.
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), runDirOwnedEnv+"=", "HOME="+home, outer+"="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
 }

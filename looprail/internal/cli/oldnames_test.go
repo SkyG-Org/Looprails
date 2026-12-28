@@ -32,6 +32,7 @@ var oldNameLines = []string{
 // The pattern is built from parts so this file passes. A hyphen after the
 // word is another command, such as the hidden ask-tools.
 func TestNoTrackedFileNamesARenamedCommandByItsOldName(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..")
 	args := []string{"-C", root, "grep"}
 	// A staged check runs in a copy of the tree with no .git, where every file
@@ -85,6 +86,7 @@ func allowedOldName(line string) bool {
 // every old command the CLI still takes. An old flag has no date in the
 // CLI, so its row gives none.
 func TestOldNamesGuideGivesTheCLIsDates(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "site", "mds", "configuration.md"))
 	if err != nil {
 		t.Fatal(err)

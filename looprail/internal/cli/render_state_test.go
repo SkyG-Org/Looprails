@@ -114,6 +114,7 @@ var renderStateData = regexp.MustCompile(`<script type="application/json" class=
 // entries each step references, and the same state and outputs from state
 // of the looprail a step runs.
 func TestRenderCarriesTheStateTheDesignEventSends(t *testing.T) {
+	t.Parallel()
 	parent := writeRenderStateLooprail(t)
 	page := renderPage(t, parent)
 	m := renderStateData.FindStringSubmatch(page)
@@ -177,6 +178,7 @@ func TestRenderCarriesTheStateTheDesignEventSends(t *testing.T) {
 // A looprail that keeps no state, running one that keeps none, renders as
 // it did before render drew state.
 func TestRenderOfALooprailWithNoStateShowsNone(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	markup := regexp.MustCompile(`(?s)<script>.*?</script>|<style>.*?</style>`).ReplaceAllString(page, "")
 	for _, gone := range []string{"statedata", `data-to="state"`, "data-path=", "looprail.stateFile"} {

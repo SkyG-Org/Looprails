@@ -43,6 +43,7 @@ func confirmPage(t *testing.T, r *webRun) (*pageEvents, map[string]any) {
 // page shows every input, limit and kind limit as resolved, a wrong value is
 // refused beside its field, and the run takes what was confirmed.
 func TestWebConfirmationHoldsTheRunUntilItIsConfirmed(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, confirmLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	r := startWebAsking(t, context.Background(), webHooks{}, false, "--dir", dir, "--limit", "shell=3", wf, `{"slug":"fix"}`)
@@ -102,6 +103,7 @@ func TestWebConfirmationHoldsTheRunUntilItIsConfirmed(t *testing.T) {
 // Cancel ends the run with exit 130 before any step, and leaves nothing
 // running.
 func TestWebConfirmationCancelRunsNothing(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, confirmLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	r := startWebAsking(t, context.Background(), webHooks{}, false, "--dir", dir, wf, `{"slug":"fix"}`)
@@ -118,6 +120,7 @@ func TestWebConfirmationCancelRunsNothing(t *testing.T) {
 
 // --yes skips the confirmation, and --std never shows one.
 func TestYesAndStdSkipTheConfirmation(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, confirmLooprail)
 	r := startWebAsking(t, context.Background(), webHooks{}, true, "--dir", filepath.Join(t.TempDir(), "run"), wf, `{"slug":"fix"}`)
 	if res := r.exit(); res.code != 0 {

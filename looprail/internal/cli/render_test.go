@@ -150,6 +150,7 @@ func element(t *testing.T, page, open, tag string) string {
 }
 
 func TestRenderShowsEveryStepAndItsKind(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	if !strings.HasPrefix(page, "<!DOCTYPE html>\n<html lang=\"en\">") {
 		t.Errorf("the page does not start as an HTML document: %.60q", page)
@@ -173,6 +174,7 @@ func TestRenderShowsEveryStepAndItsKind(t *testing.T) {
 }
 
 func TestRenderShowsTheGateTheLoopAndTheEdges(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	for _, want := range []string{
 		"accept", "pass", // the agent-gate's verdict
@@ -193,6 +195,7 @@ func TestRenderShowsTheGateTheLoopAndTheEdges(t *testing.T) {
 }
 
 func TestRenderNestsTheChildUnderTheLooprailStep(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	box := element(t, page, `<li data-id="step-checks" data-name=`, "li")
 	for _, want := range []string{`data-name="probe"`, `data-name="verdict"`} {
@@ -221,6 +224,7 @@ func TestRenderNestsTheChildUnderTheLooprailStep(t *testing.T) {
 }
 
 func TestRenderOutlineNestsTheChildSteps(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	tree := element(t, page, `<ul class="tree">`, "ul")
 	group := element(t, tree, `<li class="group" data-id="step-checks"`, "li")
@@ -251,6 +255,7 @@ var cardRE = regexp.MustCompile(`<article class="card [^"]*" id="([^"]*)">`)
 // which is the order the stepper walks: by column, top to bottom within a
 // column, with a looprail step's steps right after it.
 func TestRenderStepsInTheOrderTheyRun(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	var got []string
 	for _, m := range cardRE.FindAllStringSubmatch(page, -1) {
@@ -264,6 +269,7 @@ func TestRenderStepsInTheOrderTheyRun(t *testing.T) {
 }
 
 func TestRenderDrawsAnInputsNode(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	if !strings.Contains(page, `data-kind="inputs"`) {
 		t.Error("the Line has no inputs node")
@@ -277,6 +283,7 @@ func TestRenderDrawsAnInputsNode(t *testing.T) {
 }
 
 func TestRenderShowsTheDescriptions(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	for id, want := range map[string]string{
 		"step-build":          `<p class="desc">Builds the tag.</p>`,
@@ -304,6 +311,7 @@ func TestRenderShowsTheDescriptions(t *testing.T) {
 }
 
 func TestRenderShowsReadsAndUsedBy(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	verdict := card(t, page, "step-checks.verdict")
 	if !strings.Contains(verdict, `<a class="ref" href="#step-checks.probe"><code>steps.probe.outputs.report</code></a><span class="type">string</span><p class="idesc">What the probe found.</p>`) {
@@ -341,6 +349,7 @@ var (
 )
 
 func TestRenderIsSelfContained(t *testing.T) {
+	t.Parallel()
 	selfContained(t, renderPage(t, writeRenderLooprail(t)))
 }
 
@@ -389,6 +398,7 @@ func selfContained(t *testing.T, page string) {
 }
 
 func TestRenderEscapesTheLooprailsText(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -420,6 +430,7 @@ run = ["echo '<not a tag>' && true"]
 }
 
 func TestRenderWritesTheFile(t *testing.T) {
+	t.Parallel()
 	wf := writeRenderLooprail(t)
 	out := filepath.Join(t.TempDir(), "page.html")
 	code, stdout, errOut := runCLI(t, "render", "--out", out, wf)
@@ -467,6 +478,7 @@ func TestRenderReportsTheSameErrorsAsValidate(t *testing.T) {
 }
 
 func TestRenderReportsAChildsError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	child := filepath.Join(dir, "child.toml")
 	writeFile(t, child, "[metadata]\nspec_version = \"1.0.0\"\ndescription = \"no name\"\n[[step.a]]\nkind = \"shell\"\nrun = [\"true\"]\n")
@@ -479,6 +491,7 @@ func TestRenderReportsAChildsError(t *testing.T) {
 }
 
 func TestRenderUsage(t *testing.T) {
+	t.Parallel()
 	wf := writeRenderLooprail(t)
 	for _, args := range [][]string{{"render", "a", "b"}, {"render", "--nope", "a"}, {"render", "--raw", "--out", filepath.Join(t.TempDir(), "p.html"), wf}} {
 		if code, _, _ := runCLI(t, args...); code != 2 {
@@ -616,6 +629,7 @@ func TestRenderRawAndOutWriteNoTempFile(t *testing.T) {
 // stepper, the outline and the cards follow the boxes as drawn, which put
 // a step beside the step it needs rather than in file order.
 func TestRenderStepsTopToBottomInAColumn(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -675,6 +689,7 @@ func readsOf(t *testing.T, page, id string) string {
 // an input a looprail step passes on counts as reading the parent's input, and
 // every static input a derived one is made from, at any depth.
 func TestRenderReadersReachThroughDerivedInputs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	grand := filepath.Join(dir, "grand.toml")
 	writeFile(t, grand, `
@@ -735,6 +750,7 @@ looprail = %q
 }
 
 func TestRenderSaysWhereEachItemsInputComesFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	child := filepath.Join(dir, "child.toml")
 	writeFile(t, child, `
@@ -805,6 +821,7 @@ needs = ["build"]
 }
 
 func TestRenderFolderShowsEveryLooprail(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderFolder(t))
 	selfContained(t, page)
 	for _, want := range []string{
@@ -844,6 +861,7 @@ func TestRenderFolderShowsEveryLooprail(t *testing.T) {
 }
 
 func TestRenderFolderListsAFileThatDoesNotLoad(t *testing.T) {
+	t.Parallel()
 	dir := writeRenderFolder(t)
 	writeFile(t, filepath.Join(dir, "broken.toml"), "[metadata]\nspec_version = \"1.0.0\"\nname = \"broken\"\n[[step.a]]\nkind = \"<shell>\"\ndescription = \"Breaks.\"\n")
 	code, page, errOut := runCLI(t, "render", "--raw", dir)
@@ -870,6 +888,7 @@ func TestRenderFolderListsAFileThatDoesNotLoad(t *testing.T) {
 }
 
 func TestRenderFolderWhereNothingLoads(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "a.toml"), "[metadata]\nspec_version = \"1.0.0\"\ndescription = \"no name\"\n")
 	writeFile(t, filepath.Join(dir, "b.json"), "{")
@@ -885,6 +904,7 @@ func TestRenderFolderWhereNothingLoads(t *testing.T) {
 }
 
 func TestRenderEmptyFolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "README.md"), "Nothing here.\n")
 	code, out, errOut := runCLI(t, "render", "--raw", dir)
@@ -937,6 +957,7 @@ func TestRenderOpensAFolderFromTheTempDir(t *testing.T) {
 }
 
 func TestRenderLeavesOutTheLiveParts(t *testing.T) {
+	t.Parallel()
 	page := renderPage(t, writeRenderLooprail(t))
 	markup := regexp.MustCompile(`(?s)<script>.*?</script>`).ReplaceAllString(page, "")
 	for _, live := range []string{"data-path=", `id="runbar"`, `id="requests"`, "EventSource", "run --web"} {
@@ -1020,6 +1041,7 @@ func briefOf(t *testing.T, page, id string) string {
 }
 
 func TestRenderShowsEachStepsBrief(t *testing.T) {
+	t.Parallel()
 	dir := writeBriefLooprails(t)
 	page := renderPage(t, filepath.Join(dir, "main.toml"))
 	selfContained(t, page)
@@ -1049,6 +1071,7 @@ func TestRenderShowsEachStepsBrief(t *testing.T) {
 }
 
 func TestRenderFolderShowsEachStepsBrief(t *testing.T) {
+	t.Parallel()
 	dir := writeBriefLooprails(t)
 	page := renderPage(t, dir)
 	briefOf(t, page, "main~gate")
@@ -1063,6 +1086,7 @@ func TestRenderFolderShowsEachStepsBrief(t *testing.T) {
 var lineMarks = []string{`id="theme-open"`, `<section class="railhost"`, `<ol class="stepdata" hidden>`}
 
 func TestRenderDrawsTheLinePage(t *testing.T) {
+	t.Parallel()
 	file := renderPage(t, writeRenderLooprail(t))
 	selfContained(t, file)
 	folder := renderPage(t, writeRenderFolder(t))
@@ -1083,6 +1107,7 @@ func TestRenderDrawsTheLinePage(t *testing.T) {
 }
 
 func TestRenderOutMatchesRaw(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{writeRenderLooprail(t), writeRenderFolder(t)} {
 		out := filepath.Join(t.TempDir(), "page.html")
 		code, stdout, stderr := runCLI(t, "render", "--out", out, target)

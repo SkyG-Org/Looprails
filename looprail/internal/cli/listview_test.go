@@ -453,6 +453,7 @@ func TestListOverridesSteps(t *testing.T) {
 
 // A secret reaches run through a pipe, never its arguments.
 func TestListSecretsGoThroughAPipe(t *testing.T) {
+	t.Parallel()
 	l := launch{args: []string{"run", "team", "--tui"}, secrets: map[string][]string{"*": {"env.GH_TOKEN=s3cret"}}}
 	args, done, err := pipeSecrets(l)
 	if err != nil {
@@ -486,6 +487,7 @@ func TestSetPinsADecisionModelFromTheCommandLine(t *testing.T) {
 // looprail list draws a script-gate as a shell-gate is drawn, a G in the
 // active colour.
 func TestListDrawsAScriptGateAsAnActiveG(t *testing.T) {
+	t.Parallel()
 	if g := kindGlyphs[spec.KindScriptGate]; g != kindGlyphs[spec.KindShellGate] || g.letter != "G" || g.color != ui.Active {
 		t.Errorf("the script-gate's glyph %+v, want an active G", g)
 	}

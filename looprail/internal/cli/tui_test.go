@@ -97,7 +97,8 @@ func (s *terminal) press(show, keys string) {
 }
 
 // runAtTerminal runs the looprail at wf as run at a terminal does, on
-// term, and returns its exit code on the channel.
+// term, and returns its exit code on the channel. Tests that call it stay
+// sequential because the TUI sets its palette process-wide.
 func runAtTerminal(t *testing.T, ctx context.Context, opts runOptions, term *terminal, stderr io.Writer) chan int {
 	opts.yes = true
 	code := make(chan int, 1)
@@ -216,6 +217,7 @@ func TestLeavingTheTUIAndKeepingTheRunKeepsIt(t *testing.T) {
 }
 
 func TestTUINeedsATerminal(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	code := Run(context.Background(), []string{"run", "wf.toml"}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "pass --std") {

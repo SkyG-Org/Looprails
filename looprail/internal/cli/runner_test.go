@@ -188,6 +188,7 @@ func (p *stdProcess) wait(t *testing.T) error {
 // appending to its replies.jsonl from this process, neither the run --std
 // process nor its runner.
 func TestARunnerTakesTheReplyOfAThirdProcess(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, askingLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	p := startStdProcess(t, "--dir", dir, wf, "{}")
@@ -204,6 +205,7 @@ func TestARunnerTakesTheReplyOfAThirdProcess(t *testing.T) {
 // run waits on a person, and checks the runner stops the run, which keeps
 // its checkpoint, and gives run.lock back.
 func TestKillingTheStdRunEndsItsRunner(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, askingLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	p := startStdProcess(t, "--dir", dir, wf, "{}")
@@ -237,6 +239,7 @@ func TestKillingTheStdRunEndsItsRunner(t *testing.T) {
 // runner, in a session of its own, gets none, yet stops the run once the
 // process that started it is gone.
 func TestAHangUpOfTheTerminalEndsTheRunner(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, askingLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	p := startStdProcessWith(t, func(cmd *exec.Cmd) {

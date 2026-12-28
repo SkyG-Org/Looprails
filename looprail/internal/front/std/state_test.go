@@ -106,7 +106,7 @@ func runStd(t *testing.T, name string, files map[string]string) []map[string]any
 	}
 	out := &lineLog{}
 	s := New(strings.NewReader(""), out)
-	code, err := flow.Run(context.Background(), flow.Config{File: f, Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: flow.Fresh, Front: s, Output: io.Discard})
+	code, err := flow.Run(context.Background(), flow.Config{File: f, AuthDir: t.TempDir(), Static: map[string]any{}, Dir: filepath.Join(dir, "run"), Mode: flow.Fresh, Front: s, Output: io.Discard})
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d, %v", code, err)
 	}

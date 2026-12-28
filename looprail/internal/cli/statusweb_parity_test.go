@@ -194,6 +194,7 @@ func jsonOf(v any) any {
 // answer. The status page answers the question, which closes on the run
 // page, and the run goes on to its end.
 func TestStatusWebShowsWhatRunWebShows(t *testing.T) {
+	t.Parallel()
 	p := startParity(t)
 	records := searchRecords(t, p.run.url)
 	if got := searchRecords(t, p.status.url); !jsonEqual(got, records) {
@@ -521,6 +522,7 @@ func differ(path string, a, b any, diffs *[]string) {
 // that answer it, which the step's button opens too, and the status page
 // answers it.
 func TestStatusWebShowsAFailureAsRunWebDoes(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startWeb(t, context.Background(), "--dir", dir, writeLooprail(t, failingLooprail))
 	follow(t, run.url).findRequest(t, "question")
@@ -623,6 +625,7 @@ func TestStatusWebCheckScriptsTypeCheck(t *testing.T) {
 // testdata/status-simple-switch.ts checks, from a header that fits a
 // 390px window, light and dark.
 func TestStatusWebPageDrawsARunWhoseFileIsGone(t *testing.T) {
+	t.Parallel()
 	browsertest.Chromium(t)
 	wf := writeLooprail(t, `
 [metadata]

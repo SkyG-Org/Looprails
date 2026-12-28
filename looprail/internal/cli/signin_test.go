@@ -60,6 +60,7 @@ func stdLines(out *lockedBuffer) []stdLine {
 // A paste with no address on the stdin of run --std is refused on
 // authorize.url, and the whole address signs in with no error.
 func TestStdPasteSignsIn(t *testing.T) {
+	t.Parallel()
 	srv := mcpauthtest.Start(t, mcpauthtest.Options{})
 	dir := filepath.Join(t.TempDir(), "run")
 	cmd := exec.Command(os.Args[0], "run", "--std", "--dir", dir, writeLooprail(t, signInLooprail(srv.URL)))
@@ -154,6 +155,7 @@ func TestWebPasteSignsIn(t *testing.T) {
 // provide_looprail_input refuses a paste with no address before it sends
 // it, and passes the whole address on with no error.
 func TestMCPPasteSignsIn(t *testing.T) {
+	t.Parallel()
 	srv := mcpauthtest.Start(t, mcpauthtest.Options{})
 	project := t.TempDir()
 	writeProjectLooprail(t, project, "signin.toml", signInLooprail(srv.URL))
@@ -190,6 +192,7 @@ func TestMCPPasteSignsIn(t *testing.T) {
 // folder, where the events of a run at its sign-in are kept until it
 // starts.
 func TestStdHidesAnUnreadableRegistration(t *testing.T) {
+	t.Parallel()
 	const secret = "Zx9q7Lm"
 	srv := mcpauthtest.Start(t, mcpauthtest.Options{RegisterStatus: http.StatusCreated, RegisterBody: `{"client_id":"c-Wq3","client_secret":"` + secret + `","redirect_uris":"x"}`})
 	dir, runs := filepath.Join(t.TempDir(), "run"), filepath.Join(t.TempDir(), "runs")

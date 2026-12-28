@@ -90,6 +90,7 @@ func fakeRunSocket(t *testing.T) string {
 }
 
 func TestStateToolsPassesEachCallToTheRun(t *testing.T) {
+	t.Parallel()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	stderr := &lockedBuffer{}
@@ -156,6 +157,7 @@ func TestStateToolsPassesEachCallToTheRun(t *testing.T) {
 }
 
 func TestStateToolsNeedsASocket(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"a", "b"}, {"-x"}, {filepath.Join(t.TempDir(), "missing")}} {
 		code, out, errOut := runCLI(t, append([]string{kinds.StateToolsCommand}, args...)...)
 		if code != 2 || out != "" || errOut == "" {
@@ -165,6 +167,7 @@ func TestStateToolsNeedsASocket(t *testing.T) {
 }
 
 func TestStateToolsIsHidden(t *testing.T) {
+	t.Parallel()
 	if !quiet(kinds.StateToolsCommand) {
 		t.Error("state-tools is not quiet")
 	}
