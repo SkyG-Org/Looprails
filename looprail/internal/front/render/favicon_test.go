@@ -22,11 +22,27 @@ func TestFaviconIsTheAgentBot(t *testing.T) {
 		}
 		return string(b)
 	}
-	glyph := regexp.MustCompile(`if \(kind === 'agent'\)\s+g = '(.+?)';\n`).FindStringSubmatch(read("gen/common/kit.js"))
+	// kit.js lists the agent's shapes, each [tag, { attribute: value }],
+	// its fill f, which mini writes as <tag attribute="value"/>.
+	glyph := regexp.MustCompile(`if \(kind === 'agent'\)\s+return \[([^;]+?)\];`).FindStringSubmatch(read("gen/common/kit.js"))
 	if glyph == nil {
 		t.Fatal("kit.js draws no agent")
 	}
-	want := strings.ReplaceAll(glyph[1], "' + f + '", "var(--f-agent)")
+	var want string
+	for _, shape := range regexp.MustCompile(`\['(\w+)', \{([^}]*)\}\]`).FindAllStringSubmatch(glyph[1], -1) {
+		want += "<" + shape[1]
+		for _, at := range regexp.MustCompile(`'?([\w-]+)'?: ('([^']*)'|f)`).FindAllStringSubmatch(shape[2], -1) {
+			v := at[3]
+			if at[2] == "f" {
+				v = "var(--f-agent)"
+			}
+			want += " " + at[1] + `="` + v + `"`
+		}
+		want += "/>"
+	}
+	if want == "" {
+		t.Fatal("kit.js draws the agent with no shape")
+	}
 	theme := read("css/tokens.css")
 	want = regexp.MustCompile(`var\((--f-[a-z-]+)\)`).ReplaceAllStringFunc(want, func(v string) string {
 		name := strings.TrimSuffix(strings.TrimPrefix(v, "var("), ")")

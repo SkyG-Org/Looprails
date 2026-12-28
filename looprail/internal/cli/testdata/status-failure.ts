@@ -5,7 +5,7 @@
 // for an answer, and the failure modal, opened on its own, with the
 // failure whole, its error, its output and its log, and the choices that
 // answer it; and that the stop's button opens the same modal. It posts no
-// answer. It runs after testdata/live-prelude.js of the render package.
+// answer. It runs after testdata/live-prelude.ts of the render package.
 looprailTest.runCheck(async () => {
   const { $, $$, maybe, click, text, until } = looprailTest;
   const fed = window.statusFed;

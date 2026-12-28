@@ -11,23 +11,16 @@ import (
 	"slices"
 	"testing"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/logs"
 )
 
-// fakeSearchDriver runs after the live prelude, in the same script, so the
-// prelude's top-level search is in scope. It reads the records, oldest
+// fakeSearchDriver runs after render's testdata/live-search.ts, in the same
+// script, so its fakeSearch is in scope. It reads the records, oldest
 // first, and the queries from stdin, and prints the fake's answer to each.
 const fakeSearchDriver = `
 const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-window.searchRecords = input.records;
-process.stdout.write(JSON.stringify(input.queries.map(q => search(new URLSearchParams(q)))));
-`
-
-// fakeSearchStubs are the little of window and document the prelude needs
-// to define its fakes, outside a browser.
-const fakeSearchStubs = `
-globalThis.window = { addEventListener() {} };
-globalThis.document = { addEventListener() {} };
+process.stdout.write(JSON.stringify(input.queries.map(q => fakeSearch(input.records, 10000, new URLSearchParams(q)))));
 `
 
 // fakeSearchRun writes a run folder whose records differ in each field a
@@ -201,12 +194,9 @@ func TestTheLivePreludeSearchesAsTheServerDoes(t *testing.T) {
 		queries = append(queries, c.query.Encode())
 	}
 
-	prelude, err := os.ReadFile(filepath.Join("..", "render", "testdata", "live-prelude.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	fake := checkts.Compiled(t, filepath.Join("..", "render", "testdata"), "live-search.ts")
 	script := filepath.Join(t.TempDir(), "fakesearch.cjs")
-	if err := os.WriteFile(script, []byte(fakeSearchStubs+string(prelude)+fakeSearchDriver), 0o600); err != nil {
+	if err := os.WriteFile(script, []byte(fake+fakeSearchDriver), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	input, err := json.Marshal(map[string]any{"records": all.Records, "queries": queries})

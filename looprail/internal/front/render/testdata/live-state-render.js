@@ -81,7 +81,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
  // The State view of the run: each entry at its default, never changed.
  if (live) await sendParts({ views: window.testViews.split('987654').join('0') });
- check(link() && link().previousElementSibling.dataset.to === 'setup' && link().textContent === 'State0', 'the State entry is ' + (link() || {}).outerHTML);
+ check(link() && /** @type {HTMLElement} */ (link().previousElementSibling).dataset.to === 'setup' && link().textContent === 'State0', 'the State entry is ' + (link() || {}).outerHTML);
  click(link());
  await until(() => document.body.dataset.mode === 'state' && title() === 'State of ship-tickets', 'the State view of the run');
  check(link().getAttribute('aria-current') === 'page' && link().getAttribute('aria-label') === 'State, 0 changes', 'the link says ' + link().getAttribute('aria-label'));

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
@@ -283,12 +284,9 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 	})
 	for _, test := range pageTestScripts(t) {
 		name := filepath.Base(test)
-		if name == "live-prelude.js" {
-			continue
-		}
 		files := slices.Clone(decls)
 		if strings.HasPrefix(name, "live-") {
-			files = append(files, "testdata/live-prelude.js")
+			files = append(files, livePreludeSources...)
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -296,6 +294,16 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 				t.Errorf("tsc on %s: %v\n%s", name, err, out)
 			}
 		})
+	}
+}
+
+// TestTheLiveChecksTypeCheck compiles every TypeScript check of testdata/,
+// the prelude among them, in strict mode against the page's declarations
+// and the shared testkit, even where no browser runs them.
+func TestTheLiveChecksTypeCheck(t *testing.T) {
+	t.Parallel()
+	if js := checkts.CompileChecks(t, "testdata"); !strings.Contains(js, "fakeSearch") {
+		t.Error("the checks of testdata compiled to no fake server")
 	}
 }
 
@@ -313,12 +321,16 @@ func pageTestScripts(t *testing.T) []string {
 
 // declarations are the files that declare what a test script may call:
 // what the Expert page's TypeScript, in ../ts/expert/ and ../ts/common/,
-// declares, and testdata/test-globals.d.ts, what only the tests put on
-// window.
+// declares.
 func declarations(t *testing.T, tsc string) []string {
 	t.Helper()
-	return append(emitDeclarations(t, tsc), "testdata/test-globals.d.ts")
+	return emitDeclarations(t, tsc)
 }
+
+// livePreludeSources are the TypeScript of the fake server a live check
+// runs after, which declares what it puts on window and the helpers it
+// gives the check.
+var livePreludeSources = []string{"testdata/live-search.ts", "testdata/live-prelude.ts"}
 
 // emitDeclarations has tsc build the Expert page's TypeScript as
 // declarations alone, in a temporary folder, with the paths the files have
@@ -492,10 +504,7 @@ func TestPageInTheBrowser(t *testing.T) {
 func TestLineReturnPaths(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	script, err := os.ReadFile("testdata/returns.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	script := checkts.Script(checkts.CompileChecks(t, "testdata", "returns.ts"))
 	dir := t.TempDir()
 	for _, name := range []string{"ahead", "lanes"} {
 		t.Run(name, func(t *testing.T) {
@@ -505,7 +514,7 @@ func TestLineReturnPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			file := filepath.Join(dir, name+".html")
-			page = bytes.Replace(page, []byte("<head>"), []byte("<head><script>"+string(script)+"</script>"), 1)
+			page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+script), 1)
 			if err := os.WriteFile(file, page, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -517,21 +526,18 @@ func TestLineReturnPaths(t *testing.T) {
 // The Line view of a looprail with no inputs draws its first steps, and
 // its last steps that nothing joins, as stacked lanes, each on one spur,
 // with no rail above the first spur or below the last, as the live page
-// does and testdata/splits.js checks.
+// does and testdata/splits.ts checks.
 func TestLineSplits(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	script, err := os.ReadFile("testdata/splits.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	script := checkts.Script(checkts.CompileChecks(t, "testdata", "splits.ts"))
 	page, err := HTML(loadFixture(t, "forks.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "forks.html")
-	page = bytes.Replace(page, []byte("<head>"), []byte("<head><script>"+string(script)+"</script>"), 1)
+	page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+script), 1)
 	if err := os.WriteFile(file, page, 0o600); err != nil {
 		t.Fatal(err)
 	}

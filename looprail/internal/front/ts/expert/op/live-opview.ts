@@ -28,8 +28,11 @@
 // post, which ends the turn on the server, and the turn shows as stopped.
 // Once looprail stopped serving the page, the ask box and Self-reflect are
 // greyed out, with a note that names looprail runs reflect and looprail runs ask.
+// What it says of the operator and when it draws a part again are
+// looprail.opModel's (live-op-model.ts).
 namespace looprail.opView {
   const live = looprail.live;
+  const M = looprail.opModel;
 
   // A turn this page asked for itself, marked page, or one the operator
   // runs or has queued.
@@ -79,7 +82,6 @@ namespace looprail.opView {
   // shown as waiting once the run's events ended, by kind.
   const posted: Record<Asked, PostedTurn | null> = { answer: null, reflection: null };
   let seq = 0;
-  const STATES: Record<string, string> = { running: 'watches the run', stopped: 'stopped with the run', failed: 'failed', reflected: 'reflected on the run' };
   // ASKED are the turns a person asked for, shown under the ask box and
   // Self-reflect while they wait or run, never in Queued.
   const ASKED: Record<string, boolean> = { answer: true, reflection: true };
@@ -110,13 +112,6 @@ namespace looprail.opView {
     return b;
   }
 
-  // at is when the turn t ended, else started, else was queued, as the
-  // reader's locale writes a time.
-  function at(t: LooprailTurn): string {
-    const d = new Date(t.ended || t.started || t.queued);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
-  }
-
   function section(cls: string, title: string): HTMLElement {
     const s = el('section', 'lop-part ' + cls);
     s.append(el('h3', 'lop-sub', title));
@@ -143,21 +138,9 @@ namespace looprail.opView {
   // stopped turn when a person stopped it.
   function replied(kind: Asked, res: LooprailReply, text: string | undefined): void {
     const asked = posted[kind];
-    const b = res.body || {};
     posted[kind] = null;
     if (asked) looprail.op.onStop(asked.id, null);
-    let t = b.turn;
-    if (!t && live.over() && asked && (res.status === 200 || b.aborted)) {
-      t = {
-        kind: kind,
-        ask: asked.ask,
-        queued: asked.queued,
-        started: asked.started,
-        ended: new Date().toISOString(),
-        outcome: b.aborted ? 'stopped' : 'done',
-        result: b.aborted ? '' : text,
-      };
-    }
+    const t = M.replyTurn(kind, asked, res, text, live.over(), new Date().toISOString());
     if (t) live.keepTurn(t);
   }
 
@@ -168,11 +151,11 @@ namespace looprail.opView {
 
   // folder is the run folder the commands of the gone note name.
   function folder(): string {
-    return live.run().dir || '<run folder>';
+    return M.folder(live.run());
   }
 
   function goneTip(cmd: string): string {
-    return 'looprail stopped serving this page: run looprail runs ' + cmd + ' ' + folder() + ' instead';
+    return M.goneTip(cmd, folder());
   }
 
   function ask(): void {
@@ -184,10 +167,10 @@ namespace looprail.opView {
     paint();
     void live.ask(q, signal).then((res) => {
       asking = false;
-      const b = res.body || {};
-      replied('answer', res, b.answer);
+      replied('answer', res, (res.body || {}).answer);
+      const why = M.failWords(res, 'answer');
       if (res.status === 200) box.value = '';
-      else if (!b.gone && !/stopped by you/.test(b.error || '')) said.textContent = b.error || 'The operator did not answer (' + res.status + ').';
+      else if (why) said.textContent = why;
       paint();
     });
   }
@@ -199,10 +182,10 @@ namespace looprail.opView {
     const signal = post('reflection', '');
     paint();
     void live.reflect(signal).then((res) => {
-      const b = res.body || {};
       reflecting = false;
-      replied('reflection', res, b.reflection);
-      if (res.status !== 200 && !b.gone && !/stopped by you/.test(b.error || '')) reflectSaid.textContent = b.error || 'The operator did not reflect (' + res.status + ').';
+      replied('reflection', res, (res.body || {}).reflection);
+      const why = M.failWords(res, 'reflect');
+      if (why) reflectSaid.textContent = why;
       paint();
     });
   }
@@ -276,24 +259,16 @@ namespace looprail.opView {
     reflectBtn.addEventListener('click', reflect);
   }
 
-  // turnSig is what paintNow redraws a running turn on: a tool line ends
-  // in place, as done: or failed: in place of call:.
-  function turnSig(t: LooprailOpTurn): string {
-    const lines = t.lines || [];
-    const last = lines.length ? lines[lines.length - 1] : null;
-    return t.id + '|' + (t.started ? 's' : '') + '|' + lines.length + '|' + (last ? last.n + ':' + String(last.text).slice(0, 6) + String(last.text).length : '');
-  }
-
   // paintNow draws every running turn, oldest first, each with its live
   // trail and its own Stop. A turn whose signature did not change keeps
   // its block, and its feed where it was scrolled.
   function paintNow(o: LooprailOperatorView, running: LooprailOpTurn[]): void {
     const stops = !!o.stop;
-    const sig = running.length ? running.map(turnSig).join('/') + '|' + stops : 'idle|' + o.state;
+    const sig = M.nowSig(o, running);
     if (sig === nowSig) return;
     nowSig = sig;
     if (!running.length) {
-      nowBody.replaceChildren(el('p', 'lop-idle', o.state === 'running' ? "The operator is idle: it waits for the run's next event." : 'The operator ' + (STATES[o.state || ''] || o.state) + '.'));
+      nowBody.replaceChildren(el('p', 'lop-idle', M.idleWords(o)));
       return;
     }
     const had = new Map<string | undefined, HTMLElement>();
@@ -303,7 +278,7 @@ namespace looprail.opView {
     const scroll: HTMLElement[] = [];
     const out = running.map((cur) => {
       const lines = cur.lines || [];
-      const s = turnSig(cur) + '|' + stops;
+      const s = M.turnSig(cur) + '|' + stops;
       let e = had.get(cur.id);
       if (e && e.dataset.sig === s) return e;
       const old = e && e.querySelector('.lv-feed');
@@ -312,7 +287,7 @@ namespace looprail.opView {
       e.dataset.turn = cur.id;
       e.dataset.sig = s;
       const line = el('p', 'lop-turn');
-      line.append(el('strong', '', looprail.op.purpose(cur)), ' · ', clockOf(cur.started || cur.queued));
+      line.append(el('strong', '', M.purpose(cur)), ' · ', clockOf(cur.started || cur.queued));
       if (stops) line.append(' ', stopButton(cur));
       e.append(line);
       if (cur.kind === 'answer' && cur.ask) e.append(el('p', 'lop-q', cur.ask));
@@ -342,7 +317,7 @@ namespace looprail.opView {
     queueList.replaceChildren(
       ...queued.map((t) => {
         const li = el('li', 'lop-qd');
-        li.append(el('span', '', looprail.op.purpose(t)), ' · queued ', clockOf(t.queued));
+        li.append(el('span', '', M.purpose(t)), ' · queued ', clockOf(t.queued));
         if (o.stop) li.append(' ', stopButton(t));
         return li;
       }),
@@ -376,7 +351,7 @@ namespace looprail.opView {
   // fold is the fold of a finished turn t, made once and kept by key: its
   // line says what it was, and it opens to what it gave and its transcript.
   function fold(list: HTMLElement, key: string, t: LooprailTurn, title: string): HTMLDetailsElement {
-    const sig = t.outcome + '|' + t.verdict + '|' + (t.result || '').length + '|' + (t.error || '');
+    const sig = M.foldSig(t);
     let d = list.querySelector<HTMLDetailsElement>(':scope > [data-key="' + key + '"]');
     if (d && d.dataset.sig === sig) return d;
     const open = !!(d && d.open);
@@ -385,7 +360,7 @@ namespace looprail.opView {
     d.dataset.sig = sig;
     d.open = open;
     const sum = el('summary');
-    sum.append(el('span', 'lop-what', title), el('span', 'lop-out', looprail.op.outcome(t)), el('span', 'lop-at', at(t)));
+    sum.append(el('span', 'lop-what', title), el('span', 'lop-out', M.outcome(t)), el('span', 'lop-at', M.at(t)));
     const body = el('div', 'lop-donebody');
     if (t.result) {
       const a = el('div', 'lop-a');
@@ -397,25 +372,6 @@ namespace looprail.opView {
     if (t.n) body.append(looprail.op.howFold(t.n));
     d.append(sum, body);
     return d;
-  }
-
-  function title(t: LooprailTurn): string {
-    const on = looprail.op.nameOf(t);
-    switch (t.kind) {
-      case 'note':
-        return on ? 'note on ' + on : 'note on the run';
-      case 'investigation':
-        return 'investigation of ' + (on || 'a failure');
-      case 'stuck_check':
-        return 'stuck check on ' + (on || 'a step');
-      case 'reflection':
-        return 'reflection on the run';
-      case 'status':
-        return 'status update';
-      case 'report':
-        return 'progress report';
-    }
-    return t.kind;
   }
 
   function paintFolds(list: HTMLElement, turns: LooprailTurn[], keyOf: (t: LooprailTurn) => string, titleOf: (t: LooprailTurn) => string): void {
@@ -468,33 +424,24 @@ namespace looprail.opView {
     return exit !== undefined && exit !== null;
   }
 
-  // etaLine is the estimate of the status update s, with its confidence,
-  // who made it, what it rests on and, on the operator's own, looprail's
-  // check of it. The latest says the time left as of now, which the ticker
-  // below keeps, and an earlier one the times it gave. The latest's
-  // estimate shows as none once its latest time passed, and as finished
-  // once the run ended, as etaLive and etaWords say.
+  // etaLine is the estimate of the status update s, as looprail.opModel.eta
+  // says: the latest says the time left as of now, which the ticker below
+  // keeps, and an earlier one the times it gave.
   function etaLine(s: LooprailOperatorStatus, latest: boolean): HTMLElement {
     const p = el('p', 'lop-eta');
     p.append(el('span', 'lop-etal', 'Estimate'), ' ');
-    const words = el('span', 'lop-etaw');
-    const ended = latest && runEnded();
-    const eta = latest && !looprail.format.etaLive(s.eta, ended) ? null : s.eta;
-    if (!eta) words.textContent = ended ? looprail.format.etaEnded : 'unknown';
-    else if (latest) {
-      words.dataset.from = eta.from;
-      words.dataset.to = eta.to;
-      words.textContent = looprail.format.etaWords(eta, false);
-    } else words.textContent = 'ends ' + looprail.format.timeOfDay(eta.from, false) + ' to ' + looprail.format.timeOfDay(eta.to, false);
+    const e = M.eta(s, latest, runEnded());
+    const words = el('span', 'lop-etaw', e.words);
+    if (e.from !== undefined) words.dataset.from = e.from;
+    if (e.to !== undefined) words.dataset.to = e.to;
     p.append(words);
-    if (s.confidence) p.append(' ', el('span', 'lop-conf is-' + s.confidence.replace(/[^a-z]/g, ''), s.confidence + ' confidence'));
-    if (!eta) return p;
+    if (e.confidence) p.append(' ', el('span', 'lop-conf ' + e.confCls, e.confidence));
+    if (!e.more) return p;
     // what the ticker hides once the latest's estimate ran out
     const more = el('span', 'lop-etamore');
-    const by = looprail.format.etaSource(eta);
-    if (by) more.append(' ', el('span', 'lop-by', by));
-    if (eta.basis) more.append(' ', el('span', 'lop-basis', eta.basis));
-    if (eta.check) more.append(' ', el('span', 'lop-basis lop-check', 'Check: ' + eta.check));
+    if (e.more.by) more.append(' ', el('span', 'lop-by', e.more.by));
+    if (e.more.basis) more.append(' ', el('span', 'lop-basis', e.more.basis));
+    if (e.more.check) more.append(' ', el('span', 'lop-basis lop-check', e.more.check));
     p.append(more);
     return p;
   }
@@ -525,7 +472,7 @@ namespace looprail.opView {
   function paintUpdate(o: LooprailOperatorView): void {
     const s = o.status;
     const earlier = o.statuses || [];
-    const sig = s ? JSON.stringify([s, earlier, runEnded()]) : '';
+    const sig = M.updateSig(o, runEnded());
     if (sig === updateSig) return;
     updateSig = sig;
     const had = update.querySelector<HTMLDetailsElement>('.lop-earlier');
@@ -558,9 +505,7 @@ namespace looprail.opView {
     view.hidden = !o;
     paintControl();
     if (!o) return;
-    let words = STATES[o.state || ''] || o.state || '';
-    if (o.reflecting) words = 'reflects on the run';
-    state.textContent = words + (o.state === 'failed' && o.error ? ': ' + o.error : '');
+    state.textContent = M.stateWords(o);
     view.classList.toggle('is-failed', o.state === 'failed');
     runNote.textContent = o.note || '';
     runNote.hidden = !o.note;
@@ -599,7 +544,7 @@ namespace looprail.opView {
       (t) => t.ask || 'A question',
     );
     histBox.hidden = !rest.length;
-    paintFolds(histList, rest, (t) => 'h' + (t.n || t.id), title);
+    paintFolds(histList, rest, (t) => 'h' + (t.n || t.id), M.title);
   }
 
   // simple says the view is the Simple page's, which shows it at

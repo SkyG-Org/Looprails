@@ -6,7 +6,7 @@
 // one to answer on this page: a row in #requests, and the request modal,
 // which opens by itself and from the row, with its box and its button,
 // and its stop's button. It posts no answer. It runs after
-// testdata/live-prelude.js of the render package.
+// testdata/live-prelude.ts of the render package.
 looprailTest.runCheck(async () => {
   const { $, $$, maybe, click, text, until, frame } = looprailTest;
   const R = looprail.records;

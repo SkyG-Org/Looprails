@@ -60,89 +60,13 @@ namespace looprail.trail {
   type Run = looprail.items.Run;
   type NamedStep = looprail.items.NamedStep;
 
-  // Back is the send-back an episode's run ended in: the step it sent the
-  // run back to, which send-back of its step it was, and its max_loops.
-  export interface Back {
-    to: string;
-    n: number;
-    max: number | null | undefined;
-  }
-
-  // Fold is a group of a for_each's items folded into one line: how many
-  // items, how many of them have an episode, and their calls, null when
-  // the page did not see them all.
-  export interface Fold {
-    group: string;
-    words: string;
-    n: number;
-    eps: number;
-    calls: number | null;
-  }
-
-  // Crumb is a step or an item of a key, with its own key.
-  export interface Crumb {
-    key: string;
-    label: string;
-  }
-
-  // Episode is a step run, or an item of a for_each run, as the trail
-  // draws it.
-  export interface Episode {
-    id: string;
-    key: string;
-    loop: number;
-    parent: Episode | null;
-    depth: number;
-    kind: string | undefined;
-    title: string;
-    kids: Episode[];
-    items: looprail.items.Item[] | null;
-    item: looprail.items.Item | null;
-    loops: looprail.items.Gate[];
-    forEach: boolean;
-    v: NamedStep | null;
-    rec: Run | null;
-    design: LooprailDesignStep | null;
-    run: looprail.items.RunRef | null;
-    state: string;
-    started: string | null | undefined;
-    finished: string | null | undefined;
-    many: boolean;
-    old: boolean;
-    back: Back | null;
-    bad: boolean;
-    quiet: boolean;
-    last: number;
-    live: boolean;
-    open: boolean;
-    rows: Row[];
-    earlier: number;
-    later: boolean;
-    older: boolean;
-    starved: number;
-    loading: boolean;
-    error: string;
-    folds: Fold[];
-    refold: number;
-    more: number;
-    shown: Episode[];
-    // input is what the episode was given, in words, and given the same as
-    // a value, which its header draws as looprail.json.value does.
-    input: string;
-    given: unknown;
-    crumbs: Crumb[];
-    summary: string;
-    record: string;
-  }
-
-  // Model is the episodes drawn: the roots, every episode drawn in order,
-  // and every episode built, by id and in order.
-  export interface Model {
-    roots: Episode[];
-    list: Episode[];
-    byId: Map<string, Episode>;
-    all: Episode[];
-  }
+  // The episodes and what they hold are looprail.trailModel's.
+  export type Back = looprail.trailModel.Back;
+  export type Fold = looprail.trailModel.Fold;
+  export type Crumb = looprail.trailModel.Crumb;
+  export type Episode = looprail.trailModel.Episode;
+  export type Model = looprail.trailModel.Model;
+  export type Tail = looprail.trailModel.Tail;
 
   // View is a way to draw the episodes.
   export interface View {
@@ -168,12 +92,6 @@ namespace looprail.trail {
     loop: number;
     header: boolean;
     el: HTMLElement | null;
-  }
-
-  // Tail is how a row ended, and its class.
-  export interface Tail {
-    text: string;
-    cls: string;
   }
 
   // Detail is the detail of looprail-trail.
@@ -223,27 +141,6 @@ namespace looprail.trail {
     off: number;
   }
 
-  interface JumpRow {
-    id: string;
-    ep: string;
-    back: boolean;
-    t: number;
-    lead: string;
-    item: { text: string; raw: string };
-    run: string;
-    loop: number;
-    tip: string;
-    name: string;
-  }
-
-  interface JumpGroup {
-    id: string;
-    back: boolean;
-    title: string;
-    tip: string;
-    rows: JumpRow[];
-  }
-
   // A run of a step view, with what it says of itself.
   interface RunIn {
     r: looprail.items.RunRef;
@@ -274,8 +171,10 @@ namespace looprail.trail {
   const M = looprail.items;
   const R = looprail.records;
   const P = looprail.panel;
+  const TM = looprail.trailModel;
   const TN = looprail.trailNames;
   const F = looprail.format;
+  const D = looprail.dom;
   // PER rows of an episode are drawn at first, STEP more each time; BUDGET
   // rows are drawn in all and KIDS episodes of one for_each. PAGE records
   // are fetched at a time, HOLD are held per episode and CAP in all, by at
@@ -289,7 +188,7 @@ namespace looprail.trail {
   const HOLD = 400;
   const CAP = 3000;
   const FETCHES = 4;
-  const LINES = 12;
+  const LINES = TM.LINES;
   const FLASH = 1500;
   let registry: View[] = [];
   let active: View | null = null;
@@ -327,12 +226,8 @@ namespace looprail.trail {
   export const clock = F.timeOfDay;
   export const lines = LINES;
 
-  function given<T>(x: T | null | undefined): x is T {
-    return x !== undefined && x !== null;
-  }
-  function time(t: string | null | undefined): number {
-    return t ? Date.parse(t) : NaN;
-  }
+  const time = TM.time;
+  const idOf = TM.idOf;
   function lineApi(): LooprailLine | null {
     return looprail.pageLine.line || null;
   }
@@ -341,7 +236,7 @@ namespace looprail.trail {
     return v && named(v) ? v : null;
   }
   function named(v: LooprailStepView): v is NamedStep {
-    return given(v.name);
+    return v.name !== undefined && v.name !== null;
   }
   function designOf(name: string): LooprailDesignStep | null {
     const l = lineApi();
@@ -352,10 +247,6 @@ namespace looprail.trail {
     const l = lineApi();
     return l && d ? l.kids(d.id) : [];
   }
-  function idOf(key: string | undefined, loop: number | string | undefined): string {
-    return key + '~' + loop;
-  }
-
   // ---- the rows held ----
 
   function hold(id: string): Hold {
@@ -367,30 +258,10 @@ namespace looprail.trail {
     return h;
   }
 
-  function order(a: LooprailRecord, b: LooprailRecord): number {
-    return time(a.at) - time(b.at) || (a.seq || 0) - (b.seq || 0);
-  }
-
   // add puts records into what an episode holds, oldest first, keeping its
   // newest HOLD.
   function add(h: Hold, recs: LooprailRecord[]): void {
-    let grew = false;
-    recs.forEach((r) => {
-      const id = R.id(r);
-      if (h.ids.has(id)) return;
-      h.ids.add(id);
-      h.recs.push(r);
-      grew = true;
-    });
-    if (!grew) return;
-    h.recs.sort(order);
-    if (h.recs.length > HOLD) {
-      h.recs.splice(0, h.recs.length - HOLD).forEach((r) => {
-        h.ids.delete(R.id(r));
-      });
-      h.older = true;
-    }
-    h.rows = null;
+    if (TM.merge(h, recs, R.id, HOLD)) h.rows = null;
   }
 
   function rowsOf(id: string): Row[] {
@@ -400,41 +271,14 @@ namespace looprail.trail {
     return h.rows;
   }
 
-  function total(): number {
-    let n = 0;
-    kept.forEach((h) => {
-      n += h.recs.length;
-    });
-    return n;
-  }
-
   // prune drops what the episodes the reader cannot see hold, the longest
   // quiet first, once the trail holds more than CAP records.
   function prune(seen: Set<string>): void {
-    if (total() <= CAP) return;
-    const gone = Array.from(kept)
-      .filter(([id, h]) => !seen.has(id) && !h.loading)
-      .map(([id]) => id);
-    gone.sort((a, b) => (activity.get(a) || 0) - (activity.get(b) || 0));
-    for (let i = 0; i < gone.length && total() > CAP * 0.8; i++) {
-      kept.delete(gone[i]);
-      dropped.add(gone[i]);
-    }
-  }
-
-  // fresh is whether a live record starts a row of its own.
-  function fresh(r: LooprailRecord, run: string): boolean {
-    if (r.kind === 'result') return false;
-    if (r.block && (r.kind === 'thought' || r.kind === 'message' || r.kind === 'output')) {
-      const was = S.lastBlock.get(run);
-      S.lastBlock.set(run, r.block);
-      if (S.lastBlock.size > 2000) {
-        const first = S.lastBlock.keys().next().value;
-        if (first !== undefined) S.lastBlock.delete(first);
-      }
-      return was !== r.block;
-    }
-    return true;
+    const held = Array.from(kept, ([id, h]): [string, number, boolean] => [id, h.recs.length, h.loading]);
+    TM.pruned(held, seen, (id) => activity.get(id) || 0, CAP).forEach((id) => {
+      kept.delete(id);
+      dropped.add(id);
+    });
   }
 
   function heard(r: LooprailRecord): void {
@@ -446,7 +290,7 @@ namespace looprail.trail {
       return;
     }
     if (r.kind === 'call') calls.set(run, (calls.get(run) || 0) + 1);
-    if (!S.follow && fresh(r, run)) S.fresh++;
+    if (!S.follow && TM.fresh(r, run, S.lastBlock)) S.fresh++;
     const h = hold(run);
     // An episode shown from the middle of its records takes no live record
     // until the pages after it reach the newest.
@@ -477,7 +321,7 @@ namespace looprail.trail {
   // filter matches what runs inside it too.
   function own(e: Episode, recs: LooprailRecord[]): LooprailRecord[] {
     const f = R.search.filter(e.key, e.loop);
-    return recs.filter((r) => R.key(r) === e.key && (!given(f.loop) || (r.loop || 0) === e.loop));
+    return recs.filter((r) => R.key(r) === e.key && (f.loop === undefined || f.loop === null || (r.loop || 0) === e.loop));
   }
 
   // fetchPage asks for a page of an episode's records: its newest, those
@@ -546,17 +390,11 @@ namespace looprail.trail {
     if (!v) return [];
     let rs = M.runs(v);
     if (!rs.length) rs = [{ sel: null, n: v.loops || 1, retry: v.retry || 0, status: v.status }];
-    const from = prec ? time(prec.started) : NaN;
-    const to = prec && !prec.cur ? time(prec.finished) : NaN;
     const out: RunIn[] = [];
     rs.forEach((r) => {
       // A step view always has a record of each of its runs.
       const rec = M.record(v, r.sel);
-      if (!rec) return;
-      const s = time(rec.started);
-      if (isNaN(s)) return;
-      if (prec && !((isNaN(from) || s >= from - 1000) && (prec.cur || isNaN(to) || s <= to + 1000))) return;
-      out.push({ r, rec });
+      if (rec && TM.within(time(rec.started), prec)) out.push({ r, rec });
     });
     return out;
   }
@@ -684,28 +522,6 @@ namespace looprail.trail {
     e.loops = M.loops(prefix, rec);
   }
 
-  // quiet is whether an episode folds: the rule a stop folds its rows by,
-  // with the episode and its children as the items. The rule reads only
-  // an item's status and whether it was stopped.
-  function quiet(e: Episode): boolean {
-    const as = (status: string, stopped: boolean): looprail.items.Foldable => ({ index: 0, label: '', notRun: false, status, stopped });
-    const items = e.kids.map((k) => as(k.bad ? 'failed' : k.state, !!(k.item && k.item.stopped)));
-    items.push(as(e.state, !!(e.item && e.item.stopped)));
-    return M.quiet({ status: e.state }, items, e.loops);
-  }
-
-  function settle(e: Episode): void {
-    e.kids.forEach(settle);
-    e.bad = (e.state === 'failed' && !(e.item && e.item.stopped)) || e.kids.some((k) => k.bad);
-    e.quiet = quiet(e);
-    let t = Math.max(time(e.started) || 0, time(e.finished) || 0, activity.get(e.id) || 0);
-    e.kids.forEach((k) => {
-      t = Math.max(t, k.last);
-    });
-    e.last = t;
-    e.live = e.state === 'running' || e.state === 'asking';
-  }
-
   function tops(): NamedStep[] {
     return L.all().filter(named).filter((v) => v.name.indexOf('/') < 0 && v.name.indexOf('[') < 0);
   }
@@ -715,7 +531,9 @@ namespace looprail.trail {
     tops().forEach((v) => {
       roots = roots.concat(runs(v, runsIn(v, null), null));
     });
-    roots.forEach(settle);
+    roots.forEach((e) => {
+      TM.settle(e, (id) => activity.get(id) || 0);
+    });
     const byId = new Map<string, Episode>();
     const all: Episode[] = [];
     const walk = (list: Episode[]): void => {
@@ -731,10 +549,7 @@ namespace looprail.trail {
 
   // ---- what is drawn ----
 
-  function inside(e: Episode, id: string): boolean {
-    for (let x: Episode | null = e; x; x = x.parent) if (x.id === id) return true;
-    return false;
-  }
+  const inside = TM.inside;
   function holds(e: Episode): boolean {
     return !!S.sel && !!S.sel.ep && inside(S.sel.ep, e.id);
   }
@@ -742,28 +557,14 @@ namespace looprail.trail {
   function isOpen(e: Episode): boolean {
     const o = S.opened.get(e.id);
     if (o !== undefined) return o;
-    return e.key === S.scope || !e.quiet || holds(e);
+    return TM.opens(e, S.scope, holds(e));
   }
 
   // sorted orders siblings: while following by their latest activity, the
   // live ones last; while paused as they were when the trail paused, and
   // the new ones after them by their start.
   function sorted(list: Episode[]): Episode[] {
-    const a = list.slice();
-    const frozen = S.frozen;
-    if (S.follow || !frozen) {
-      a.sort(
-        (x, y) =>
-          (x.live ? 1 : 0) - (y.live ? 1 : 0) || (x.live ? (time(x.started) || 0) - (time(y.started) || 0) : x.last - y.last) || x.loop - y.loop,
-      );
-    } else {
-      a.sort((x, y) => {
-        const fx = frozen.get(x.id);
-        const fy = frozen.get(y.id);
-        return (given(fx) ? fx : 1e9 + (time(x.started) || 0)) - (given(fy) ? fy : 1e9 + (time(y.started) || 0));
-      });
-    }
-    return a;
+    return TM.sorted(list, S.follow ? null : S.frozen);
   }
 
   // lay is the children an open episode shows: a for_each's items that
@@ -832,16 +633,13 @@ namespace looprail.trail {
     };
     walk(roots0(m), 0);
     const want = openEps.map((e) => Math.min(rowsOf(e.id).length, S.windows.get(e.id) || PER));
-    let focus = S.focus ? openEps.findIndex((e) => e.id === S.focus) : -1;
-    if (focus < 0) focus = S.follow ? openEps.length - 1 : Math.max(0, openEps.findIndex((e) => e.id === anchor));
-    let left = BUDGET;
-    const got = openEps.map(() => 0);
-    for (let k = 0; k < 2 * openEps.length && left > 0; k++) {
-      const i = focus + (k % 2 ? -(k + 1) / 2 : k / 2);
-      if (i < 0 || i >= openEps.length) continue;
-      got[i] = Math.min(want[i], left);
-      left -= got[i];
-    }
+    const focus = TM.focusOf(
+      openEps.map((e) => e.id),
+      S.focus,
+      S.follow,
+      anchor,
+    );
+    const got = TM.share(want, focus, BUDGET);
     openEps.forEach((e, i) => {
       const r = rowsOf(e.id);
       const h = kept.get(e.id);
@@ -857,7 +655,7 @@ namespace looprail.trail {
       const j = R.join(e.key, e.loop);
       e.input = j.input;
       e.given = j.given;
-      e.crumbs = chain(e);
+      e.crumbs = TM.chain(e);
       e.summary = M.settled(e.state) && !e.live ? R.summary(e.key, e.loop) : '';
       const st = R.status(e.key, e.loop);
       e.record = st ? st.id : '';
@@ -868,238 +666,164 @@ namespace looprail.trail {
   // crumbs is the steps and items of a key, each with its own key: region,
   // eu, zone, eu/b for region[0]/zone[1].
   export function crumbs(k: string): Crumb[] {
-    const out: Crumb[] = [];
-    const re = /(?:^|\/)([^/[]+)|\[(\d+)\]/g;
-    let at = '';
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(k))) {
-      if (m[1] !== undefined) {
-        at = at ? at + '/' + m[1] : m[1];
-        out.push({ key: at, label: m[1] });
-        continue;
-      }
+    return TM.crumbs(k, (at, i) => {
       const v = L.step(at);
-      const i = +m[2];
       let raw: unknown = v && v.labels ? v.labels[i] : null;
-      if (!given(raw) && v) {
+      if ((raw === undefined || raw === null) && v) {
         const it = (v.items || []).filter((x) => x.index === i)[0];
         raw = it ? it.label : null;
       }
-      at += '[' + m[2] + ']';
-      out.push({ key: at, label: M.label(raw, i) });
-    }
-    return out;
-  }
-
-  // chain is the crumbs of an episode from the episodes above it, each
-  // item named as it was in its own run.
-  function chain(e: Episode): Crumb[] {
-    const out: Crumb[] = [];
-    for (let x: Episode | null = e; x; x = x.parent) out.unshift({ key: x.key, label: x.title });
-    return out;
+      return M.label(raw, i);
+    });
   }
 
   // ---- how a row says itself ----
 
-  // TAGS is the tag a row of each kind shows; a call shows its source.
-  const TAGS: Record<string, string> = { thought: 'think', message: 'msg', output: 'out', file: 'file', result: 'result', stderr: 'err', question: 'ask', answer: 'answer', task: 'task' };
-  export function tag(w: Row): string {
-    if (w.kind === 'call') return w.source === 'shell' ? '$' : w.source === 'agent' ? 'tool' : w.source;
-    return TAGS[w.kind] || w.kind;
-  }
-  export function tail(w: Row): Tail {
-    if (w.kind === 'call') {
-      if (!w.end) return { text: '⋯', cls: '' };
-      const t = w.source === 'shell' && /^exit 0$/.test(w.end.text) ? '' : w.end.text;
-      return { text: (w.failed ? '✗ ' : '✓ ') + t + (w.began && w.ended !== w.began ? ' · ' + F.elapsed(w.began, w.ended) : ''), cls: w.failed ? 'bad' : 'ok' };
-    }
-    if (w.kind === 'result') return { text: w.failed ? '✗' : '', cls: w.failed ? 'bad' : '' };
-    if (w.kind === 'thought' || w.kind === 'message') return { text: F.elapsed(w.began, w.ended), cls: '' };
-    if (w.kind === 'output') return { text: '✗', cls: 'bad' };
-    return { text: '', cls: '' };
-  }
-  export function text(w: Row): string {
-    if (w.kind !== 'output') return w.text;
-    const n = (w.lines || []).length;
-    return 'failed output, ' + n + (n === 1 ? ' line' : ' lines');
-  }
+  export const tag = TM.tag;
+  export const tail = TM.tail;
+  export const text = TM.text;
   export function shape(kind: string | null | undefined, px?: number): string {
     return looprail.kit.mini(kind || 'shell', px || 20);
+  }
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  // shapeEl is shape as an element: the picture looprail.kit.picture
+  // gives, its attributes set as they are.
+  export function shapeEl(kind: string | null | undefined, px?: number): SVGSVGElement {
+    const p = looprail.kit.picture(kind || 'shell', px || 20);
+    const set = (e: Element, a: Readonly<Record<string, string>>): void => {
+      Object.entries(a).forEach(([k, v]) => {
+        e.setAttribute(k, v);
+      });
+    };
+    const svg = document.createElementNS(SVG, 'svg');
+    set(svg, p.svg);
+    p.shapes.forEach(([t, a]) => {
+      const e = document.createElementNS(SVG, t);
+      set(e, a);
+      svg.appendChild(e);
+    });
+    return svg;
   }
 
   // ---- the head ----
 
-  function scopeHTML(): string {
-    let h = '<button type="button" class="tr-cr' + (S.scope ? '' : ' is-here') + '" data-act="scope" data-scope="">run</button>';
-    if (S.scope) {
-      crumbs(S.scope).forEach((c) => {
-        h +=
-          '<span class="tr-sep">▸</span><button type="button" class="tr-cr' +
-          (c.key === S.scope ? ' is-here' : '') +
-          '" data-act="scope" data-scope="' +
-          esc(c.key) +
-          '">' +
-          esc(c.label) +
-          '</button>';
-      });
-      h += '<button type="button" class="tr-cr tr-x" data-act="scope" data-scope="" title="Show the whole run" aria-label="Show the whole run">✕</button>';
-    }
-    return h;
+  // scopeBar is the scope's crumbs: run, then each step and item of the
+  // scope, and ✕ to show the whole run.
+  function scopeBar(): Node[] {
+    const crumb = (key: string, here: boolean, label: string): HTMLButtonElement =>
+      D.el('button', { type: 'button', class: ['tr-cr', here && 'is-here'], dataset: { act: 'scope', scope: key } }, label);
+    const out: Node[] = [crumb('', !S.scope, 'run')];
+    if (!S.scope) return out;
+    crumbs(S.scope).forEach((c) => {
+      out.push(D.el('span', { class: 'tr-sep' }, '▸'), crumb(c.key, c.key === S.scope, c.label));
+    });
+    out.push(
+      D.el('button', { type: 'button', class: 'tr-cr tr-x', dataset: { act: 'scope', scope: '' }, title: 'Show the whole run', attrs: { 'aria-label': 'Show the whole run' } }, '✕'),
+    );
+    return out;
   }
 
   // ---- the jump index ----
 
-  function path(e: Episode): string {
-    return chain(e)
-      .map((c) => c.label)
-      .join(' ▸ ');
-  }
-
-  // index is the failures and send-backs of the run grouped as the jump
-  // index lists them: a failure under the step that failed, a send-back
-  // under the step it sent the run back to, the groups by their first
-  // entry and each group's entries oldest first. An entry names the item it
-  // ran for and its run when its step ran more than once.
-  function index(m: Model): JumpGroup[] {
-    const marks: { e: Episode; back: Back | null; t: number; n: number }[] = [];
-    m.all.forEach((e) => {
-      const t = time(e.finished) || e.last;
-      if (e.bad && !e.kids.some((k) => k.bad)) marks.push({ e, back: null, t, n: marks.length });
-      if (e.back) marks.push({ e, back: e.back, t, n: marks.length });
-    });
-    marks.sort((a, b) => a.t - b.t || (a.back ? 1 : 0) - (b.back ? 1 : 0) || a.n - b.n);
-    const groups: JumpGroup[] = [];
-    const by = new Map<string, JumpGroup>();
-    marks.forEach((x) => {
-      const e = x.e;
-      const s = e.item && e.parent ? e.parent : e;
-      const key = s.key.replace(/\[\d+\]/g, '');
-      let at: Episode | null = null;
-      for (let y: Episode | null = e; y && !at; y = y.parent) if (y.item) at = y;
-      const back = x.back;
-      const id = back ? 'b:' + back.to : 'f:' + key;
-      let g = by.get(id);
-      if (!g) {
-        g = { id, back: !!back, title: back ? back.to : s.title, tip: back ? 'sent back to ' + back.to : key + ' failed', rows: [] };
-        by.set(id, g);
-        groups.push(g);
-      }
-      const item = TN.named(at ? TN.said(at.item && at.item.raw, at.title) : '');
-      g.rows.push({
-        id: back ? e.id + '~back' : e.id,
-        ep: e.id,
-        back: !!back,
-        t: x.t,
-        lead: back ? s.title : '',
-        item,
-        run: s.many ? 'r' + s.loop : '',
-        loop: s.loop,
-        tip: back ? path(e) + ' sent the run back to ' + back.to : path(e) + ' failed',
-        name: '',
-      });
-    });
-    // A group leaves out the path all its items end in.
-    groups.forEach((g) => {
-      const end = TN.tail(g.rows.filter((r) => r.item.text && !r.item.raw).map((r) => r.item.text));
-      g.rows.forEach((r) => {
-        const it = !r.item.raw && end ? r.item.text.slice(0, r.item.text.length - end.length) : r.item.text;
-        r.name = TN.entry(r.lead, it, r.run, r.loop);
-      });
-    });
-    return groups;
-  }
-
-  // jumpHTML is the jump bar: one line counting the failures and
+  // jumpBar is the jump bar: one line counting the failures and
   // send-backs, and below it, once opened, the index of them, which
   // scrolls within itself.
-  function jumpHTML(m: Model): string {
-    const groups = index(m);
-    let fails = 0;
-    let backs = 0;
-    if (!groups.length) return '';
-    groups.forEach((g) => {
-      if (g.back) backs += g.rows.length;
-      else fails += g.rows.length;
-    });
-    let h =
-      '<div class="tr-jbar"><span class="tr-jl">jump:</span>' +
-      (fails ? '<span class="tr-jc" title="' + fails + (fails === 1 ? ' failure' : ' failures') + '"><span class="tr-jx">✗</span> ' + fails + '</span>' : '') +
-      (backs ? '<span class="tr-jc" title="' + backs + (backs === 1 ? ' send-back' : ' send-backs') + '"><span class="tr-jb">↩</span> ' + backs + '</span>' : '') +
-      '<button type="button" class="tr-jo" data-act="jindex" aria-expanded="' +
-      S.index +
-      '">' +
-      (S.index ? '▾ hide index' : '▸ show index') +
-      '</button></div>';
-    if (!S.index) return h;
-    h += '<div class="tr-jidx" role="group" aria-label="Failures and send-backs">';
+  function jumpBar(m: Model): Node[] {
+    const groups = TM.index(m.all);
+    if (!groups.length) return [];
+    const { fails, backs } = TM.tally(groups);
+    const bar = D.el(
+      'div',
+      { class: 'tr-jbar' },
+      D.el('span', { class: 'tr-jl' }, 'jump:'),
+      fails ? D.el('span', { class: 'tr-jc', title: TM.count(fails, 'failure') }, D.el('span', { class: 'tr-jx' }, '✗'), ' ' + fails) : null,
+      backs ? D.el('span', { class: 'tr-jc', title: TM.count(backs, 'send-back') }, D.el('span', { class: 'tr-jb' }, '↩'), ' ' + backs) : null,
+      D.el('button', { type: 'button', class: 'tr-jo', dataset: { act: 'jindex' }, attrs: { 'aria-expanded': String(S.index) } }, S.index ? '▾ hide index' : '▸ show index'),
+    );
+    if (!S.index) return [bar];
+    const ix = D.el('div', { class: 'tr-jidx', attrs: { role: 'group', 'aria-label': 'Failures and send-backs' } });
     groups.forEach((g) => {
       const shut = S.shut.has(g.id);
-      h +=
-        '<button type="button" class="tr-jg" data-act="jgroup" data-group="' +
-        esc(g.id) +
-        '" aria-expanded="' +
-        !shut +
-        '" title="' +
-        esc(g.tip) +
-        '">' +
-        '<span class="tr-jt">' +
-        (shut ? '▸' : '▾') +
-        '</span>' +
-        (g.back ? '<span class="tr-jb">↩</span>' : '<span class="tr-jx">✗</span>') +
-        '<span class="tr-jw">' +
-        esc(TN.cut(g.title)) +
-        '</span><span class="tr-jn">(' +
-        g.rows.length +
-        ')</span></button>';
+      ix.append(
+        D.el(
+          'button',
+          { type: 'button', class: 'tr-jg', dataset: { act: 'jgroup', group: g.id }, title: g.tip, attrs: { 'aria-expanded': String(!shut) } },
+          D.el('span', { class: 'tr-jt' }, shut ? '▸' : '▾'),
+          g.back ? D.el('span', { class: 'tr-jb' }, '↩') : D.el('span', { class: 'tr-jx' }, '✗'),
+          D.el('span', { class: 'tr-jw' }, TN.cut(g.title)),
+          D.el('span', { class: 'tr-jn' }, '(' + g.rows.length + ')'),
+        ),
+      );
       if (shut) return;
       g.rows.forEach((r) => {
         const here = !!S.sel && S.sel.id === r.id;
-        h +=
-          '<div class="tr-ji' +
-          (here ? ' is-cur' : '') +
-          '"><button type="button" class="tr-jump" data-act="jump" data-' +
-          (r.back ? 'back' : 'ep') +
-          '="' +
-          esc(r.ep) +
-          '" title="' +
-          esc(r.tip) +
-          '"' +
-          (here ? ' aria-current="true"' : '') +
-          '>' +
-          '<span class="tr-jw" title="' +
-          esc(r.name) +
-          '">' +
-          esc(TN.cut(r.name)) +
-          '</span><span class="tr-jtime">' +
-          (r.t ? clock(r.t) : '') +
-          '</span></button>' +
-          (r.item.raw ? '<span class="tr-jraw">' + looprail.json.value(looprail.json.parse(r.item.raw), { label: 'the raw value of ' + r.name, chip: '{…}' }) + '</span>' : '') +
-          '</div>';
+        ix.append(
+          D.el(
+            'div',
+            { class: ['tr-ji', here && 'is-cur'] },
+            D.el(
+              'button',
+              { type: 'button', class: 'tr-jump', dataset: r.back ? { act: 'jump', back: r.ep } : { act: 'jump', ep: r.ep }, title: r.tip, attrs: { 'aria-current': here ? 'true' : null } },
+              D.el('span', { class: 'tr-jw', title: r.name }, TN.cut(r.name)),
+              D.el('span', { class: 'tr-jtime' }, r.t ? clock(r.t) : null),
+            ),
+            r.item.raw ? D.el('span', { class: 'tr-jraw' }, looprail.json.valueEl(looprail.json.parse(r.item.raw), { label: 'the raw value of ' + r.name, chip: '{…}' })) : null,
+          ),
+        );
       });
     });
-    return h + '</div>';
+    return [bar, ix];
   }
 
-  function set(el: HTMLElement, h: string): void {
-    if (el.dataset.h !== h) {
-      const back = looprail.json.held(el);
-      looprail.markup.put(el, h);
-      el.dataset.h = h;
-      back(el);
-    }
+  // drawnAs is what each part of the head and each view's line was drawn
+  // with, as markup, so one drawn the same is left as it is.
+  const drawnAs = new WeakMap<Node, string>();
+
+  function markOf(n: Node): string {
+    return n instanceof Element ? n.outerHTML : n.textContent || '';
   }
 
-  // keyOf is a selector for a control of the jump bar, to find it again
-  // once the bar is drawn anew.
-  function keyOf(el: HTMLElement): string {
-    const d = el.dataset;
-    let sel = '[data-act="' + d.act + '"]';
-    if (!d.act) return '';
-    ['ep', 'back', 'group', 'raw'].forEach((k) => {
-      const v = d[k];
-      if (given(v)) sel += '[data-' + k + '="' + v.replace(/["\\]/g, '\\$&') + '"]';
+  // set draws kids into el, unless it holds them already, keeping the
+  // focus on a node of a value's tree.
+  function set(el: HTMLElement, kids: Node[]): void {
+    const h = kids.map(markOf).join('');
+    if (drawnAs.get(el) === h) return;
+    const back = looprail.json.held(el);
+    el.replaceChildren(...kids);
+    drawnAs.set(el, h);
+    back(el);
+  }
+
+  // patch draws nodes, a view's lines, into into, one after another: it
+  // keeps each line drawn before that is drawn the same, in its place, and
+  // puts in or takes out only the lines that changed, so a line that comes
+  // at the end is appended.
+  export function patch(into: HTMLElement, nodes: Node[]): void {
+    const have = Array.from(into.childNodes);
+    const at = new Map<string, number[]>();
+    have.forEach((n, i) => {
+      const h = drawnAs.get(n);
+      if (h === undefined) return;
+      const list = at.get(h);
+      if (list) list.push(i);
+      else at.set(h, [i]);
     });
-    return sel;
+    let j = 0;
+    nodes.forEach((n) => {
+      const h = markOf(n);
+      const list = at.get(h);
+      while (list && list.length && list[0] < j) list.shift();
+      const k = list && list.length ? list.shift() : undefined;
+      if (k !== undefined) {
+        for (; j < k; j++) have[j].remove();
+        j = k + 1;
+        return;
+      }
+      drawnAs.set(n, h);
+      into.insertBefore(n, j < have.length ? have[j] : null);
+    });
+    for (; j < have.length; j++) have[j].remove();
   }
 
   // paintJumps draws the jump bar, keeping where its index was scrolled to
@@ -1107,9 +831,9 @@ namespace looprail.trail {
   function paintJumps(u: Ui, m: Model): void {
     let ix = u.jumps.querySelector('.tr-jidx');
     const top = ix ? ix.scrollTop : 0;
-    const a = looprail.dom.asElement(document.activeElement);
-    const focus = a && a !== document.body && u.jumps.contains(a) ? keyOf(a) : '';
-    set(u.jumps, jumpHTML(m));
+    const a = D.asElement(document.activeElement);
+    const focus = a && a !== document.body && u.jumps.contains(a) ? TM.controlKey(a.dataset) : '';
+    set(u.jumps, jumpBar(m));
     ix = u.jumps.querySelector('.tr-jidx');
     if (ix) ix.scrollTop = top;
     const f = focus ? u.jumps.querySelector<HTMLElement>(focus) : null;
@@ -1117,7 +841,7 @@ namespace looprail.trail {
   }
 
   function paintHead(u: Ui, m: Model): void {
-    set(u.scopeBar, scopeHTML());
+    set(u.scopeBar, scopeBar());
     paintJumps(u, m);
     u.followBtn.textContent = S.follow ? 'following' : 'paused';
     u.followBtn.classList.toggle('is-on', S.follow);
@@ -1125,20 +849,9 @@ namespace looprail.trail {
     u.viewsEl.hidden = registry.length < 2;
     set(
       u.viewsEl,
-      registry
-        .map(
-          (v) =>
-            '<button type="button" class="tr-b' +
-            (v === active ? ' is-on' : '') +
-            '" data-act="view" data-view="' +
-            esc(v.name) +
-            '" aria-pressed="' +
-            (v === active) +
-            '">' +
-            esc(v.label || v.name) +
-            '</button>',
-        )
-        .join(''),
+      registry.map((v) =>
+        D.el('button', { type: 'button', class: ['tr-b', v === active && 'is-on'], dataset: { act: 'view', view: v.name }, attrs: { 'aria-pressed': String(v === active) } }, v.label || v.name),
+      ),
     );
     u.pill.hidden = S.follow || S.fresh <= 0;
     u.pill.textContent = '↓ ' + S.fresh + ' new';
@@ -1153,23 +866,14 @@ namespace looprail.trail {
     let kind: string | undefined | null = null;
     if (run) {
       const r = rowsOf(run.id);
-      const w = r[r.length - 1];
-      words =
-        chain(run)
-          .map((c) => c.label)
-          .join(' ▸ ') +
-        ' · ' +
-        (run.state === 'asking'
-          ? L.says('asking')
-          : !w
-            ? L.says(run.state)
-            : w.kind === 'thought'
-              ? 'thinking…'
-              : w.kind === 'message'
-                ? 'writing…'
-                : text(w).split('\n')[0].slice(0, 60));
+      words = TM.peekWords(
+        TM.chain(run).map((c) => c.label),
+        run.state,
+        r[r.length - 1],
+        L.says,
+      );
       kind = run.kind;
-    } else words = 'Trail · ' + (L.over() ? 'the run is over' : m.all.length ? 'nothing runs' : 'the run is starting');
+    } else words = TM.idleWords(L.over(), !!m.all.length);
     const now = (kind || '') + '|' + words;
     if (now === told) return;
     told = now;
@@ -1179,10 +883,7 @@ namespace looprail.trail {
   // peekOf is what the phone's peek bar says: the shape of kind, when it
   // has one, and the words, in a span of the class cls.
   export function peekOf(cls: string, kind: string | null | undefined, words: string): HTMLSpanElement {
-    const span = document.createElement('span');
-    span.className = cls;
-    looprail.markup.put(span, (kind ? shape(kind, 22) : '') + '<span class="tr-peek-t">' + esc(words) + '</span>');
-    return span;
+    return D.el('span', { class: cls }, kind ? shapeEl(kind, 22) : null, D.el('span', { class: 'tr-peek-t' }, words));
   }
 
   // ---- drawing ----
@@ -1352,8 +1053,9 @@ namespace looprail.trail {
     unhide(e);
     S.opened.set(e.id, true);
     const r = rowsOf(run);
-    const back = r.length - r.indexOf(w);
-    if (back > (S.windows.get(run) || PER)) S.windows.set(run, back + 5);
+    const win = S.windows.get(run) || PER;
+    const wide = TM.widen(r.length, r.indexOf(w), win);
+    if (wide !== win) S.windows.set(run, wide);
     S.sel = { id: w.id, ep: e, header: false };
     S.focus = e.id;
     setFollow(false);
@@ -1374,19 +1076,12 @@ namespace looprail.trail {
     });
   }
 
-  function what(w: Row | null): { what: looprail.nodes.What; file?: string } {
-    if (!w) return { what: 'detail' };
-    if (w.kind === 'output') return { what: 'failure' };
-    if (w.kind === 'file') return { what: 'files', file: w.text };
-    return { what: 'stream' };
-  }
-
   // openNode shows the node of an episode on the Line; quiet when a click
   // only selected it, so the modal of its details stays shut.
   function openNode(e: Episode | null, w: Row | null, quiet?: boolean): HTMLElement | null {
     const N = looprail.nodes;
     if (!N || !e) return null;
-    const how: { what: looprail.nodes.What; file?: string } = w ? what(w) : { what: e.bad ? 'failure' : 'detail' };
+    const how = TM.what(w, e.bad);
     return N.open(e.key, e.loop, how.what, how.file, quiet);
   }
 
@@ -1585,28 +1280,15 @@ namespace looprail.trail {
     const els = marks();
     if (!els.length || !ui) return false;
     const i = indexOf(els);
-    let to: number;
-    if (!isFinite(n)) to = n > 0 ? els.length - 1 : 0;
-    else if (i < 0) to = inSight(ui, els);
-    else to = Math.max(0, Math.min(els.length - 1, i + n));
-    return pick(els[to]);
+    return pick(els[TM.stepTo(i, n, els.length, i < 0 && isFinite(n) ? inSight(ui, els) : 0)]);
   }
 
   // move selects the next or previous start of an episode: a header, or
   // in a view with none, a row whose episode is not the one before it.
   export function move(dir: number): boolean {
     const els = marks();
-    const heads = els.some((el) => el.dataset.ep);
-    const starts: number[] = [];
-    els.forEach((el, j) => {
-      if (heads ? el.dataset.ep : !el.dataset.back && (!j || epOf(els[j - 1]) !== epOf(el))) starts.push(j);
-    });
-    if (!starts.length) return false;
-    const i = indexOf(els);
-    let to: number | undefined;
-    if (i < 0) to = dir > 0 ? starts[0] : starts[starts.length - 1];
-    else if (dir > 0) to = starts.filter((j) => j > i)[0];
-    else to = starts.filter((j) => j < i).pop();
+    const at = TM.starts(els.map((el) => ({ ep: !!el.dataset.ep, back: !!el.dataset.back, run: epOf(el) })));
+    const to = TM.moveTo(at, indexOf(els), dir);
     return to === undefined ? false : pick(els[to]);
   }
 
@@ -1643,30 +1325,16 @@ namespace looprail.trail {
     if (!m) return;
     const head = m.head;
     const body = m.body;
-    looprail.markup.put(
-      head,
-      '<div class="tr-l1"><span class="tr-title">Trail</span><nav class="tr-scope" aria-label="What the trail shows"></nav>' +
-      '<span class="tr-views" role="group" aria-label="Views" hidden></span><button type="button" class="tr-b tr-follow" data-act="follow">following</button></div>' +
-      '<div class="tr-slot"></div><div class="tr-jumps"></div>',
-    );
-    body.innerHTML = '<div class="tr-host"></div><button type="button" class="tr-pill" data-act="pill" hidden></button>';
-    // The HTML just set holds every part, so none is missing.
-    const part = (root: HTMLElement, sel: string): HTMLElement => {
-      const p = root.querySelector<HTMLElement>(sel);
-      if (!p) throw new Error('looprail.trail: no ' + sel);
-      return p;
-    };
-    ui = {
-      head,
-      body,
-      scopeBar: part(head, '.tr-scope'),
-      jumps: part(head, '.tr-jumps'),
-      followBtn: part(head, '.tr-follow'),
-      viewsEl: part(head, '.tr-views'),
-      slot: part(head, '.tr-slot'),
-      host: part(body, '.tr-host'),
-      pill: part(body, '.tr-pill'),
-    };
+    const scopeEl = D.el('nav', { class: 'tr-scope', attrs: { 'aria-label': 'What the trail shows' } });
+    const viewsEl = D.el('span', { class: 'tr-views', hidden: true, attrs: { role: 'group', 'aria-label': 'Views' } });
+    const followBtn = D.el('button', { type: 'button', class: 'tr-b tr-follow', dataset: { act: 'follow' } }, 'following');
+    const slot = D.el('div', { class: 'tr-slot' });
+    const jumps = D.el('div', { class: 'tr-jumps' });
+    head.replaceChildren(D.el('div', { class: 'tr-l1' }, D.el('span', { class: 'tr-title' }, 'Trail'), scopeEl, viewsEl, followBtn), slot, jumps);
+    const host = D.el('div', { class: 'tr-host' });
+    const pill = D.el('button', { type: 'button', class: 'tr-pill', dataset: { act: 'pill' }, hidden: true });
+    body.replaceChildren(host, pill);
+    ui = { head, body, scopeBar: scopeEl, jumps, followBtn, viewsEl, slot, host, pill };
     head.addEventListener('click', click);
     body.addEventListener('click', click);
     body.addEventListener('scroll', scrolled, { passive: true });
@@ -1693,8 +1361,7 @@ namespace looprail.trail {
       active = v;
       // Each view draws into a host of its own making.
       if (ui) {
-        const host = document.createElement('div');
-        host.className = 'tr-host';
+        const host = D.el('div', { class: 'tr-host' });
         ui.host.replaceWith(host);
         ui.host = host;
       }

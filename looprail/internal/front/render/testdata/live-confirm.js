@@ -151,7 +151,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
  // With every section open, the body scrolls and the foot stays in view,
  // once the entrance ended.
- ov().getAnimations({ subtree: true }).forEach(a => { if (isFinite(a.effect.getComputedTiming().endTime)) a.finish(); });
+ ov().getAnimations({ subtree: true }).forEach(a => { if (isFinite(Number(a.effect.getComputedTiming().endTime))) a.finish(); });
  const foot = $('.lrc-foot').getBoundingClientRect();
  check(foot.top >= 0 && foot.bottom <= innerHeight + 1, 'the foot is out of view: ' + foot.top + ' to ' + foot.bottom + ' of ' + innerHeight);
  check(innerWidth >= 900 || $('.lrc-main').scrollHeight > $('.lrc-main').clientHeight, 'the body of the open review does not scroll on a phone');

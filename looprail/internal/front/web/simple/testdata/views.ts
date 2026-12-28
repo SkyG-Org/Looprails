@@ -1,5 +1,5 @@
 // views.ts runs on the Expert page a press of the Simple page's selector
-// opened at a view, after render's live-prelude.js, which stands in for
+// opened at a view, after render's live-prelude.ts, which stands in for
 // the server: the page shows that view, the address names it, the
 // selector the Simple page's change draws shows the same entries with that
 // one marked, and the tab names the view.

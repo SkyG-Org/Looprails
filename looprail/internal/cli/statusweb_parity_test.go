@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"maps"
 	"net/http"
 	"os"
@@ -555,16 +556,15 @@ func statusFixture(t *testing.T, url, sub string, snap, states map[string]any) s
 	}
 	records := searchRecords(t, url)
 	slices.Reverse(records)
-	fed, err := json.Marshal(map[string]any{"snapshot": snap, "records": records, "views": viewsNow(t, url), "states": states})
+	fed, err := json.Marshal(map[string]any{"status": map[string]any{"snapshot": snap, "records": records, "views": viewsNow(t, url), "states": states}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	prelude, err := os.ReadFile("../front/render/testdata/live-prelude.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	setup := "<script>window.statusFed = " + string(fed) + "; window.testDesign = window.statusFed.snapshot.design; window.testStates = window.statusFed.states;</script>"
-	return strings.Replace(page, "<head>", "<head>"+setup+"<script>"+string(prelude)+"</script>", 1)
+	// The prelude reads the recorded run off its <meta>, and fakes the
+	// server; each check brings the testkit after it.
+	setup := `<meta name="looprail-test-live" content="` + html.EscapeString(string(fed)) + `">`
+	prelude := checkts.Script(checkts.Compiled(t, "../front/render/testdata", "live-search.ts", "live-prelude.ts"))
+	return strings.Replace(page, "<head>", "<head>"+setup+prelude, 1)
 }
 
 func statusCheck(t *testing.T, page, script string) string {

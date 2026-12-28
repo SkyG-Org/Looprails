@@ -147,20 +147,11 @@ func TestThePageDrawsTheStateAsTheLivePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var head strings.Builder
-	for _, name := range []string{"live-prelude.js", "live-state-render.js"} {
-		b, err := os.ReadFile(filepath.Join("testdata", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		head.WriteString("<script>")
-		head.Write(b)
-		head.WriteString("</script>")
-	}
+	head := livePrelude(t) + liveCheck(t, "live-state-render.js")
 	dir := t.TempDir()
 	write := func(name string, page []byte) string {
 		path := filepath.Join(dir, name)
-		page = []byte(strings.Replace(string(page), "<head>", "<head>"+head.String(), 1))
+		page = []byte(strings.Replace(string(page), "<head>", "<head>"+head, 1))
 		if err := os.WriteFile(path, page, 0o600); err != nil {
 			t.Fatal(err)
 		}

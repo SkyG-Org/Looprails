@@ -218,7 +218,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
  // With the body full the foot stays in view, on a phone too.
  await send(question('q0', { ask: Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\n') }));
- rov().getAnimations({ subtree: true }).forEach(a => { if (isFinite(a.effect.getComputedTiming().endTime)) a.finish(); });
+ rov().getAnimations({ subtree: true }).forEach(a => { if (isFinite(Number(a.effect.getComputedTiming().endTime))) a.finish(); });
  const rfoot = $('.lrc-foot').getBoundingClientRect();
  check(rfoot.top >= 0 && rfoot.bottom <= innerHeight + 1, 'the foot of the request modal is out of view: ' + rfoot.top + ' to ' + rfoot.bottom + ' of ' + innerHeight);
  key(document.activeElement, 'Escape');
@@ -270,7 +270,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  check(choice('Retry review').classList.contains('primary') && $('.lrq-actsside', sheet).contains(choice('Stop the run')), 'Retry is not first and Stop the run is not apart');
  check(!$('textarea', sheet), 'the modal shows a text box before Feedback or Ask');
  // The entrances end at once, so the modal is where it rests.
- const settle = () => [sheet, bar].forEach(root => root.getAnimations({ subtree: true }).forEach(a => { if (isFinite(a.effect.getComputedTiming().endTime)) a.finish(); }));
+ const settle = () => [sheet, bar].forEach(root => root.getAnimations({ subtree: true }).forEach(a => { if (isFinite(Number(a.effect.getComputedTiming().endTime))) a.finish(); }));
  settle();
  const foot = $('.lrq-foot', sheet).getBoundingClientRect();
  check(foot.top >= 0 && foot.bottom <= innerHeight + 1, 'the decision bar is out of view: ' + foot.top + ' to ' + foot.bottom + ' of ' + innerHeight);
@@ -327,7 +327,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   for (const t of ['light', 'dark']) {
    document.documentElement.dataset.theme = t;
    // The colours ease into the theme: end every transition and entrance at once.
-   for (const [root] of roots) root.getAnimations({ subtree: true }).forEach(a => { if (isFinite(a.effect.getComputedTiming().endTime)) a.finish(); });
+   for (const [root] of roots) root.getAnimations({ subtree: true }).forEach(a => { if (isFinite(Number(a.effect.getComputedTiming().endTime))) a.finish(); });
    for (const [root, what] of roots) contrast(root, what + ' in ' + t);
    seen.push(backdrop(roots[0][0]).join());
   }

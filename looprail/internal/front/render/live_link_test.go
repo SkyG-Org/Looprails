@@ -8,8 +8,8 @@ import (
 // line selects its record in the trail, fetching it, and stays marked; on a
 // phone it sets the peek bar and leaves the sheet; a note's ⟩ scopes the
 // trail; and hovering either side lights the other, through repaints and
-// on a second view, as testdata/live-link.js checks.
+// on a second view, as testdata/live-link.ts checks.
 func TestLiveLink(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "rows.toml", "live-link.js")
+	liveScenario(t, "rows.toml", "live-link.ts")
 }

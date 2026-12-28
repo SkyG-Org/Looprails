@@ -116,7 +116,7 @@ type assets struct {
 // HeaderStyle holds shell.css.
 var (
 	simpleScripts = []string{"live.js", "live-answer.js", "live-ask.js", "live-confirm.js", "live-control.js", "live-detail.js", "live-failure.js", "live-grid.js", "live-jsonedit.js",
-		"live-migrate.js", "live-opfeed.js", "live-opstatus.js", "live-opview.js", "live-outputs.js", "live-requests.js", "live-signal.js"}
+		"live-migrate.js", "live-op-model.js", "live-opfeed.js", "live-opstatus.js", "live-opview.js", "live-outputs.js", "live-requests.js", "live-signal.js"}
 	simpleStyles = []string{"modal.css", "requests.css"}
 )
 

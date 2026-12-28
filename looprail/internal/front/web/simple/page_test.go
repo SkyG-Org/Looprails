@@ -71,16 +71,13 @@ func fixture(t *testing.T, f any) string {
 	return meta(t, "looprail-test-fixture", f)
 }
 
-// prelude is render's testdata/live-prelude.js, which stands in for the
+// prelude is render's testdata/live-prelude.ts, which stands in for the
 // server of the Expert page's scripts, after testdata/design.ts, which
 // puts design, the looprail they are told of first, on window.testDesign.
 func prelude(t *testing.T, design json.RawMessage) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "render", "testdata", "live-prelude.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return meta(t, "looprail-test-design", design) + checkts.Script(checkts.CompileChecks(t, "testdata", "design.ts")) + checkts.Script(string(b))
+	return meta(t, "looprail-test-design", design) + checkts.Script(checkts.CompileChecks(t, "testdata", "design.ts")) +
+		checkts.Script(checkts.Compiled(t, filepath.Join("..", "..", "render", "testdata"), "live-search.ts", "live-prelude.ts"))
 }
 
 // pageFile writes page with head first in its <head>, and gives its
@@ -105,7 +102,7 @@ func TestTheSimpleChecksTypeCheck(t *testing.T) {
 
 // modalsPage is the Simple page of a run whose step build failed and asks
 // what to do, pinned, with the Expert page's scripts it carries fed by
-// render's live-prelude.js: testdata/modals.ts checks in a browser what
+// render's live-prelude.ts: testdata/modals.ts checks in a browser what
 // only a browser lays out of the Expert page's modals there, and
 // ts/simple/page.component.ts what they answer and post.
 func modalsPage(t *testing.T) []byte {
@@ -126,7 +123,7 @@ func modalsPage(t *testing.T) []byte {
 }
 
 // signalPage is the Simple page of a run whose wait step go waits on
-// until.signal, pinned, after render's live-prelude.js: Release… on the
+// until.signal, pinned, after render's live-prelude.ts: Release… on the
 // Steps panel the server drew asks in the Expert page's modal, which
 // ts/simple/page.component.ts checks.
 func signalPage(t *testing.T) []byte {

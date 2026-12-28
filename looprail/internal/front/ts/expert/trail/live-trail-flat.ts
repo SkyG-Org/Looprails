@@ -7,42 +7,35 @@
 // row is two lines. A folded episode, a for_each's quiet group, a gap of
 // rows not drawn and a send-back are a row each, and the step events are
 // rows of their own once "hide step events" is off. It keeps the reader's
-// view in localStorage. It draws only what the trail chose; the trail
-// handles every data-act.
+// view in localStorage. It builds its elements with looprail.dom, takes its
+// lines and what each says from looprail.trailModel's entries, and appends
+// a line that comes, leaving the lines drawn the same as they are. It
+// draws only what the trail chose; the trail handles every data-act.
 namespace looprail.trailFlat {
   type Episode = looprail.trail.Episode;
 
   // Line is what line draws a row of the table with.
   interface Line {
     at?: string | null;
-    type: string;
+    type: looprail.dom.Child;
     text: string;
     tail?: looprail.trail.Tail | null;
-    cls?: string;
-    marks?: string;
+    cls?: (string | false)[];
+    marks?: Record<string, string | null>;
     title?: string;
     open?: boolean;
   }
 
-  // Entry is a line of the table, with when it happened, its rank among
-  // lines of the same moment and its place.
-  interface Entry {
-    t: number;
-    rank: number;
-    i: number;
-    html: string;
-  }
-
   looprail.kit.ready(() => {
     const T = looprail.trail;
+    const TM = looprail.trailModel;
     const L = looprail.live;
     const R = looprail.records;
-    const E = looprail.escape.esc;
     const F = looprail.format;
+    const D = looprail.dom;
     const WIDE = 640;
     const VIEW_KEY = 'looprail-trail-view';
     const STEPS_KEY = 'looprail-trail-steps';
-    const ACTS: Record<string, string> = { earlier: 'earlier rows', later: 'later rows', show: 'show', more: 'show', quiet: 'show' };
     let hide = stored(STEPS_KEY) !== 'shown';
     let view = stored(VIEW_KEY) || 'episodes';
     let watched: Element | null = null;
@@ -61,232 +54,147 @@ namespace looprail.trailFlat {
         /* the choice lasts until the page reloads */
       }
     }
-    // real is the time t unless it is missing or Go's zero time, as a
-    // skipped item's start is.
-    function real(t: string | null | undefined): string | null {
-      return t && Date.parse(t) > 0 ? t : null;
-    }
-    function time(t: string | null | undefined): number {
-      const r = real(t);
-      return r ? Date.parse(r) : Infinity;
-    }
-    function at(e: Episode): string {
-      return ' data-key="' + E(e.key) + '" data-loop="' + e.loop + '"';
-    }
-    function count(n: number, one: string): string {
-      return n + ' ' + one + (n === 1 ? '' : 's');
-    }
-
-    function nameOf(e: Episode): string {
-      if (e.design) return e.design.name;
-      const k = e.key.replace(/\[\d+\]$/, '');
-      return k.slice(k.lastIndexOf('/') + 1);
+    // at is the marks of a line of the episode e: its key and its loop.
+    function at(e: Episode): Record<string, string> {
+      return { key: e.key, loop: String(e.loop) };
     }
 
     // id is the episode's step id from its crumbs, an item as [its label],
     // each part a button that scopes the trail to it; short keeps the last
     // step and its item.
-    function id(e: Episode, short: boolean): string {
-      const c = e.crumbs || [];
-      let from = 0;
-      let h = '';
-      if (short) {
-        for (from = c.length - 1; from > 0 && /\]$/.test(c[from].key); from--);
-        if (from > 0) h = '…/';
-      }
-      c.slice(from).forEach((x, i) => {
-        const item = /\]$/.test(x.key);
-        const label = item ? '[' + x.label + ']' : x.label;
-        h += (i && !item ? '/' : '') + '<button type="button" class="tr-cr" data-act="scope" data-scope="' + E(x.key) + '" title="Show only ' + E(x.label) + '">' + E(label) + '</button>';
+    function id(e: Episode, short: boolean): looprail.dom.Child[] {
+      const p = TM.idParts(e, short);
+      const out: looprail.dom.Child[] = [p.lead || null];
+      p.parts.forEach((x) => {
+        out.push(x.slash ? '/' : null, D.el('button', { type: 'button', class: 'tr-cr', dataset: { act: 'scope', scope: x.key }, title: 'Show only ' + x.label }, x.words));
       });
-      return h + (e.many ? ' <span class="fl-run">r' + e.loop + '</span>' : '');
+      if (p.run) out.push(' ', D.el('span', { class: 'fl-run' }, p.run));
+      return out;
     }
 
-    function chip(source: string, kind: string, cls?: string): string {
-      return '<span class="fl-chip s-' + E(source || 'looprail') + (cls ? ' ' + cls : '') + '">' + E((source || 'looprail') + ' ' + kind) + '</span>';
+    function chip(source: string, kind: string, cls?: string): HTMLElement {
+      return D.el('span', { class: ['fl-chip', 's-' + (source || 'looprail'), cls] }, (source || 'looprail') + ' ' + kind);
+    }
+
+    function given(e: Episode): HTMLElement {
+      return looprail.json.valueEl(e.given, { label: 'what ' + e.title + ' was given' });
     }
 
     // more is what a narrow table leaves out of a row, shown under it when
     // it is selected.
-    function more(e: Episode): string {
-      return (
-        '<div class="fl-more"><span class="fl-mk">' +
-        T.shape(e.kind, 18) +
-        E(e.kind || '') +
-        '</span><b>' +
-        E(nameOf(e)) +
-        '</b>' +
-        '<span class="fl-mid">' +
-        id(e, false) +
-        '</span>' +
-        (e.input ? '<span class="fl-min">' + looprail.json.value(e.given, { label: 'what ' + e.title + ' was given' }) + '</span>' : '') +
-        '</div>'
+    function more(e: Episode): HTMLElement {
+      return D.el(
+        'div',
+        { class: 'fl-more' },
+        D.el('span', { class: 'fl-mk' }, T.shapeEl(e.kind, 18), e.kind || null),
+        D.el('b', null, TM.nameOf(e)),
+        D.el('span', { class: 'fl-mid' }, id(e, false)),
+        e.input ? D.el('span', { class: 'fl-min' }, given(e)) : null,
       );
     }
 
     // line is one row of the table: its marks, its type and its text, with
     // the step's columns from the episode e.
-    function line(e: Episode, o: Line): string {
-      const when = real(o.at);
-      return (
-        '<div class="fl-r' +
-        (o.cls ? ' ' + o.cls : '') +
-        '" role="row"' +
-        at(e) +
-        (o.marks || '') +
-        (o.title ? ' title="' + E(o.title) + '"' : '') +
-        '>' +
-        '<span class="fl-t" role="cell">' +
-        (when ? E(F.timeOfDay(when)) : '') +
-        '</span><span class="fl-ty" role="cell">' +
-        o.type +
-        '</span>' +
-        '<span class="fl-k" role="cell">' +
-        T.shape(e.kind, 18) +
-        '</span><span class="fl-n" role="cell">' +
-        E(nameOf(e)) +
-        '</span>' +
-        '<span class="fl-id" role="cell">' +
-        id(e, false) +
-        '</span><span class="fl-s" role="cell">' +
-        id(e, true) +
-        '</span>' +
-        '<span class="fl-in" role="cell">' +
-        (e.input ? looprail.json.value(e.given, { label: 'what ' + e.title + ' was given' }) : '') +
-        '</span>' +
-        '<span class="fl-x" role="cell"><span class="fl-xt">' +
-        o.text +
-        '</span>' +
-        (o.tail ? ' <span class="tr-tail ' + o.tail.cls + '">' + E(o.tail.text) + '</span>' : '') +
-        '</span>' +
-        (o.open ? more(e) : '') +
-        '</div>'
+    function line(e: Episode, o: Line): HTMLElement {
+      const when = TM.real(o.at);
+      const cell = (cls: string | null, ...kids: looprail.dom.Child[]): HTMLElement => D.el('span', { class: cls || undefined, attrs: { role: 'cell' } }, kids);
+      return D.el(
+        'div',
+        { class: ['fl-r', ...(o.cls || [])], dataset: Object.assign(at(e), o.marks || {}), title: o.title, attrs: { role: 'row' } },
+        cell('fl-t', when ? F.timeOfDay(when) : null),
+        cell('fl-ty', o.type),
+        cell('fl-k', T.shapeEl(e.kind, 18)),
+        cell('fl-n', TM.nameOf(e)),
+        cell('fl-id', id(e, false)),
+        cell('fl-s', id(e, true)),
+        cell('fl-in', e.input ? given(e) : null),
+        cell('fl-x', D.el('span', { class: 'fl-xt' }, o.text), o.tail ? [' ', D.el('span', { class: 'tr-tail ' + o.tail.cls }, o.tail.text)] : null),
+        o.open ? more(e) : null,
       );
     }
 
-    function row(e: Episode, w: looprail.records.Row, sel: string | null): string {
+    function row(e: Episode, w: looprail.records.Row, open: boolean): HTMLElement {
       const tail = T.tail(w);
-      let text = T.text(w).replace(/\s*\n\s*/g, ' ⏎ ');
-      if (w.kind === 'thought' || w.kind === 'message') text = '"' + text.trim() + '"';
       return line(e, {
         at: w.began,
         type: chip(w.source, w.kind, w.failed ? 'is-bad' : ''),
-        text: E(text),
+        text: TM.flatText(w),
         tail: tail.text ? tail : null,
-        cls: (w.failed ? 'is-bad' : '') + (w.kind === 'thought' ? ' is-think' : ''),
-        marks: ' data-id="' + E(w.id) + '"',
+        cls: [w.failed && 'is-bad', w.kind === 'thought' && 'is-think'],
+        marks: { id: w.id },
         title: w.type,
-        open: sel === w.id,
+        open,
       });
     }
 
-    function gap(e: Episode, words: string, act?: string | null, cls?: string): string {
-      return (
-        '<div class="fl-gap' +
-        (cls ? ' ' + cls : '') +
-        '">' +
-        words +
-        (act ? ' <button type="button" class="tr-more" data-act="' + act + '" data-ep="' + E(e.id) + '">' + ACTS[act] + '</button>' : '') +
-        ' <span class="fl-of">' +
-        E(nameOf(e)) +
-        (e.many ? ' r' + e.loop : '') +
-        '</span></div>'
+    // of names the episode a gap is of: its step, and its run when it ran
+    // more than once.
+    function of(e: Episode, run: boolean): HTMLElement {
+      return D.el('span', { class: 'fl-of' }, TM.nameOf(e) + (run && e.many ? ' r' + e.loop : ''));
+    }
+
+    function gap(e: Episode, words: string, act?: string | null, cls?: string): HTMLElement {
+      return D.el(
+        'div',
+        { class: ['fl-gap', cls] },
+        words,
+        act ? [' ', D.el('button', { type: 'button', class: 'tr-more', dataset: { act, ep: e.id } }, TM.actLabel(act))] : null,
+        ' ',
+        of(e, true),
       );
     }
 
-    // entries is every line of the table with when it happened and its rank
-    // among lines of the same moment.
-    function entries(model: looprail.trail.Model, selRow: string | null, selEp: string | null): Entry[] {
-      const out: Entry[] = [];
-      function put(t: string | null | undefined, rank: number, html: string): void {
-        out.push({ t: time(t), rank, i: out.length, html });
+    // head is the marks of an episode's own lines: its header's id, and its
+    // record's when it has one.
+    function head(e: Episode): Record<string, string | null> {
+      return { ep: e.id, id: e.record || null };
+    }
+
+    // draw is a line of the table, as entries lists it.
+    function draw(x: looprail.trailModel.Entry): HTMLElement {
+      const e = x.e;
+      switch (x.is) {
+        case 'start':
+          return line(e, { at: x.at, type: chip('looprail', 'step'), text: 'running', cls: ['is-step'], marks: head(e), open: x.open });
+        case 'folded':
+          return line(e, {
+            at: x.at,
+            type: [
+              D.el('button', { type: 'button', class: 'tr-tw', dataset: { act: 'fold' }, attrs: { 'aria-expanded': 'false', 'aria-label': 'Open ' + e.title } }, '▸'),
+              D.el('span', { class: 'fl-chip is-fold' }, 'folded'),
+            ],
+            text: x.words,
+            cls: ['is-folded', 'st-' + e.state, e.old && 'is-old'],
+            marks: x.marked ? head(e) : {},
+            title: 'Folded: open it to list its rows',
+            open: x.open,
+          });
+        case 'fold': {
+          const w = TM.foldWords(x.fold);
+          const words = [D.el('b', null, w.bold), w.calls];
+          return D.el(
+            'div',
+            { class: 'fl-gap is-fold st-' + TM.foldState(x.fold.group) },
+            x.fold.eps ? D.el('button', { type: 'button', class: 'tr-more', dataset: { act: 'quiet', ep: e.id } }, '▸ ', words, ' · show') : words,
+            ' ',
+            of(e, false),
+          );
+        }
+        case 'refold':
+          return D.el('div', { class: 'fl-gap is-fold' }, D.el('button', { type: 'button', class: 'tr-more', dataset: { act: 'quiet', ep: e.id } }, '▴ fold ' + x.n + ' again'), ' ', of(e, false));
+        case 'gap':
+          return gap(e, x.words, x.act, x.bad ? 'is-bad' : '');
+        case 'row':
+          return row(e, x.row, x.open);
+        case 'end':
+          return line(e, { at: x.at, type: chip('looprail', 'step'), text: x.words, cls: ['is-step'], marks: { id: e.record || null } });
+        case 'back':
+          return D.el(
+            'div',
+            { class: 'fl-back', dataset: Object.assign(at(e), { back: e.id + '~back' }) },
+            '↩ ' + TM.nameOf(e) + (e.many ? ' r' + e.loop : '') + ' sent the run back to ' + x.back.to + ' (' + TM.backWords(x.back) + ')',
+          );
       }
-      model.list.forEach((e) => {
-        const started = real(e.started) || real(e.finished);
-        const finished = real(e.finished);
-        const first = e.rows.length ? e.rows[0].began : started;
-        const last = e.rows.length ? e.rows[e.rows.length - 1].began : started;
-        const head = ' data-ep="' + E(e.id) + '"' + (e.record ? ' data-id="' + E(e.record) + '"' : '');
-        if (!hide && real(e.started)) put(started, 0, line(e, { at: started, type: chip('looprail', 'step'), text: 'running', cls: 'is-step', marks: head, open: selEp === e.id }));
-        if (!e.open) {
-          put(
-            started,
-            1,
-            line(e, {
-              at: started,
-              type: '<button type="button" class="tr-tw" data-act="fold" aria-expanded="false" aria-label="Open ' + E(e.title) + '">▸</button><span class="fl-chip is-fold">folded</span>',
-              text: E(e.summary || L.says(e.state)),
-              cls: 'is-folded st-' + E(e.state) + (e.old ? ' is-old' : ''),
-              marks: hide ? head : '',
-              title: 'Folded: open it to list its rows',
-              open: hide && selEp === e.id,
-            }),
-          );
-        } else {
-          e.folds.forEach((g) => {
-            const words = '<b>' + g.n + ' ' + E(g.words) + '</b>' + (g.calls !== null && g.eps ? ' (' + count(g.calls, 'call') + ')' : '');
-            put(
-              started,
-              2,
-              '<div class="fl-gap is-fold st-' +
-                E(g.group === 'notrun' ? 'pending' : g.group) +
-                '">' +
-                (g.eps ? '<button type="button" class="tr-more" data-act="quiet" data-ep="' + E(e.id) + '">▸ ' + words + ' · show</button>' : words) +
-                ' <span class="fl-of">' +
-                E(nameOf(e)) +
-                '</span></div>',
-            );
-          });
-          if (e.refold)
-            put(
-              started,
-              2,
-              '<div class="fl-gap is-fold"><button type="button" class="tr-more" data-act="quiet" data-ep="' + E(e.id) + '">▴ fold ' + e.refold + ' again</button> <span class="fl-of">' + E(nameOf(e)) + '</span></div>',
-            );
-          if (e.more) put(started, 2, gap(e, count(e.more, 'more item') + ' not drawn.', 'more'));
-          if (e.earlier || e.older) put(first, 3, gap(e, e.earlier ? count(e.earlier, 'earlier row') : 'Earlier rows are in the logs.', e.loading ? null : 'earlier'));
-          if (e.starved) put(first, 3, gap(e, count(e.starved, e.rows.length ? 'more row' : 'row') + ' not drawn.', 'show'));
-          e.rows.forEach((w) => {
-            put(w.began, 4, row(e, w, selRow));
-          });
-          if (e.later) put(last, 5, gap(e, 'Later rows are in the logs.', e.loading ? null : 'later'));
-          if (e.loading && !e.rows.length) put(started, 3, gap(e, 'Fetching its rows…'));
-          else if (e.error) put(started, 3, gap(e, E(e.error), null, 'is-bad'));
-        }
-        const st = R.status(e.key, e.loop);
-        if (!hide && finished && !e.live)
-          put(
-            finished,
-            6,
-            line(e, {
-              at: finished,
-              type: chip('looprail', 'step'),
-              text: E(L.says(e.state) + (st && st.error ? ': ' + st.error : '')),
-              cls: 'is-step',
-              marks: e.record ? ' data-id="' + E(e.record) + '"' : '',
-            }),
-          );
-        if (e.back) {
-          put(
-            finished,
-            7,
-            '<div class="fl-back"' +
-              at(e) +
-              ' data-back="' +
-              E(e.id) +
-              '~back">↩ ' +
-              E(nameOf(e)) +
-              (e.many ? ' r' + e.loop : '') +
-              ' sent the run back to ' +
-              E(e.back.to) +
-              ' (' +
-              e.back.n +
-              (e.back.max !== null && e.back.max !== undefined ? ' of ' + e.back.max : '') +
-              ')</div>',
-          );
-        }
-      });
-      return out.sort((a, b) => a.t - b.t || a.rank - b.rank || a.i - b.i);
     }
 
     // fit marks the table wide when the panel is: the panel, not the window,
@@ -306,13 +214,31 @@ namespace looprail.trailFlat {
 
     function skeleton(host: HTMLElement): void {
       host.classList.add('fl');
-      looprail.markup.put(
-        host,
-        '<div class="fl-top"><div class="fl-bar"><label class="fl-steps"><input type="checkbox" data-fl="steps"> hide step events</label>' +
-        '<span class="fl-hint">Drag the trail to 640 px or wider for every column.</span></div>' +
-        '<div class="fl-r fl-hd" role="row"><span role="columnheader">time</span><span role="columnheader">type</span><span class="fl-k" role="columnheader">kind</span>' +
-        '<span class="fl-n" role="columnheader">name</span><span class="fl-id" role="columnheader">step.id</span><span class="fl-s" role="columnheader">step</span>' +
-        '<span class="fl-in" role="columnheader">inputs</span><span role="columnheader">text</span></div></div><div class="fl-rows" role="rowgroup"></div>',
+      const col = (cls: string | null, words: string): HTMLElement => D.el('span', { class: cls || undefined, attrs: { role: 'columnheader' } }, words);
+      host.replaceChildren(
+        D.el(
+          'div',
+          { class: 'fl-top' },
+          D.el(
+            'div',
+            { class: 'fl-bar' },
+            D.el('label', { class: 'fl-steps' }, D.el('input', { type: 'checkbox', dataset: { fl: 'steps' } }), ' hide step events'),
+            D.el('span', { class: 'fl-hint' }, 'Drag the trail to 640 px or wider for every column.'),
+          ),
+          D.el(
+            'div',
+            { class: 'fl-r fl-hd', attrs: { role: 'row' } },
+            col(null, 'time'),
+            col(null, 'type'),
+            col('fl-k', 'kind'),
+            col('fl-n', 'name'),
+            col('fl-id', 'step.id'),
+            col('fl-s', 'step'),
+            col('fl-in', 'inputs'),
+            col(null, 'text'),
+          ),
+        ),
+        D.el('div', { class: 'fl-rows', attrs: { role: 'rowgroup' } }),
       );
       host.setAttribute('role', 'table');
       host.setAttribute('aria-label', 'The rows of the run, oldest first');
@@ -323,25 +249,26 @@ namespace looprail.trailFlat {
       draw: (host, model) => {
         if (!host.classList.contains('fl')) skeleton(host);
         fit(host);
-        const steps = host.querySelector<HTMLInputElement>('[data-fl="steps"]');
+        const steps = D.one(host, '[data-fl="steps"]', HTMLInputElement);
         if (steps) steps.checked = hide;
         const sel = T.selected();
-        const selRow = sel && !sel.header ? sel.id : null;
-        const selEp = sel && sel.header ? sel.key + '~' + sel.loop : null;
-        const html =
-          entries(model, selRow, selEp)
-            .map((x) => x.html)
-            .join('') || '<p class="tr-empty">' + (L.all().length ? 'No step has started yet.' : 'The run is starting.') + '</p>';
-        const list = host.querySelector<HTMLElement>('.fl-rows');
-        if (list && list.dataset.sig !== html) {
-          looprail.markup.put(list, html);
-          list.dataset.sig = html;
-        }
+        const lines = TM.entries(model.list, {
+          hide,
+          selRow: sel && !sel.header ? sel.id : null,
+          selEp: sel && sel.header ? sel.key + '~' + sel.loop : null,
+          says: L.says,
+          error: (key, loop) => {
+            const st = R.status(key, loop);
+            return (st && st.error) || '';
+          },
+        }).map(draw);
+        const list = D.one(host, '.fl-rows');
+        if (list) T.patch(list, lines.length ? lines : [D.el('p', { class: 'tr-empty' }, L.all().length ? 'No step has started yet.' : 'The run is starting.')]);
       },
     });
 
     document.addEventListener('change', (e) => {
-      const t = looprail.dom.asInput(e.target);
+      const t = D.asInput(e.target);
       if (!t || !t.matches('.lp [data-fl="steps"]')) return;
       hide = t.checked;
       store(STEPS_KEY, hide ? '' : 'shown');

@@ -3,7 +3,7 @@
 // clock, a blocked network and the fixtures the Go test drew.
 
 // Feed is a stand-in EventSource the page follows: the view stream of the
-// Simple page's changes, or the run's events render's live-prelude.js
+// Simple page's changes, or the run's events render's live-prelude.ts
 // fakes.
 export interface Feed {
   url: string;

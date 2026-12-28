@@ -8,23 +8,28 @@ import (
 	"testing"
 )
 
-// fixedSleep is a timer with a literal delay, as setTimeout(r, 40).
-var fixedSleep = regexp.MustCompile(`setTimeout\([^,]+,\s*[0-9]+\s*\)`)
+// fixedSleep is a timer with a literal delay, as setTimeout(r, 40) or the
+// testkit's tick(40).
+var fixedSleep = regexp.MustCompile(`setTimeout\([^,]+,\s*[0-9]+\s*\)|\btick\(\s*[0-9]+\s*\)`)
 
 // The live page's scenarios wait on what a step causes, with until, never
 // with a fixed sleep, which fails on a loaded machine and hides a wait that
-// waits for nothing. Only testdata/live-prelude.js holds timers with a
+// waits for nothing. Only testdata/live-prelude.ts holds timers with a
 // literal delay: until's poll and the requestAnimationFrame stub.
 func TestLiveScenariosUseNoFixedSleep(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("testdata", "live-*.js"))
-	if err != nil {
-		t.Fatal(err)
+	var files []string
+	for _, ext := range []string{"js", "ts"} {
+		found, err := filepath.Glob(filepath.Join("testdata", "live-*."+ext))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, found...)
 	}
 	if len(files) < 2 {
 		t.Fatalf("found %d live scenarios in testdata", len(files))
 	}
 	for _, f := range files {
-		if filepath.Base(f) == "live-prelude.js" {
+		if filepath.Base(f) == "live-prelude.ts" {
 			continue
 		}
 		src, err := os.ReadFile(f)

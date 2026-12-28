@@ -20,6 +20,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/exp/teatest"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/attach"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
@@ -36,11 +37,10 @@ var factNames = []string{"run", "steps", "counts", "items", "children", "request
 
 // The recorded runs are the folders of testdata that hold an events.jsonl;
 // the page's side of the replay is the live prelude of front/render's
-// browser tests and live-parity.js.
+// browser tests and live-parity.ts, compiled from checks.
 const (
-	fixtures   = "testdata"
-	prelude    = "../render/testdata/live-prelude.js"
-	pageReader = "../render/testdata/live-parity.js"
+	fixtures = "testdata"
+	checks   = "../render/testdata"
 )
 
 // The size the TUI is drawn at: high enough that no pane cuts a row.
@@ -565,7 +565,7 @@ var (
 )
 
 // screenReaders read each fact off the rows of a pane, in the words the
-// page's reader, live-parity.js, says it in.
+// page's reader, live-parity.ts, says it in.
 var screenReaders = map[string]func(sc screen) []string{
 	"run": func(sc screen) []string {
 		for _, r := range sc.rows {
@@ -767,7 +767,7 @@ var screenReaders = map[string]func(sc screen) []string{
 // pageFacts serves the run folder dir with the web front end, takes the
 // snapshot a page that connects gets and every record of the run, feeds
 // them to the live page in headless Chromium through the live prelude, and
-// has live-parity.js read each fact off the element that shows it.
+// has live-parity.ts read each fact off the element that shows it.
 func pageFacts(t *testing.T, dir string, els []element) shown {
 	t.Helper()
 	snapshot, records := served(t, dir)
@@ -789,22 +789,19 @@ func pageFacts(t *testing.T, dir string, els []element) shown {
 	for _, e := range els {
 		want = append(want, wanted{Web: e.Web, Facts: e.Facts})
 	}
-	elsJSON, err := json.Marshal(want)
+	// The prelude reads the recorded run off its <meta>, as a LiveFixture.
+	fixture, err := json.Marshal(map[string]any{
+		"design":   json.RawMessage(cmpOr(string(snap.Design), "null")),
+		"snapshot": json.RawMessage(snapshot),
+		"records":  json.RawMessage(records),
+		"elements": want,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var head strings.Builder
-	head.WriteString("<script>window.testDesign = " + string(cmpOr(string(snap.Design), "null")) + "; window.testSnapshot = " + string(snapshot) +
-		"; window.testRecords = " + string(records) + "; window.testElements = " + string(elsJSON) + ";</script>")
-	for _, name := range []string{prelude, pageReader} {
-		b, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		head.WriteString("<script>")
-		head.Write(b)
-		head.WriteString("</script>")
-	}
+	head.WriteString(`<meta name="looprail-test-live" content="` + html.EscapeString(string(fixture)) + `">`)
+	head.WriteString(checkts.Script(checkts.CompileChecks(t, checks, "live-search.ts", "live-prelude.ts", "live-parity.ts")))
 	tmp := t.TempDir()
 	file := filepath.Join(tmp, "live.html")
 	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+head.String(), 1)), 0o600); err != nil {

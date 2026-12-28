@@ -65,7 +65,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   // The server counts the changes the page counts, in the State entry it
   // draws after Setup.
   await sendParts({ views: fed.views });
-  check(link() && link().previousElementSibling.dataset.to === 'setup', 'the recorded run has no State entry after Setup');
+  check(link() && /** @type {HTMLElement} */ (link().previousElementSibling).dataset.to === 'setup', 'the recorded run has no State entry after Setup');
   check(total() > 0 && counted(total()), 'the server counts ' + link().getAttribute('aria-label') + ', the page ' + total());
   location.hash = '#overview~state';
   await until(() => document.body.dataset.mode === 'state' && title() === 'State of ship-tickets', 'the State view on the run');
@@ -97,7 +97,7 @@ document.addEventListener('DOMContentLoaded', async function () {
  window.searchRecords = run.records;
  await send({ type: 'snapshot', run: { state: 'running', loop: 'ship-tickets' }, requests: [], steps: run.steps, states });
  await sendParts({ views: views(total()) });
- check(link().previousElementSibling.dataset.to === 'setup' && link().textContent === 'State' + total() && counted(total()), 'the State entry is ' + link().outerHTML);
+ check(/** @type {HTMLElement} */ (link().previousElementSibling).dataset.to === 'setup' && link().textContent === 'State' + total() && counted(total()), 'the State entry is ' + link().outerHTML);
 
  const reloaded = sessionStorage.getItem('stv-reload');
  if (reloaded) {

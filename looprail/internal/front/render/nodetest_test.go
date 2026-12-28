@@ -111,8 +111,23 @@ func splitWindowTests(t *testing.T, tests []string) (plain, window []string) {
 func TestLiveComponents(t *testing.T) {
 	fixtures := map[string]string{}
 	fixtures["ship"] = liveFile(t, "ship.toml")
-	for name, fixture := range map[string]string{"core": "ship", "records": "rows", "state-history": "state", "keys": "rows", "trail": "rows"} {
-		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
+	fixtures["served"] = servedFile(t, "ship.toml")
+	fixtures["state"] = liveFile(t, "state.toml", "live-state-run.js")
+	// notes is the live page of rows.toml, for the margin notes, and opctl
+	// the Expert page run --web serves for ship.toml, for its Ask Operator
+	// control.
+	fixtures["notes"] = liveFile(t, "rows.toml")
+	fixtures["opctl"] = servedFile(t, "ship.toml")
+	for name, c := range map[string]struct{ fixture, script string }{
+		"core":          {"ship.toml", "live-core.js"},
+		"records":       {"rows.toml", "live-records.js"},
+		"state-history": {"state.toml", "live-state-history.js"},
+		"keys":          {"rows.toml", "live-keys.ts"},
+		"trail":         {"rows.toml", "live-trail.ts"},
+		"flat":          {"rows.toml", "live-flat.ts"},
+		"link":          {"rows.toml", "live-link.ts"},
+	} {
+		fixtures[name] = liveFile(t, c.fixture, c.script)
 	}
 	t.Parallel()
 	browsertest.Components(t, "../ts", "expert/*", fixtures)

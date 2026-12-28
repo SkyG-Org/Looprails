@@ -20,7 +20,7 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `dom.d.ts` | What `dom.js` gives a strict `*.component.ts` suite: `page`, `live`, `ship`, `fixtures`, and the types `Case`, `Ship` and `ComponentWindow`. |
 | `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts`, `dom.d.ts`, `**/*.test.ts` and `**/*.component.ts` against emitted page declarations and `@types/node`. |
 
-Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
+Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/` and `expert/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
@@ -156,7 +156,7 @@ Set `LOOPRAIL_BROWSER_REPLAY` to a comma-separated list for one uncached run. Ea
 LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Components)$' ./internal/front/render
 ```
 
-- The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
+- The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail`, `keys`, `flat` and `link`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
 - The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
 
@@ -209,7 +209,7 @@ The browser cases are in `web/simple/page_test.go`. The replacements are in `sim
 
 #### Expert
 
-The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Records, Trail and Keys, `state.toml` for history and `ship.toml` for the other cases. Trail and Keys run at both widths.
+The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Records, Trail, Keys, Flat, Link and the notes, `state.toml` for history and the shell of the modals, the page `run --web` serves of `ship.toml` for its status bar and the Ask Operator control, and `ship.toml` for the other cases. Trail and Keys run at both widths, and so do Flat and Link, from `expert/trail/live-trail.component.ts`. Each of these four scripts checks in Chromium only what needs a browser.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
@@ -220,8 +220,10 @@ The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.to
 | `live-records.js`, fetched rows, late count and retention | Records, latest and held | No repaint, reconnect hands on only new records | Allow stale replacement. Both failed when the older row displaced canary. |
 | `live-state-history.js`, tied changes | State history, counts and last value | Visible truncation and lag | Drop the second change at one tick. Both saw ten instead of eleven. |
 | `live-state-history.js`, eviction after 50,000 records | State history, missing count and window | Visible truncated history | Review, double the page limit. Both failed on missing truncation. |
-| `live-trail.js`, quiet items, grouping and bound after expansion | Trail, fold and expand | Grouping, scrolling, raw value dialog and initial bound | Reverse groups or raise the budget to 600. Both failed. Review phone expansion exposed 500 browser and 498 component rows. |
-| `live-keys.js`, bracket movement | Keys, next and previous episode | Search, G, scrolling and dispatch | Review, reverse the ] direction. Both failed on the first episode move. Both also caught G going to row zero. |
+| `live-trail.ts`, quiet items, grouping and bound after expansion | Trail, fold and expand | Sticky headers, the index scrolling within itself, jumps and select scrolling into sight, follow-live by scrolling, the node shown on the Line, and the native value viewer | Reverse groups or raise the budget to 600. Both failed. Review phone expansion exposed 500 browser and 498 component rows. A wrong count of the jump bar after the 300 items failed the component at both widths. |
+| `live-keys.ts`, bracket movement | Keys, next and previous episode | The line of keys, selections in sight, gg and G scrolling, the focus, and the Line's and a step's details' own keys | Review, reverse the ] direction. Both failed on the first episode move. Both also caught G going to row zero. |
+| `live-flat.ts`, rows, cells, selection, step events, pill and bound | Flat, both widths | The columns each width shows, dragging the panel, the node shown on the Line, the native value viewer, a phone's two-line rows, follow-live by scrolling and the view kept over a reload | A wrong newest row failed the replay; wrong wide heads failed Chromium. |
+| `live-link.ts`, note lines, scopes, peek bar and lights | Link, both widths, with every watched node in view | The selected row scrolled into sight | None compared against a faulty script. |
 | `live-requests.js`, c2 Start over | `requests/ship.component.js`, checkpoint | c1 Continue and real reply journey | Send continue true. Both failed on c2. |
 | `live-requests.js`, identity, refusal and handoff | `requests/ship.component.js`, refused reply and late success | q1 submit, refuse, reopen and resubmit, q6/q7 handoff, focus and Tab | Wrong id, cleared draft or late success closing the next request. Both failed on each fault. |
 | `live-ask.js`, a1 confirmation, a2 choice and a4 form | `requests/ship.component.js`, agent choices | All cases, including forms, proposals, attachments, validation, focus and reopening | Send pg instead of lite or count 4 instead of 3. Both failed. |
@@ -287,4 +289,5 @@ The pages define one global of their own, `looprail`, and every script reads ano
 - It is one because a script, not a module, can share only through the global scope, and one root keeps the page's names out of `window`, where a name of the browser's or of a test's could clash with them.
 - It is a namespace, so `tsc` types each read: a script that calls what another does not export fails the build, which a `window` global typed by hand would not catch.
 - A page carries some scripts only some of the time: `live*.js` only on the live page, `state-file.js` only on a page `looprail render` wrote. A script that must know which page it is on checks the root at run time, as `kit.ts` checks `looprail.live`.
-- The browser tests read the root too. `TestPageScriptsTypeCheck` checks their calls against the declarations `tsc` emits from this tree, and `TestPagesDefineNoGlobalButTheRoot` fails a page whose scripts define a `window` global of their own.
+- The browser tests read the root too. The Expert page's checks are strict TypeScript in `render/testdata/`, which its `tsconfig.json` compiles with `testkit/` against the declarations `tsc` emits from this tree into `render/assets/gen/` (`TestTheLiveChecksTypeCheck`); `TestPageScriptsTypeCheck` checks the ones still in JavaScript against the same declarations. `TestPagesDefineNoGlobalButTheRoot` fails a page whose scripts define a `window` global of their own.
+- A live check runs after `render/testdata/live-prelude.ts`, the fake server: it fakes `EventSource` and `fetch`, reads the test's fixture from `<meta name="looprail-test-live">` and types each fixture it puts on `window`, and `live-search.ts` answers the content route's search as the server does. The Simple page's, `cli`'s and `parity`'s checks run after it too.

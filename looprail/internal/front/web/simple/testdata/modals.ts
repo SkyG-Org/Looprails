@@ -1,4 +1,4 @@
-// modals.ts runs on the Simple page after render's live-prelude.js, which
+// modals.ts runs on the Simple page after render's live-prelude.ts, which
 // stands in for the server, and checks in a browser what the Expert
 // page's modals the page carries do there that only a browser lays out: a
 // long value in an open request modal is a chip that opens the value

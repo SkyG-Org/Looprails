@@ -73,18 +73,88 @@ namespace looprail.kit {
 
   const { esc } = looprail.escape;
 
+  // Shape is a part of the picture of a kind: its SVG tag and attributes,
+  // in order.
+  export type Shape = readonly [string, Readonly<Record<string, string>>];
+
+  // shapes is the picture of the kind, its fill the kind's colour.
+  function shapes(kind: string): Shape[] {
+    const f = 'var(--f-' + kind + ')';
+    if (kind === 'agent')
+      return [
+        ['rect', { x: '3', y: '3', width: '26', height: '26', rx: '4', fill: f }],
+        ['path', { d: 'M5 3H27Q29 3 29 5V10L3 7V5Q3 3 5 3z', fill: 'var(--f-cap)' }],
+        ['circle', { cx: '20', cy: '20', r: '5', fill: 'var(--f-eye)' }],
+        ['circle', { cx: '19.2', cy: '20.8', r: '2.1', fill: 'var(--f-pupil)' }],
+      ];
+    if (kind === 'shell-gate' || kind === 'script-gate')
+      return [
+        [
+          'path',
+          {
+            d: 'M6 3H26Q29 3 29 6V16C29 23 21 26 16 29C11 26 3 23 3 16V6Q3 3 6 3z',
+            fill: f,
+            stroke: 'color-mix(in srgb, ' + f + ' 55%, var(--ink))',
+            'stroke-width': '1.5',
+            'stroke-linejoin': 'round',
+          },
+        ],
+        ['path', { d: 'M11 14.5l3.5 3.5 6.5-7', fill: 'none', stroke: 'var(--ink)', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+      ];
+    if (kind === 'inputs')
+      return [
+        ['rect', { x: '8', y: '2', width: '16', height: '26', rx: '3', fill: f }],
+        ['rect', { x: '11', y: '6', width: '10', height: '7', rx: '1.5', fill: 'var(--ink)', opacity: '.16' }],
+        ['rect', { x: '11', y: '17', width: '10', height: '8', rx: '1.5', fill: 'var(--ink)', opacity: '.16' }],
+        ['circle', { cx: '21', cy: '15', r: '1.7', fill: 'var(--f-knob)', stroke: 'var(--ink)', 'stroke-width': '.8' }],
+        ['rect', { x: '5', y: '28', width: '22', height: '2.5', rx: '1.25', fill: 'var(--wheel)' }],
+      ];
+    if (kind === 'looprail')
+      return [
+        [
+          'rect',
+          {
+            x: '3',
+            y: '6',
+            width: '26',
+            height: '20',
+            rx: '9',
+            fill: 'color-mix(in srgb, ' + f + ' 16%, var(--panel))',
+            stroke: f,
+            'stroke-width': '2',
+            'stroke-dasharray': '2.5 4.5',
+            'stroke-linecap': 'round',
+          },
+        ],
+        ['use', { class: 'ic', href: '#icon-looprail', x: '9', y: '9', width: '14', height: '14' }],
+      ];
+    return [
+      ['rect', { x: '2', y: '7', width: '28', height: '18', rx: '9', fill: f }],
+      ['use', { class: 'ic', href: '#icon-' + kind, x: '9', y: '9', width: '14', height: '14' }],
+    ];
+  }
+
+  // frame is the attributes of the <svg> of a kind's picture.
+  function frame(kind: string, px?: number): Record<string, string> {
+    return { class: 'mini k-' + kind, width: String(px || 28), height: String(px || 28), viewBox: '0 0 32 32', 'aria-hidden': 'true' };
+  }
+
+  // picture is what mini draws, as data, for a script that builds the
+  // <svg> as elements: its attributes and its shapes, each set as it is.
+  export function picture(kind: string, px?: number): { svg: Record<string, string>; shapes: Shape[] } {
+    return { svg: frame(kind, px), shapes: shapes(kind) };
+  }
+
   // mini is a small square picture of the kind, for lists, stops and chips,
   // in HTML or SVG, px wide and high, 28 by default. The kind is escaped
   // wherever it is written, its fill too.
   export function mini(kind: string, px?: number): string {
-    const f = 'var(--f-' + esc(kind) + ')';
-    let g: string;
-    if (kind === 'agent') g = '<rect x="3" y="3" width="26" height="26" rx="4" fill="' + f + '"/><path d="M5 3H27Q29 3 29 5V10L3 7V5Q3 3 5 3z" fill="var(--f-cap)"/><circle cx="20" cy="20" r="5" fill="var(--f-eye)"/><circle cx="19.2" cy="20.8" r="2.1" fill="var(--f-pupil)"/>';
-    else if (kind === 'shell-gate' || kind === 'script-gate') g = '<path d="M6 3H26Q29 3 29 6V16C29 23 21 26 16 29C11 26 3 23 3 16V6Q3 3 6 3z" fill="' + f + '" stroke="color-mix(in srgb, ' + f + ' 55%, var(--ink))" stroke-width="1.5" stroke-linejoin="round"/><path d="M11 14.5l3.5 3.5 6.5-7" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
-    else if (kind === 'inputs') g = '<rect x="8" y="2" width="16" height="26" rx="3" fill="' + f + '"/><rect x="11" y="6" width="10" height="7" rx="1.5" fill="var(--ink)" opacity=".16"/><rect x="11" y="17" width="10" height="8" rx="1.5" fill="var(--ink)" opacity=".16"/><circle cx="21" cy="15" r="1.7" fill="var(--f-knob)" stroke="var(--ink)" stroke-width=".8"/><rect x="5" y="28" width="22" height="2.5" rx="1.25" fill="var(--wheel)"/>';
-    else if (kind === 'looprail') g = '<rect x="3" y="6" width="26" height="20" rx="9" fill="color-mix(in srgb, ' + f + ' 16%, var(--panel))" stroke="' + f + '" stroke-width="2" stroke-dasharray="2.5 4.5" stroke-linecap="round"/><use class="ic" href="#icon-looprail" x="9" y="9" width="14" height="14"/>';
-    else g = '<rect x="2" y="7" width="28" height="18" rx="9" fill="' + f + '"/><use class="ic" href="#icon-' + esc(kind) + '" x="9" y="9" width="14" height="14"/>';
-    return '<svg class="mini k-' + esc(kind) + '" width="' + (px || 28) + '" height="' + (px || 28) + '" viewBox="0 0 32 32" aria-hidden="true">' + g + '</svg>';
+    const at = (a: Readonly<Record<string, string>>): string =>
+      Object.entries(a)
+        .map(([k, v]) => ' ' + k + '="' + esc(v) + '"')
+        .join('');
+    const p = picture(kind, px);
+    return '<svg' + at(p.svg) + '>' + p.shapes.map(([t, a]) => '<' + t + at(a) + '/>').join('') + '</svg>';
   }
 
   // icon is the kind's line icon as inline HTML, in its colour.

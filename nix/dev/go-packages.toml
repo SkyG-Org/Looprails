@@ -149,13 +149,11 @@ structure-vocabulary = [
   "looprail/internal/front/linemap",
   "looprail/internal/run/kinds"
 ]
-"looprail/internal/front/render/testdata/live-prelude.js" = [
+"looprail/internal/front/render/testdata/" = [
   "looprail/internal/cli",
   "looprail/internal/front/parity",
-  "looprail/internal/front/web"
-]
-"looprail/internal/front/render/testdata/live-parity.js" = [
-  "looprail/internal/front/parity"
+  "looprail/internal/front/web",
+  "looprail/internal/front/web/simple"
 ]
 "looprail/internal/front/render/assets/" = [
   "looprail/internal/front/linemap",

@@ -1,6 +1,6 @@
 // Declarations for what web/simple's browser tests put on the Simple page
 // before its scripts, the fixture kit.ts reads and the looprail design.ts
-// puts on window.testDesign, for render's live-prelude.js,
+// puts on window.testDesign, for render's live-prelude.ts,
 // which the checks of the Expert page's modals and of the Expert page
 // served beside it run after, and for the parts of the page's own looprail
 // namespace the checks call.
@@ -47,7 +47,7 @@ interface Window {
   went?: boolean | null;
 }
 
-// What live-prelude.js defines: send feeds the run's events and waits
+// What live-prelude.ts defines: send feeds the run's events and waits
 // until the page painted one, posted is the answers the page posted, and
 // sendParts feeds the Simple page's changes to the Expert page's header.
 declare function send(message: unknown): Promise<void>;
