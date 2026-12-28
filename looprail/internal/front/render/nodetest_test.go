@@ -66,19 +66,46 @@ func TestPageModulesInNode(t *testing.T) {
 		}
 		t.Skip("node not found; run the test in nix develop")
 	}
-	// The tests of a module that draws run in jsdom, which load.ts takes
-	// from LOOPRAIL_PAGE_MODULES, as the component tests do.
-	if os.Getenv("LOOPRAIL_PAGE_MODULES") == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("LOOPRAIL_PAGE_MODULES not set; nix develop sets it")
-		}
-		t.Skip("LOOPRAIL_PAGE_MODULES not set; run the test in nix develop")
-	}
 	checkDeclarationFreshness(t)
 	tests := unitTestFiles(t)
+	// The tests of a module that draws run in jsdom, which load.ts takes
+	// from LOOPRAIL_PAGE_MODULES, as the component tests do. Without it
+	// only those are left out, and the rest still run.
+	if os.Getenv("LOOPRAIL_PAGE_MODULES") == "" {
+		var drawn []string
+		tests, drawn = splitWindowTests(t, tests)
+		if len(drawn) > 0 {
+			if os.Getenv("CI") != "" {
+				t.Errorf("LOOPRAIL_PAGE_MODULES not set, which nix develop sets: %s need jsdom", strings.Join(drawn, ", "))
+			} else {
+				t.Logf("LOOPRAIL_PAGE_MODULES not set, so these run in nix develop only: %s", strings.Join(drawn, ", "))
+			}
+		}
+		if len(tests) == 0 {
+			return
+		}
+	}
 	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}
+}
+
+// splitWindowTests parts tests into those that need no window and those
+// that load their modules in a jsdom window, with loadWindow of load.ts.
+func splitWindowTests(t *testing.T, tests []string) (plain, window []string) {
+	t.Helper()
+	for _, p := range tests {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "loadWindow(") {
+			window = append(window, p)
+		} else {
+			plain = append(plain, p)
+		}
+	}
+	return plain, window
 }
 
 func TestLiveComponents(t *testing.T) {
