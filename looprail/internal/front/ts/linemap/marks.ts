@@ -319,7 +319,7 @@ namespace looprail.linemap.marks {
       esc(s.name) +
       '" data-b="' +
       esc(to) +
-      '" marker-end="url(#lm-arrow-fail)" d="' +
+      '" marker-end="url(#lmap-arrow-fail)" d="' +
       roundedPath(pts, r) +
       '"/>'
     );

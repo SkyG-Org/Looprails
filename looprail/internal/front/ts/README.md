@@ -57,7 +57,7 @@ Two things are left out on purpose:
 
 - The Expert page: `loadAssets` in `render/design.go` names its scripts by base name, in `pageScripts`, `stateScripts` and `theme-head.js`, and joins them in that order. It reads each from `builtDir`, and from nowhere else. The live set is `live.js`, then `live-answer.js`, which the scripts that answer a request read as they load (`liveHead`), then every other `live*.js` by base name, which `TestTheLiveScriptsLoadInTheirOrder` holds. Two compiled scripts of one base name panic.
 - The line map page: `shared`, `scripts` and `sheets` in `linemap/page.go` list what it carries, in order: `common/escape.js`, `common/markup.js`, `common/kit.js` and `common/theme.js`, through `render.SharedScript`, then `linemap/data.js`, `linemap/syntax.js`, `linemap/source.js`, `linemap/address.js`, `linemap/layout.js`, `linemap/words.js`, `linemap/marks.js`, `linemap/card.js`, `linemap/spotlight.js`, `linemap/trail.js`, `linemap/state-page.js`, `linemap/setup-page.js`, `linemap/map-wide.js`, `linemap/map-narrow.js`, `linemap/legend.js`, `linemap/map.js` and `linemap/app.js`.
-  - Its one style is `render.Tokens()`, then `linemap/assets/linemap.css`.
+  - Its styles are `render.Tokens()`, then `render.BaseStyle()`, the shared resets, focus ring and reduced motion, then `linemap/assets/linemap.css`, whose classes and ids start `lmap-`.
   - `linemap.HTML` and `linemap.Folder` write them into `linemap/assets/page.html.tmpl`, through its renderer, with the definition document as one JSON block, `#looprail-definition`, which `data.ts` reads.
   - It is a file, not a served page: it fetches nothing, and its Content-Security-Policy allows no host.
   - It carries no script of `expert/` but `theme-head`, and none of the old render's page sheets; `TestThePageCarriesNothingOfTheOldPage` in `linemap` holds both. It leaves its compiled `common/` out of its pack, as `web/simple` does.
@@ -133,7 +133,7 @@ Run `looprail-dev test affected` in the dev shell. For a narrow run, use `loopra
 
 The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`, passing that module path only to the Node child. Re-enter the shell after a dependency change; no test installs packages. CI fails if Node or the pinned modules are missing.
 
-- Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.js`, which runs each check script of `internal/cli` on the page and records `status --web` served.
+- Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks and the shell or in `linemap/rows/` for visual rows. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.js`, which runs each check script of `internal/cli` on the page and records `status --web` served.
 - `dom.js` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
 - The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
 - [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
@@ -148,7 +148,7 @@ LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Co
 
 - The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` and `TestTheHeaderChipsCopyTheirPaths` to include the old browser probes on their original Go fixtures.
-- `walks` restores both full walks for every input. `map-rows` and `detail-rows` add the respective checks back to `TestEachRowIsDrawn`, including T3 and V1. Keep `TestWalkSelection` and `TestEveryRowHasASubTest` as checks of the default selection.
+- The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture and in Chromium on four pages, and `TestWalkSelection` holds the files the walks load in Chromium.
 
 To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
 
@@ -160,24 +160,24 @@ The initial comparisons used the scripts at `3562b31f` with the component proofs
 
 #### Line map
 
-The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.js`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.js`.
+The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom and in Chromium alike.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
-| `keys.js`, arrows, Home and End | `TestLineComponents`, focus and endpoints | Selected walks exercise real focus | Review, `lines.toml`, clamp to index 1. Both failed on Home. |
-| `keys.js`, stop selection and redraw | `TestLineComponents`, pressed stop and focus | All inputs pick a stop. Selected walks check focus and opacity. | Review, `lines.toml`, disable focus restoration. Both failed on the picked stop. |
-| `keys.js`, previous and next, disabled endpoints and focus transfer | `TestLineComponents`, strip | Selected walks check movement and focus on Clear | Review, `lines.toml`, previous targets itself or next stays enabled on outputs. Both failed on each fault. |
-| `keys.js`, strip and card Clear | `TestLineComponents`, both buttons | Selected walks return focus to the stop | Review, `lines.toml`, remove each button's clear attribute separately. Both failed on each button. |
-| `keys.js`, taps inside and outside the card | `TestLineComponents`, spotlight | Selected walks check the pick and focus | Review, `lines.toml`, ignore background taps or clear on card taps. Both failed on each fault. |
-| `keys.js`, plain and Ctrl-click on a step link | `TestLineComponents`, activation and default action | Selected walks check browser handling and focus | Review, `lines.toml`, disable link dispatch or intercept Ctrl-click. Both failed on each fault. |
-| `keys.js`, dive and Back | `TestLineComponents`, nested paths | All inputs dive, fit and return. Selected walks check focus and scroll. | Review, `nested/root.toml`, ignore Back. Both failed to restore focus to one. |
-| `any.js`, viewport, order and Tab. `keys.js`, motion | Chromium retained | Both sizes, including nested and return paths | Chromium failed on a 4000 px page and on a running animation. In review it rejected an inert child and hidden stops. |
-| `rows.js`, B3 glance | `TestRowComponents`, B3 | Strip controls and fit | `lines.toml`, change polite to off. Both failed. |
-| `rows.js`, L6 fork, L7 join and L10 fan | `TestRowComponents`, same ids | Track geometry and fit | `lines.toml`, remove fork dots, join dots or thin tracks. Both failed for each id. |
-| `rows.js`, G2 kinds, G3 tracks, G4 marks and G5 state | `TestRowComponents`, same ids | Folded legend | `nested/root.toml`, remove the kind icon and corrupt the slot, fork and output labels. Both failed for all four ids. |
-| `rows.js`, T3 child heading | `TestRowComponents`, T3 | Dive, visible heading and fit | `nested/root.toml`, replace runs with stops. Both failed. |
-| `rows.js`, SP4 description and U2 temp folders | `TestRowComponents`, SP4 and U2 | State and Setup navigation and scrolling | `layers.toml`, wrong description and variable annotation. Both failed for each id. |
-| `rows.js`, V1 step source | `TestRowComponents`, V1 spans and masks | Each Source button must open visible content | `lines.toml`, advance line numbers by one. Both failed. In review Chromium also failed when Source ignored the click. |
+| `keys.ts`, arrows, Home and End | `TestLineComponents`, focus and endpoints | Selected walks exercise real focus | Review, `lines.toml`, clamp to index 1. Both failed on Home. |
+| `keys.ts`, stop selection and redraw | `TestLineComponents`, pressed stop and focus | All inputs pick a stop. Selected walks check focus and opacity. | Review, `lines.toml`, disable focus restoration. Both failed on the picked stop. |
+| `keys.ts`, previous and next, disabled endpoints and focus transfer | `TestLineComponents`, strip | Selected walks check movement and focus on Clear | Review, `lines.toml`, previous targets itself or next stays enabled on outputs. Both failed on each fault. |
+| `keys.ts`, strip and card Clear | `TestLineComponents`, both buttons | Selected walks return focus to the stop | Review, `lines.toml`, remove each button's clear attribute separately. Both failed on each button. |
+| `keys.ts`, taps inside and outside the card | `TestLineComponents`, spotlight | Selected walks check the pick and focus | Review, `lines.toml`, ignore background taps or clear on card taps. Both failed on each fault. |
+| `keys.ts`, plain and Ctrl-click on a step link | `TestLineComponents`, activation and default action | Selected walks check browser handling and focus | Review, `lines.toml`, disable link dispatch or intercept Ctrl-click. Both failed on each fault. |
+| `keys.ts`, dive and Back | `TestLineComponents`, nested paths | All inputs dive, fit and return. Selected walks check focus and scroll. | Review, `nested/root.toml`, ignore Back. Both failed to restore focus to one. |
+| `any.ts`, viewport, order and Tab. `keys.ts`, motion | Chromium retained | Both sizes, including nested and return paths | Chromium failed on a 4000 px page and on a running animation. In review it rejected an inert child and hidden stops. |
+| `rows.ts`, B3 glance | `TestRowComponents`, B3 | Strip controls and fit | `lines.toml`, change polite to off. Both failed. |
+| `rows.ts`, L6 fork, L7 join and L10 fan | `TestRowComponents`, same ids | Track geometry and fit | `lines.toml`, remove fork dots, join dots or thin tracks. Both failed for each id. |
+| `rows.ts`, G2 kinds, G3 tracks, G4 marks and G5 state | `TestRowComponents`, same ids | Folded legend | `nested/root.toml`, remove the kind icon and corrupt the slot, fork and output labels. Both failed for all four ids. |
+| `rows.ts`, T3 child heading | `TestRowComponents`, T3 | Dive, visible heading and fit | `nested/root.toml`, replace runs with stops. Both failed. |
+| `rows.ts`, SP4 description and U2 temp folders | `TestRowComponents`, SP4 and U2 | State and Setup navigation and scrolling | `layers.toml`, wrong description and variable annotation. Both failed for each id. |
+| `rows.ts`, V1 step source | `TestRowComponents`, V1 spans and masks | Each Source button must open visible content | `lines.toml`, advance line numbers by one. Both failed. In review Chromium also failed when Source ignored the click. |
 
 The new layer matrix separately caught hiding state marks only when State and Facts were on together, on `layers.toml` at both widths.
 
@@ -237,7 +237,7 @@ None of these has a matching component journey with the same fault demonstrated.
 
 Both runners ran the same four generated cases and caught stale record replacement, a wrong clipboard path, replacement of an identical part and loss of a refused draft. Cold runs took 1.298 s with Node and 2.624 s with Jest. Jest removed no clock, response or isolation helper, so the shell supplies only the Node runner and its dependencies.
 
-The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
+The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. The walks in Chromium now load the four files of the table of walks in `linemap/VISUALS.md`, eight normal loads and four under reduced motion, and the rows load four pages, eight loads, where every input and page ran before; jsdom runs the rest on every input. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
 
 The review used fresh Node processes with `--test-randomize`, seeds 1 through 30. The map and row inputs also used Python `random.Random(i).shuffle` for i from 0 through 29, reversing the width list on odd i. There were no retries or timeouts.
 

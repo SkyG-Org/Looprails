@@ -23,7 +23,7 @@ namespace looprail.linemap.statePage {
   function head(f: FileDef): string {
     const name = '<b>' + esc(f.name) + '</b>';
     return (
-      '<div class="lm-phead" data-head="state"><h2>State</h2><p>' +
+      '<div class="lmap-phead" data-head="state"><h2>State</h2><p>' +
       (f.state?.length ? 'The <code>[state.*]</code> keys ' + name + ' keeps across its steps, and the steps that touch each.' : name + ' keeps no state.') +
       '</p></div>'
     );
@@ -64,7 +64,7 @@ namespace looprail.linemap.statePage {
       '</code>' +
       card.typeOf(k.schema) +
       (k.default !== undefined ? ' <span class="type">default ' + card.valueOf(f, k.default) + '</span>' : '') +
-      '<button type="button" class="lm-btn chip" data-touch="' +
+      '<button type="button" class="lmap-btn chip" data-touch="' +
       esc(k.name) +
       '" title="Go to the Line map, with the steps that set, append or read state.' +
       esc(k.name) +
@@ -79,18 +79,20 @@ namespace looprail.linemap.statePage {
     );
   }
 
-  // SP1, SP9: draw writes the State page of the looprail shown into host,
-  // the key the address names ringed.
+  // SP1, SP9: page is the State page of f, the looprail at the end of at,
+  // the key named on ringed.
+  export function page(f: FileDef, at: string[], on: string | null): string {
+    const list = (f.state || []).map((k) => key(f, at, k, k.name === on)).join('');
+    return '<div class="lmap-pg lmap-state">' + head(f) + (list ? '<ul class="list keys">' + list + '</ul>' : '') + '</div>';
+  }
+
+  // draw writes the State page of the looprail shown into host, the key
+  // the address names ringed.
   export function draw(host: HTMLElement): void {
     listen();
     const f = app().shown();
     const place = app().current();
-    if (!f) {
-      looprail.markup.put(host, '');
-      return;
-    }
-    const list = (f.state || []).map((k) => key(f, place.at, k, k.name === place.state)).join('');
-    looprail.markup.put(host, '<div class="lm-pg lm-state">' + head(f) + (list ? '<ul class="list keys">' + list + '</ul>' : '') + '</div>');
+    looprail.markup.put(host, f ? page(f, place.at, place.state) : '');
   }
 
   let listening = false;
@@ -104,7 +106,7 @@ namespace looprail.linemap.statePage {
     document.addEventListener('click', (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || !(e.target instanceof Element)) return;
       const t = e.target;
-      if (!t.closest('#lm-page-state')) return;
+      if (!t.closest('#lmap-page-state')) return;
       const el = t.closest<HTMLElement>('button[data-touch]');
       if (el) app().setTouch(el.dataset.touch!);
       else marks.followStep(e, t);

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
@@ -109,16 +110,24 @@ func pages(t *testing.T) []drawn {
 	return out
 }
 
-// checked writes page with the script testdata/checks/<check> first in
-// its head, and answers its file: address, with query and hash. A check
-// of the form "a.js+b.js" puts each script in the head, in that order.
+// checksDir holds the page's browser checks: strict TypeScript on the
+// shared testkit, ts/testkit, compiled once per test binary.
+var checksDir = filepath.Join(pkgDir, "testdata", "checks")
+
+// checkScript is the testkit and the checks of checksDir named, compiled
+// to one script, in that order.
+func checkScript(t *testing.T, names ...string) string {
+	t.Helper()
+	return checkts.CompileChecks(t, checksDir, names...)
+}
+
+// checked writes page with the check testdata/checks/<check> first in its
+// head, and answers its file: address, with query and hash. A check of the
+// form "a.ts+b.ts" puts both in the head, in that order.
 func checked(t *testing.T, page []byte, check string, query url.Values, hash string) string {
 	t.Helper()
-	var scripts strings.Builder
-	for name := range strings.SplitSeq(check, "+") {
-		scripts.WriteString("<script>" + read(t, filepath.Join(pkgDir, "testdata", "checks", name)) + "</script>\n")
-	}
-	src := strings.Replace(string(page), "<head>\n", "<head>\n"+scripts.String(), 1)
+	script := "<script>" + checkScript(t, strings.Split(check, "+")...) + "</script>\n"
+	src := strings.Replace(string(page), "<head>\n", "<head>\n"+script, 1)
 	file := filepath.Join(t.TempDir(), "page.html")
 	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -128,6 +137,17 @@ func checked(t *testing.T, page []byte, check string, query url.Values, hash str
 		u += "?" + query.Encode()
 	}
 	return u + hash
+}
+
+// The checks compile under tsc --strict with the testkit, even where no
+// browser runs them.
+func TestTheChecksTypeCheck(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"any.ts", "keys.ts", "rows.ts", "shell.ts", "picker.ts", "theme.ts"} {
+		if js := checkScript(t, name); !strings.Contains(js, "looprailTest") {
+			t.Errorf("%s compiled to no script on the testkit", name)
+		}
+	}
 }
 
 // browse loads url in a tab of the test binary's one browser context, as
@@ -197,53 +217,40 @@ func visualRows(t *testing.T) []string {
 	return ids
 }
 
-func rowIDs(t *testing.T, suite string) []string {
+// rowIDs are the ids of the checks of testdata/checks/rows.ts, in its
+// order: the keys of its one table of checks, rows.
+func rowIDs(t *testing.T) []string {
 	t.Helper()
-	source := read(t, filepath.Join(pkgDir, "testdata", "checks", "rows.js"))
-	_, body, ok := strings.Cut(source, "  const "+suite+" = {\n")
+	source := read(t, filepath.Join(checksDir, "rows.ts"))
+	_, body, ok := strings.Cut(source, "  const rows: Record<string, Row> = {\n")
 	if !ok {
-		t.Fatalf("no %s checks", suite)
+		t.Fatal("rows.ts has no table of checks")
 	}
 	body, _, ok = strings.Cut(body, "\n  };")
 	if !ok {
-		t.Fatalf("unclosed %s checks", suite)
+		t.Fatal("rows.ts does not close its table of checks")
 	}
 	var ids []string
 	for _, m := range checkRow.FindAllStringSubmatch(body, -1) {
 		if slices.Contains(ids, m[1]) {
-			t.Errorf("%s registers %s twice", suite, m[1])
+			t.Errorf("rows.ts registers %s twice", m[1])
 		}
 		ids = append(ids, m[1])
 	}
 	return ids
 }
 
+// Every row of VISUALS.md but those untested has one check, and every
+// check a row.
 func TestEveryRowHasASubTest(t *testing.T) {
 	rows := visualRows(t)
-	browser := rowIDs(t, "rows")
-	semantic := rowIDs(t, "semantic")
-	doc := read(t, filepath.Join(pkgDir, "VISUALS.md"))
-	listed := func(owner string) []string {
-		m := regexp.MustCompile(`(?m)^\| ` + regexp.QuoteMeta(owner) + ` \| ([A-Z0-9 ]+) \|$`).FindStringSubmatch(doc)
-		if m == nil {
-			t.Fatalf("missing %s list", owner)
-		}
-		return strings.Fields(m[1])
-	}
-	only := listed("TestRowComponents")
-	mixed := listed("TestRowComponents and TestEachRowIsDrawn")
-	want := slices.Concat(only, mixed)
-	slices.Sort(want)
-	slices.Sort(semantic)
-	if !slices.Equal(want, semantic) {
-		t.Errorf("component owners %v, registered %v", want, semantic)
-	}
+	checks := rowIDs(t)
 	for _, id := range rows {
-		if _, skip := untested[id]; !skip && slices.Contains(browser, id) == slices.Contains(only, id) {
-			t.Errorf("wrong browser ownership for %s", id)
+		if _, skip := untested[id]; !skip && !slices.Contains(checks, id) {
+			t.Errorf("no check for %s", id)
 		}
 	}
-	for _, id := range slices.Concat(browser, semantic) {
+	for _, id := range checks {
 		if _, skip := untested[id]; skip || !slices.Contains(rows, id) {
 			t.Errorf("no shipped row for %s", id)
 		}
@@ -253,22 +260,34 @@ func TestEveryRowHasASubTest(t *testing.T) {
 	}
 }
 
+// Each row of VISUALS.md is drawn as the definition says, on the page of
+// every fixture and folder of testdata/, at both widths, in jsdom: every
+// check of rows.ts runs, all but what a browser alone measures (layout,
+// computed style, scrolling and real focus).
 func TestRowComponents(t *testing.T) {
 	drawn := pages(t)
 	if len(drawn) == 0 {
 		t.Fatal("no row fixtures")
 	}
 	definitions := componentDefinitions(t, drawn)
+	checks := checkScript(t, "rows.ts")
 	t.Parallel()
 	browsertest.Components(t, "../ts", "linemap/rows", map[string]any{
 		"definitions": definitions, "page": string(drawn[0].page), "widths": widths,
-		"checks": read(t, filepath.Join(pkgDir, "testdata", "checks", "rows.js")), "ids": rowIDs(t, "semantic"),
+		"checks": checks, "ids": rowIDs(t),
 	})
 }
 
-// Each row of VISUALS.md is drawn as the definition says, on the page of
-// every fixture and folder of testdata/, at both widths: one sub-test per
-// row id, which reads what the row's check found on each page.
+// rowPages are the pages TestEachRowIsDrawn loads in Chromium: between
+// them they draw every row a browser measures, a file of each layer, of
+// every track, of state keys, of lifetimes and of a dive two levels deep,
+// and a folder with a picker.
+var rowPages = []string{"layers/layers.toml", "lines/lines.toml", "env/env.toml", "nested/"}
+
+// Each row of VISUALS.md is drawn as the definition says in Chromium too,
+// where its check measures what jsdom cannot: on the pages of rowPages, at
+// both widths, one sub-test per row id, which reads what the row's check
+// found on each page.
 func TestEachRowIsDrawn(t *testing.T) {
 	type found struct {
 		page, size string
@@ -279,26 +298,23 @@ func TestEachRowIsDrawn(t *testing.T) {
 		all []found
 	)
 	dived := map[string]bool{}
-	registered := rowIDs(t, "rows")
-	query := url.Values{}
-	for _, id := range rowIDs(t, "semantic") {
-		group := "map-rows"
-		if strings.HasPrefix(id, "SP") || strings.HasPrefix(id, "U") || strings.HasPrefix(id, "P") || strings.HasPrefix(id, "K") || strings.HasPrefix(id, "V") {
-			group = "detail-rows"
-		}
-		if browsertest.Replay(group) && !slices.Contains(registered, id) {
-			registered = append(registered, id)
-			query.Add(group, id)
+	registered := rowIDs(t)
+	var chosen []drawn
+	for _, p := range pages(t) {
+		if slices.Contains(rowPages, p.name) {
+			chosen = append(chosen, p)
 		}
 	}
-	drawnPages := pages(t)
+	if len(chosen) != len(rowPages) {
+		t.Fatalf("of the row pages %v, testdata/ draws %d", rowPages, len(chosen))
+	}
 	t.Parallel()
 	t.Run("pages", func(t *testing.T) {
-		for _, p := range drawnPages {
+		for _, p := range chosen {
 			for _, size := range widths {
 				t.Run(p.name+"@"+size, func(t *testing.T) {
 					t.Parallel()
-					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.js", query, ""), browsertest.ExactViewport))
+					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.ts", nil, ""), browsertest.ExactViewport))
 					m := bodyAttr("rows").FindStringSubmatch(tag)
 					if m == nil {
 						t.Fatalf("the checks wrote no rows: %s", tag)
@@ -345,46 +361,25 @@ func TestEachRowIsDrawn(t *testing.T) {
 	}
 }
 
-// The shell, at both widths: the address names the page that opens, and
-// the page writes it back with every part that names nothing in the
-// definition dropped; a click on the menu is one entry of the history,
-// at the top; Back and Forward come back. Nothing is fetched or logged as
-// an error, no element of a run's progress is drawn, and on a phone
-// nothing is wider than the window and the menu's controls are 40 px
-// square at least. Under reduced motion nothing animates. The page each
-// other address opens, and the address it writes back, are cases of
-// ts/linemap/address.test.ts, as they change only what address.ts reads.
+// The shell on a phone, where only a browser measures it: on each page
+// the menu opens, nothing is wider than the window and the menu's controls
+// are 40 px square at least (testdata/checks/shell.ts). What page an
+// address opens and the address it writes back are cases of
+// ts/linemap/address.test.ts; the menu, the title, the history and what
+// the page leaves out are those of ts/linemap/shell.component.js, which
+// TestLineComponents runs.
 func TestTheShell(t *testing.T) {
 	page := filePage(t, filepath.Join(pkgDir, "testdata", "shape", "a.toml"))
 	if page == nil {
 		t.Fatal("the fixture does not load")
 	}
-	d := pageDocument(t, page)
-	key := d.Files[d.Root].State[0].Name
-	cases := []struct{ name, hash, page, back string }{
-		{"none", "", "map", "#map"},
-		{"unknown parts", "#setup&at=nowhere&layers=facts+none+cond&sel=nowhere/x&touch=" + key + "&card=1&view=toml&block=nowhere&file=x", "setup", "#setup&layers=cond+facts&touch=" + key},
-	}
-	for _, c := range cases {
-		for _, size := range widths {
-			t.Run(c.name+"@"+size, func(t *testing.T) {
-				t.Parallel()
-				browse(t, size, checked(t, page, "shell.js", url.Values{"page": {c.page}, "hash": {c.back}}, c.hash))
-			})
-		}
-	}
-	for _, size := range widths {
-		t.Run("still@"+size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, checked(t, page, "shell.js", url.Values{"page": {"map"}, "hash": {"#map"}}, ""), browsertest.ReducedMotion)
-		})
-	}
+	browse(t, "390,844", checked(t, page, "shell.ts", nil, ""))
 }
 
 // The page's colours follow the theme: in every style, light and dark,
 // and every colour-vision correction, its background, a track and a
 // string token of the TOML view take their variables' colours, which
-// change with the style and the mode (testdata/checks/theme.js).
+// change with the style and the mode (testdata/checks/theme.ts).
 func TestTheColoursFollowTheTheme(t *testing.T) {
 	page := filePage(t, filepath.Join(pkgDir, "testdata", "card", "card.toml"))
 	if page == nil {
@@ -393,7 +388,7 @@ func TestTheColoursFollowTheTheme(t *testing.T) {
 	for _, size := range widths {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
-			browse(t, size, checked(t, page, "theme.js", nil, ""), browsertest.ReducedMotion)
+			browse(t, size, checked(t, page, "theme.ts", nil, ""), browsertest.ReducedMotion)
 		})
 	}
 }
@@ -420,7 +415,7 @@ func TestLooprailPicker(t *testing.T) {
 	for _, size := range []string{"390,844", "1280,900"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
-			browse(t, size, checked(t, page, "picker.js", nil, "#map&file=noinput.toml&sel=make&card=1"))
+			browse(t, size, checked(t, page, "picker.ts", nil, "#map&file=noinput.toml&sel=make&card=1"))
 		})
 	}
 }

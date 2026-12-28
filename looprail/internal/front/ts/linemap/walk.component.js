@@ -2,16 +2,17 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixtures, page } from '../dom.js';
 
+// keys is testdata/checks/keys.ts of linemap, compiled with the testkit.
 const html = fixtures.page.replace('<head>', () => '<head><script>' + fixtures.keys + '</script>');
 const layers = ['cond', 'state', 'life', 'facts'];
 
 // Check the marks on the current line, including combinations that
 // change whether the map fits wide.
 function checkLayers(document, layout, f, selected) {
-  const all = selector => [...document.querySelectorAll('#lm-mhost ' + selector)];
-  const wide = document.querySelector('#lm-mhost').dataset.map === 'wide';
+  const all = selector => [...document.querySelectorAll('#lmap-mhost ' + selector)];
+  const wide = document.querySelector('#lmap-mhost').dataset.map === 'wide';
   const on = id => selected.includes(id);
-  const pressed = [...document.querySelectorAll('#lm-layers [aria-pressed="true"]')];
+  const pressed = [...document.querySelectorAll('#lmap-layers [aria-pressed="true"]')];
   assert.deepEqual(pressed.map(b => b.dataset.layer), selected);
   assert.equal(all('.si .no').length, on('facts') ? f.steps.length : 0);
   assert.equal(all(wide ? 'rect.zone' : '.vzone').length, on('cond') ? layout.groups(f).length : 0);
@@ -38,7 +39,36 @@ function checkLayers(document, layout, f, selected) {
   }
 }
 
+// lineInOrder fails unless the stops come in the line's order: both
+// termini at the ends and no stop before one of an earlier stage, as
+// Chromium finds them on the page for the files of its walks.
+function lineInOrder(layout, f, order) {
+  assert.equal(order[0], 'inputs');
+  assert.equal(order.at(-1), 'outputs');
+  const stage = layout.stages(f);
+  const at = id => id === 'inputs' ? 0 : id === 'outputs' ? Infinity : stage.get(id);
+  for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) <= at(order[i]), order[i] + ' comes after ' + order[i - 1] + ' but is of an earlier stage');
+}
+
 for (const size of fixtures.widths) {
+  // A looprail with no step, which no file can be since spec refuses one,
+  // still draws both termini, joined by one track, with no script error.
+  test('a looprail with no step at ' + size, () => {
+    const [name, d] = Object.entries(fixtures.definitions)[0];
+    const empty = structuredClone(d);
+    const key = empty.folder ? empty.folder.entries.find(e => e.key && empty.files[e.key]).key : empty.root;
+    Object.assign(empty.files[key], { steps: [], outputs: undefined });
+    return page(fixtures.page, async ({ w, document }) => {
+      const stops = () => [...document.querySelectorAll('#lmap-page-map .lmap-map .st.stop')].map(b => b.dataset.step);
+      assert.deepEqual(stops(), ['inputs', 'outputs'], name);
+      const tracks = [...document.querySelectorAll('#lmap-page-map .lmap-map path.e.main')].map(p => p.dataset.a + '>' + p.dataset.b);
+      assert.deepEqual(tracks, ['inputs>outputs']);
+      document.querySelector('#lmap-page-map .lmap-map .st.stop').click();
+      assert.equal(w.looprail.linemap.app.current().sel, 'inputs');
+      assert.deepEqual(stops(), ['inputs', 'outputs']);
+    }, Number(size.split(',')[0]), empty);
+  });
+
   // A shared child can occur at many nested paths and across documents.
   // Visit every route and check every address, but render the full 16-layer
   // DOM matrix once per distinct file definition at each width in this batch.
@@ -46,7 +76,7 @@ for (const size of fixtures.widths) {
   for (const [name, d] of Object.entries(fixtures.definitions)) {
     test(name + ' at ' + size, () => page(html, async ({ w, document }) => {
       const { address, app, data, layout } = w.looprail.linemap;
-      const stops = () => [...document.querySelectorAll('#lm-page-map .lm-map .st.stop')];
+      const stops = () => [...document.querySelectorAll('#lmap-page-map .lmap-map .st.stop')];
       // Reproduce the pick left by any.js and run the same controls as Chromium.
       stops()[0].click();
       await w.afterAny();
@@ -65,6 +95,7 @@ for (const size of fixtures.widths) {
         assert.deepEqual([...app.current().at], at);
         const order = stops().map(b => b.dataset.step);
         assert.deepEqual(order.slice().sort(), ['inputs', ...f.steps.map(s => s.name), 'outputs'].sort());
+        lineInOrder(layout, f, order);
         if (at.length) {
           const press = (key, step) => {
             document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
@@ -85,7 +116,7 @@ for (const size of fixtures.widths) {
           press('Escape', order[1]);
           assert.equal(app.current().sel, null);
         }
-        const toggle = layer => document.querySelector('#lm-layers button[data-layer="' + layer + '"]').click();
+        const toggle = layer => document.querySelector('#lmap-layers button[data-layer="' + layer + '"]').click();
         const checkAddress = selected => {
           const got = address.read(w.location.hash, d);
           assert.deepEqual([...got.at], at, w.location.hash);
@@ -137,7 +168,7 @@ for (const size of fixtures.widths) {
           assert.ok(chip, path.join('/'));
           chip.click();
           visit(s.runs.file, path);
-          document.querySelector('#lm-trail .lm-back').click();
+          document.querySelector('#lmap-trail .lmap-back').click();
           assert.deepEqual([...app.current().at], at);
           assert.equal(app.shown().path, f.path);
           checkAddress([]);

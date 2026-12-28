@@ -119,25 +119,9 @@ web = [
   # together on a loaded CI runner, so split them into two runs.
   { run = "^TestLive[A-O]", packages = ["./internal/front/render"] },
   { skip = "^TestLive[A-O]", packages = ["./internal/front/render"] },
-  # linemap's browser rows, jsdom component suites and keyboard walks each
-  # take minutes on a loaded CI runner, so each gets its own five-minute
-  # timeout.
-  {
-    skip = "^(TestLineComponents|TestRowComponents|TestTheKeyboardWalksTheLine|TestTheWalkHoldsStillUnderReducedMotion)$",
-    packages = ["./internal/front/linemap"]
-  },
-  {
-    run = "^(TestLineComponents|TestRowComponents)$",
-    packages = ["./internal/front/linemap"]
-  },
-  {
-    run = "^TestTheKeyboardWalksTheLine$",
-    packages = ["./internal/front/linemap"]
-  },
-  {
-    run = "^TestTheWalkHoldsStillUnderReducedMotion$",
-    packages = ["./internal/front/linemap"]
-  },
+  # linemap runs its rows and walks in jsdom and loads only a few pages in
+  # Chromium, so the whole package fits one five-minute timeout.
+  { packages = ["./internal/front/linemap"] },
   { packages = ["./internal/browsertest"] },
   { packages = ["./internal/front/progress"] },
   { packages = ["./internal/front/web/simple"] },
