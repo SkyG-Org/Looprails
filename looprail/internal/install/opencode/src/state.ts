@@ -141,6 +141,17 @@ export function apply(run: RunDetail, event: Json): Change[] {
 				}
 			}
 			const state = str(event.state) ?? run.state;
+			if (state === "starting" && run.state !== "starting") {
+				// A resume begins a new session after the run's last, as
+				// internal/front/model has it: the run is live again, and
+				// what it waited on closes, as the new session numbers its
+				// requests afresh.
+				run.exit = undefined;
+				run.end = undefined;
+				run.summary = undefined;
+				for (const r of run.pending) changes.push({ type: "closed", requestId: r.id });
+				run.pending = [];
+			}
 			const pause = str(event.pause);
 			run.state = state === "running" && pause ? pause : state;
 			if (typeof event.title === "string") run.title = event.title || undefined;
