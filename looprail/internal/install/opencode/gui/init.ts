@@ -22,8 +22,20 @@ type Ctx = {
 };
 
 type Step = { name: string; kind: string; status: string; model?: string; tokensIn?: number; tokensOut?: number; durationMs?: number; note?: string; error?: string };
-type Request = { id: string; kind: string; step?: string; ask: string; choices?: string[]; fields?: { name: string; description?: string; default?: unknown }[] };
-type Run = { id: string; looprail: string; title?: string; state: string; controls: boolean; steps: Step[]; pending: Request[]; exit?: number; summary?: string };
+type Request = {
+	id: string;
+	kind: string;
+	step?: string;
+	ask: string;
+	questionKind?: string;
+	choices?: string[];
+	options?: { id: string; label?: string }[];
+	schema?: { properties?: Record<string, { title?: string; description?: string; default?: unknown }> };
+	links?: string[];
+	actions?: string[];
+	fields?: { name: string; description?: string; default?: unknown }[];
+};
+type Run = { id: string; previousId?: string; looprail: string; title?: string; state: string; controls: boolean; steps: Step[]; pending: Request[]; exit?: number; summary?: string };
 type Looprail = { name: string; file: string; scope: string; description?: string; inputs?: { name: string; description?: string; default?: unknown }[] };
 
 const RPC = "looprail";
@@ -109,23 +121,65 @@ export function init(ctx: Ctx): void {
 		);
 	}
 
+	// renderRequest is the answer form of a request, each kind with the
+	// reply it takes: a choice by its action, a typed question by its
+	// values, a checkpoint by continue, a migrate by update, a sign-in by
+	// its action or the address the browser ended on.
 	function renderRequest(run: Run, r: Request): unknown {
 		const values = answers.get(r.id) ?? {};
 		answers.set(r.id, values);
-		const fields = r.kind === "question" ? [{ name: "text", description: r.ask }] : r.fields ?? [];
 		const submit = (payload: Record<string, unknown>) => answer(run.id, r.id, payload);
-		return ui.card(
-			{ title: `${r.kind}${r.step ? ` · ${r.step}` : ""} (${r.id})` },
-			ui.text({}, r.ask),
-			...(r.choices?.length
-				? r.choices.map((c) => ui.button({ label: c, onClick: () => submit({ text: c }) }))
-				: ["checkpoint", "proceed", "migrate"].includes(r.kind)
-					? [ui.button({ label: "Continue", onClick: () => submit({ continue: true }) }), ui.button({ label: "Start over", onClick: () => submit({ continue: false }) })]
-					: [
-							...fields.map((f) => ui.field({ label: f.name, placeholder: f.default === undefined ? "" : String(f.default), description: f.description, value: values[f.name] ?? "", onChange: (v: string) => { values[f.name] = v; } })),
-							ui.button({ label: "Answer", tone: "primary", onClick: () => submit(r.kind === "question" ? { text: values.text ?? "" } : { inputs: typed(values) }) }),
-						]),
-		);
+		const field = (name: string, label = name, description?: string, def?: unknown) =>
+			ui.field({ label, description, placeholder: def === undefined ? "" : String(def), value: values[name] ?? "", onChange: (v: string) => { values[name] = v; } });
+		const button = (label: string, payload: Record<string, unknown>, tone?: string) => ui.button({ label, tone, onClick: () => submit(payload) });
+		let body: unknown[];
+		switch (r.kind) {
+			case "checkpoint":
+			case "proceed":
+				body = [button("Continue", { continue: true }, "primary"), button("Start over", { continue: false })];
+				break;
+			case "migrate":
+				body = [button("Update the files", { update: true }, "primary"), button("Cancel the run", { update: false })];
+				break;
+			case "authorize":
+				body = [
+					...(r.links ?? []).map((l) => ui.link({ href: l }, l)),
+					...(r.actions ?? ["retry", "cancel"]).filter((a) => a !== "paste").map((a) => button(a, { action: a })),
+					field("url", "Address the browser ended on"),
+					ui.button({ label: "Paste", onClick: () => submit({ action: "paste", url: values.url ?? "" }) }),
+				];
+				break;
+			case "question":
+				switch (r.questionKind) {
+					case "confirm":
+						body = [button("Yes", { values: true }, "primary"), button("No", { values: false })];
+						break;
+					case "choice":
+						body = (r.options ?? []).map((o) => button(o.label ?? o.id, { values: o.id }));
+						break;
+					case "form": {
+						const props = Object.entries(r.schema?.properties ?? {});
+						body = [...props.map(([k, p]) => field(k, p.title ?? k, p.description, p.default)), ui.button({ label: "Answer", tone: "primary", onClick: () => submit({ values: typed(values) }) })];
+						break;
+					}
+					case "multi_choice":
+					case "text":
+						// The server reads the line as the kind wants: ids by comma.
+						body = [field("text", r.questionKind === "multi_choice" ? `Ids of ${(r.options ?? []).map((o) => o.id).join(", ")}` : "Answer"), ui.button({ label: "Answer", tone: "primary", onClick: () => submit({ text: values.text ?? "" }) })];
+						break;
+					default:
+						body = r.choices?.length
+							? [...r.choices.map((c) => button(c, values.text ? { action: c, text: values.text } : { action: c })), field("text", "Note")]
+							: [field("text", "Answer"), ui.button({ label: "Answer", tone: "primary", onClick: () => submit({ text: values.text ?? "" }) })];
+				}
+				break;
+			default:
+				body = [
+					...(r.fields ?? []).map((f) => field(f.name, f.name, f.description, f.default)),
+					ui.button({ label: r.kind === "confirm" ? "Start" : "Answer", tone: "primary", onClick: () => submit({ inputs: typed(values) }) }),
+				];
+		}
+		return ui.card({ title: `${r.kind}${r.step ? ` · ${r.step}` : ""} (${r.id})` }, ui.text({}, r.ask), ...body);
 	}
 
 	function renderOperator(run: Run): unknown {
@@ -203,6 +257,11 @@ export function init(ctx: Ctx): void {
 	}
 
 	function upsert(run: Run): void {
+		// A run the plugin started goes by its folder's name once it has one.
+		if (run.previousId) {
+			runs.delete(run.previousId);
+			if (selected === run.previousId) selected = run.id;
+		}
 		runs.set(run.id, run);
 		refresh();
 	}

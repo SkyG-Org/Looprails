@@ -36,6 +36,8 @@ export const PendingRequestSchema = obj(
 		ask: str,
 		questionKind: str,
 		choices: { type: "array", items: str },
+		links: { type: "array", items: str },
+		actions: { type: "array", items: str },
 		options: { type: "array", items: obj({ id: str, label: str, description: str }, ["id"]) },
 		fields: { type: "array", items: obj({ name: str, description: str, default: {}, schema: open }, ["name"]) },
 		schema: {},
@@ -62,6 +64,7 @@ export const RunDetailSchema = obj(
 		summary: str,
 		lastError: str,
 		sessionId: str,
+		previousId: str,
 	},
 	["id", "looprail", "state", "controls", "steps", "pending"],
 );

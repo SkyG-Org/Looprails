@@ -11,6 +11,7 @@
 
 import { Plugin } from "@opencode/plugin/tui";
 import { createSignal, For, Show } from "solid-js";
+import { type FormField, formFields, formId, formTitle, payloadOf } from "./forms.ts";
 import { LooprailRpc } from "./rpc.ts";
 import { duration, footerText, isLive, type PendingRequest, type RunDetail, type RunSummary, tokensOf, tokenText } from "./state.ts";
 
@@ -24,73 +25,6 @@ const dataOf = (e: unknown): Data => {
 	const o = (e ?? {}) as Data;
 	return ((o.data as Data | undefined) ?? (o.properties as Data | undefined) ?? o) as Data;
 };
-
-// FormField is a field of a session form, as OpenCode's Form.Field says.
-type FormField = {
-	key: string;
-	type: "string" | "number" | "integer" | "boolean";
-	title?: string;
-	description?: string;
-	required?: boolean;
-	default?: string | number | boolean;
-	options?: { value: string; label: string }[];
-};
-
-// formFields is the session form a request asks with, or none for one a
-// form cannot answer, such as a sign-in.
-export function formFields(r: PendingRequest): FormField[] {
-	switch (r.kind) {
-		case "question":
-			return [
-				{
-					key: "text",
-					type: "string",
-					title: r.ask,
-					required: true,
-					options: (r.choices ?? r.options?.map((o) => o.id))?.map((c) => {
-						const o = r.options?.find((x) => x.id === c);
-						return { value: c, label: o?.label ?? c };
-					}),
-				},
-			];
-		case "inputs":
-		case "confirm":
-			return (r.fields ?? []).map((f) => {
-				const t = String(f.schema?.type ?? "string");
-				const type = t === "integer" || t === "number" || t === "boolean" ? t : "string";
-				const def = f.default;
-				return {
-					key: f.name,
-					type,
-					title: f.name,
-					description: f.description,
-					required: def === undefined,
-					default: typeof def === "string" || typeof def === "number" || typeof def === "boolean" ? def : def === undefined ? undefined : JSON.stringify(def),
-				} satisfies FormField;
-			});
-		case "checkpoint":
-		case "proceed":
-		case "migrate":
-			return [{ key: "continue", type: "boolean", title: r.ask, required: true, default: true }];
-		default:
-			return [];
-	}
-}
-
-// payloadOf is the answer a form, or the panel's prompts, gave, as the
-// answerRequest payload of the request.
-export function payloadOf(r: PendingRequest, answer: Data): Data {
-	switch (r.kind) {
-		case "question":
-			return { text: String(answer.text ?? "") };
-		case "inputs":
-			return { inputs: answer };
-		case "confirm":
-			return { confirm: { start: true, inputs: answer } };
-		default:
-			return { continue: answer.continue !== false };
-	}
-}
 
 type SelectOption = { title: string; value: string; description?: string; category?: string; footer?: string };
 type Command = { id?: string; bind?: string; title: string; description?: string; group?: string; palette?: boolean; slash?: { name: string }; run: () => unknown };
@@ -131,10 +65,6 @@ type TuiContext = {
 	};
 };
 
-// formId is the id of the session form of a request: one per request, so
-// two TUIs on one server make one form.
-const formId = (runId: string, requestId: string) => `frm_looprail_${`${runId}_${requestId}`.replace(/[^A-Za-z0-9_]/g, "_")}`;
-
 export default Plugin.define({
 	id: "looprail",
 	setup(ctx: TuiContext) {
@@ -153,31 +83,39 @@ export default Plugin.define({
 		const [runs, setRuns] = createSignal<RunDetail[]>([]);
 		const [selected, setSelected] = createSignal("");
 		const [logs, setLogs] = createSignal<string[]>([]);
-		const upsert = (run: RunDetail) => setRuns((all) => [...all.filter((r) => r.id !== run.id), run].sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? "")));
+		// A run the plugin started goes by its folder's name once it has one:
+		// the entry under its earlier id goes.
+		const upsert = (run: RunDetail) => {
+			if (run.previousId && selected() === run.previousId) setSelected(run.id);
+			if (run.previousId) for (const f of forms.values()) if (f.runId === run.previousId) f.runId = run.id;
+			setRuns((all) => [...all.filter((r) => r.id !== run.id && r.id !== run.previousId), run].sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? "")));
+		};
 		const current = () => runs().find((r) => r.id === selected()) ?? runs().find(isLive) ?? runs()[0];
 		const sessionNow = (): string | undefined => {
 			const route = ctx.ui.router.current();
 			return route?.type === "session" ? route.sessionID : undefined;
 		};
 
-		// forms is the open session form of each request, by form id.
+		// forms is the session form this TUI made for each request, by the
+		// form's id. The id is the request's, so the server part, on a host
+		// that gives it forms, or another TUI that made the form first keeps
+		// it: this one's create fails and it lets go.
 		const forms = new Map<string, { sessionID: string; runId: string; request: PendingRequest }>();
 		const openForm = (run: RunDetail, request: PendingRequest) => {
 			const sessionID = run.sessionId;
-			const fields = formFields(request);
-			if (!sessionID || fields.length === 0) return;
 			const id = formId(run.id, request.id);
+			if (!sessionID || forms.has(id)) return;
 			forms.set(id, { sessionID, runId: run.id, request });
 			Promise.resolve(
-				ctx.client.session.form.create({ sessionID, id, title: `Looprail ${run.id}: ${request.kind}${request.step ? ` (${request.step})` : ""}`, metadata: { looprail: run.id, request: request.id }, fields }),
-			).catch(() => {});
+				ctx.client.session.form.create({ sessionID, id, title: formTitle(run.id, request), metadata: { looprail: run.id, request: request.id }, fields: formFields(request) }),
+			).catch(() => forms.delete(id));
 		};
 		const closeForm = (runId: string, requestId: string) => {
-			const id = formId(runId, requestId);
-			const f = forms.get(id);
-			if (!f) return;
-			forms.delete(id);
-			Promise.resolve(ctx.client.session.form.cancel({ sessionID: f.sessionID, formID: id, message: "Answered in the Looprail panel or another front end." })).catch(() => {});
+			for (const [id, f] of forms) {
+				if (f.runId !== runId || f.request.id !== requestId) continue;
+				forms.delete(id);
+				Promise.resolve(ctx.client.session.form.cancel({ sessionID: f.sessionID, formID: id, message: "Answered in the Looprail panel or another front end." })).catch(() => {});
+			}
 		};
 		ctx.data.on("form.replied", (e: unknown) => {
 			const d = dataOf(e);
@@ -209,7 +147,10 @@ export default Plugin.define({
 			const list = await call<{ runs: RunSummary[] }>("listRuns", {});
 			for (const r of list?.runs ?? []) {
 				const got = await call<{ run: RunDetail }>("getRun", { runId: r.id });
-				if (got) upsert(got.run);
+				if (!got) continue;
+				upsert(got.run);
+				// A request that waited before this TUI connected gets its form too.
+				for (const request of got.run.pending) openForm(got.run, request);
 			}
 		})();
 
@@ -244,20 +185,17 @@ export default Plugin.define({
 					const yes = await ctx.ui.dialog.confirm({ title: run.id, message: f.title ?? f.key });
 					if (yes === undefined) return;
 					values[f.key] = yes;
-				} else if (f.options?.length) {
-					const v = await ctx.ui.dialog.select({ title: f.title ?? f.key, options: f.options.map((o) => ({ title: o.label, value: o.value })), search: true });
+				} else if (f.options?.length && f.type !== "multiselect") {
+					const v = await ctx.ui.dialog.select({ title: f.title ?? f.key, options: f.options.map((o) => ({ title: o.label, value: o.value, description: o.description })), search: true });
 					if (v === undefined) return;
 					values[f.key] = v;
 				} else {
-					const v = await ctx.ui.dialog.prompt({ title: f.title ?? f.key, description: f.description, value: f.default === undefined ? "" : String(f.default) });
+					const listed = f.type === "multiselect" ? `, from ${f.options?.map((o) => o.value).join(", ")}, separated by commas` : "";
+					const v = await ctx.ui.dialog.prompt({ title: f.title ?? f.key, description: `${f.description ?? ""}${listed}`, value: f.default === undefined ? "" : String(f.default) });
 					if (v === undefined) return;
 					if (v === "" && !f.required) continue;
-					values[f.key] = f.type === "number" || f.type === "integer" ? Number(v) : v;
+					values[f.key] = valueOf(f, v);
 				}
-			}
-			if (request.kind === "authorize") {
-				ctx.ui.toast.show({ message: "Sign in from the run's web page or with looprail login.", variant: "info" });
-				return;
 			}
 			await act("answerRequest", { runId: run.id, requestId: request.id, payload: payloadOf(request, values) });
 		};
@@ -448,3 +386,16 @@ export default Plugin.define({
 		});
 	},
 });
+
+// valueOf is what a prompt's line is as the field's type: a number, or a
+// list of ids for a multiselect.
+function valueOf(f: FormField, line: string): unknown {
+	if (f.type === "number" || f.type === "integer") return Number(line);
+	if (f.type === "multiselect") {
+		return line
+			.split(",")
+			.map((x) => x.trim())
+			.filter(Boolean);
+	}
+	return line;
+}

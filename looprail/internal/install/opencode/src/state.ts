@@ -34,9 +34,15 @@ export type PendingRequest = {
 	kind: RequestKind;
 	step?: string;
 	ask: string;
-	// A question's own kind, as text, choice or form, when it is typed.
+	// A typed question's kind: text, confirm, choice, multi_choice or form.
+	// It takes its answer in values; any other question in text, or in
+	// action as one of its choices.
 	questionKind?: string;
 	choices?: string[];
+	// An authorize request's sign-in links, and the actions it takes:
+	// retry, cancel and paste, and skip on a form of harnesses.
+	links?: string[];
+	actions?: string[];
 	options?: { id: string; label?: string; description?: string }[];
 	fields?: RequestField[];
 	schema?: unknown;
@@ -60,6 +66,10 @@ export type RunDetail = {
 	summary?: string;
 	lastError?: string;
 	sessionId?: string;
+	// previousId is the id the run went by before it had its folder, as
+	// starting-1 for one the plugin started: a front end that holds the run
+	// under that id drops it.
+	previousId?: string;
 };
 
 export type RunSummary = {
@@ -124,7 +134,11 @@ export function apply(run: RunDetail, event: Json): Change[] {
 			const dir = str(event.dir);
 			if (dir) {
 				run.dir = dir;
-				run.id = runIdOf(dir);
+				const id = runIdOf(dir);
+				if (id !== run.id) {
+					run.previousId = run.id;
+					run.id = id;
+				}
 			}
 			const state = str(event.state) ?? run.state;
 			const pause = str(event.pause);
@@ -224,8 +238,17 @@ export function apply(run: RunDetail, event: Json): Change[] {
 			const id = str(event.id) ?? "authorize";
 			const servers = Array.isArray(event.servers) ? (event.servers as Json[]) : [];
 			const harnesses = Array.isArray(event.harnesses) ? (event.harnesses as Json[]) : [];
-			const names = [...servers, ...harnesses].map((s) => String(s.name ?? "")).filter(Boolean);
-			open({ id, kind: "authorize", step: str(event.step), ask: `Sign in to ${names.join(", ") || "the run's servers"}.` });
+			const pending = [...servers, ...harnesses].filter((s) => s.state !== "signed-in" && s.state !== "skipped");
+			const names = pending.map((s) => String(s.name ?? "")).filter(Boolean);
+			const links = pending.map((s) => str(s.link)).filter((l): l is string => l !== undefined);
+			open({
+				id,
+				kind: "authorize",
+				step: str(event.step),
+				ask: `Sign in to ${names.join(", ") || "the run's servers"}${links.length ? `: open ${links.join(" , ")}` : ""}.`,
+				links,
+				actions: harnesses.length > 0 ? ["retry", "skip", "cancel", "paste"] : ["retry", "cancel", "paste"],
+			});
 			break;
 		}
 		case "error":
@@ -293,21 +316,79 @@ export function isLive(run: RunDetail): boolean {
 // replyFor is the --std reply that answers the request with payload, the
 // reply's own fields: what each kind of request takes, with what a front
 // end leaves out filled in.
+//
+// A question takes values when it is typed, action when payload names one
+// of its choices, and text otherwise; a front end that gives only text has
+// it read as the kind wants. A migrate takes update, a checkpoint or a
+// proceed continue, and an authorize the action it names, paste with the
+// url, or retry.
 export function replyFor(request: PendingRequest, payload: Record<string, unknown>, id: string): Record<string, unknown> {
+	const yes = (v: unknown, otherwise: boolean) => (typeof v === "boolean" ? v : typeof v === "string" ? /^(y|yes|true|1|ok|continue|update)$/i.test(v.trim()) : otherwise);
 	switch (request.kind) {
-		case "question":
-			return { id, ...payload, answer: request.id };
+		case "question": {
+			const reply: Record<string, unknown> = { id, answer: request.id };
+			for (const k of ["action", "text", "values", "files"]) if (payload[k] !== undefined) reply[k] = payload[k];
+			if (reply.values === undefined && reply.action === undefined && typeof reply.text === "string") {
+				if (request.questionKind) {
+					reply.values = valuesOf(request, reply.text);
+					delete reply.text;
+				} else if (request.choices?.includes(reply.text)) {
+					reply.action = reply.text;
+					delete reply.text;
+				}
+			}
+			return reply;
+		}
 		case "inputs":
 			return { id, inputs: payload.inputs ?? payload };
 		case "confirm":
-			return { id, confirm: payload.confirm ?? { start: payload.start !== false, ...payload } };
+			return { id, confirm: payload.confirm ?? { start: payload.start !== false, ...(payload.inputs ? { inputs: payload.inputs } : {}) } };
 		case "checkpoint":
 		case "proceed":
-			return { id, continue: payload.continue ?? payload.accept ?? true, question: request.kind };
-		case "migrate":
-			return { id, migrate: payload.migrate ?? payload };
-		case "authorize":
-			return { id, authorize: payload.authorize ?? payload };
+			return { id, continue: yes(payload.continue ?? payload.accept ?? payload.text, true), question: request.kind };
+		case "migrate": {
+			const m = payload.migrate as Record<string, unknown> | undefined;
+			return { id, migrate: { update: yes(m?.update ?? payload.update ?? payload.continue ?? payload.text, true) } };
+		}
+		case "authorize": {
+			const a = (payload.authorize as Record<string, unknown> | undefined) ?? payload;
+			const url = str(a.url);
+			const action = str(a.action) ?? (url ? "paste" : "retry");
+			const choice: Record<string, unknown> = { form: request.id, action };
+			for (const k of ["url", "method", "text"]) if (str(a[k])) choice[k] = a[k];
+			return { id, authorize: choice };
+		}
+	}
+}
+
+// valuesOf reads a typed question's answer from text: confirm a yes or no,
+// choice an option by its id or label, multi_choice a comma-separated list
+// of them, form a JSON object, and text as it is.
+export function valuesOf(request: PendingRequest, text: string): unknown {
+	const option = (t: string) => {
+		const s = t.trim();
+		return request.options?.find((o) => o.id === s || o.label === s)?.id ?? s;
+	};
+	switch (request.questionKind) {
+		case "confirm":
+			return /^(y|yes|true|1|ok)$/i.test(text.trim());
+		case "choice":
+			return option(text);
+		case "multi_choice":
+			return text
+				.split(",")
+				.map((t) => t.trim())
+				.filter(Boolean)
+				.map(option);
+		case "form":
+			try {
+				const v = JSON.parse(text);
+				return v && typeof v === "object" ? v : {};
+			} catch {
+				return {};
+			}
+		default:
+			return text;
 	}
 }
 

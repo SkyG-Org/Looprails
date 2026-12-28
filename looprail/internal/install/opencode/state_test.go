@@ -37,7 +37,7 @@ func reduce(t *testing.T, script string, lines ...string) map[string]any {
 const run = s.newRun("pending");
 const changes: unknown[] = [];
 for (const line of JSON.parse(process.argv[2]) as string[]) changes.push(s.apply(run, JSON.parse(line)));
-const extra = (() => {` + script + `})();
+const extra = await (async () => {` + script + `})();
 console.log(JSON.stringify({ run, changes, extra }));
 `
 	if err := os.WriteFile(driver, []byte(src), 0o644); err != nil {
@@ -138,5 +138,69 @@ func TestStateClosesRunRequestsOnceTheRunGoesOn(t *testing.T) {
 	}
 	if r := got["extra"].(map[string]any); !reflect.DeepEqual(r["inputs"], map[string]any{"slug": "fix"}) {
 		t.Errorf("inputs reply = %v", r)
+	}
+}
+
+// TestRepliesTakeTheShapeOfTheirRequest builds the reply each kind of
+// request takes, from what the forms and the panels send, as the --std
+// schema says: a choice in action, a typed question in values, a migrate
+// in update, a sign-in in its form and action. It also checks a run the
+// plugin started names the id it went by before it had its folder.
+func TestRepliesTakeTheShapeOfTheirRequest(t *testing.T) {
+	forms, err := filepath.Abs(filepath.Join("src", "forms.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reduce(t, `
+const f = await import(`+strconvQuote("file://"+forms)+`);
+const q = (more: Record<string, unknown>) => ({ id: "q1", kind: "question", ask: "?", ...more });
+const opts = [{ id: "a", label: "Apple" }, { id: "b", label: "Banana" }];
+const auth = { id: "authorize-1", kind: "authorize", ask: "", actions: ["retry", "cancel", "paste"] };
+return {
+	choices: s.replyFor(q({ choices: ["skip", "stop"] }), { text: "stop" }, "r"),
+	note: s.replyFor(q({ choices: ["retry"] }), f.payloadOf(q({ choices: ["retry"] }), { action: "retry", text: "use the fixture" }), "r"),
+	plain: s.replyFor(q({}), { text: "yes" }, "r"),
+	choice: s.replyFor(q({ questionKind: "choice", options: opts }), { text: "Banana" }, "r"),
+	multi: s.replyFor(q({ questionKind: "multi_choice", options: opts }), { text: "a, Banana" }, "r"),
+	confirm: s.replyFor(q({ questionKind: "confirm" }), f.payloadOf(q({ questionKind: "confirm" }), { values: true }), "r"),
+	form: s.replyFor(q({ questionKind: "form" }), f.payloadOf(q({ questionKind: "form" }), { n: 2 }), "r"),
+	migrate: s.replyFor({ id: "migrate", kind: "migrate", ask: "" }, f.payloadOf({ id: "migrate", kind: "migrate", ask: "" }, { update: false }), "r"),
+	checkpoint: s.replyFor({ id: "checkpoint", kind: "checkpoint", ask: "" }, { continue: false }, "r"),
+	retry: s.replyFor(auth, f.payloadOf(auth, { action: "retry" }), "r"),
+	paste: s.replyFor(auth, { url: "http://127.0.0.1:1/cb?code=c" }, "r"),
+	confirmStart: s.replyFor({ id: "confirm", kind: "confirm", ask: "" }, { inputs: { slug: "x" } }, "r"),
+	multiField: f.formFields(q({ questionKind: "multi_choice", options: opts }))[0].type,
+	authFields: f.formFields(auth).map((x: { key: string }) => x.key),
+	formId: f.formId("starting-1", "q1"),
+	previousId: run.previousId,
+	id: run.id,
+};`,
+		`{"event":"run","state":"starting"}`,
+		`{"event":"run","state":"running","dir":"/p/runs/wf-2"}`,
+	)
+	extra := got["extra"].(map[string]any)
+	want := map[string]any{
+		"choices":      map[string]any{"id": "r", "answer": "q1", "action": "stop"},
+		"note":         map[string]any{"id": "r", "answer": "q1", "action": "retry", "text": "use the fixture"},
+		"plain":        map[string]any{"id": "r", "answer": "q1", "text": "yes"},
+		"choice":       map[string]any{"id": "r", "answer": "q1", "values": "b"},
+		"multi":        map[string]any{"id": "r", "answer": "q1", "values": []any{"a", "b"}},
+		"confirm":      map[string]any{"id": "r", "answer": "q1", "values": true},
+		"form":         map[string]any{"id": "r", "answer": "q1", "values": map[string]any{"n": 2.0}},
+		"migrate":      map[string]any{"id": "r", "migrate": map[string]any{"update": false}},
+		"checkpoint":   map[string]any{"id": "r", "continue": false, "question": "checkpoint"},
+		"retry":        map[string]any{"id": "r", "authorize": map[string]any{"form": "authorize-1", "action": "retry"}},
+		"paste":        map[string]any{"id": "r", "authorize": map[string]any{"form": "authorize-1", "action": "paste", "url": "http://127.0.0.1:1/cb?code=c"}},
+		"confirmStart": map[string]any{"id": "r", "confirm": map[string]any{"start": true, "inputs": map[string]any{"slug": "x"}}},
+		"multiField":   "multiselect",
+		"authFields":   []any{"action", "url"},
+		"formId":       "frm_looprail_starting_1_q1",
+		"previousId":   "pending",
+		"id":           "wf-2",
+	}
+	for k, w := range want {
+		if !reflect.DeepEqual(extra[k], w) {
+			t.Errorf("%s = %v, want %v", k, extra[k], w)
+		}
 	}
 }

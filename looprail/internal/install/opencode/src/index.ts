@@ -3,10 +3,15 @@
 // TUI and Desktop parts over the Plugin RPC contract of src/rpc.ts, and
 // keeps the sessions that started a run told how it goes without the agent
 // polling: a live summary in the session's instructions, and a synthetic
-// message only when the run ends or waits on a person. It also registers
-// looprail mcp, so the agent's tools stay when no config file names it.
+// message only when the run ends or waits on a person. When the host gives
+// it ctx.session.form, it asks each request of a session's run as a native
+// session form, and cancels the form once the panel or another front end
+// answered it; a host without it leaves the form to the TUI part. It also
+// registers looprail mcp, so the agent's tools stay when no config file
+// names it.
 
 import { Plugin } from "@opencode/plugin";
+import { type FormField, formFields, formId, formTitle, payloadOf } from "./forms.ts";
 import { LooprailRpc } from "./rpc.ts";
 import { RpcError, Runs } from "./runs.ts";
 import type { PendingRequest, RunDetail } from "./state.ts";
@@ -45,7 +50,14 @@ type ServerContext = {
 			};
 		};
 		synthetic(input: { sessionID: string; text: string; description?: string; delivery?: "steer" | "queue"; resume?: boolean }): Promise<unknown>;
+		// form is the session forms API, which OpenCode 2.4 gives only its
+		// clients: absent there, the TUI part makes the forms.
+		form?: {
+			create(input: { sessionID: string; id: string; title: string; metadata?: Record<string, unknown>; fields: FormField[] }): Promise<unknown>;
+			cancel(input: { sessionID: string; formID: string; message?: string }): Promise<unknown>;
+		};
 	};
+	event?: { subscribe(input: { types: string[] }): AsyncIterable<unknown> };
 	tool: { hook(name: "execute.after", fn: (event: Record<string, unknown>) => void): Promise<Disposable> };
 };
 
@@ -102,6 +114,29 @@ export default Plugin.define({
 			Promise.resolve(ctx.session.synthetic({ sessionID, text, description: "looprail", delivery: "queue", resume })).catch(() => {});
 		};
 
+		// forms is the session form this process made for each request, by
+		// the form's id; a run the plugin started may change its id, so the
+		// entry holds the run itself.
+		const forms = new Map<string, { sessionID: string; run: RunDetail; request: PendingRequest }>();
+		const sessionForms = ctx.session.form;
+		const openForm = (run: RunDetail, request: PendingRequest) => {
+			const sessionID = sessionOf(run);
+			const id = formId(run.id, request.id);
+			if (!sessionForms || !sessionID || forms.has(id)) return;
+			forms.set(id, { sessionID, run, request });
+			// A form a TUI made first under this id is its own: this one goes.
+			Promise.resolve(
+				sessionForms.create({ sessionID, id, title: formTitle(run.id, request), metadata: { looprail: run.id, request: request.id }, fields: formFields(request) }),
+			).catch(() => forms.delete(id));
+		};
+		const closeForm = (runId: string, requestId: string) => {
+			for (const [id, f] of forms) {
+				if (f.run.id !== runId || f.request.id !== requestId) continue;
+				forms.delete(id);
+				Promise.resolve(sessionForms?.cancel({ sessionID: f.sessionID, formID: id, message: "Answered in the Looprail panel or another front end." })).catch(() => {});
+			}
+		};
+		let disposed = false;
 		const runs = new Runs({
 			command,
 			project,
@@ -118,9 +153,11 @@ export default Plugin.define({
 					// The agent hears of it, and no turn starts: the panel and the
 					// session's form ask the person.
 					if (s) synthetic(s, `Looprail run ${runId} waits on a person (${request.kind} ${request.id}): ${request.ask}`, false);
+					if (run) openForm(run, request);
 				},
 				closed(runId: string, requestId: string) {
 					send("request.closed", { runId, requestId });
+					closeForm(runId, requestId);
 				},
 				ended(runId: string, state: string, exit: number, summary: string) {
 					send("run.ended", { runId, state, exit, summary });
@@ -130,6 +167,23 @@ export default Plugin.define({
 				},
 			},
 		});
+
+		// A form this process made is answered as the run takes the answer.
+		if (sessionForms && ctx.event) {
+			const replies = ctx.event.subscribe({ types: ["form.replied", "form.cancelled"] });
+			(async () => {
+				for await (const e of replies) {
+					if (disposed) break;
+					const o = (e ?? {}) as Record<string, unknown>;
+					const d = ((o.data as Record<string, unknown> | undefined) ?? o) as Record<string, unknown>;
+					const f = forms.get(String(d.id ?? ""));
+					if (!f) continue;
+					forms.delete(String(d.id));
+					if (o.type === "form.cancelled") continue;
+					runs.answerRequest(f.run.id, f.request.id, payloadOf(f.request, (d.answer ?? {}) as Record<string, unknown>)).catch(() => {});
+				}
+			})().catch(() => {});
+		}
 
 		const handle =
 			<I, O>(fn: (input: I) => Promise<O>) =>
@@ -192,6 +246,7 @@ export default Plugin.define({
 		runs.listRuns().catch(() => {});
 
 		return async () => {
+			disposed = true;
 			for (const d of disposers.reverse()) {
 				try {
 					await d();
