@@ -4,15 +4,16 @@ This page covers the repo's read-only checks, the tests that call outside tools,
 
 ## Running checks
 
-Enter `nix develop`, then run `looprail-dev check <name>` for one check, or `looprail-dev check all` for all of them, which reports every failure.
+Enter `nix develop` and run `looprail-dev check` for the checks affected by your changes. Use `looprail-dev check <name>` for one check. To run every check without path filters, as CI does, use `looprail-dev check --all` or `looprail-dev check all`.
 
+- `looprail-dev check list --affected` shows the local selection used by [the checks looprail](../../.agents/looprails/checks.toml). The [Git hooks](#git-hooks) apply the same path rules within each tier.
+- Locally, `security` scans changes for secrets and runs `govulncheck` when `looprail/go.mod` or `looprail/go.sum` changes. The local selection includes `nix-build` only for changes to [package inputs](#git-hooks).
 - `--json` prints one object for a named check, such as `{"name":"docs","status":"passed","report":""}`, and `{"checks":[...]}` in execution order for all of them. Progress and tool output go to stderr.
 - A status is `passed`, `flaky` or `failed`, as [Failure files](#failure-files) says, and `report` holds the failure. The command exits 1 if any result is `failed` and 0 otherwise.
 - `--state` is for a looprail's shell step. It appends each `failed` result to the looprail's `failures` state, and exits 0 even when a check failed.
 
-What runs them:
+### Automated checks
 
-- The [Git hooks](#git-hooks) run the fast checks at each commit, and the rest with the affected tests at each push.
 - CI runs every check, the auto-fixes and the tests on `main`, the tests under `-race` with one job per Go package. Its `lint` job fails when `looprail-dev auto-fix all` changes a tracked file or leaves an untracked one, which also covers stale generated files.
 - The `site` workflow builds and checks the site, as [The website](site.md#how-it-is-checked) says.
 - An agent runs only the checks and tests its change touches, and never all of them as a last pass unless its brief asks.
@@ -27,7 +28,10 @@ Checks change nothing. Review what a fixer rewrites yourself.
 
 ## The checks
 
-The registry in `nix/dev/looprail-dev/check.nu` is the only list of checks, and names each one's tier. `nix/dev/go-packages.toml` holds the Go checks' packages and test filters, and is read from the checkout every time.
+The registry in `nix/dev/looprail-dev/check.nu` lists every check and its tier. Each run reads the Go checks' packages and test filters from `nix/dev/go-packages.toml` in the checkout.
+
+- `[check_paths]` maps checks to local path rules. A check with a rule runs when a changed path matches. Checks without a rule always run, except for the separate `nix-build` input filter.
+- `[split_coverage]` lists the packages that several filtered runs cover in full. For partial coverage, `test affected --checked` reverses the checks' `-run` and `-skip` filters to run the remaining tests.
 
 | Area                  | Checks                                                                          | What they guard                                                                                                                         |
 | --------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -164,10 +168,11 @@ These areas are accepted as untested. A change of mind means adding the job or t
 
 | Hook         | Runs                                                                        | On                                                  |
 | ------------ | --------------------------------------------------------------------------- | --------------------------------------------------- |
-| `pre-commit` | `looprail-dev hook pre-commit`: the checks of the `commit` tier, each with `--staged` | What is staged                            |
-| `pre-push`   | `looprail-dev hook pre-push`: the checks of the `push` tier, then `looprail-dev test affected` | The checkout as it is, uncommitted changes included |
+| `pre-commit` | `looprail-dev hook pre-commit` runs affected `commit` checks and adds `security` to scan staged changes for secrets. | The Git index, with `--staged` |
+| `pre-push`   | `looprail-dev hook pre-push` runs affected `push` checks, then `looprail-dev test affected --checked <names>` for the packages and tests those checks did not cover. | Changes since the merge base with `origin/main`, including uncommitted changes |
 
-- A hook runs every check of its tier, reports each failure, and stops the commit or push when any failed.
+- Pre-push scans the full history of all refs for secrets because Git can push branches other than `HEAD`.
+- Each hook reports every failure and stops the commit or push if anything failed.
 - Skip a hook once with `git commit --no-verify` or `git push --no-verify`.
 - Hooks are local and can be skipped. They are not a server-side merge check or a security boundary.
 
@@ -179,5 +184,5 @@ looprail-dev check tidy --staged
 ```
 
 - **The staged export.** A `--staged` check runs on a copy of the staged files, outside the checkout, so untracked files and unstaged edits cannot make it pass. Ignored local files and Git submodules are missing from it, so checks must not need them.
-- **The Nix build.** `nix-build` builds the packages `nix_build` names in `nix/dev/go-packages.toml`, when a file under `nix_build_sources` there changed. It refuses an untracked file under those sources: stage the inputs you have reviewed, as checks never stage for you.
+- **The Nix build.** `nix-build` builds the packages listed in `nix_build` when a file under `nix_build_sources` changes. Local selection ignores `.go` files under `looprail/` and Markdown under `docs/` and `site/mds/` for this check. The build refuses untracked inputs, so review and stage them first.
 - **A hash mismatch.** After a dependency change causes one, review the update, then set `vendorHash` in `flake.nix` to the reported `got:` hash.
