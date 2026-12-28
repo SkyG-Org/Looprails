@@ -570,6 +570,9 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 		},
 	}} {
 		t.Run(c.name, func(t *testing.T) {
+			if len(c.env) == 0 {
+				t.Parallel()
+			}
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}

@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -251,10 +251,6 @@ for_each = "{{ state.items }}"
 cwd = "`+work+`"
 input = "{{ each }}"
 script = '''
-mkdir "run.$$"
-ls | grep -c '^run\.' >> counts
-sleep 0.03
-rmdir "run.$$"
 echo '{}'
 '''
 `), spec.Source{Dir: work})
@@ -265,21 +261,39 @@ echo '{}'
 			if c.kind > 0 {
 				limits := spec.DefaultKindLimits(1)
 				limits[spec.KindLimitScript] = c.kind
-				kind = &engine.KindSlots{Dir: t.TempDir(), Limits: limits}
+				kind = &engine.KindSlots{Dir: t.TempDir(), Limits: limits, Poll: time.Millisecond}
 			}
+			slots := engine.NewSlots(c.limits)
+			// Hold the first items until all available slots are in use.
+			full := make(chan struct{})
+			var started atomic.Int32
+			scripts := &concurrent{Runner: runnerFunc(func(ctx context.Context, task *engine.Task) engine.Result {
+				held := slots.Usage()["script"].InUse
+				if kind != nil {
+					held = kind.Running(spec.KindLimitScript, c.kind)
+				}
+				if held < 1 || held > c.max {
+					return engine.Result{Err: fmt.Errorf("%d script slots held, want 1 to %d", held, c.max)}
+				}
+				if int(started.Add(1)) == c.max {
+					close(full)
+				}
+				select {
+				case <-full:
+					return Script{}.Run(ctx, task)
+				case <-ctx.Done():
+					return engine.Result{Err: ctx.Err()}
+				}
+			})}
 			st := &states{}
-			e := &engine.Engine{File: f, Runners: Runners(), Observer: st, RunDir: t.TempDir(), Output: io.Discard, Limits: c.limits, KindSlots: kind}
-			if code := e.Run(context.Background()); code != 0 {
+			e := &engine.Engine{File: f, Runners: map[string]engine.Runner{spec.KindScript: scripts}, Observer: st, RunDir: t.TempDir(), Output: io.Discard, Slots: slots, KindSlots: kind}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			if code := e.Run(ctx); code != 0 {
 				t.Fatalf("exit %d: %+v", code, st.get("s"))
 			}
-			lines := strings.Fields(readFile(t, filepath.Join(work, "counts")))
-			if len(lines) != 10 {
-				t.Fatalf("%d items ran, want 10", len(lines))
-			}
-			for _, l := range lines {
-				if n, _ := strconv.Atoi(l); n > c.max {
-					t.Fatalf("%d commands ran at once, over %d: %v", n, c.max, lines)
-				}
+			if scripts.runs != 10 || scripts.most != c.max {
+				t.Errorf("%d items ran, peak concurrency %d, want 10 items and a peak of %d", scripts.runs, scripts.most, c.max)
 			}
 		})
 	}
