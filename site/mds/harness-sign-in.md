@@ -11,7 +11,7 @@ looprail is not the OAuth client of any harness. Each harness keeps its own toke
 - A harness checked signed in during the last 12 hours is not started again. One that advertises no way to sign in is left to its step.
 - Some harnesses only refuse at the prompt: Claude's adapter takes a session with no login. A session such a harness takes proves no sign-in, so the check calls it unconfirmed and lets its step go on. It counts as signed in only once looprail signed it in, or once it refused a session before, as codex does when it is not signed in.
 - A step whose harness refuses its start or its prompt for want of a sign-in shows the form too, under that step, then starts that llm row once more.
-- With `--unattended` or `--detach` nobody is asked. The run fails before any step, exit 2, only when a named agent has no row on a harness that may run. Otherwise a refused row moves the agent to its next row, as a usage limit does. Sign in with [`looprail login`](#looprail-login) first.
+- With `--unattended` or `--detach` nobody is asked. The run fails before any step, exit 2, only when a named agent has no row on a harness that may run. Otherwise a refused row moves the agent to its next row, as a switch after a [provider error](glossary.md#provider-error) does. Sign in with [`looprail login`](#looprail-login) first.
 
 ## Answering the form
 

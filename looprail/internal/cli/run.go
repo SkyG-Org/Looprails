@@ -86,6 +86,8 @@ type runOptions struct {
 	gen bool
 	// genSettings are the settings gen.*, which applySettings reads too.
 	genSettings userconfig.Gen
+	// onProviderError is run.on_provider_error, which applySettings reads.
+	onProviderError string
 	// planned is the plan that updates the looprail, made at most once in
 	// the process: every copy of the options shares it.
 	planned *runPlan
@@ -98,6 +100,7 @@ func (o runOptions) run() runner.Options {
 		Limits: o.limits, Kinds: o.kinds, Sets: o.sets, Via: o.via(), Loaded: o.loaded, Confirm: o.confirm,
 		Unattended: o.unattended, NoSignIn: o.detach, Migrate: o.migrateMode(),
 		Notify: o.notifySettings(), KillAfter: o.stopWithParent, Gen: o.gen, GenSettings: &o.genSettings,
+		OnProviderError: o.onProviderError,
 	}
 }
 

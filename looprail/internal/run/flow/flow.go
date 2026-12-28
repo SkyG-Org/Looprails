@@ -191,6 +191,11 @@ type Config struct {
 	// GenSettings are the settings gen.* the run read as it started, nil
 	// for their defaults.
 	GenSettings *userconfig.Gen
+	// OnProviderError is run.on_provider_error as the run read it as it
+	// started, as engine.Engine.OnProviderError says; empty is ask. An
+	// unattended run, which has nobody to ask, switches in place of ask. A
+	// looprail step's run inherits it.
+	OnProviderError string
 	// Signals is the entry point by which a signal from outside the run
 	// reaches its wait steps on until.signal (LRP-0044), which the caller
 	// hands its front ends. Nil makes one. A looprail step's run takes none,
@@ -494,6 +499,7 @@ func Run(ctx context.Context, cfg Config) (int, error) {
 		slots: slots, kinds: cfg.KindSlots, gate: cfg.Gate, tally: tally, runners: cfg.runners,
 		rec: rec, cont: resume != nil, front: cfg.Front, output: cfg.Output, track: track, operator: op,
 		gone: cfg.Gone, nobody: none, noSignIn: cfg.NoSignIn, authDir: cfg.AuthDir, redirect: cfg.redirect, harnesses: harnesses,
+		onProviderError: cfg.OnProviderError,
 	}
 	ended := &last{}
 	obs := observers{rec, cfg.Front, ended}
@@ -524,7 +530,8 @@ func Run(ctx context.Context, cfg Config) (int, error) {
 			Dir:  cfg.Dir,
 			Head: rundir.Head(f, cfg.Static),
 		},
-		Resolved: rec.Resolution,
+		Resolved:        rec.Resolution,
+		OnProviderError: onProviderError(cfg),
 	}
 	e.Signals = openSignals(cfg, resume != nil)
 	if grants != nil {
@@ -792,6 +799,17 @@ func (r *recorded) ShowWait(w engine.Wait) engine.WaitShown {
 			r.rec.WaitEnded(id, w, waited)
 		},
 	}
+}
+
+// onProviderError is what the run's named agents do on a provider error:
+// cfg's OnProviderError, but switch in place of ask in an unattended run,
+// which has nobody to ask and so records no question for it.
+func onProviderError(cfg Config) string {
+	v := cfg.OnProviderError
+	if cfg.Unattended && (v == "" || v == engine.OnProviderErrorAsk) {
+		return engine.OnProviderErrorSwitch
+	}
+	return v
 }
 
 // openSignals opens the run's Signals on its steps: a signal to a step that

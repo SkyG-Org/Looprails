@@ -219,7 +219,7 @@ const (
 )
 
 // LimitedError is a usage or rate limit refusal, or a 4xx or 5xx API error,
-// which is its own outcome.
+// which is its own outcome. Msg is the provider's reason.
 type LimitedError struct {
 	Msg string
 }
@@ -227,6 +227,18 @@ type LimitedError struct {
 func (e *LimitedError) Error() string {
 	return "the harness hit a usage limit or an API error: " + e.Msg
 }
+
+// ProviderError is any other failure of the harness or of its provider
+// during a prompt, as LRP-0039 calls it a provider error: an ACP error
+// with no API status, a harness that exited or closed its connection, or a
+// turn that stopped with refusal or another stop reason than end_turn and
+// cancelled. It is an ordinary failure, which a named agent may move to its
+// next llm row on. Msg is the reason, as the failure says it.
+type ProviderError struct {
+	Msg string
+}
+
+func (e *ProviderError) Error() string { return e.Msg }
 
 // PermissionError is a permission the session asked for and did not get, once
 // it asked for more calls it may not make than a turn lets it go on after.
@@ -428,6 +440,12 @@ func (e *StartError) Error() string { return e.Err.Error() }
 
 func (e *StartError) Unwrap() error { return e.Err }
 
+// goneError is a request that failed because the harness exited or closed
+// its connection first.
+type goneError struct{ msg string }
+
+func (e *goneError) Error() string { return e.msg }
+
 // call runs one request, and fails it when the harness exits first.
 func call[T any](ctx context.Context, s *Session, what string, f func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -447,12 +465,12 @@ func call[T any](ctx context.Context, s *Session, what string, f func(context.Co
 	case <-s.conn.Done():
 		select {
 		case <-s.exited:
-			return v, fmt.Errorf("%s: the harness exited (%v)", what, s.cmd.ProcessState)
+			return v, &goneError{fmt.Sprintf("%s: the harness exited (%v)", what, s.cmd.ProcessState)}
 		case <-time.After(closeWait):
-			return v, fmt.Errorf("%s: the harness closed its connection", what)
+			return v, &goneError{fmt.Sprintf("%s: the harness closed its connection", what)}
 		}
 	case <-s.exited:
-		return v, fmt.Errorf("%s: the harness exited (%v)", what, s.cmd.ProcessState)
+		return v, &goneError{fmt.Sprintf("%s: the harness exited (%v)", what, s.cmd.ProcessState)}
 	default:
 	}
 	return v, fmt.Errorf("%s: %w", what, err)
@@ -693,15 +711,19 @@ var limitKinds = []string{"rate_limit", "overloaded", "billing_error", "account_
 
 // limitText matches the start of a usage limit message: the phrasings
 // claude-agent-acp's SDK uses (USAGE_LIMIT_ERROR_PREFIXES), Claude Code's
-// own message for an API error it gave up retrying with a 429 or a 529, and a
-// few plain ones. It is anchored, so an error that merely mentions a 429 or a
-// quota is still a crash.
-var limitText = regexp.MustCompile(`(?i)^(internal error: )?(you've hit your|you've reached your|you're out of usage|your org is out of usage|(claude ai )?usage limit (reached|exceeded)|rate limit(ed| reached| exceeded)|too many requests|api error: (429|529) )`)
+// own message for an API error it gave up retrying with a 429 or a 529,
+// Antigravity's quota banner and a few plain ones. It is anchored, so an
+// error that merely mentions a 429 or a quota is no usage limit.
+var limitText = regexp.MustCompile(`(?i)^(internal error: )?(you've hit your|you've reached your|you're out of usage|your org is out of usage|(claude ai )?usage limit (reached|exceeded)|individual quota reached|rate limit(ed| reached| exceeded)|too many requests|api error: (429|529) )`)
 
 // isLimitText reports whether text, a reply or the message of an error,
-// starts its last line as a usage or rate limit refusal does.
+// starts its last line as a usage or rate limit refusal does. A curly
+// apostrophe reads as a straight one, as Codex writes it, and a leading
+// warning sign is skipped, as Antigravity writes it.
 func isLimitText(text string) bool {
-	return limitText.MatchString(strings.TrimSpace(lastLine(text)))
+	line := strings.ReplaceAll(strings.TrimSpace(lastLine(text)), "\u2019", "'")
+	line = strings.TrimLeft(strings.TrimPrefix(line, "\u26a0"), "\ufe0f \t")
+	return limitText.MatchString(line)
 }
 
 // apiStatusText matches the API status at the start of Claude Code's message
@@ -726,8 +748,10 @@ func apiStatus(re *acp.RequestError) int {
 
 // isLimitError reports whether a prompt's error means the row's provider
 // refused it: a 4xx or 5xx API status, whatever the message says, or a usage
-// limit refusal. Only an error the harness sent counts. With no status, its
-// errorKind decides when it has one, and otherwise its message.
+// limit refusal. Only an error the harness sent counts. With no status,
+// Codex's codexErrorInfo usageLimitExceeded is one; else its errorKind
+// decides when it has one, and otherwise its message or the message in its
+// data.
 func isLimitError(err error) bool {
 	var re *acp.RequestError
 	if !errors.As(err, &re) {
@@ -737,11 +761,52 @@ func isLimitError(err error) bool {
 		return true
 	}
 	if data, ok := re.Data.(map[string]any); ok {
+		if data["codexErrorInfo"] == "usageLimitExceeded" {
+			return true
+		}
 		if kind, ok := data["errorKind"].(string); ok {
 			return slices.Contains(limitKinds, kind)
 		}
+		if m, ok := data["message"].(string); ok && isLimitText(m) {
+			return true
+		}
 	}
 	return isLimitText(re.Message)
+}
+
+// reason is what a harness's error says, as a person reads it: its message,
+// and the message in its data after it, as Codex puts the provider's own
+// sentence there.
+func reason(re *acp.RequestError) string {
+	msg := re.Message
+	if data, ok := re.Data.(map[string]any); ok {
+		if m, ok := data["message"].(string); ok && strings.TrimSpace(m) != "" && !strings.Contains(msg, m) {
+			msg += ": " + strings.TrimSpace(m)
+		}
+	}
+	return msg
+}
+
+// promptError is what an error session/prompt returned is: a LimitedError,
+// an AuthRequiredError, or, for an error the harness sent or a harness that
+// went away, a ProviderError. An error ctx caused is none of them.
+func promptError(ctx context.Context, err error) error {
+	var re *acp.RequestError
+	var gone *goneError
+	switch {
+	case isLimitError(err):
+		errors.As(err, &re)
+		return &LimitedError{Msg: reason(re)}
+	case IsAuthRequired(authRequired(err)):
+		return authRequired(err)
+	case ctx.Err() != nil:
+		return err
+	case errors.As(err, &re):
+		return &ProviderError{Msg: "session/prompt: " + reason(re)}
+	case errors.As(err, &gone):
+		return &ProviderError{Msg: gone.msg}
+	}
+	return err
 }
 
 // Prompt runs one turn and returns its last assistant message. When
@@ -756,7 +821,9 @@ func isLimitError(err error) bool {
 // that makes the same failing call RepeatLimit times in a row ends it with a
 // RepeatError. A usage
 // limit is a LimitedError, also when the turn ends with end_turn and its last
-// line is a limit notice.
+// line is a limit notice. Another failure of the harness or its provider is
+// a ProviderError, as promptError says, and so is a turn that stops with
+// refusal or with another stop reason than end_turn and cancelled.
 func (s *Session) Prompt(ctx context.Context, text string) (Turn, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -766,6 +833,9 @@ func (s *Session) Prompt(ctx context.Context, text string) (Turn, error) {
 	resp, err := call(ctx, s, "session/prompt", func(ctx context.Context) (acp.PromptResponse, error) {
 		return s.prompt(ctx, acp.PromptRequest{SessionId: s.id, Prompt: []acp.ContentBlock{acp.TextBlock(text)}})
 	})
+	if err != nil {
+		err = promptError(ctx, err)
+	}
 	s.client.tasks.PromptEnded()
 	var abandoned *abandonment
 	if err == nil && resp.StopReason == acp.StopReasonEndTurn && context.Cause(ctx) == nil && !isLimitText(s.client.lastText()) {
@@ -795,13 +865,10 @@ func (s *Session) Prompt(ctx context.Context, text string) (Turn, error) {
 		return turn, cause
 	}
 	if err != nil {
-		if isLimitError(err) {
-			return turn, &LimitedError{Msg: err.Error()}
-		}
 		return turn, authRequired(err)
 	}
 	if turn.Stop == acp.StopReasonRefusal {
-		return turn, errors.New("the harness refused the prompt")
+		return turn, &ProviderError{Msg: "the harness refused the prompt"}
 	}
 	if isLimitText(turn.Text) {
 		return turn, &LimitedError{Msg: string(turn.Stop) + ": " + lastLine(turn.Text)}
@@ -809,7 +876,10 @@ func (s *Session) Prompt(ctx context.Context, text string) (Turn, error) {
 	if turn.Stop == acp.StopReasonEndTurn {
 		return turn, nil
 	}
-	return turn, fmt.Errorf("the turn ended with %s, not end_turn", turn.Stop)
+	if turn.Stop == acp.StopReasonCancelled {
+		return turn, fmt.Errorf("the turn ended with %s, not end_turn", turn.Stop)
+	}
+	return turn, &ProviderError{Msg: fmt.Sprintf("the turn ended with %s, not end_turn", turn.Stop)}
 }
 
 // prompt sends session/prompt and returns its answer. When ctx ends first,

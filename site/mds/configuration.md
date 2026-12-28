@@ -11,6 +11,9 @@ The file is `~/.looprail/config.toml`, under the same home every other looprail 
 [notify]
 events = "needs-input,error,done,-done.passed"
 
+[run]
+on_provider_error = "switch"    # default: "ask"; or "fail"
+
 [web]
 first_page = "expert"           # default: "simple"
 theme_mode = "dark"             # default: "auto"
@@ -27,6 +30,7 @@ agent = 2
 - `notify.events` is one comma-separated string, read as `run --notify` reads it, as [Notifications](notifications.md#turning-them-off-or-picking-the-events) says.
 - `[global_limits]` takes the keys `agent`, `shell`, `mcp`, `api` and `script`, each a whole number of at least 1. Each caps the steps of its kind running at once across every run of your home, as [Limits across runs](run-control.md#limits-across-runs) says.
 - `run.dir` may start with `~` for your home. A relative folder is read against the working directory, as `LOOPRAIL_RUN_DIR` is.
+- `run.on_provider_error` is what a named agent does when its llm row fails with a [provider error](glossary.md#provider-error) and it has a next row: `ask`, the default, asks you whether to switch, `switch` switches without asking, and `fail` fails the step. An unattended run switches in place of asking, as [Setting up agents](agent-setup.md#before-any-backend) says. Any other value is refused, in the file, in `config set` and in `LOOPRAIL_ON_PROVIDER_ERROR` when a run starts, with an error that names the three.
 - `web.first_page` is the page `run --web` and `runs status --web` open first: exactly `simple`, the [Simple page](glossary.md#simple-page), or `expert`, the [Expert page](glossary.md#expert-page). Each page links to the other, as [The Simple and Expert pages](running.md#the-simple-and-expert-pages) says. Any other value, `Expert` too, is refused, in the file, in `config set` and in `LOOPRAIL_WEB_FIRST_PAGE`, with an error that names the two.
 - If you ran `--web` before, you now land on the Simple page. `looprail config set web.first_page expert` keeps the Expert page first.
 - `web.theme_mode`, `web.theme_style` and `web.color_vision` are the look of the run pages, which their [Theme dialog](looprail-page.md#the-views) sets as you pick. `theme_mode` takes `auto`, which follows the device, `light` or `dark`. `theme_style` takes `autumn`, `hearth`, `oat`, `ink-and-cream`, `clay`, `moss`, `plum`, `harbour`, `tidewater`, `kingfisher` or `letterpress`. `color_vision` takes `none`, `protanopia`, `deuteranopia` or `tritanopia`. Any other value is refused, with an error that names the ones it takes. The dialog unsets a key you set back to its default.
@@ -47,6 +51,7 @@ agent = 2
 | `install.auto_update` | `--auto-update` | none | `false` |
 | `install.harnesses` | `--harnesses` | none | `all` |
 | `run.dir` | none | `LOOPRAIL_RUN_DIR` | each project's own runs folder |
+| `run.on_provider_error` | none | `LOOPRAIL_ON_PROVIDER_ERROR` | `ask`; or `switch`, `fail` |
 | `web.first_page` | none | `LOOPRAIL_WEB_FIRST_PAGE` | `simple` |
 | `tui.emoji` | none | `LOOPRAIL_EMOJI=1` or `0` | `auto` |
 | `web.theme_mode` | none | none | `auto` |

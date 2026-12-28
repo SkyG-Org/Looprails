@@ -92,6 +92,9 @@ type Options struct {
 	// runner read them, nil for their defaults: when the operator's report
 	// turns are due, how many a run takes and how soon a report may redraw.
 	GenSettings *userconfig.Gen `json:"gen_settings,omitempty"`
+	// OnProviderError is run.on_provider_error as the process that starts
+	// the runner read it, as flow.Config.OnProviderError says; empty is ask.
+	OnProviderError string `json:"on_provider_error,omitempty"`
 	// KillAfter, when set, has the runner stop the run when the process
 	// that started it goes away, or when its stdin ends, and kill its own
 	// process group if the run has not stopped that long after, as
@@ -386,7 +389,7 @@ func runFile(ctx context.Context, opts Options, stdin io.Reader, front Front, st
 	}
 	code, err := flow.Run(ctx, flow.Config{
 		File: f, Static: static, Sets: opts.Sets, Dir: dir, Mode: opts.Mode, Force: opts.Force, Redo: opts.Redo,
-		Unattended: opts.Unattended, NoSignIn: opts.NoSignIn, Resume: resume, Reports: opts.Gen, GenSettings: opts.GenSettings,
+		Unattended: opts.Unattended, NoSignIn: opts.NoSignIn, Resume: resume, Reports: opts.Gen, GenSettings: opts.GenSettings, OnProviderError: opts.OnProviderError,
 		Limits:    spec.ResolveLimits(f.Limits, f.ChildLimits(), opts.Limits),
 		KindSlots: KindSlots(opts.Kinds),
 		Gate:      ctl.gate,

@@ -446,6 +446,37 @@ func TestKindLimitsMergeOverTheFile(t *testing.T) {
 	}
 }
 
+// run reads run.on_provider_error through applySettings, with
+// LOOPRAIL_ON_PROVIDER_ERROR over the file, and carries it to its runner;
+// a value of the variable it does not take stops the run before it starts.
+func TestOnProviderErrorReachesTheRun(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	writeUserConfig(t, home, "[run]\non_provider_error = \"switch\"\n")
+	f, err := userconfig.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(vars ...string) (string, error) {
+		t.Helper()
+		opts, err := parseRunArgs([]string{"wf.toml"}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = opts.applySettings(f, environ{vars: vars}.get)
+		return opts.run().OnProviderError, err
+	}
+	if got, err := apply(); got != "switch" || err != nil {
+		t.Errorf("the file's switch: %q %v", got, err)
+	}
+	if got, err := apply("LOOPRAIL_ON_PROVIDER_ERROR=fail"); got != "fail" || err != nil {
+		t.Errorf("the variable over the file: %q %v", got, err)
+	}
+	if _, err := apply("LOOPRAIL_ON_PROVIDER_ERROR=maybe"); err == nil || !strings.Contains(err.Error(), "LOOPRAIL_ON_PROVIDER_ERROR=maybe") || !strings.Contains(err.Error(), "takes ask, switch or fail") {
+		t.Errorf("maybe: %v", err)
+	}
+}
+
 // run and runs resume read features.gen through applySettings, and the
 // page through webGen: off with no file and no variable, on from the file
 // or LOOPRAIL_FEATURE_GEN=on, and off under LOOPRAIL_FEATURE_GEN=off over

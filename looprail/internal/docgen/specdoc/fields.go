@@ -665,7 +665,7 @@ var fields = map[string]field{
 	},
 	"named-agent.llm": {
 		Required: true, Def: "llm",
-		Desc:   "The models the agent may run on, in order: a session starts on the first that starts, and stays on it until a limited failure, a usage limit or a 4xx or 5xx API error, then the next row. A row pinned for a run never switches.",
+		Desc:   "The models the agent may run on, in order. A session starts on the first that starts, and stays on it until a provider error, such as a usage limit or a 4xx or 5xx API error, moves it to the next available row. A row pinned for a run never switches.",
 		Schema: map[string]any{"minItems": 1},
 	},
 	"llm.provider": {
