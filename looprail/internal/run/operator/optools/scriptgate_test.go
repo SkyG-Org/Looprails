@@ -11,6 +11,7 @@ import (
 // The operator's view of a script-gate says whether it accepted, and its
 // view of a script step does not.
 func TestTheViewOfAScriptGateSaysWhetherItAccepted(t *testing.T) {
+	t.Parallel()
 	v := viewStep(engine.StepState{Name: "g", Kind: spec.KindScriptGate, Status: engine.Passed, Accepted: true}, nil, time.Now())
 	if v.Accepted == nil || !*v.Accepted {
 		t.Errorf("the script-gate's accepted %v, want true", v.Accepted)

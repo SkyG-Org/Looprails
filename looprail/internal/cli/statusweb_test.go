@@ -94,6 +94,15 @@ func startStatusWebWith(t *testing.T, hold chan struct{}, front frontWrap, args 
 	select {
 	case r.url = <-urls:
 	case code := <-r.code:
+		// A run that ends at once, such as a dead one, can exit as soon as
+		// it served, and select picks either ready case. The code goes back
+		// for exit and the cleanup.
+		r.code <- code
+		select {
+		case r.url = <-urls:
+			return r
+		default:
+		}
 		t.Fatalf("status --web ended before serving: exit %d, stderr %s", code, r.stderr.String())
 	case <-time.After(30 * time.Second):
 		t.Fatal("status --web never served the page")

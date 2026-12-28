@@ -4,15 +4,17 @@ import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,32 +25,66 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 )
 
-// replayFolder is replayLines of the first lines of the recorded run name,
-// which the tests of the simple page replay.
-func replayFolder(t *testing.T, name string, lines int) (string, time.Time, *progress.Snapshot) {
-	t.Helper()
-	f, err := os.Open(filepath.Join("..", "..", "..", "front", "web", "simple", "testdata", name+".jsonl.gz"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var raws [][]byte
-	sc := bufio.NewScanner(gz)
-	sc.Buffer(make([]byte, 0, 1<<20), 1<<22)
-	for n := 1; n <= lines && sc.Scan(); n++ {
-		raws = append(raws, slices.Clone(sc.Bytes()))
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return replayLines(t, raws)
+// Each replay builds its own model and run folder from these read-only events.
+type recordedEvent struct {
+	raw   string
+	value any
 }
 
-// replayLines writes the run folder of the event lines raws: its events,
+var recordings = map[string]func() ([]recordedEvent, error){
+	"ci_fix":        recording("ci_fix"),
+	"single_ticket": recording("single_ticket"),
+	"wave_tickets":  recording("wave_tickets"),
+}
+
+func recording(name string) func() ([]recordedEvent, error) {
+	return sync.OnceValues(func() ([]recordedEvent, error) {
+		f, err := os.Open(filepath.Join("..", "..", "..", "front", "web", "simple", "testdata", name+".jsonl.gz"))
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return nil, err
+		}
+		defer gz.Close()
+		return decodeRecording(gz)
+	})
+}
+
+func decodeRecording(r io.Reader) ([]recordedEvent, error) {
+	var lines []recordedEvent
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 1<<20), 1<<22)
+	for sc.Scan() {
+		line, err := events.Decode(sc.Bytes())
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", len(lines)+1, err)
+		}
+		lines = append(lines, recordedEvent{sc.Text(), line.Value})
+	}
+	return lines, sc.Err()
+}
+
+func recordedLines(t *testing.T, name string, n int) []recordedEvent {
+	t.Helper()
+	lines, err := recordings[name]()
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if len(lines) < n {
+		t.Fatalf("%s has %d lines, want at least %d", name, len(lines), n)
+	}
+	return lines[:n]
+}
+
+func replayFolder(t *testing.T, name string, lines int) (string, time.Time, *progress.Snapshot) {
+	t.Helper()
+	return replayLines(t, recordedLines(t, name, lines))
+}
+
+// replayLines writes the run folder of the event lines: its events,
 // and the run logs' question, answer and step records, each timed at the
 // latest step event so far. A step of a looprail step's run has its
 // records in that run's folder, found from its loop path, as the runner
@@ -56,7 +92,7 @@ func replayFolder(t *testing.T, name string, lines int) (string, time.Time, *pro
 // runs was answered, so it closes with an answer record. It returns the
 // folder, that time, and the snapshot of a page that followed the same
 // events from the start.
-func replayLines(t *testing.T, raws [][]byte) (string, time.Time, *progress.Snapshot) {
+func replayLines(t *testing.T, lines []recordedEvent) (string, time.Time, *progress.Snapshot) {
 	t.Helper()
 	dir := t.TempDir()
 	var evs strings.Builder
@@ -65,17 +101,13 @@ func replayLines(t *testing.T, raws [][]byte) (string, time.Time, *progress.Snap
 	recs := map[string]*strings.Builder{}
 	var live *progress.Waits
 	var now time.Time
-	for i, raw := range raws {
+	for i, line := range lines {
 		n := i + 1
-		line, err := events.Decode(raw)
-		if err != nil {
-			t.Fatalf("line %d: %v", n, err)
-		}
-		evs.Write(raw)
+		evs.WriteString(line.raw)
 		evs.WriteByte('\n')
 		var rec *logs.Record
 		var loop string
-		switch v := line.Value.(type) {
+		switch v := line.value.(type) {
 		case *events.Step:
 			for _, at := range []*time.Time{v.Started, v.Finished} {
 				if at != nil && at.After(now) {
@@ -104,7 +136,7 @@ func replayLines(t *testing.T, raws [][]byte) (string, time.Time, *progress.Snap
 			recs[folder].Write(b)
 			recs[folder].WriteByte('\n')
 		}
-		run.Apply(line.Value)
+		run.Apply(line.value)
 		if live == nil && !now.IsZero() {
 			live = progress.NewWaits(now.Add(-time.Hour))
 		}
@@ -182,7 +214,8 @@ func write(t *testing.T, path, text string) {
 // secondLoop is the events of a run whose looprail step w runs its
 // for_each step fan in two loops: three items in the first, then two of
 // three in the second, each item's event timed at its end.
-func secondLoop() [][]byte {
+func secondLoop(t *testing.T) []recordedEvent {
+	t.Helper()
 	at := func(m int) string {
 		return `"` + time.Date(2026, 1, 1, 0, m, 0, 0, time.UTC).Format(time.RFC3339) + `"`
 	}
@@ -205,11 +238,11 @@ func secondLoop() [][]byte {
 			lines = append(lines, fan+`,"item":2,"status":"running"}`)
 		}
 	}
-	raws := make([][]byte, len(lines))
-	for i, l := range lines {
-		raws[i] = []byte(l)
+	out, err := decodeRecording(strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return raws
+	return out
 }
 
 // A run folder read through RunProgress gives what a page that followed
@@ -218,6 +251,7 @@ func secondLoop() [][]byte {
 // for_each step in the second loop of the looprail step above it is timed
 // from that loop's items, whose settles the reader names as the tree does.
 func TestRunProgressReadsARunFolderAsThePage(t *testing.T) {
+	t.Parallel()
 	recorded := func(run string, lines int) func(*testing.T) (string, time.Time, *progress.Snapshot) {
 		return func(t *testing.T) (string, time.Time, *progress.Snapshot) { return replayFolder(t, run, lines) }
 	}
@@ -230,42 +264,45 @@ func TestRunProgressReadsARunFolderAsThePage(t *testing.T) {
 		{"single_ticket line 1500", recorded("single_ticket", 1500), progress.Range, progress.Passes},
 		{"single_ticket line 1810", recorded("single_ticket", 1810), progress.Floor, progress.Passes},
 		{"wave_tickets line 2000", recorded("wave_tickets", 2000), progress.Unknown, progress.Passes},
-		{"a second loop's items", func(t *testing.T) (string, time.Time, *progress.Snapshot) { return replayLines(t, secondLoop()) }, progress.Unknown, progress.Items},
+		{"a second loop's items", func(t *testing.T) (string, time.Time, *progress.Snapshot) { return replayLines(t, secondLoop(t)) }, progress.Unknown, progress.Items},
 	} {
-		dir, now, page := c.replay(t)
-		got, err := RunProgress(dir, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := page.Estimate()
-		if e := got.Estimate(); !reflect.DeepEqual(e, want) || e.Kind != c.kind || e.Basis.From != c.from {
-			t.Errorf("%s: the estimate\n%+v\nwant\n%+v", c.name, e, want)
-		}
-		if e, w := got.RunEstimate(), page.RunEstimate(); !reflect.DeepEqual(e, w) {
-			t.Errorf("%s: the run's estimate %+v, want %+v", c.name, e, w)
-		}
-		if p, w := got.Progress(), page.Progress(); !reflect.DeepEqual(p, w) {
-			t.Errorf("%s: progress %+v, want %+v", c.name, p, w)
-		}
-		if tm, w := got.Timing(), page.Timing(); !reflect.DeepEqual(tm, w) {
-			t.Errorf("%s: timing\n%+v\nwant\n%+v", c.name, tm, w)
-		}
-		if got.Waited() != page.Waited() {
-			t.Errorf("%s: waited %v, want %v", c.name, got.Waited(), page.Waited())
-		}
-		if c.from != progress.Items {
-			continue
-		}
-		n := got.EachStep()
-		if n == nil || n.Loop != "w@2/fan" {
-			t.Fatalf("%s: the for_each step is %+v, want w@2/fan", c.name, n)
-		}
-		for _, it := range n.Items {
-			at, _ := got.Waits.ItemEnd(n.Loop, it.Index)
-			if (it.St == progress.Passed) == at.IsZero() || it.St == progress.Passed && at.Before(progress.Started(n)) {
-				t.Errorf("%s: item %d, %s, settled at %v", c.name, it.Index, it.St, at)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir, now, page := c.replay(t)
+			got, err := RunProgress(dir, now)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
+			want := page.Estimate()
+			if e := got.Estimate(); !reflect.DeepEqual(e, want) || e.Kind != c.kind || e.Basis.From != c.from {
+				t.Errorf("%s: the estimate\n%+v\nwant\n%+v", c.name, e, want)
+			}
+			if e, w := got.RunEstimate(), page.RunEstimate(); !reflect.DeepEqual(e, w) {
+				t.Errorf("%s: the run's estimate %+v, want %+v", c.name, e, w)
+			}
+			if p, w := got.Progress(), page.Progress(); !reflect.DeepEqual(p, w) {
+				t.Errorf("%s: progress %+v, want %+v", c.name, p, w)
+			}
+			if tm, w := got.Timing(), page.Timing(); !reflect.DeepEqual(tm, w) {
+				t.Errorf("%s: timing\n%+v\nwant\n%+v", c.name, tm, w)
+			}
+			if got.Waited() != page.Waited() {
+				t.Errorf("%s: waited %v, want %v", c.name, got.Waited(), page.Waited())
+			}
+			if c.from != progress.Items {
+				return
+			}
+			n := got.EachStep()
+			if n == nil || n.Loop != "w@2/fan" {
+				t.Fatalf("%s: the for_each step is %+v, want w@2/fan", c.name, n)
+			}
+			for _, it := range n.Items {
+				at, _ := got.Waits.ItemEnd(n.Loop, it.Index)
+				if (it.St == progress.Passed) == at.IsZero() || it.St == progress.Passed && at.Before(progress.Started(n)) {
+					t.Errorf("%s: item %d, %s, settled at %v", c.name, it.Index, it.St, at)
+				}
+			}
+		})
 	}
 	if _, err := RunProgress(t.TempDir(), time.Now()); err == nil || !strings.Contains(err.Error(), "has no events.jsonl") {
 		t.Errorf("a folder with no events: %v", err)
@@ -276,6 +313,7 @@ func TestRunProgressReadsARunFolderAsThePage(t *testing.T) {
 // is on, and a question still open when its session ended closes at that
 // session's last record: the time the run was down is no wait.
 func TestRecordedWaitsCloseAcrossSessionsAndByID(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	mins := func(m int) time.Time { return at.Add(time.Duration(m) * time.Minute) }
 	rec := func(session, m int, kind, step string, d any) logs.Record {

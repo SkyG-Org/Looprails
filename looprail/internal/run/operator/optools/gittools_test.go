@@ -29,6 +29,7 @@ func gitFixture(t *testing.T) fixture {
 }
 
 func TestGitLineTools(t *testing.T) {
+	t.Parallel()
 	f := gitFixture(t)
 	c := connect(t, f.runDir)
 	for _, tc := range []struct {
@@ -122,6 +123,7 @@ func TestGitLineTools(t *testing.T) {
 // and finds every call that would compare refused, the others answered, and
 // the filter never run. The working folder's own folder src is not refused.
 func TestGitToolsRunNoFilterOfAnotherRepo(t *testing.T) {
+	t.Parallel()
 	f := gitFixture(t)
 	base := t.TempDir()
 	other, marker := filepath.Join(base, "other"), filepath.Join(base, "filter-ran")
@@ -172,6 +174,7 @@ func TestGitToolsRunNoFilterOfAnotherRepo(t *testing.T) {
 }
 
 func TestGitRepoTools(t *testing.T) {
+	t.Parallel()
 	f := gitFixture(t)
 	head, err := runGit(t.Context(), f.project, "rev-parse", "HEAD")
 	if err != nil {
@@ -212,6 +215,7 @@ func TestGitRepoTools(t *testing.T) {
 }
 
 func TestParseWorktrees(t *testing.T) {
+	t.Parallel()
 	out := "worktree /a\x00HEAD 1\x00branch refs/heads/main\x00\x00worktree /b\x00HEAD 2\x00detached\x00locked moving\x00prunable\x00\x00worktree /c\x00bare\x00\x00"
 	got := parseWorktrees(out)
 	if len(got) != 3 || got[0].Branch != "main" || got[0].Locked != nil || !got[1].Detached || got[1].Locked == nil || *got[1].Locked != "moving" ||

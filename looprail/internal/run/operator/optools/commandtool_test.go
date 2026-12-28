@@ -25,6 +25,7 @@ func init() {
 // run's process and never run; a note turn and a fourth command a turn
 // are refused.
 func TestRequestCommandOnlyAsks(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	startTurn(t, f.runDir, operator.TurnNote)
