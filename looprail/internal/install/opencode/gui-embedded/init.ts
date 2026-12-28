@@ -19,7 +19,9 @@ declare const ui: Record<string, unknown>;
 // A terminal surface hands its handle to onReady; dispose ends its process.
 type TerminalHandle = { dispose(): void };
 
-export function init(ctx: DesktopCtx): void {
+// init makes the panel. keepMs is how often it keeps its page, KEEP_MS
+// when the host calls it with none, as it does.
+export function init(ctx: DesktopCtx, keepMs?: number): void {
 	let mode: "Web" | "TUI" = "Web";
 	// web is the page open for a run; terminal the terminal surface's.
 	type Web = { runId: string; viewId?: string; url?: string; failed?: boolean };
@@ -68,6 +70,7 @@ export function init(ctx: DesktopCtx): void {
 				if (web) web.failed = true;
 				d.refresh();
 			},
+			keepMs,
 		);
 		d.refresh();
 	}

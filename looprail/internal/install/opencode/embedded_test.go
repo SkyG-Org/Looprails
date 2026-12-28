@@ -134,15 +134,17 @@ process.exit(0);
 // node against the stand-in, at most two views at once and a lease of
 // 300 ms: a terminal view's reply names the seq of the last frame sent
 // before it; of two web views opened at once with one place left, one
-// opens and one is refused; a view no call keeps is closed once its lease
-// passed while a kept one stays; and its place opens again.
+// opens and one is refused; a terminal view no call keeps is closed once
+// its lease passed while a kept web view stays; its place opens again;
+// and the web view, once no call keeps it, is closed too, with SIGINT.
 func TestEmbeddedClosesTheViewsNoClientKeeps(t *testing.T) {
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "looprail.mjs")
 	if err := os.WriteFile(fake, []byte(fakeStatus), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := drive(t, `import { spawn } from "node:child_process";
+	got := drive(t, `import * as fs from "node:fs";
+import { spawn } from "node:child_process";
 import { Embedded, type PtySpawn } from `+module(t, "src/embedded.ts")+`;
 const [bin, fake, dir] = process.argv.slice(2);
 const pty: PtySpawn = async (argv, o) => {
@@ -170,11 +172,16 @@ out.unkeptClosed = closed.includes(one.ptyId + " 130");
 out.keptOpen = e.keepViews([one.ptyId, web]).open;
 const again = await e.openTuiPty("wf-4", 30, 6);
 out.again = e.keepViews([web, again.ptyId]).open.length;
+for (let i = 0; i < 20 && !fs.existsSync(dir + "/web-sigint"); i++) {
+	e.keepViews([again.ptyId]);
+	await sleep(50);
+}
+out.webReaped = fs.existsSync(dir + "/web-sigint") && e.keepViews([web, again.ptyId]).open.length === 1;
 e.close();
 console.log(JSON.stringify({ ...out, keptOpen: (out.keptOpen as string[]).map((id) => (id === web ? "web" : id)) }));
 process.exit(0);
 `, node(t), fake, dir)
-	want := map[string]any{"replySeq": true, "atOnce": []any{"open", "refused"}, "unkeptClosed": true, "keptOpen": []any{"web"}, "again": 2.0}
+	want := map[string]any{"replySeq": true, "atOnce": []any{"open", "refused"}, "unkeptClosed": true, "keptOpen": []any{"web"}, "again": 2.0, "webReaped": true}
 	for k, w := range want {
 		if !reflect.DeepEqual(got[k], w) {
 			t.Errorf("%s = %#v, want %#v", k, got[k], w)

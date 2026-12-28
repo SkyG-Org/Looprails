@@ -16,13 +16,13 @@ import (
 
 // TestStatusDetachesOnASignal runs runs status as its own process on a
 // run that waits for a person, in the terminal UI on a pseudo-terminal it
-// controls, with --watch and with --web, sends it SIGHUP, as a closed PTY or a gone
-// opener does, or SIGINT, as an embedded panel that closes does, and
-// checks it exits 130 and the run goes on.
+// controls, with --watch and with --web, sends it SIGHUP, as a closed PTY
+// or a gone opener does, SIGINT, as an embedded panel that closes does, or
+// SIGTERM, and checks it exits 130 and the run goes on.
 func TestStatusDetachesOnASignal(t *testing.T) {
 	t.Parallel()
 	for _, view := range []string{"tui", "watch", "web"} {
-		for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGINT} {
+		for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM} {
 			t.Run(view+"/"+sig.String(), func(t *testing.T) {
 				t.Parallel()
 				_, dir := askingRunner(t)
