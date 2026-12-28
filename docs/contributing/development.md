@@ -71,9 +71,11 @@ Each command of `looprail` is a node of the registry, `internal/cli/registry.go`
 
 ### The packages looprail-dev runs
 
-`nix/dev/go-packages.toml` holds the Go packages and build targets `looprail-dev` runs: each Go check's packages and filters, the generator, the site generator, the binary's build target, the demo folder, and the packages whose tests read repo files.
+`nix/dev/go-packages.toml` lists each Go check's packages and filters, both generators, the binary's build target, the demo folder and the packages whose tests read repo files.
 
-- `looprail-dev` reads it from the checkout on every command. A change that moves a package updates that file and needs no re-entry of the shell.
+- `[check_paths]` selects [local checks](checks.md#the-checks) by changed path. CI and `check --all` ignore these rules.
+- `[split_coverage]` tells `test affected` which packages the selected checks' combined `-run` and `-skip` filters cover in full.
+- `looprail-dev` reads this file from the checkout on every command. A change that moves a package updates that file and needs no re-entry of the shell.
 - Never write a package path into the `.nu` sources.
 - `looprail-dev`'s bash, zsh, fish and nu completions are generated at package build: `nix/dev/looprail-dev.nix` writes them with `cli.nu`'s `looprail-dev-completions`, read from the commands' signatures, and `cli.nu` builds the help from them too. A new command or flag completes with no other change.
 
@@ -175,13 +177,15 @@ Run tests through `looprail-dev test <mode>` inside `nix develop`. Outside it `g
 
 | Mode       | Runs                                                        | Use it                                      |
 | ---------- | ----------------------------------------------------------- | ------------------------------------------- |
+| `prepare`  | `go generate ./...` once and prints `{"ready":true}`. On failure, `--state` records a `go generate` failure and prints `{"ready":false}`. | Before parallel checks and tests in the checks looprail. |
 | `unit`     | `go test ./...` from `looprail/`                            | While editing.                              |
 | `affected` | The packages the branch's changes reach.                    | After changing the code. The pre-push hook runs it. |
 | `race`     | `affected` with `-race`                                     | To prove a race fix on the test itself.     |
 | `all`      | `go test -count=1 ./...`                                    | A full run with nothing from the cache.     |
 
 - `affected` covers the changed packages, everything importing them, and the packages whose tests read a changed file. Those are `read_by_tests` in `nix/dev/go-packages.toml`.
-- `affected` runs everything when `go.mod`, `go.sum` or the flake changed.
+- `affected` selects every package when `go.mod`, `go.sum` or the flake changed.
+- After preparation succeeds, the checks looprail runs `test affected --prepared --checked <names>` to reuse the generated files and skip tests covered by the comma-separated list of checks.
 - Narrow a run with `--run <pattern>`, `--count N` and `-v`, or name packages after the mode.
 - Every mode but `race` runs without `-race`. CI runs the tests only under `-race`: `go test -race -count=1` in one job per package that `go list ./...` finds, named `race <package>`, which run side by side. Its `tests (-race)` job passes when every one of them passed. Rerun a failed package's job alone.
 - The page's pure decisions, which need no DOM, are TypeScript under `looprail/internal/front/ts/`, with their tests beside them as `<name>.test.ts`. `TestPageModulesInNode` runs every `*.test.ts` under `ts/` with `node --test`, the compiled scripts loaded through `ts/load.ts`, and `TestPageScriptsTypeCheck` checks them with `tsc -p ../ts/tsconfig.test.json --noEmit --typeRoots "$LOOPRAIL_NODE_TYPES"`, so every mode that runs `render` runs them and a change to the page's scripts reaches them in `affected`.

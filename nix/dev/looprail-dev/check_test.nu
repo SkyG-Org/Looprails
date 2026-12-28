@@ -65,6 +65,54 @@ def "test check list names every registered check" [] {
   assert equal $listed (registry | columns)
 }
 
+def "test local checks follow paths and contracts" [] {
+  let top = ^git rev-parse --show-toplevel | str trim
+  let config = go-packages $top
+  let select = {|file| checks-for-files (registry | columns) $config [$file] }
+  assert equal (do $select docs/guide.md) [conflicts binaries docs generated web security]
+  assert equal (do $select looprail/internal/other/file.go) [conflicts binaries go-format vet staticcheck tidy structure generated structure-vocabulary security]
+  assert equal (do $select nix/dev/helper.py) [conflicts binaries python-lint python-format python-types generated tooling security nix-build]
+  assert equal (do $select looprail/internal/front/ts/common/page.ts) [conflicts binaries parity generated mcp web security nix-build]
+  assert ("nix-build" not-in (do $select site/mds/install.md))
+  for file in [.githooks/pre-push .github/workflows/main-checks.yml] {
+    assert ("generated" in (do $select $file)) $file
+  }
+  for file in [looprail/looprail.schema.json nix/dev/schemas/pyproject.json nix/dev/schemas/hatch.json] {
+    assert ("toml-lint" in (do $select $file)) $file
+  }
+  assert ("web" in (do $select looprail/looprail.schema.json))
+  for file in [looprail/internal/cli/status.go looprail/internal/run/rundir/rundir.go looprail/internal/run/rundir/checkpoint.go] {
+    let cli = do $select $file
+    assert ("python-unit" in $cli and "python-dist" in $cli and "web" not-in $cli) $file
+  }
+  let tests = do $select looprail/internal/cli/status_test.go
+  assert ("python-unit" not-in $tests and "python-dist" not-in $tests)
+  let page = do $select looprail/internal/cli/statusweb.go
+  assert ("web" in $page and "python-unit" not-in $page and "python-dist" not-in $page)
+  with-env { CI: "true" } {
+    assert equal (main check list --affected | from json | get checks.name) (registry | columns)
+    let independent = main check list --affected --independent | from json | get checks.name
+    assert ("security" in $independent and "go-format" in $independent and "python-unit" in $independent)
+    assert ("web" not-in $independent and "vet" not-in $independent and "python-dist" not-in $independent)
+  }
+}
+
+def "test affected runs only tests left by the selected checks" [] {
+  cd (^git rev-parse --show-toplevel | str trim | path join looprail)
+  let module = ^go list -m | str trim
+  let packages = [internal/cli internal/front/render internal/front/linemap internal/run/kinds internal/structure sitegen/guide]
+    | each {|p| $"($module)/($p)" }
+  let runs = remaining-runs $packages [web shell structure structure-vocabulary generated]
+  assert equal ($runs | length) 2
+  assert equal $runs.1 [-skip "^TestShell" $packages.3]
+  assert equal $runs.0.0 "-skip"
+  assert equal $runs.0.2 $packages.0
+  assert ("TestRender" =~ $runs.0.1 and "TestSpecMatchesTheCommittedFiles" =~ $runs.0.1)
+  assert ("TestChecksLooprail" !~ $runs.0.1)
+  let partial = remaining-runs [$packages.0 $packages.4] [structure]
+  assert equal $partial [[$packages.0] [-run "^TestVocabulary" $packages.4]]
+}
+
 def "test named check JSON on stdout and exit status" [] {
   let top = repo
   let cli = $looprail_dev | path join main.nu
@@ -267,7 +315,7 @@ def "test the looprails check loads every looprail file from the root and names 
   let source = ^git rev-parse --show-toplevel | str trim
   let temp = ^mktemp -d -t looprail-check-test.XXXXXX | str trim
   let bin = $temp | path join looprail
-  go-generate $source
+  if $env.LOOPRAIL_DEV_PREPARED_ROOT? != $source { go-generate $source }
   ^go build -C ($source | path join looprail) -o $bin (go-packages $source binary)
   let top = repo
   mkdir ($top | path join .agents looprails) ($top | path join docs examples hello)
@@ -381,6 +429,34 @@ def "test each hook runs its tier and pre-push the tests, reporting every failur
   assert not ((open --raw $ran | lines) | any {|l| $l == tests })
   assert str contains (error-of { run-hook $top post-merge --registry (tier-fake $ran) }) "Unknown hook: post-merge"
   rm --recursive --force $top
+}
+
+def "test pre-push scans all refs and failed preparation still scans secrets" [] {
+  let top = repo
+  ^git -C $top update-ref refs/remotes/origin/main HEAD
+  let bin = ^mktemp -d -t looprail-scans.XXXXXX | str trim
+  let calls = $bin | path join calls
+  for tool in [gitleaks govulncheck go] {
+    let command = $bin | path join $tool
+    ['#!/bin/sh' 'echo "$0 $*" >> "$SCANS"'] | str join "\n" | save $command
+    ^chmod +x $command
+  }
+  with-env { PATH: ($env.PATH | prepend $bin), SCANS: $calls } {
+    hide-env --ignore-errors CI
+    assert equal (run-hook $top pre-push --registry (registry | select security) --tests {|| null }) []
+    let first = open --raw $calls | lines | first
+    assert str contains $first "gitleaks git "
+    assert not ($first | str contains "--log-opts")
+    rm $calls
+    mkdir ($top | path join looprail)
+    touch ($top | path join looprail/go.mod)
+    let results = check-runs $top [security] --independent
+    assert equal $results.0.status passed
+    let scans = open --raw $calls | lines
+    assert str contains $scans.0 "--log-opts"
+    assert ($scans | all {|line| $line | str contains "/gitleaks " })
+  }
+  rm --recursive --force $top $bin
 }
 
 # A command named looprail-dev in a folder of its own, which records each call
@@ -510,18 +586,22 @@ def "test relevant takes a source and what is below a source folder, and nothing
 def "test nix-build builds the release and the site, from every file they read" [] {
   let top = ^git rev-parse --show-toplevel | str trim
   assert equal (go-packages $top nix_build) [looprail looprail-release looprail-site looprail-python looprail-python-dist]
-  let sources = go-packages $top nix_build_sources
+  let config = go-packages $top
+  let sources = $config.nix_build_sources
   let inputs = [
     flake.nix flake.lock looprail/go.mod looprail/go.sum looprail/cmd/looprail/main.go looprail/looprail.schema.json
     nix/packages/looprail.nix nix/packages/looprail-release.nix nix/packages/release-targets.json
     nix/packages/looprail-site.nix nix/packages/version.nix nix/packages/install.sh looprail/sitegen/main.go
     nix/packages/looprail-python.nix nix/packages/looprail-python-dist.nix nix/packages/looprail-python-src.nix
     nix/packages/python-tools.nix python/pyproject.toml python/src/looprail/protocol.py
-    site/templates/layout.html docs/examples/tidy/tidy.toml assets/diagrams/runs.svg
+    site/templates/layout.html docs/examples/tidy/tidy.toml assets/diagrams/runs.svg assets/og.png LICENSE
   ]
   for file in $inputs {
     assert ($top | path join $file | path exists) $"($file) is not in the checkout"
     assert (relevant $sources $file) $"nix-build skips a change to ($file)"
+    if not ($file | str ends-with ".go") {
+      assert equal (checks-for-files [nix-build] $config [$file]) [nix-build] $file
+    }
   }
 }
 
@@ -929,6 +1009,17 @@ def "test test affected and race run go test on what the changes of the branch r
   ^git -C $top switch -q -c feature/x
   mkdir ($top | path join nix dev) ($top | path join looprail internal a) ($top | path join site mds) ($top | path join docs)
   "[read_by_tests]\n\"site/mds/usage.md\" = [\"looprail/internal/b\"]\n" | save ($top | path join $packages_file)
+  # Older worktrees have check packages but no path or split coverage tables.
+  "[checks]\nweb = [{run = '^TestOne', packages = ['./internal/a']}]\n" | save --append ($top | path join $packages_file)
+  assert equal (selected-checks $top [web docs]) [web docs]
+  let config = open --raw ($top | path join $packages_file)
+  "[broken" | save --force ($top | path join $packages_file)
+  ^git -C $top add $packages_file
+  let independent = [conflicts toml-lint security]
+  assert equal (selected-checks $top $independent) $independent
+  assert equal (selected-checks $top $independent --staged) $independent
+  assert not (prepare-checks $top $independent)
+  $config | save --force ($top | path join $packages_file)
   let go = ^mktemp -d -t looprail-go.XXXXXX | str trim
   let calls = $go | path join calls
   let fake = [
@@ -942,6 +1033,7 @@ def "test test affected and race run go test on what the changes of the branch r
     '  exit 0'
     'fi'
     'echo "$*" >> "$GO_CALLS"'
+    'if [ "$1" = generate ] && [ "$FAIL_GENERATE" = yes ]; then echo "broken template" >&2; exit 1; fi'
   ]
   $fake | str join "\n" | save ($go | path join go)
   ^chmod +x ($go | path join go)
@@ -949,6 +1041,18 @@ def "test test affected and race run go test on what the changes of the branch r
     rm --force $calls
     with-env { PATH: ($env.PATH | prepend $go), GO_CALLS: $calls } { do { cd $top; main test $mode } }
     if ($calls | path exists) { open --raw $calls | lines } else { [] }
+  }
+  with-env { PATH: ($env.PATH | prepend $go), GO_CALLS: $calls } {
+    cd $top
+    assert equal (remaining-runs [example.com/lr/internal/a] [web]) [[-skip "^TestOne" example.com/lr/internal/a]]
+  }
+  let updates = $go | path join updates
+  with-env { PATH: ($env.PATH | prepend $go), GO_CALLS: $calls, LOOPRAIL_STATE_UPDATES: $updates, FAIL_GENERATE: yes } {
+    cd $top
+    assert equal (main test prepare --state | from json) { ready: false }
+    let failure = open --raw $updates | str replace "failures+=" "" | from json
+    assert equal $failure { name: "go generate", status: failed, report: "broken template\n" }
+    assert equal (open --raw $calls | lines) ["generate ./..."]
   }
   "package a\n" | save ($top | path join looprail internal a a.go)
   assert equal (do $run affected) ["generate ./..." "test example.com/lr/internal/a example.com/lr/internal/b"]
@@ -2070,6 +2174,8 @@ def "test the help names looprail-dev and its commands, never main or custom" []
 def main [] {
   let tests = [
     { name: "named check JSON on stdout and exit status", run: { test named check JSON on stdout and exit status } }
+    { name: "local checks follow paths and contracts", run: { test local checks follow paths and contracts } }
+    { name: "affected runs only tests left by the selected checks", run: { test affected runs only tests left by the selected checks } }
     { name: "check list names every registered check", run: { test check list names every registered check } }
     { name: "a failure writes its file and a pass removes it", run: { test a failure writes its file and a pass removes it } }
     { name: "a check that fails once and passes its rerun is flaky, not failed", run: { test a check that fails once and passes its rerun is flaky, not failed } }
@@ -2082,6 +2188,7 @@ def main [] {
     { name: "the naming check holds the title of each looprail to its entry, naming the file", run: { test the naming check holds the title of each looprail to its entry, naming the file } }
     { name: "every check has one hook tier and completes", run: { test every check has one hook tier and completes } }
     { name: "a check with no tier or an unknown one stops the hooks", run: { test a check with no tier or an unknown one stops the hooks } }
+    { name: "pre-push scans all refs and failed preparation still scans secrets", run: { test pre-push scans all refs and failed preparation still scans secrets } }
     { name: "each hook runs its tier and pre-push the tests, reporting every failure", run: { test each hook runs its tier and pre-push the tests, reporting every failure } }
     { name: "the tracked hooks call looprail-dev hook in a worktree and stop on failure", run: { test the tracked hooks call looprail-dev hook in a worktree and stop on failure } }
     { name: "every fixer names a check that exists, and every fixer and group completes", run: { test every fixer names a check that exists, and every fixer and group completes } }

@@ -63,6 +63,7 @@ nix_build_sources = [
   "docs",
   "assets",
   "python",
+  "LICENSE",
 ]
 
 # Each check runs `go test` once per item: its packages, with -run or -skip when given.
@@ -245,3 +246,35 @@ structure-vocabulary = [
   "looprail/sitegen/sitetest"
 ]
 "nix/packages/release-targets.json" = ["looprail/sitegen/sitetest"]
+
+# Local check inputs, matched against paths from the repository root.
+# Checks without a rule always run. CI and --all ignore these rules.
+[check_paths]
+docs = '\.md$'
+naming = '^(\.agents/looprails/|nix/dev/looprail-dev/check\.nu$)'
+go-format = '^looprail/.*\.go$'
+nix-format = '\.nix$'
+toml-format = '\.toml$'
+toml-lint = '\.toml$|^(looprail/looprail\.schema|nix/dev/schemas/[^/]+)\.json$'
+"vet staticcheck tidy" = '^looprail/(.*\.go|go\.(mod|sum))$'
+lrp = '^looprail/(internal/spec/|lrp/|looprail\.schema\.json$)'
+parity = "^looprail/internal/(front/|protocol/|notify/|run/|agent/|cli/)"
+"structure structure-vocabulary" = '^looprail/(.*\.go|go\.(mod|sum)|internal/structure/.*)$'
+"python-lint python-format python-types" = '^(python/|nix/dev/.*\.py$)'
+"python-unit python-dist" = '^(python/|looprail/(internal/(protocol/|spec/|docgen/python/|run/rundir/(rundir|checkpoint|operator|question|signal|status)\.go$|cli/(?![^/]*_test\.go$)(runs|status|validate|list|runstd|helpjson|registry)(_[^/]*)?\.go$)|looprail[^/]*\.schema\.json$)|docs/examples/python-client/|nix/packages/((looprail-)?python[^/]*\.nix|release-targets\.json)$|flake\.)'
+# The retired-name tests in generated search every tracked file.
+generated = "."
+format = '^(looprail/(internal/(anchor|docgen/specdoc|spec)/|lrp/|looprail\.schema\.json$)|docs/examples/)'
+std = "^looprail/internal/(front/std|protocol/events|notify|run)/"
+mcp = "^looprail/internal/(front/(mcpserver|ts/(mcpapp|common)|render|attach|parity/testdata)|run)/"
+acp = "^looprail/internal/agent/"
+shell = '^(looprail/internal/(run/(kinds|engine)|spec)/|\.agents/looprails/)'
+web = '^(looprail/(looprail\.schema\.json$|internal/(front/|browsertest/|cli/(statusweb|runweb|render)|telemetry/)|sitegen/)|site/|docs/|assets/|nix/dev/page-tests/|\.agents/looprails/|nix/packages/(install\.sh|release-targets\.json)$)'
+tooling = '^(nix/dev/|\.githooks/|\.agents/looprails/checks\.toml$)'
+looprails = '^(\.agents/looprails/|docs/examples/|looprail/internal/spec/)'
+
+# These filtered runs together cover the entire package. For partial
+# coverage test affected runs the complement of the check filters.
+[split_coverage]
+web = ["./internal/front/render", "./internal/front/linemap"]
+"structure structure-vocabulary" = ["./internal/structure"]

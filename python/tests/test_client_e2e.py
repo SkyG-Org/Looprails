@@ -46,7 +46,7 @@ who = { description = "Who runs it.", schema = { type = "string" } }
 [[step.first]]
 kind = "shell"
 description = "Sleeps a little."
-run = ["sleep 1"]
+run = ["sleep 0.1"]
 
 [[step.second]]
 kind = "shell"
@@ -70,7 +70,7 @@ who = { description = "Who runs it.", schema = { type = "string" } }
 [[step.first]]
 kind = "shell"
 description = "Sleeps a little."
-run = ["sleep 1"]
+run = ["sleep 0.1"]
 
 [[step.second]]
 kind = "shell"
@@ -86,7 +86,7 @@ import looprail
 from looprail.protocol import RunEvent, StepEvent
 
 async def main() -> None:
-    async with looprail.run("slow", inputs={"who": "child"}, grace=1) as run:
+    async with looprail.run("slow", inputs={"who": "child"}, grace=0.2) as run:
         async for event in run.events():
             if isinstance(event, RunEvent) and isinstance(event.dir, str):
                 print("DIR", event.dir, flush=True)
@@ -139,7 +139,7 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
             "slow",
             inputs or None,
             options,
-            grace=1,
+            grace=0.2,
             capture_stderr=True,
             cwd=self.project,
             env=self.env,
@@ -153,7 +153,7 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
             self.resumable(),
             {"who": "test"},
             options,
-            grace=1,
+            grace=0.2,
             capture_stderr=True,
             cwd=self.project,
             env=self.env,
@@ -197,7 +197,7 @@ class RealCLI(unittest.IsolatedAsyncioTestCase):
             Path(record["file"]).is_relative_to(self.state / "looprail" / "python"), record
         )
         run = looprail.resume(
-            info.run, grace=1, capture_stderr=True, cwd=self.project, env=self.env
+            info.run, grace=0.2, capture_stderr=True, cwd=self.project, env=self.env
         )
         events = await self.ended(run)
         self.assertIsInstance(events[-1], DoneEvent)
