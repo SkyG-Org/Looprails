@@ -60,6 +60,10 @@ type Followed = {
 	// and checking is the probe that checks it now, if one does.
 	recheckAt: number;
 	checking?: { probe: Followed; done: Promise<Followed> };
+	// started is when the run the entry follows started, as looprail runs
+	// --json lists it. A resume starts the run again, so a later start
+	// says that the run ran again since, even when it ended as it had.
+	started?: string;
 };
 
 export type Options = {
@@ -130,7 +134,8 @@ export class Runs {
 	// listRuns lists the project's runs, and follows each live one it does
 	// not follow yet, so its requests reach the panels. A run it followed
 	// whose process ended is checked again, so one resumed elsewhere, from a
-	// terminal, a detached run or another front end, is followed again.
+	// terminal, a detached run or another front end, is followed again, and
+	// one that ended again since, between two lists, is heard to end again.
 	async listRuns(): Promise<{ runs: RunSummary[] }> {
 		const { stdout } = await this.exec(["runs", "--json", "--project", this.opts.project]);
 		const rows = (JSON.parse(stdout || "[]") ?? []) as { run: string; loop: string; state: string; steps: string; started: string }[];
@@ -143,10 +148,16 @@ export class Runs {
 				f.run.looprail = row.loop;
 				f.run.state = row.state;
 				f.run.startedAt = row.started;
-			} else if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state)) && Date.now() >= f.recheckAt) {
-				// It died, or ended, and the list may know better: what the
-				// check finds reaches the panels.
-				this.recheck(row.run, f).catch(() => {});
+			}
+			if (f && ((!f.exited && LIVE_STATES.has(row.state)) || (f.exited && f.run.exit !== undefined && f.started === undefined))) {
+				// The run the entry follows, live, or the one it saw end when
+				// no list showed it live.
+				f.started = row.started;
+			}
+			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || row.started !== f.started) && Date.now() >= f.recheckAt) {
+				// It died, ended, or ran again since it ended, and the list
+				// may know better: what the check finds reaches the panels.
+				this.recheck(row.run, f, row.started).catch(() => {});
 			}
 			if (f) {
 				out.push(summarize(f.run));
@@ -323,10 +334,14 @@ export class Runs {
 	// not, as the newer word on the run. The panels heard of old already, so
 	// they hear only how the probe differs: that the run changed, each
 	// request it waits on that old did not, each of old's that it does not
-	// wait on any more, and, when it ended since old's process died, that it
-	// ended. It gives the entry that follows the run now.
-	private recheck(key: string, old: Followed): Promise<Followed> {
+	// wait on any more, and, when it ended since old's process died or ran
+	// again since old saw it end, that it ended. started is when the run
+	// started, as the list that asked for the check gives it: one that is not
+	// old's says the run ran again. It gives the entry that follows the run
+	// now.
+	private recheck(key: string, old: Followed, started?: string): Promise<Followed> {
 		if (old.checking) return old.checking.done;
+		const again = old.run.exit !== undefined && started !== undefined && started !== old.started;
 		const probe = this.attach(key, true);
 		const done = (async () => {
 			await this.caughtUp(probe);
@@ -341,6 +356,7 @@ export class Runs {
 			probe.run.sessionId = old.run.sessionId;
 			probe.held = undefined;
 			probe.recheckAt = old.recheckAt;
+			probe.started = started;
 			this.followed.set(key, probe);
 			const was = new Set(old.run.pending.map((p) => p.id));
 			const is = new Set(probe.run.pending.map((p) => p.id));
@@ -348,7 +364,7 @@ export class Runs {
 				...old.run.pending.filter((p) => !is.has(p.id)).map((p): Change => ({ type: "closed", requestId: p.id })),
 				...probe.run.pending.filter((p) => !was.has(p.id)).map((p): Change => ({ type: "opened", request: p })),
 			];
-			const ended = old.run.exit === undefined && probe.run.exit !== undefined ? held.filter((c) => c.type === "ended") : [];
+			const ended = (old.run.exit === undefined || again) && probe.run.exit !== undefined ? held.filter((c) => c.type === "ended") : [];
 			if (!probe.exited || requests.length > 0 || ended.length > 0 || JSON.stringify(summarize(old.run)) !== JSON.stringify(summarize(probe.run))) {
 				this.dispatch(probe, [{ type: "updated" }, ...requests, ...ended]);
 			}
