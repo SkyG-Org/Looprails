@@ -107,7 +107,10 @@ namespace looprail.linemap.app {
   function stick(): void {
     const top = document.querySelector<HTMLElement>('.lmap-head');
     const bar = document.getElementById('lmap-bar');
-    if (top && bar) bar.style.setProperty('--stick', (getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0) + 'px');
+    if (!top || !bar) return;
+    const height = top.offsetHeight;
+    const next = (height > 0 && getComputedStyle(top).position === 'sticky' ? height : 0) + 'px';
+    if (bar.style.getPropertyValue('--stick') !== next) bar.style.setProperty('--stick', next);
   }
 
   export interface Select {
@@ -203,6 +206,14 @@ namespace looprail.linemap.app {
   // B2: drawLayers writes the Show chips into el, one toggle per layer of
   // address.shows, in its order, each pressed while its layer is shown.
   export function drawLayers(el: HTMLElement): void {
+    const buttons = el.querySelectorAll<HTMLButtonElement>('button[data-layer]');
+    if (buttons.length === address.shows.length) {
+      for (const b of buttons) {
+        const pressed = String(place.layers.includes(b.dataset.layer || ''));
+        if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+      }
+      return;
+    }
     const esc = looprail.escape.esc;
     looprail.markup.put(
       el,

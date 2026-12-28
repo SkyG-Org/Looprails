@@ -1,10 +1,12 @@
 package render
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -85,7 +87,8 @@ func TestPageModulesInNode(t *testing.T) {
 			return
 		}
 	}
-	if out, err := exec.Command(node, append([]string{"--test"}, tests...)...).CombinedOutput(); err != nil {
+	args := append([]string{"--max-old-space-size=384", "--test", fmt.Sprintf("--test-concurrency=%d", max(1, runtime.GOMAXPROCS(0)))}, tests...)
+	if out, err := exec.Command(node, args...).CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}
 }

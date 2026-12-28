@@ -67,6 +67,16 @@ export def go-test-runs [top: path, name: string] {
   $args
 }
 
+# How many go test runs the web check starts at once: 3 normally, or bounded by
+# GOMAXPROCS on a small-quota runner (such as GOMAXPROCS=2 on a 2-CPU, 8 GiB
+# container, where three concurrent browser/Node runs thrash memory and time
+# out).
+export def web-threads [] {
+  let procs = try { $env.GOMAXPROCS? | into int } catch { null }
+  if $procs == null or $procs <= 0 { return 3 }
+  [1 ([($procs // 2) 3] | math min)] | math max
+}
+
 def go-tests [c: record, name: string] {
   go-generate-in $c
   let runs = go-test-runs $c.root $name
@@ -74,15 +84,20 @@ def go-tests [c: record, name: string] {
   # its runs get twice the usual timeout.
   let timeout = if $name == "web" { "10m" } else { "5m" }
   if $name == "web" {
-    parallel-runs $runs {|args| go-test $c $timeout ...$args }
+    let threads = web-threads
+    if $threads > 1 {
+      parallel-runs $runs {|args| go-test $c $timeout ...$args } --threads $threads
+    } else {
+      for args in $runs { go-test $c $timeout ...$args }
+    }
   } else {
     for args in $runs { go-test $c $timeout ...$args }
   }
 }
 
 # Join every worker before reporting failures or removing its working files.
-def parallel-runs [items: list, run: closure] {
-  let errors = $items | par-each --threads 3 {|item|
+def parallel-runs [items: list, run: closure, --threads: int = 3] {
+  let errors = $items | par-each --threads $threads {|item|
     try { do $run $item; null } catch {|e| $e.msg }
   } | compact
   if ($errors | is-not-empty) { error make --unspanned { msg: ($errors | str join "\n") } }

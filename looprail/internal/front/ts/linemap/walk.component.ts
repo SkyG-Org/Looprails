@@ -26,10 +26,14 @@ function one(root: ParentNode, selector: string): HTMLElement {
 // Check the marks on the current line, including combinations that
 // change whether the map fits wide.
 function checkLayers(document: Document, layout: Layout, f: FileDef, selected: string[]): void {
-  const all = (selector: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#lmap-mhost ' + selector)];
-  const wide = one(document, '#lmap-mhost').dataset.map === 'wide';
+  const host = document.getElementById('lmap-mhost');
+  assert.ok(host, 'no #lmap-mhost');
+  const all = (selector: string): HTMLElement[] => [...host.querySelectorAll<HTMLElement>(selector)];
+  const wide = host.dataset.map === 'wide';
   const on = (id: string): boolean => selected.includes(id);
-  const pressed = [...document.querySelectorAll<HTMLElement>('#lmap-layers [aria-pressed="true"]')];
+  const layersEl = document.getElementById('lmap-layers');
+  assert.ok(layersEl, 'no #lmap-layers');
+  const pressed = [...layersEl.querySelectorAll<HTMLElement>('[aria-pressed="true"]')];
   assert.deepEqual(
     pressed.map((b) => b.dataset.layer),
     selected,
@@ -115,7 +119,7 @@ for (const size of fixtures.widths as string[]) {
           const document = c.document;
           const w = c.w as Walked;
           const { address, app, data, layout } = w.looprail.linemap;
-          const stops = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#lmap-page-map .lmap-map .st.stop')];
+          const stops = (): HTMLElement[] => [...(document.getElementById('lmap-mhost')?.querySelectorAll<HTMLElement>('.lmap-map .st.stop') ?? [])];
           const focused = (): HTMLElement => {
             const el = document.activeElement;
             assert.ok(el instanceof w.HTMLElement, 'nothing has the focus');
@@ -165,7 +169,7 @@ for (const size of fixtures.widths as string[]) {
               press('Escape', order[1]);
               assert.equal(app.current().sel, null);
             }
-            const toggle = (layer: string): void => one(document, '#lmap-layers button[data-layer="' + layer + '"]').click();
+            const toggle = (layer: string): void => one(document.getElementById('lmap-layers') ?? document, 'button[data-layer="' + layer + '"]').click();
             const checkAddress = (selected: string[]): void => {
               const got = address.read(w.location.hash, d);
               assert.deepEqual([...got.at], at, w.location.hash);
@@ -214,11 +218,11 @@ for (const size of fixtures.widths as string[]) {
             for (const s of f.steps) {
               if (!s.runs) continue;
               const path = [...at, s.name];
-              const chip = [...document.querySelectorAll<HTMLElement>('button.nest')].find((b) => b.dataset.nest === path.join('/'));
+              const chip = [...(document.getElementById('lmap-mhost')?.querySelectorAll<HTMLElement>('button.nest') ?? [])].find((b) => b.dataset.nest === path.join('/'));
               assert.ok(chip, path.join('/'));
               chip.click();
               visit(s.runs.file, path);
-              one(document, '#lmap-trail .lmap-back').click();
+              one(document.getElementById('lmap-trail') ?? document, '.lmap-back').click();
               assert.deepEqual([...app.current().at], at);
               assert.equal(app.shown()?.path, f.path);
               checkAddress([]);

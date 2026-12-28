@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -44,8 +46,12 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, append([]string{"--no-global-search-paths", "--test", "--test-isolation=none"}, tests...)...)
-	cmd.Env = append(os.Environ(), "LOOPRAIL_FIXTURES="+file)
+	// Bound V8's old space so jsdom component suites GC instead of bloating
+	// to gigabytes on 8 GiB CI runner containers, and hand GOMAXPROCS on so
+	// Node worker pools match the Go process's CPU quota.
+	args := append([]string{"--max-old-space-size=384", "--no-global-search-paths", "--test", "--test-isolation=none"}, tests...)
+	cmd := exec.CommandContext(t.Context(), node, args...)
+	cmd.Env = append(os.Environ(), "LOOPRAIL_FIXTURES="+file, "LOOPRAIL_NODE_WORKERS="+strconv.Itoa(max(1, runtime.GOMAXPROCS(0))))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node --test: %v\n%s", err, out)
 	}
