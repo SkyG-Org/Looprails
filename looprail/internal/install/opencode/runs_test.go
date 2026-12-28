@@ -11,10 +11,13 @@ import (
 )
 
 // fakeLooprail stands in for looprail: runs --json lists one live run,
-// wf-1, and wf-4, whose process died until the file resumed in the project
-// says another process resumed it; runs status --std prints a run's events
-// and answers each reply on stdin as the run would, refusing a kill, or
-// ends at once for a dead run; run --std starts wf-2, which passes.
+// wf-1, and three whose process died: wf-4 and wf-5 until the file resumed
+// in the project says another process resumed them, wf-4 asking its
+// question again under a new id and wf-5 under the same one, and wf-6
+// until the file finished says it passed since. runs status --std prints a
+// run's events and answers each reply on stdin as the run would, refusing
+// a kill, or ends at once for a run that is not live; run --std starts
+// wf-2, which passes.
 const fakeLooprail = `import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
@@ -23,7 +26,13 @@ const args = process.argv.slice(2).filter((a) => a !== "--");
 const out = (e) => process.stdout.write(JSON.stringify(e) + "\n");
 if (args[0] === "runs" && args[1] === "--json") {
 	const later = fs.existsSync(path.join(args[3], "later")) ? [{ run: "wf-3", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T20:00:00Z" }] : [];
-	out([...later, { run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, { run: "wf-4", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T18:00:00Z" }, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
+	const finished = fs.existsSync(path.join(args[3], "finished"));
+	const dead = [
+		{ run: "wf-4", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T18:00:00Z" },
+		{ run: "wf-5", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T17:00:00Z" },
+		{ run: "wf-6", loop: "wf", state: finished ? "passed" : "unfinished", steps: finished ? "1/1" : "0/1", started: "2026-12-27T16:00:00Z" },
+	];
+	out([...later, { run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, ...dead, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
 	process.exit(0);
 }
 if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
@@ -32,10 +41,19 @@ if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 	const id = args[args.length - 1];
 	out({ event: "run", state: "running", dir: "/p/runs/" + id, controls: true });
 	out({ event: "step", step: "ask", status: "running", loops: 1, started_at: "2026-12-27T19:00:00Z" });
-	// wf-4 asks again under a new id once it is resumed.
+	// wf-4 asks again under a new id once it is resumed, wf-5 under the
+	// same one.
 	const resumed = fs.existsSync(path.join(process.cwd(), "resumed"));
 	out({ event: "question", id: id === "wf-4" && resumed ? "q2" : "q1", step: "ask", ask: "Go on?", choices: ["yes", "no"] });
-	if (id === "wf-4" && !resumed) process.exit(1);
+	if ((id === "wf-4" || id === "wf-5") && !resumed) process.exit(1);
+	if (id === "wf-6") {
+		if (fs.existsSync(path.join(process.cwd(), "finished"))) {
+			out({ event: "step", step: "ask", status: "passed", loops: 1 });
+			out({ event: "done", exit: 0, end: "passed" });
+			process.exit(0);
+		}
+		process.exit(1);
+	}
 	const rl = readline.createInterface({ input: process.stdin });
 	rl.on("line", (line) => {
 		const r = JSON.parse(line);
@@ -131,13 +149,16 @@ try {
 const fs = await import("node:fs");
 fs.writeFileSync(process.argv[4] + "/later", "");
 fs.writeFileSync(process.argv[4] + "/resumed", "");
+fs.writeFileSync(process.argv[4] + "/finished", "");
 runs.discover(50);
 await new Promise((r) => setTimeout(r, 600));
 out.keys = [...runs.followed.keys()].sort();
 out.resumed = runs.followed.get("wf-4")?.run.state;
 out.resumedPause = (await runs.controlRun("wf-4", "pause")).run.state;
-out.wf4 = heard.filter((h) => h.includes(" wf-4 "));
-out.heard = heard.filter((h) => !h.includes(" wf-4 "));
+out.resumedSame = runs.followed.get("wf-5")?.run.state;
+out.finished = runs.followed.get("wf-6")?.run.state;
+for (const id of ["wf-4", "wf-5", "wf-6"]) out[id] = heard.filter((h) => h.includes(" " + id + " "));
+out.heard = heard.filter((h) => !/ wf-[456] /.test(h));
 runs.close();
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -155,7 +176,7 @@ process.exit(0);
 		t.Fatalf("%v: %s", err, b)
 	}
 	want := map[string]any{
-		"listed":       []any{"wf-1 running", "wf-4 unfinished", "old-1 passed"},
+		"listed":       []any{"wf-1 running", "wf-4 unfinished", "wf-5 unfinished", "wf-6 unfinished", "old-1 passed"},
 		"pending":      []any{"q1 Go on?"},
 		"paused":       "paused",
 		"kill":         "refused: refused: not now",
@@ -163,7 +184,7 @@ process.exit(0);
 		"answered":     0.0,
 		"started":      "wf-2 ses_1",
 		"ended":        "passed",
-		"keys":         []any{"wf-1", "wf-2", "wf-3", "wf-4"},
+		"keys":         []any{"wf-1", "wf-2", "wf-3", "wf-4", "wf-5", "wf-6"},
 		"dead":         "interrupted",
 		"deadPause":    "refused",
 		"resumed":      "running",
@@ -171,9 +192,16 @@ process.exit(0);
 		// The first attach heard the dead run's question. The dead run's
 		// probes say nothing new, and the probe that found it resumed tells
 		// only what changed: q1 is gone and q2 asked, never q1 again.
-		"wf4":   []any{"opened wf-4 q1", "closed wf-4 q1", "opened wf-4 q2"},
-		"path":  "not_found",
-		"heard": []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0", "opened wf-3 q1"},
+		"wf-4": []any{"opened wf-4 q1", "closed wf-4 q1", "opened wf-4 q2"},
+		// wf-5 waits on q1 still once resumed: the panels hear of it once.
+		"resumedSame": "running",
+		"wf-5":        []any{"opened wf-5 q1"},
+		// wf-6 passed after its process died: its question closes, and the
+		// panels hear it ended once.
+		"finished": "passed",
+		"wf-6":     []any{"opened wf-6 q1", "closed wf-6 q1", "ended wf-6 passed 0"},
+		"path":     "not_found",
+		"heard":    []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0", "opened wf-3 q1"},
 	}
 	for k, w := range want {
 		if !reflect.DeepEqual(got[k], w) {
