@@ -47,8 +47,9 @@ func (p Problem) String() string {
 // they appear in it, and its scripts after them all, since a script may go to
 // a link the page shows further down.
 //
-// A script may hold the URLs of fetches and of the links its page shows, and
-// no other http or protocol-relative URL. A page's scripts are its <script>
+// A script may hold the URLs of fetches and of the links its page shows, the
+// names of the XML namespaces it makes elements in, such as SVG's, and no
+// other http or protocol-relative URL. A page's scripts are its <script>
 // elements, its on* attributes and its javascript: URLs. A <script> of JSON,
 // such as structured data of type application/ld+json, is data a browser
 // never runs, so its URLs go unchecked. The links a served script's page
@@ -180,6 +181,10 @@ func (c *checker) loadsScript(page, src string) {
 	}
 }
 
+// namespaces are the XML namespaces a script names to make an element of
+// one, as createElementNS(namespaces[0], 'svg'): names, not addresses.
+var namespaces = []string{"http://www.w3.org/2000/svg", "http://www.w3.org/1999/xhtml", "http://www.w3.org/1999/xlink"}
+
 // script checks the URLs of other sites a script of page holds against the
 // allowed fetches and the links shown.
 func (c *checker) script(page, script string, shown map[string]bool) {
@@ -187,6 +192,9 @@ func (c *checker) script(page, script string, shown map[string]bool) {
 		switch {
 		case u == "http://" || u == "https://" || u == "//":
 			c.report(page, u, "a script builds a URL from parts, which cannot be checked")
+		case slices.Contains(namespaces, u):
+			// A name of an XML namespace, which createElementNS takes, is
+			// no address: nothing loads it.
 		case !slices.Contains(c.fetches, u) && !shown[u]:
 			c.report(page, u, "a script holds it, and it is neither an allowed fetch nor a link the page shows")
 		}

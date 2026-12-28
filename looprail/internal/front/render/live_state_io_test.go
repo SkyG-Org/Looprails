@@ -17,7 +17,7 @@ func TestLiveStateIO(t *testing.T) {
 // say: testdata/checks/live-state-io.ts runs on state.toml in headless
 // Chromium at a phone's size, where the modal is narrowest, and checks
 // the contrast and the width of fix's part and of ticket's as well.
-func TestLiveStateIOReadsInBothThemes(t *testing.T) {
+func TestLiveStateIOIsLegibleInEachTheme(t *testing.T) {
 	browserTest(t)
 	browse(t, "390,844", "file://"+liveFile(t, "state.toml", "live-state-run.ts", "live-state-io.ts"))
 }

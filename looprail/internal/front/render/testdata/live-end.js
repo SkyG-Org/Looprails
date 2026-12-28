@@ -104,6 +104,9 @@ document.addEventListener('DOMContentLoaded', async function () {
  const had = document.activeElement;
  check($('#runbar').getAttribute('role') === 'status' && $('#runbar').getAttribute('aria-live') === 'polite', 'the run bar is not a polite live region');
  await send({ type: 'run', run: done('failed', 1, 'a step failed') });
+ // The entrance lasts under half a second of real time, so take its
+ // animations as soon as the end is painted, before the checks below.
+ const entrance = document.getAnimations().filter(a => /^end-/.test(named(a)));
  check(document.activeElement === had, 'the end moved the focus to ' + (document.activeElement && document.activeElement.className));
  check(live.end() === 'failed' && document.body.dataset.end === 'failed' && pill().textContent === 'failed', 'the failed run shows ' + pill().textContent);
  has(words(), 'The run failed, exit 1: step lint failed. To continue it, run ' + resume);
@@ -117,7 +120,6 @@ document.addEventListener('DOMContentLoaded', async function () {
   check(style(pill()).animationName === 'none' && style(top(), '::before').animationName === 'none', 'under reduced motion the end animates: ' + style(pill()).animationName);
  } else {
   check(document.body.classList.contains('ending') && style(pill()).animationName === 'end-pop' && style(top(), '::before').animationName === 'end-strip', 'the page that saw the run end has no entrance');
-  const entrance = document.getAnimations().filter(a => /^end-/.test(named(a)));
   check(entrance.length === 2 && entrance.every(a => a.effect.getTiming().iterations === 1), 'the entrance is ' + entrance.map(a => named(a) + ' x' + a.effect.getTiming().iterations).join(', '));
   entrance.forEach(a => a.finish());
  }
