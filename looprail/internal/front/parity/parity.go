@@ -30,8 +30,8 @@
 //     run's resource.
 //
 // replay_test.go runs with the tests, not in the check: each recorded run
-// of testdata, replayed into the page in headless Chromium and into the
-// TUI with teatest, shows the same facts in each element and its pane.
+// of testdata, replayed into the page in jsdom and into the TUI with
+// teatest, shows the same facts in each element and its pane.
 //
 // A consumer is a front end that reads the event stream: the model, the
 // page, the TUI and the MCP server. Each declares itself in Consumers, in

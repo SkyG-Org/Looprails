@@ -11,7 +11,7 @@
 // a run that starts and ends with no paint between; no button for a run
 // with none; and the button that stays once looprail is gone. Its size,
 // focus and the value viewer, a native modal dialog, stay in
-// testdata/live-outputs.ts, and its green edge in
+// testdata/checks/live-outputs.ts, and its green edge in
 // TestTheModalTintsColourTheEdgeAndTheHead.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';

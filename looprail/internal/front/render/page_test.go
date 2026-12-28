@@ -501,7 +501,7 @@ func TestLineReturnPaths(t *testing.T) {
 // The Line view of a looprail with no inputs draws its first steps, and
 // its last steps that nothing joins, as stacked lanes, each on one spur,
 // with no rail above the first spur or below the last, as the live page
-// does and testdata/splits.ts checks.
+// does and testdata/checks/splits.ts checks.
 func TestLineSplits(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()

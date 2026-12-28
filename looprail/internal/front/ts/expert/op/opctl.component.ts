@@ -10,7 +10,7 @@
 // Expert as the mode last used; from the view, the selector's Expert opens
 // the Line in place and its Simple leads to the Simple page; and back on
 // the Line a new update counts again. How the control looks and that it
-// fits the screen is render/testdata/live-opctl.ts's, in Chromium.
+// fits the screen is render/testdata/checks/live-opctl.ts's, in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { live } from '../../dom.ts';

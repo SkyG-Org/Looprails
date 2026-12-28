@@ -8,7 +8,7 @@ import (
 
 // The Line view of the live page shows the run: each stop's state, the
 // stop the run is at, its loops, a looprail step's progress and the Answer
-// button, as testdata/live-line.ts checks.
+// button, as testdata/checks/live-line.ts checks.
 func TestLiveLine(t *testing.T) {
 	browserTest(t)
 	liveScenario(t, "ship.toml", "live-line.ts")
@@ -17,7 +17,7 @@ func TestLiveLine(t *testing.T) {
 // The live page draws the first steps of a run, and its last steps that
 // nothing joins, as stacked lanes, each on one spur in the state of the
 // stop it is at, with no rail above the first spur or below the last, as
-// testdata/live-splits.ts checks.
+// testdata/checks/live-splits.ts checks.
 func TestLiveLineSplits(t *testing.T) {
 	browserTest(t)
 	liveScenario(t, "forks.toml", "live-splits.ts")
@@ -27,7 +27,7 @@ func TestLiveLineSplits(t *testing.T) {
 // once as lanes stacked top to bottom, each a card with a spur, a strip of
 // its items and its rows under it, which stay legible in a Line column of
 // 360, 600 and 720 px, and under prefers-reduced-motion nothing in them
-// moves, as testdata/live-lanes.ts checks.
+// moves, as testdata/checks/live-lanes.ts checks.
 func TestLiveLineLanes(t *testing.T) {
 	browserTest(t)
 	file := liveFile(t, "atlas.toml", "live-lanes.ts")

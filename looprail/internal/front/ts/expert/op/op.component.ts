@@ -7,7 +7,7 @@
 // page shows of a question or a Self-reflect once the run's events ended;
 // and the controls it greys out once looprail stopped serving the page.
 // What needs a real browser, the column beside the evidence and the view
-// that scrolls on a desktop, is render/testdata/live-opwork.ts.
+// that scrolls on a desktop, is render/testdata/checks/live-opwork.ts.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ComponentWindow, live } from '../../dom.ts';

@@ -13,6 +13,19 @@
 // front/parity for the words of each.
 {
   const { $, $$, maybe } = looprailTest;
+  // jsdom has no modal dialog, so on a component run a <dialog>'s
+  // showModal and close set and clear open, as migrate.component.ts gives
+  // them, and the offer to update the files opens.
+  if (document.documentElement.hasAttribute('data-component')) {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement): void {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement): void {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    };
+  }
   // text is the words of e, or none.
   const text = (e: Node | null): string => (e ? (e.textContent ?? '') : '').replace(/\s+/g, ' ').trim();
   const words = (sel: string, el: ParentNode): string => text(maybe(sel, el));

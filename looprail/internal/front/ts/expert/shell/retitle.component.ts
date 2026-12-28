@@ -7,7 +7,7 @@
 // offers it, a click on the title or on the pencil beside it opens a
 // one-line field: Enter posts the title, Escape cancels, and a refusal
 // shows beside the field. That the title is the larger text, with the name
-// under it, is render/testdata/live-title.ts's, in Chromium.
+// under it, is render/testdata/checks/live-opwork.ts's, in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Case, live } from '../../dom.ts';

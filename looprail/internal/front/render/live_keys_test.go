@@ -10,7 +10,7 @@ import (
 // finds a record older than the page's own through search, walks the
 // matches past the first page with a count, keeps to the scope and works
 // in a second view; and the Line's keys and those of a step's details work
-// as before, as testdata/live-keys.ts checks.
+// as before, as testdata/checks/live-keys.ts checks.
 func TestLiveKeys(t *testing.T) {
 	browserTest(t)
 	liveScenario(t, "rows.toml", "live-keys.ts")

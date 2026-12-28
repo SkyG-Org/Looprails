@@ -38,6 +38,6 @@ A scenario of the Expert page is a strict TypeScript check of this folder, on [t
 | `live-outputs.ts` | `TestLiveComponents`, `expert/shell/outputs.component.ts` | `TestLiveOutputs`: the modal's width, the foot in view, focus, and the native value viewer |
 | `live-scroll.ts` | None | `TestLiveServedHeaderStaysWhileAModalScrolls`: all of it is scrolling |
 | `live-end.ts`, `live-header.ts`, `live-inputs.ts`, `live-io.ts`, `live-lanes.ts`, `live-line.ts`, `live-panel.ts`, `live-splits.ts`, `returns.ts`, `splits.ts` | None; `kit.test.ts` and `live.test.ts` hold the paths and references they read | Their tests, each a layout, a fit, an animation or real focus |
-| `live-parity.ts` | None | `front/parity`'s replay, which reads the page's facts in Chromium |
+| `live-parity.ts` | `front/parity`'s replay, by `expert/core/parity/parity.component.ts`, which reads the page's facts | Nothing |
 
 `TestLiveControl`, `TestLiveServedStatusBarHoldsTheControls`, `TestLiveOutline`, `TestLiveOperator`, `TestLiveOperatorUpdate` and `TestLiveGone` run nothing in Chromium any more: `expert/shell/control.component.ts`, `outline.component.ts` and `expert/op/op.component.ts` hold them in jsdom, and `TestTheEmptyStatusBarHides` and `TestTheStepListStatesRead` their CSS.
