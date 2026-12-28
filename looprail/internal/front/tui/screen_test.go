@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
@@ -131,7 +132,25 @@ func TestStepRowsNestAStepUnderTheLooprailStepThatRunsIt(t *testing.T) {
 	}
 }
 
+// TestFollowShowsALiveRunAndLeavingLeavesItRunning leaves with q, and with
+// the SIGINT a process that closes the screen's PTY sends, which the
+// program catches as an interrupt: "!" stands in for it here.
 func TestFollowShowsALiveRunAndLeavingLeavesItRunning(t *testing.T) {
+	interrupt := tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		if k, ok := msg.(tea.KeyMsg); ok && k.String() == "!" {
+			return tea.InterruptMsg{}
+		}
+		return msg
+	})
+	for _, leave := range []string{"q", "!"} {
+		t.Run(leave, func(t *testing.T) {
+			t.Parallel()
+			followAndLeave(t, leave, interrupt)
+		})
+	}
+}
+
+func followAndLeave(t *testing.T, leave string, opt tea.ProgramOption) {
 	dir := t.TempDir()
 	claim, err := rundir.ClaimRun(dir)
 	if err != nil {
@@ -163,7 +182,7 @@ func TestFollowShowsALiveRunAndLeavingLeavesItRunning(t *testing.T) {
 	go func() {
 		f, err := follow(t.Context(), dir, panes, "test", func(ctx context.Context, dir string, front attach.Front) error {
 			return attach.Attach(ctx, dir, front)
-		}, teaIO(in, out)...)
+		}, append(teaIO(in, out), opt)...)
 		done <- result{f, err}
 	}()
 	waitfor.WaitFor(t, "the running plan step", func() bool { return out.shows("running     plan") })
@@ -171,7 +190,7 @@ func TestFollowShowsALiveRunAndLeavingLeavesItRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitfor.WaitFor(t, "the passed plan step", func() bool { return out.shows("passed      plan") })
-	if _, err := typed.Write([]byte("q")); err != nil {
+	if _, err := typed.Write([]byte(leave)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -180,7 +199,7 @@ func TestFollowShowsALiveRunAndLeavingLeavesItRunning(t *testing.T) {
 			t.Errorf("follow gave %+v, %v; want a person who left a run that goes on", r.f, r.err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("q did not leave the screen")
+		t.Fatalf("%s did not leave the screen", leave)
 	}
 	if !rundir.Running(dir) {
 		t.Error("leaving the screen ended the run")

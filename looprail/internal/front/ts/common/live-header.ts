@@ -151,7 +151,7 @@ namespace looprail.header {
       return;
     }
     paint();
-    document.dispatchEvent(new CustomEvent('looprail-fold', { detail: name }));
+    looprail.dom.emit('looprail-fold', name);
   }
 
   // pin keeps --toph the height of the title row, which the status bar is
@@ -213,7 +213,7 @@ namespace looprail.header {
         looprail.markup.put(at, html);
         if (name === 'views') paint();
         if (to) at.querySelector<HTMLElement>('[data-to="' + to + '"]')?.focus({ preventScroll: true });
-        document.dispatchEvent(new CustomEvent('looprail-header', { detail: name }));
+        looprail.dom.emit('looprail-header', name);
       });
     };
   }

@@ -137,7 +137,7 @@ namespace looprail.stateView {
     here.forEach((g) => {
       out.push(g);
       lines(
-        ([] as StateNode[]).concat(...g.runs.map((n) => n.children)),
+        g.runs.flatMap((n) => n.children),
         depth + 1,
         out,
         g.id,
@@ -166,7 +166,8 @@ namespace looprail.stateView {
   function began(): number | null {
     let from = Infinity;
     (L ? L.all() : []).forEach((v) => {
-      [v as LooprailStepView | LooprailAttemptView].concat(v.attempts || []).forEach((r) => {
+      const rs: (LooprailStepView | LooprailAttemptView)[] = [v];
+      rs.concat(v.attempts || []).forEach((r) => {
         const t = Date.parse(r.started || '');
         if (t < from) from = t;
       });
@@ -249,7 +250,7 @@ namespace looprail.stateView {
       const tr = S().el('tr');
       keys.forEach((k) => {
         const td = S().el('td');
-        td.append(cell(it && typeof it === 'object' ? (it as Record<string, unknown>)[k] : k === keys[0] ? it : '', k));
+        td.append(cell(it && typeof it === 'object' ? Reflect.get(it, k) : k === keys[0] ? it : '', k));
         tr.append(td);
       });
       tb.append(tr);
@@ -595,7 +596,7 @@ namespace looprail.stateView {
   }
 
   function clicked(e: MouseEvent): void {
-    const b = (e.target as Element).closest<HTMLElement>('button');
+    const b = looprail.dom.closest(e.target, 'button');
     if (!b || !ui || !ui.view.contains(b)) return;
     const s = S();
     if (b.dataset.key !== undefined) {
@@ -621,7 +622,8 @@ namespace looprail.stateView {
   // selectors of a page looprail render wrote. A live page's is the
   // server's, which draws the count itself.
   function count(): void {
-    if ((looprail as { live?: unknown }).live) return;
+    const page: looprail.Hooks = looprail;
+    if (page.live) return;
     let n = 0;
     S()
       .views()
@@ -642,7 +644,7 @@ namespace looprail.stateView {
   // that draws it anew.
   function focusOf(view: HTMLElement): string | null {
     const a = document.activeElement;
-    return a && view.contains(a) ? (a as HTMLElement).dataset.focus || null : null;
+    return a && view.contains(a) && (a instanceof HTMLElement || a instanceof SVGElement) ? a.dataset.focus || null : null;
   }
   function refocus(view: HTMLElement, f: string | null): void {
     if (!f || (document.activeElement && view.contains(document.activeElement) && document.activeElement !== document.body)) return;
@@ -875,7 +877,7 @@ namespace looprail.stateView {
     });
     document.addEventListener('looprail-navigation', later);
     document.addEventListener('looprail-state-open', (e) => {
-      const d = ((e as CustomEvent).detail || {}) as Partial<looprail.state.Target>;
+      const d: Partial<looprail.state.Target> = e.detail || {};
       aim = { key: d.key || '', entry: d.entry || '' };
       later();
     });

@@ -1,7 +1,7 @@
 // live-outline shows each step's state on its entry in the step list beside
 // a step's details on the live page, so the filter finds a step by its state
 // too.
-namespace looprail.liveOutline {
+namespace looprail.outline {
   function all(sel: string): HTMLElement[] {
     return Array.from(document.querySelectorAll<HTMLElement>(sel));
   }

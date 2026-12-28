@@ -25,7 +25,7 @@
 // elsewhere, as status --web shows one, is drawn read-only, with no button
 // that answers it. What was typed and the errors kept for a request also
 // outlive a redraw of its parts, by request id, while the page is open.
-// Every answer goes through looprail.requests.send, and clicks bind by
+// Every answer goes through looprail.answer.send, and clicks bind by
 // delegation on document. live-requests.js gives each request c:
 //
 //   c.r            The request.
@@ -59,7 +59,7 @@
 namespace looprail.confirm {
   // Asked is the request c live-requests.js gives, with what this script
   // keeps on it: view, the parts it draws, and cf, what they hold.
-  export interface Asked extends looprail.requests.Answering {
+  export interface Asked extends looprail.answer.Answering {
     view?: { head: HTMLElement; body: HTMLElement; foot: HTMLElement };
     cf?: Form;
     close(): void;
@@ -150,7 +150,7 @@ namespace looprail.confirm {
     { key: 'limits', title: 'Limits' },
   ];
 
-  const req = looprail.requests;
+  const req = looprail.answer;
   const el = req.el;
   const button = req.buttons('lrc', 'btn');
 
@@ -791,7 +791,7 @@ namespace looprail.confirm {
   }
 
   // send posts the answer, what as the toast says it, through
-  // looprail.requests.send. Start and Cancel stay disabled until the
+  // looprail.answer.send. Start and Cancel stay disabled until the
   // request closes. A refusal's errors stay for the request.
   function send(c: Asked, body: Answer, what: string): void {
     if (!live || !c.cf?.answers) return;
@@ -864,8 +864,10 @@ namespace looprail.confirm {
       pin.hidden = how.value !== 'pin';
       if (how.value === 'pin' && !pin.value) pin.value = '0';
       s.values[name] = how.value === 'pin' ? pin.value : '';
-    } else {
-      s.values[name] = (input as Control).value;
+    } else if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) {
+      // Each field's own control carries data-field: an input, a text area
+      // or a select.
+      s.values[name] = input.value;
     }
     remember(c, s, name);
     clearError(c, s, name);

@@ -40,7 +40,7 @@ var packed = packfs.Open(builtPack)
 // its path under builtDir, and its own sheets, after render.Tokens and
 // render.BaseStyle.
 var (
-	shared  = []string{"common/escape.js", "common/markup.js", "common/kit.js", "common/theme.js"}
+	shared  = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/kit.js", "common/theme.js"}
 	scripts = []string{
 		"linemap/data.js", "linemap/syntax.js", "linemap/source.js", "linemap/address.js",
 		"linemap/layout.js", "linemap/words.js", "linemap/marks.js",

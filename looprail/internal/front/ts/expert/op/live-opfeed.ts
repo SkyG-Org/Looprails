@@ -154,7 +154,7 @@ namespace looprail.op {
       const l = lines[i];
       const text = String(l.text || '');
       const m = l.kind === 'tool' ? /^(call|done|failed): ([\s\S]*)$/.exec(text) : null;
-      if (m) return toolWords(m[2], t as TurnLike);
+      if (m && t) return toolWords(m[2], t);
       if ((l.kind === 'thought' || l.kind === 'message') && clause(text)) return clause(text);
     }
     return t && t.started ? purpose(t) : 'queued';

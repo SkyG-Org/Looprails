@@ -257,7 +257,6 @@ func markupScript(t *testing.T) string {
 // says why its HTML is safe: a new call fails until someone has read it
 // and changed both.
 var markupCalls = map[string]int{
-	"ts/common/json.ts":                      2,
 	"ts/common/live-header.ts":               1,
 	"ts/common/markdown.ts":                  1,
 	"ts/expert/line/live-io.ts":              3,
