@@ -25,7 +25,9 @@ func TestTheDocsPageOpensOnQuickStartAndInstallThenTheRecipes(t *testing.T) {
 		`<h3 id="before-you-start">`,
 		`<h3 id="get-the-binary">`,
 		`<h4 id="claude-code">`, `<h4 id="codex">`, `<h4 id="grok">`, `<h4 id="goose">`,
-		`id="opencode"`, `id="commandcode"`,
+		`<h4 id="pi">`, `<h4 id="opencode">`,
+		// The harness recipe's cards of the two ACP binaries.
+		`id="acp-opencode"`, `id="commandcode"`, `<a href="#acp-opencode">`,
 		`<a href="../guide/#agent-setup-claude">Claude</a>`,
 		`<a href="../cheatsheet/index.html">`,
 		`href="https://github.com/SkyG-Org/Looprails/blob/main/CONTRIBUTING.md"`,
