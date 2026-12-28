@@ -31,7 +31,7 @@
 //   isOpen()     Whether it is open.
 namespace looprail.io {
   const L = looprail.live;
-  const E = looprail.escape.esc;
+  const D = looprail.dom;
 
   // A Part is a part of a view that follows the run: make draws it again
   // when sig changed.
@@ -40,14 +40,14 @@ namespace looprail.io {
     make(): HTMLElement;
   }
 
-  // A View is what the modal shows of a node. html is what it took and
+  // A View is what the modal shows of a node. run is what it took and
   // gave, live what it does in the run and state what it did with the
   // run's state, or null.
   export interface View {
     step: LooprailDesignStep;
     title: string;
     sub: string;
-    html: string;
+    run: HTMLElement | null;
     live: Part | null;
     state: Part | null;
   }
@@ -67,15 +67,19 @@ namespace looprail.io {
   // state is set by live-state-io.js on a page that keeps a [state].
   export let state: StateViews | null = null;
 
-  // values lists names and values as looprail.detail.values does, as
-  // markup.
-  export function values(obj: Record<string, unknown> | null | undefined): string {
+  // values lists names and values as looprail.detail.values does, or is
+  // null when there are none.
+  export function values(obj: Record<string, unknown> | null | undefined): HTMLElement | null {
     const o = obj || {};
-    return Object.keys(o).length ? looprail.detail.values(o).outerHTML : '';
+    return Object.keys(o).length ? looprail.detail.values(o) : null;
   }
 
-  function part(title: string, body: string, none: string): string {
-    return '<div class="rl-io-part"><h4>' + E(title) + '</h4>' + (body || '<p class="lv-more">' + E(none) + '</p>') + '</div>';
+  function part(title: string, body: HTMLElement | null, none: string): HTMLElement {
+    return D.el('div', { class: 'rl-io-part' }, D.el('h4', null, title), body || D.el('p', { class: 'lv-more' }, none));
+  }
+
+  function io(...parts: HTMLElement[]): HTMLElement {
+    return D.el('div', { class: 'rl-io' }, parts);
   }
 
   // prefixOf is the run a step's event name sits in, as run().inputs names
@@ -111,9 +115,9 @@ namespace looprail.io {
 
   // took is what a step read in its run: the values the run was given for
   // the inputs it reads.
-  function took(s: LooprailDesignStep, name: string): string {
+  function took(s: LooprailDesignStep, name: string): HTMLElement | null {
     const v = values(given(s, name));
-    return v ? '<div class="rl-io">' + part('Given in this run', v, '') + '</div>' : '';
+    return v ? io(part('Given in this run', v, '')) : null;
   }
 
   // stop is the view of the stop of the step s at the page path path: every
@@ -125,7 +129,7 @@ namespace looprail.io {
       step: s,
       title: s.name,
       sub: '',
-      html: took(s, last ? last.name ?? '' : path),
+      run: took(s, last ? last.name ?? '' : path),
       state: s.path && state && state.stop ? state.stop(s, path) : null,
       live: !s.path
         ? null
@@ -144,7 +148,7 @@ namespace looprail.io {
       step: s,
       title: s.name,
       sub: name === s.name ? '' : name,
-      html: took(s, name),
+      run: took(s, name),
       state: state && state.step ? state.step(s, name, rec) : null,
       live: {
         sig: JSON.stringify(v) + '|' + (rec ? looprail.items.state(rec, name) : ''),
@@ -157,18 +161,20 @@ namespace looprail.io {
   // item is the view of item it of the run rec of the for_each step s;
   // rail when the step runs a looprail. key names its stream.
   export function item(s: LooprailDesignStep, rec: looprail.items.Run, it: looprail.items.Item, rail: boolean, key: string): View {
-    let h = part('Ran with each', it.raw !== undefined && it.raw !== null ? looprail.json.value(looprail.json.parse(it.raw), { label: 'the value ' + it.label + ' ran with' }) : '', 'The run did not report its value.');
+    const h = [
+      part('Ran with each', it.raw !== undefined && it.raw !== null ? looprail.json.valueEl(looprail.json.parse(it.raw), { label: 'the value ' + it.label + ' ran with' }) : null, 'The run did not report its value.'),
+    ];
     // The run event holds the inputs of each looprail step's latest loop.
-    if (rail && rec.base) h += part('Its run got', '', 'The run shows the inputs of the latest loop only.');
-    else if (rail) h += part('Its run got', values((L.run().inputs || {})[rec.v.name + '[' + it.index + ']/']), 'Its run has not started.');
-    h += part(rail ? 'Gave back' : 'Wrote', values(it.outputs), looprail.items.settled(it.status) ? 'Nothing.' : 'Nothing yet.');
+    if (rail && rec.base) h.push(part('Its run got', null, 'The run shows the inputs of the latest loop only.'));
+    else if (rail) h.push(part('Its run got', values((L.run().inputs || {})[rec.v.name + '[' + it.index + ']/']), 'Its run has not started.'));
+    h.push(part(rail ? 'Gave back' : 'Wrote', values(it.outputs), looprail.items.settled(it.status) ? 'Nothing.' : 'Nothing yet.'));
     const lines = it.lines || [];
     const lastLine = lines[lines.length - 1];
     return {
       step: s,
       title: s.name + ' · ' + it.label,
       sub: rec.v.name + '[' + it.index + ']',
-      html: '<div class="rl-io">' + h + '</div>',
+      run: io(...h),
       state: state && state.item ? state.item(s, rec, it, rail) : null,
       live: rail
         ? null
@@ -322,12 +328,12 @@ namespace looprail.io {
     makers.set(key, make);
   }
 
-  export function button(key: string, make: Make): string {
+  export function button(key: string, make: Make): HTMLButtonElement {
     offer(key, make);
-    return (
-      '<button type="button" class="btn rl-iob" data-io="' +
-      E(key) +
-      '" aria-haspopup="dialog" title="What it does in the run, its inputs and outputs, brief, scripts and models">In and out</button>'
+    return D.el(
+      'button',
+      { type: 'button', class: 'btn rl-iob', dataset: { io: key }, attrs: { 'aria-haspopup': 'dialog' }, title: 'What it does in the run, its inputs and outputs, brief, scripts and models' },
+      'In and out',
     );
   }
 
@@ -400,7 +406,7 @@ namespace looprail.io {
     if (whole) {
       const K = looprail.kit;
       const s = v.step;
-      looprail.markup.put(title, K.mini(s.kind, 28) + '<span class="lio-name">' + E(v.title) + '</span><span class="pill k-' + E(s.kind) + '">' + K.icon(s.kind) + E(s.kind) + '</span>');
+      title.replaceChildren(K.miniEl(s.kind, 28), D.el('span', { class: 'lio-name' }, v.title), D.el('span', { class: 'pill k-' + s.kind }, K.iconEl(s.kind), s.kind));
       defPart.replaceChildren(defined(s));
       livePart.replaceChildren();
       delete livePart.dataset.sig;
@@ -413,10 +419,12 @@ namespace looprail.io {
       livePart.dataset.sig = v.live.sig;
       looprail.detail.put(livePart, v.live.make());
     }
-    if (runPart.dataset.sig !== v.html) {
+    // What it took and gave is drawn again only when it reads otherwise.
+    const ran = v.run ? v.run.outerHTML : '';
+    if (runPart.dataset.sig !== ran) {
       const back = looprail.json.held(runPart);
-      runPart.dataset.sig = v.html;
-      looprail.markup.put(runPart, v.html);
+      runPart.dataset.sig = ran;
+      runPart.replaceChildren(...(v.run ? [v.run] : []));
       back(runPart);
     }
     if (!v.state) {
@@ -524,9 +532,7 @@ namespace looprail.io {
           acts.className = 'rl-acts';
           tx.append(acts);
         }
-        looprail.markup.add(
-          acts,
-          'beforeend',
+        acts.append(
           button('io|' + (path || '#' + id), () => {
             const s = line.step(id);
             return s ? stop(s, path) : null;

@@ -37,13 +37,13 @@ func startStates(snap map[string]any) []string {
 // once and loads the page in jsdom with its snapshot and records for
 // each scenario:
 //
-//   - live-state-io.js, also fed what each run of a step saw at its start
+//   - render's checks/live-state-io.ts, also fed what each run of a step saw at its start
 //     as content?of=state gives it, checks the State part of In and out:
 //     fix of ticket 415 with its three runs, the third seeing one error and
 //     mode deep and setting errors to the empty list, no run of a step of
 //     415 seeing other than its first change's before, and ticket and its
 //     items with the outputs and state of their runs and Open in State.
-//   - live-state-view.js checks that the State view lists the run, its
+//   - render's checks/live-state-view.ts checks that the State view lists the run, its
 //     three tickets by their labels and the checks under each, opens on the
 //     run, shows the 13 changes of ticket 415's errors in their History,
 //     oldest first, and offers the three runs of its checks.
@@ -58,9 +58,9 @@ func TestStatusWebPageDrawsTheRecordedStateRun(t *testing.T) {
 		snap := snapshotNow(t, r.url)
 		page := statusFixture(t, r.url, "expert", snap, recordedStates(t, r.url, snap))
 		statusComponents(t, map[string]string{
-			"../front/render/testdata/live-state-io.js":   page,
-			"../front/render/testdata/live-state-view.js": page,
-			"testdata/status-state-line.js":               page,
+			"../front/render/testdata/checks/live-state-io.ts":   page,
+			"../front/render/testdata/checks/live-state-view.ts": page,
+			"testdata/status-state-line.js":                      page,
 		})
 	})
 	r.release()

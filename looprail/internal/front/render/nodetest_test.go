@@ -111,7 +111,7 @@ func splitWindowTests(t *testing.T, tests []string) (plain, window []string) {
 func TestLiveComponents(t *testing.T) {
 	fixtures := map[string]string{}
 	fixtures["ship"] = liveFile(t, "ship.toml")
-	for name, fixture := range map[string]string{"core": "ship", "records": "rows", "state-history": "state", "keys": "rows", "trail": "rows"} {
+	for name, fixture := range map[string]string{"keys": "rows", "trail": "rows"} {
 		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
 	}
 	t.Parallel()

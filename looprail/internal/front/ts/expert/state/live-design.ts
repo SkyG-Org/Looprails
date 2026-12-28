@@ -94,7 +94,7 @@ namespace looprail.design {
 
   const L = looprail.live;
   const K = looprail.kit;
-  const E = looprail.escape.esc;
+  const { el, frag } = looprail.dom;
   const VIEW = 'overview';
   // The ids the page's own elements take, which no step may: pageIDs in
   // render/model.go without the icons, which a Go test keeps the same.
@@ -200,18 +200,36 @@ namespace looprail.design {
     return { d, top: steps, order, byPath };
   }
 
-  function ref(m: Drawn, path: string): string {
+  // The views below are drawn as nodes, with the text between their
+  // blocks, NL, that render writes between them too.
+  const NL = '\n';
+  type Child = looprail.dom.Child;
+
+  function ref(m: Drawn, path: string): HTMLElement {
     const s = m.byPath.get(path);
-    return s ? '<a href="#' + E(s.id) + '"><code>' + E(s.name) + '</code></a>' : '<code>' + E(last(path)) + '</code>';
+    return s ? el('a', { href: '#' + s.id }, el('code', null, s.name)) : el('code', null, last(path));
   }
-  function refs(m: Drawn, paths: string[]): string {
-    return paths.map((p) => ref(m, p)).join(', ');
+  // joined is each of parts with sep between them.
+  function joined(parts: Child[], sep: () => Child): Child[] {
+    return parts.map((x, i) => (i ? [sep(), x] : x));
   }
-  function dl(rows: [string, string][]): string {
-    return '<dl>' + rows.map((r) => '<dt>' + E(r[0]) + '</dt>\n<dd>' + r[1] + '</dd>').join('\n') + '</dl>';
+  function refs(m: Drawn, paths: string[]): Child[] {
+    return joined(
+      paths.map((p) => ref(m, p)),
+      () => ', ',
+    );
   }
-  function pill(kind: string): string {
-    return '<span class="pill k-' + E(kind) + '">' + K.icon(kind) + E(kind) + '</span>';
+  function dl(rows: [string, Child][]): HTMLElement {
+    return el('dl', null, joined(rows.map((r) => [el('dt', null, r[0]), NL, el('dd', null, r[1])]), () => NL));
+  }
+  function pill(kind: string): HTMLElement {
+    return el('span', { class: 'pill k-' + kind }, K.iconEl(kind), kind);
+  }
+  function code(words: string): HTMLElement {
+    return el('code', null, words);
+  }
+  function note(words: string): HTMLElement {
+    return el('span', { class: 'note' }, words);
   }
 
   // ahead is whether a gate's on_fail goes on to a step after it.
@@ -220,109 +238,137 @@ namespace looprail.design {
     return !!to && to.at > s.at;
   }
 
-  function flowRows(m: Drawn, s: Node): [string, string][] {
-    const rows: [string, string][] = [];
+  function flowRows(m: Drawn, s: Node): [string, Child][] {
+    const rows: [string, Child][] = [];
     const sibs = s.parent ? s.parent.kids : m.top;
     const needs = s.d.needs || [];
     if (needs.length) rows.push(['needs', refs(m, needs)]);
     const then = sibs.filter((t) => (t.d.needs || []).indexOf(s.path) >= 0).sort((a, b) => a.at - b.at);
     if (then.length) rows.push(['then', refs(m, then.map((t) => t.path))]);
-    if (s.d.for_each) rows.push(['for_each', '<code>' + E(s.d.for_each) + '</code>']);
+    if (s.d.for_each) rows.push(['for_each', code(s.d.for_each)]);
     if (s.d.on_fail) {
-      const note = ahead(m, s) ? 'a rejection goes on to this step, and the run then returns to the gate' : 'a failure sends the run back to this step';
-      rows.push(['on_fail', ref(m, s.d.on_fail) + ' <span class="note">' + note + '</span>']);
+      const why = ahead(m, s) ? 'a rejection goes on to this step, and the run then returns to the gate' : 'a failure sends the run back to this step';
+      rows.push(['on_fail', [ref(m, s.d.on_fail), ' ', note(why)]]);
     }
     return rows;
   }
 
-  function crumbs(m: Drawn, s: Node): string {
+  function crumbs(m: Drawn, s: Node): Child[] {
     const out = [{ id: VIEW, name: m.d.looprail }];
     const chain: Node[] = [];
     for (let p = s.parent; p; p = p.parent) chain.unshift(p);
     chain.forEach((p) => {
       out.push({ id: p.id, name: p.name + ' (' + (p.d.runs ? p.d.runs.looprail : p.name) + ')' });
     });
-    return out.map((c, i) => (i ? '<span class="sep" aria-hidden="true">&rsaquo;</span>' : '') + '<a href="#' + E(c.id) + '">' + E(c.name) + '</a>').join('');
+    return joined(
+      out.map((c) => el('a', { href: '#' + c.id }, c.name)),
+      () => el('span', { class: 'sep', attrs: { 'aria-hidden': 'true' } }, '\u203a'),
+    );
   }
 
-  function card(m: Drawn, s: Node, briefs: Map<string, Brief>): string {
+  // sec is a section of a card: its heading, then parts, each a line.
+  function sec(cls: string, heading: string, ...parts: Child[]): HTMLElement {
+    return el('section', { class: cls }, NL, el('h3', null, heading), NL, parts);
+  }
+
+  function card(m: Drawn, s: Node, briefs: Map<string, Brief>): HTMLElement {
     const d = s.d;
-    let h = '<article class="card k-' + E(s.kind) + '" id="' + E(s.id) + '" data-path="' + E(s.path) + '">\n';
-    h += '<nav class="crumbs" aria-label="Looprails this step sits in">' + crumbs(m, s) + '</nav>\n';
-    h += '<div class="chead"><h2 class="name">' + E(s.name) + '</h2>' + pill(s.kind);
-    if (d.for_each)
-      h +=
-        '<span class="pill foreach" title="for_each ' +
-        E(d.for_each) +
-        '"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#icon-foreach"/></svg>for_each</span>';
-    h += '</div>\n';
-    if (d.description) h += '<p class="desc">' + E(d.description) + '</p>\n';
-    h += '<div class="secs">\n';
+    const secs: Child[] = [NL];
     const flow = flowRows(m, s);
-    if (flow.length) h += '<section class="sec">\n<h3>Flow</h3>\n' + dl(flow) + '\n</section>\n';
+    if (flow.length) secs.push(sec('sec', 'Flow', dl(flow), NL), NL);
     if (d.runs) {
-      h += '<section class="sec run">\n<h3>Runs a looprail</h3>\n<div class="runhead"><code class="inname">' + E(d.runs.looprail) + '</code>';
-      if (d.runs.path) h += '<span class="path">' + E(d.runs.path) + '</span>';
-      h += '<span class="type">' + count(s.kids.length, 'step') + '</span></div>\n';
-      if (d.for_each) h += '<p class="idesc">Once for each item of <code>' + E(d.for_each) + '</code>, all at the same time.</p>\n';
-      if (s.kids.length) h += '<p class="open"><a class="btn" href="#' + E(s.kids[0].id) + '">Open its first step &rarr;</a></p>\n';
-      h += '</section>\n';
+      secs.push(
+        sec(
+          'sec run',
+          'Runs a looprail',
+          el(
+            'div',
+            { class: 'runhead' },
+            el('code', { class: 'inname' }, d.runs.looprail),
+            d.runs.path ? el('span', { class: 'path' }, d.runs.path) : null,
+            el('span', { class: 'type' }, count(s.kids.length, 'step')),
+          ),
+          NL,
+          d.for_each ? [el('p', { class: 'idesc' }, 'Once for each item of ', code(d.for_each), ', all at the same time.'), NL] : null,
+          s.kids.length ? [el('p', { class: 'open' }, el('a', { class: 'btn', href: '#' + s.kids[0].id }, 'Open its first step \u2192')), NL] : null,
+        ),
+        NL,
+      );
     }
     if (d.brief) {
       const b = briefs.get(d.brief) || { error: 'it was not read' };
       const text = b.text || '';
-      h += '<section class="sec brief">\n<h3>Brief</h3>\n<p class="path">' + E(d.brief) + '</p>\n';
-      if (b.error) h += '<p class="empty">The page could not read the brief: ' + E(b.error) + '</p>\n';
-      else if (text.trim()) h += '<pre class="brieftext">' + E(text) + '</pre>\n';
-      else h += '<p class="empty">The brief file is empty.</p>\n';
-      h += '</section>\n';
+      const shown = b.error
+        ? el('p', { class: 'empty' }, 'The page could not read the brief: ' + b.error)
+        : text.trim()
+          ? el('pre', { class: 'brieftext' }, text)
+          : el('p', { class: 'empty' }, 'The brief file is empty.');
+      secs.push(sec('sec brief', 'Brief', el('p', { class: 'path' }, d.brief), NL, shown, NL), NL);
     }
-    const conf: [string, string][] = [];
-    if (d.runtime) conf.push(['runtime', '<code>' + E(d.runtime) + '</code>']);
-    for (const a of d.agents || []) conf.push(['agent', '<code>' + E(a) + '</code> <span class="note">a named agent</span>']);
-    if (conf.length) h += '<section class="sec">\n<h3>Configuration</h3>\n' + dl(conf) + '\n</section>\n';
-    return h + '</div>\n</article>';
+    const conf: [string, Child][] = [];
+    if (d.runtime) conf.push(['runtime', code(d.runtime)]);
+    for (const a of d.agents || []) conf.push(['agent', [code(a), ' ', note('a named agent')]]);
+    if (conf.length) secs.push(sec('sec', 'Configuration', dl(conf), NL), NL);
+    return el(
+      'article',
+      { class: 'card k-' + s.kind, id: s.id, dataset: { path: s.path } },
+      NL,
+      el('nav', { class: 'crumbs', attrs: { 'aria-label': 'Looprails this step sits in' } }, crumbs(m, s)),
+      NL,
+      el(
+        'div',
+        { class: 'chead' },
+        el('h2', { class: 'name' }, s.name),
+        pill(s.kind),
+        d.for_each ? el('span', { class: 'pill foreach', title: 'for_each ' + d.for_each }, K.iconEl('foreach'), 'for_each') : null,
+      ),
+      NL,
+      d.description ? [el('p', { class: 'desc' }, d.description), NL] : null,
+      el('div', { class: 'secs' }, secs),
+      NL,
+    );
   }
 
-  function outline(list: Node[]): string {
-    return list
-      .map((s) => {
+  function outline(list: Node[]): Child[] {
+    return joined(
+      list.map((s) => {
         const text = (s.name + ' ' + (s.d.description || '')).toLowerCase();
-        const a =
-          '<a class="entry k-' +
-          E(s.kind) +
-          '" href="#' +
-          E(s.id) +
-          '" title="' +
-          E(s.d.description || '') +
-          '">' +
-          K.icon(s.kind) +
-          '<span class="nm">' +
-          E(s.name) +
-          '</span><span class="kd">' +
-          E(s.kind) +
-          '</span></a>';
-        const at = ' data-id="' + E(s.id) + '" data-path="' + E(s.path) + '" data-text="' + E(text) + '" data-reads=""';
-        if (s.kids.length) return '<li class="group"' + at + '>\n<details><summary>' + a + '</summary>\n<ul>' + outline(s.kids) + '\n</ul></details></li>';
-        return '<li' + at + '>' + a + '</li>';
-      })
-      .join('\n');
+        const a = el('a', { class: 'entry k-' + s.kind, href: '#' + s.id, title: s.d.description || '' }, K.iconEl(s.kind), el('span', { class: 'nm' }, s.name), el('span', { class: 'kd' }, s.kind));
+        const dataset = { id: s.id, path: s.path, text, reads: '' };
+        if (s.kids.length) return el('li', { class: 'group', dataset }, NL, el('details', null, el('summary', null, a), NL, el('ul', null, outline(s.kids), NL)));
+        return el('li', { dataset }, a);
+      }),
+      () => NL,
+    );
   }
 
-  function stepdata(m: Drawn, list: Node[]): string {
-    return list
-      .map((s) => {
-        let h = '<li data-id="' + E(s.id) + '" data-name="' + E(s.name) + '" data-kind="' + E(s.kind) + '" data-layer="' + s.layer + '" data-path="' + E(s.path) + '"';
+  function stepdata(m: Drawn, list: Node[]): Child[] {
+    return joined(
+      list.map((s) => {
         const note = [s.d.runs ? 'runs ' + s.d.runs.looprail : '', s.d.for_each ? 'for_each' : ''].filter(Boolean).join(', ');
-        if (note) h += ' data-note="' + E(note) + '"';
         const needs = known(m, s.d.needs || []);
-        if (needs.length) h += ' data-needs="' + needs.map((n) => E(n.id) + ' ').join('') + '"';
-        const fail = s.d.on_fail && m.byPath.get(s.d.on_fail);
-        if (fail) h += ' data-fail="' + E(fail.id) + '" data-fail-label="on_fail"';
-        if (s.d.for_each) h += ' data-foreach';
-        return h + '>' + (s.kids.length ? '<ol>' + stepdata(m, s.kids) + '\n</ol>' : '') + '</li>';
-      })
-      .join('\n');
+        const fail = s.d.on_fail ? m.byPath.get(s.d.on_fail) : undefined;
+        return el(
+          'li',
+          {
+            dataset: {
+              id: s.id,
+              name: s.name,
+              kind: s.kind,
+              layer: s.layer,
+              path: s.path,
+              note: note || null,
+              needs: needs.length ? needs.map((n) => n.id + ' ').join('') : null,
+              fail: fail ? fail.id : null,
+              failLabel: fail ? 'on_fail' : null,
+              foreach: !!s.d.for_each,
+            },
+          },
+          s.kids.length ? el('ol', null, stepdata(m, s.kids), NL) : null,
+        );
+      }),
+      () => NL,
+    );
   }
 
   // known are the steps of the design at paths, leaving out a path it
@@ -341,12 +387,23 @@ namespace looprail.design {
 
   // badge is the agent's steps in its header: unused, or a button that
   // shows the links to the steps that name it.
-  function badge(m: Drawn, name: string): { head: string; list: string } {
+  function badge(m: Drawn, name: string): { head: HTMLElement; list: Child } {
     const on = m.order.filter((s) => (s.d.agents || []).indexOf(name) >= 0);
-    if (!on.length) return { head: '<span class="sbadge">unused</span>', list: '' };
+    if (!on.length) return { head: el('span', { class: 'sbadge' }, 'unused'), list: null };
     return {
-      head: '<button class="sbadge on" type="button" aria-expanded="false" title="' + E(on.map((s) => s.path).join(', ')) + '">' + count(on.length, 'step') + '</button>',
-      list: '<p class="used" hidden>Used by ' + on.map((s) => '<a href="#' + E(s.id) + '"><code>' + E(s.path) + '</code></a>').join(', ') + '</p>\n',
+      head: el('button', { class: 'sbadge on', type: 'button', attrs: { 'aria-expanded': 'false' }, title: on.map((s) => s.path).join(', ') }, count(on.length, 'step')),
+      list: [
+        el(
+          'p',
+          { class: 'used', hidden: true },
+          'Used by ',
+          joined(
+            on.map((s) => el('a', { href: '#' + s.id }, code(s.path))),
+            () => ', ',
+          ),
+        ),
+        NL,
+      ],
     };
   }
 
@@ -364,38 +421,43 @@ namespace looprail.design {
   // the middle when it does not fit, then a chip for each file below it,
   // .toml dropped, the first SHOWN and a +N more chip for the rest. Files
   // that share no folder draw no folder line.
-  function sources(d: Design, files: string[]): string {
-    if (!files.length) return '';
+  function sources(d: Design, files: string[]): Child {
+    if (!files.length) return null;
     const dir = shared(files);
     const cut = Math.max(0, dir.length - 28);
-    let h = '<div class="ssrc">\n';
-    if (dir) h += '<p class="sdir" title="' + E(dir) + '"><span class="sdir-a">' + E(dir.slice(0, cut)) + '</span><span class="sdir-b">' + E(dir.slice(cut)) + '</span></p>\n';
-    h += '<ul class="schips">';
-    h += files
-      .map((f, i) => {
-        const own = f === d.path;
-        const rest = f.slice(dir.length).replace(/\.toml$/, '');
-        return '<li' + (i >= SHOWN ? ' hidden' : '') + '><code class="schip' + (own ? ' own' : '') + '" title="' + E(own ? f + ': this looprail' : f) + '">' + E(rest) + '</code></li>';
-      })
-      .join('');
-    if (files.length > SHOWN) h += '<li><button class="schip more" type="button">+' + (files.length - SHOWN) + ' more</button></li>';
-    return h + '</ul>\n</div>\n';
+    const chips = files.map((f, i) => {
+      const own = f === d.path;
+      const rest = f.slice(dir.length).replace(/\.toml$/, '');
+      return el('li', { hidden: i >= SHOWN }, el('code', { class: ['schip', own && 'own'], title: own ? f + ': this looprail' : f }, rest));
+    });
+    return [
+      el(
+        'div',
+        { class: 'ssrc' },
+        NL,
+        dir ? [el('p', { class: 'sdir', title: dir }, el('span', { class: 'sdir-a' }, dir.slice(0, cut)), el('span', { class: 'sdir-b' }, dir.slice(cut))), NL] : null,
+        el('ul', { class: 'schips' }, chips, files.length > SHOWN ? el('li', null, el('button', { class: 'schip more', type: 'button' }, '+' + (files.length - SHOWN) + ' more')) : null),
+        NL,
+      ),
+      NL,
+    ];
   }
 
   // models are the agent's llm rows on one line, in the order a session
   // tries them.
-  function models(llm: Llm[]): string {
-    if (!llm.length) return '';
-    return (
-      '<p class="sllm">' +
-      llm
-        .map((l) => {
-          const who = l.command ? '<code>' + E(l.command.join(' ')) + '</code>' : E(l.provider || '');
-          return who + ' / ' + (l.model ? '<code>' + E(l.model) + '</code>' : '<span class="note">the harness\'s default</span>');
-        })
-        .join('<span class="sarrow" aria-hidden="true">→</span>') +
-      '</p>\n'
-    );
+  function models(llm: Llm[]): Child {
+    if (!llm.length) return null;
+    return [
+      el(
+        'p',
+        { class: 'sllm' },
+        joined(
+          llm.map((l) => [l.command ? [code(l.command.join(' ')), ' / '] : (l.provider || '') + ' / ', l.model ? code(l.model) : note("the harness's default")]),
+          () => el('span', { class: 'sarrow', attrs: { 'aria-hidden': 'true' } }, '\u2192'),
+        ),
+      ),
+      NL,
+    ];
   }
 
   // The buttons of the agents' cards: +N more shows the rest of the files,
@@ -418,60 +480,104 @@ namespace looprail.design {
     if (used) used.toggleAttribute('hidden', !open);
   });
 
-  function setup(m: Drawn): string {
+  function setup(m: Drawn): HTMLElement {
     const d = m.d;
-    let h = '<section class="setup" data-el="setup" aria-label="How the looprail is set up to run">\n<h2>Setup</h2>\n';
-    h += '<p class="desc">Agents and concurrency limits this run is designed with.</p>\n';
-    h += '<div class="group sagents">\n<h3>Named agents</h3>\n';
     const agents = d.agents || [];
-    if (agents.length) {
-      h +=
-        '<ul class="list">\n' +
-        agents
-          .map((a) => {
-            const u = badge(m, a.name);
-            return (
-              '<li class="sitem" data-agent="' +
-              E(a.name) +
-              '">\n<div class="inhead"><code class="inname">' +
-              E(a.name) +
-              '</code><span class="stag">lifetime ' +
-              E(a.lifetime) +
-              '</span>' +
-              u.head +
-              '</div>\n' +
-              sources(d, a.files || []) +
-              models(a.llm || []) +
-              u.list +
-              '</li>'
-            );
-          })
-          .join('\n') +
-        '\n</ul>\n';
-    } else h += '<p class="empty">Defines no named agent.</p>\n';
-    h += '</div>\n<div class="group slimits">\n<h3>Limits</h3>\n<div class="stable"><table class="limits">\n';
-    h += '<thead><tr><th>Key</th><th>max_parallel</th><th>Where it comes from</th><th>In use</th><th>Waiting</th></tr></thead>\n<tbody>';
     const limits = d.limits || {};
-    Object.keys(limits)
-      .sort()
-      .forEach((k) => {
-        const n = limits[k];
-        h +=
-          '\n<tr data-limit="' +
-          E(k) +
-          '" data-max="' +
-          n +
-          '"><td><code>' +
-          E(k) +
-          '</code></td><td class="lmax">' +
-          n +
-          '</td><td class="lsrc">from the looprail\'s files</td><td class="luse">0</td><td class="lwait">0</td></tr>';
-      });
-    h += '\n</tbody>\n</table></div>\n<p class="from">A key with no cap lets every step that counts against it run at once.</p>\n</div>\n</section>';
-    return h;
+    const th = (words: string) => el('th', null, words);
+    const td = (cls: string, ...kids: Child[]) => el('td', { class: cls }, kids);
+    return el(
+      'section',
+      { class: 'setup', dataset: { el: 'setup' }, attrs: { 'aria-label': 'How the looprail is set up to run' } },
+      NL,
+      el('h2', null, 'Setup'),
+      NL,
+      el('p', { class: 'desc' }, 'Agents and concurrency limits this run is designed with.'),
+      NL,
+      el(
+        'div',
+        { class: 'group sagents' },
+        NL,
+        el('h3', null, 'Named agents'),
+        NL,
+        agents.length
+          ? [
+              el(
+                'ul',
+                { class: 'list' },
+                NL,
+                joined(
+                  agents.map((a) => {
+                    const u = badge(m, a.name);
+                    return el(
+                      'li',
+                      { class: 'sitem', dataset: { agent: a.name } },
+                      NL,
+                      el('div', { class: 'inhead' }, el('code', { class: 'inname' }, a.name), el('span', { class: 'stag' }, 'lifetime ' + a.lifetime), u.head),
+                      NL,
+                      sources(d, a.files || []),
+                      models(a.llm || []),
+                      u.list,
+                    );
+                  }),
+                  () => NL,
+                ),
+                NL,
+              ),
+              NL,
+            ]
+          : [el('p', { class: 'empty' }, 'Defines no named agent.'), NL],
+      ),
+      NL,
+      el(
+        'div',
+        { class: 'group slimits' },
+        NL,
+        el('h3', null, 'Limits'),
+        NL,
+        el(
+          'div',
+          { class: 'stable' },
+          el(
+            'table',
+            { class: 'limits' },
+            NL,
+            el('thead', null, el('tr', null, th('Key'), th('max_parallel'), th('Where it comes from'), th('In use'), th('Waiting'))),
+            NL,
+            el(
+              'tbody',
+              null,
+              Object.keys(limits)
+                .sort()
+                .map((k) => {
+                  const n = limits[k];
+                  return [
+                    NL,
+                    el(
+                      'tr',
+                      { dataset: { limit: k, max: n } },
+                      el('td', null, code(k)),
+                      td('lmax', n),
+                      td('lsrc', "from the looprail's files"),
+                      td('luse', '0'),
+                      td('lwait', '0'),
+                    ),
+                  ];
+                }),
+              NL,
+            ),
+            NL,
+          ),
+        ),
+        NL,
+        el('p', { class: 'from' }, 'A key with no cap lets every step that counts against it run at once.'),
+        NL,
+      ),
+      NL,
+    );
   }
 
-  function kindCounts(m: Drawn): string {
+  function kindCounts(m: Drawn): Child[] {
     const counts: { kind: string; n: number }[] = [];
     const at = new Map<string, number>();
     m.order.forEach((s) => {
@@ -483,13 +589,13 @@ namespace looprail.design {
       }
       counts[i].n++;
     });
-    return counts.map((c) => ' <span class="pill k-' + E(c.kind) + '">' + K.icon(c.kind) + E(c.kind) + ' <b>' + c.n + '</b></span>').join('');
+    return counts.map((c) => [' ', el('span', { class: 'pill k-' + c.kind }, K.iconEl(c.kind), c.kind + ' ', el('b', null, c.n))]);
   }
 
   // chip is a path chip of the header: a button live-where.js copies the
   // path of, and live.js fills and shows once the path is known.
-  function chip(name: string, what: string): string {
-    return '<button type="button" class="pathchip" data-chip="' + name + '" data-what="' + E(what) + '" hidden>' + name + '</button>';
+  function chip(name: string, what: string): HTMLElement {
+    return el('button', { type: 'button', class: 'pathchip', dataset: { chip: name, what }, hidden: true }, name);
   }
 
   // head is the header of the looprail, in its two places: the title, the
@@ -499,44 +605,147 @@ namespace looprail.design {
   // short run id, then the description on one line, which a click opens
   // in full, under the title row. The selector of the views, in the title
   // row's right, is the server's, as on the Simple page.
-  function head(d: Design): { title: string; under: string } {
-    let title = '<div class="title vtitle" data-view="' + VIEW + '">\n<div class="idline">';
-    title += '<span class="titlewrap"><h1><span class="runtitle untitled">' + E(d.looprail) + '</span></h1></span>';
-    title +=
-      '<span class="runchips" role="group" aria-label="Where the run is" hidden>' +
-      chip('toml', 'the looprail file') +
-      chip('run', 'the run folder') +
-      chip('checkpoint', 'the checkpoint');
-    title += '<span class="chiptip" role="tooltip" hidden></span><span class="chipsaid" role="status"></span></span>';
-    title += '</div>\n</div>';
-    let under = '<p class="lrline" data-view="' + VIEW + '"><a class="lrname" href="#' + VIEW + '~line" title="Show the line">' + E(d.looprail) + '</a>';
-    under += '<span class="runid" hidden><span class="runsep" aria-hidden="true"> /</span> <code></code></span></p>';
-    if (d.description) under += '\n<p class="lead" data-view="' + VIEW + '" title="' + E(d.description) + '" tabindex="0" role="button" aria-expanded="false">' + E(d.description) + '</p>';
+  function head(d: Design): { title: HTMLElement; under: Child[] } {
+    const title = el(
+      'div',
+      { class: 'title vtitle', dataset: { view: VIEW } },
+      NL,
+      el(
+        'div',
+        { class: 'idline' },
+        el('span', { class: 'titlewrap' }, el('h1', null, el('span', { class: 'runtitle untitled' }, d.looprail))),
+        el(
+          'span',
+          { class: 'runchips', attrs: { role: 'group', 'aria-label': 'Where the run is' }, hidden: true },
+          chip('toml', 'the looprail file'),
+          chip('run', 'the run folder'),
+          chip('checkpoint', 'the checkpoint'),
+          el('span', { class: 'chiptip', attrs: { role: 'tooltip' }, hidden: true }),
+          el('span', { class: 'chipsaid', attrs: { role: 'status' } }),
+        ),
+      ),
+      NL,
+    );
+    const under: Child[] = [
+      el(
+        'p',
+        { class: 'lrline', dataset: { view: VIEW } },
+        el('a', { class: 'lrname', href: '#' + VIEW + '~line', title: 'Show the line' }, d.looprail),
+        el('span', { class: 'runid', hidden: true }, el('span', { class: 'runsep', attrs: { 'aria-hidden': 'true' } }, ' /'), ' ', el('code')),
+      ),
+    ];
+    if (d.description)
+      under.push(NL, el('p', { class: 'lead', dataset: { view: VIEW }, title: d.description, attrs: { tabindex: '0', role: 'button', 'aria-expanded': 'false' } }, d.description));
     return { title, under };
   }
 
-  function view(m: Drawn, briefs: Map<string, Brief>): string {
+  function view(m: Drawn, briefs: Map<string, Brief>): HTMLElement {
     const d = m.d;
-    const name = E(d.looprail);
+    const name = d.looprail;
     const n = m.order.length;
-    let h = '<div class="view" data-view="' + VIEW + '" data-name="' + name + '">\n<section class="overview" id="' + VIEW + '" aria-label="Overview of ' + name + '">\n<h2>Overview</h2>\n';
-    if (d.description) h += '<p class="desc">' + E(d.description) + '</p>\n';
-    if (d.path) h += '<p class="path">' + E(d.path) + '</p>\n';
-    h += '<p class="counts"><span class="total">' + count(n, 'step') + '</span>' + kindCounts(m) + '</p>\n';
-    if (n) h += '<p class="start js-only"><a class="btn primary" href="#' + E(m.order[0].id) + '">Start stepping &rarr;</a></p>\n';
-    h += '<div class="inputs"></div>\n</section>\n<div class="app">\n';
-    h += '<nav class="outline js-only" data-el="outline" aria-label="Outline of the steps of ' + name + '">\n';
-    h +=
-      '<button class="btn panebtn js-only" type="button" data-pane="left" aria-pressed="true" title="Hide Steps" aria-label="Hide Steps"><svg class="paneic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg></button>\n';
-    h += '<div class="filterbar"><input type="search" class="filter" placeholder="Filter steps" aria-label="Filter the steps by name, description or brief" autocomplete="off"></div>\n';
-    h += '<ul class="tree">\n' + outline(m.top) + '\n</ul>\n<p class="empty nomatch" hidden>No step matches.</p>\n</nav>\n';
-    h +=
-      '<aside class="detail js-only" data-el="detail" aria-label="Selected step">\n<div class="detail-tools"><button class="btn detail-back" type="button">‹ Back</button><button class="btn" type="button" data-panel aria-expanded="false">Show steps</button></div><div class="panel"></div>\n';
-    h +=
-      '<p class="keys"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> or <kbd>k</kbd> <kbd>j</kbd> step through, <kbd>Esc</kbd> goes back to the list, <kbd>/</kbd> filters the steps.</p>\n</aside>\n</div>\n';
-    h += setup(m) + '\n<section class="cards" aria-label="Every step of ' + name + '">\n<h2 class="cardshead">Steps</h2>\n';
-    h += m.order.map((s) => card(m, s, briefs)).join('\n') + '\n</section>\n';
-    return h + '<ol class="stepdata" hidden>\n' + stepdata(m, m.top) + '\n</ol>\n</div>';
+    const kbd = (k: string) => el('kbd', null, k);
+    const btn = (cls: string) => ({ class: cls, type: 'button' as const });
+    return el(
+      'div',
+      { class: 'view', dataset: { view: VIEW, name } },
+      NL,
+      el(
+        'section',
+        { class: 'overview', id: VIEW, attrs: { 'aria-label': 'Overview of ' + name } },
+        NL,
+        el('h2', null, 'Overview'),
+        NL,
+        d.description ? [el('p', { class: 'desc' }, d.description), NL] : null,
+        d.path ? [el('p', { class: 'path' }, d.path), NL] : null,
+        el('p', { class: 'counts' }, el('span', { class: 'total' }, count(n, 'step')), kindCounts(m)),
+        NL,
+        n ? [el('p', { class: 'start js-only' }, el('a', { class: 'btn primary', href: '#' + m.order[0].id }, 'Start stepping \u2192')), NL] : null,
+        el('div', { class: 'inputs' }),
+        NL,
+      ),
+      NL,
+      el(
+        'div',
+        { class: 'app' },
+        NL,
+        el(
+          'nav',
+          { class: 'outline js-only', dataset: { el: 'outline' }, attrs: { 'aria-label': 'Outline of the steps of ' + name } },
+          NL,
+          el(
+            'button',
+            { ...btn('btn panebtn js-only'), dataset: { pane: 'left' }, attrs: { 'aria-pressed': 'true', 'aria-label': 'Hide Steps' }, title: 'Hide Steps' },
+            looprail.dom.svg(
+              'svg',
+              { class: 'paneic', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+              looprail.dom.svg('rect', { x: '2', y: '3', width: '12', height: '10', rx: '1.5' }),
+              looprail.dom.svg('path', { d: 'M6 3v10' }),
+            ),
+          ),
+          NL,
+          el(
+            'div',
+            { class: 'filterbar' },
+            el('input', { type: 'search', class: 'filter', placeholder: 'Filter steps', attrs: { 'aria-label': 'Filter the steps by name, description or brief', autocomplete: 'off' } }),
+          ),
+          NL,
+          el('ul', { class: 'tree' }, NL, outline(m.top), NL),
+          NL,
+          el('p', { class: 'empty nomatch', hidden: true }, 'No step matches.'),
+          NL,
+        ),
+        NL,
+        el(
+          'aside',
+          { class: 'detail js-only', dataset: { el: 'detail' }, attrs: { 'aria-label': 'Selected step' } },
+          NL,
+          el(
+            'div',
+            { class: 'detail-tools' },
+            el('button', btn('btn detail-back'), '\u2039 Back'),
+            el('button', { ...btn('btn'), dataset: { panel: true }, attrs: { 'aria-expanded': 'false' } }, 'Show steps'),
+          ),
+          el('div', { class: 'panel' }),
+          NL,
+          el(
+            'p',
+            { class: 'keys' },
+            kbd('\u2190'),
+            ' ',
+            kbd('\u2192'),
+            ' or ',
+            kbd('k'),
+            ' ',
+            kbd('j'),
+            ' step through, ',
+            kbd('Esc'),
+            ' goes back to the list, ',
+            kbd('/'),
+            ' filters the steps.',
+          ),
+          NL,
+        ),
+        NL,
+      ),
+      NL,
+      setup(m),
+      NL,
+      el(
+        'section',
+        { class: 'cards', attrs: { 'aria-label': 'Every step of ' + name } },
+        NL,
+        el('h2', { class: 'cardshead' }, 'Steps'),
+        NL,
+        joined(
+          m.order.map((s) => card(m, s, briefs)),
+          () => NL,
+        ),
+        NL,
+      ),
+      NL,
+      el('ol', { class: 'stepdata', hidden: true }, NL, stepdata(m, m.top), NL),
+      NL,
+    );
   }
 
   // line is the looprail as the Line view draws it.
@@ -588,11 +797,11 @@ namespace looprail.design {
     looprail.page.tabName(d.looprail);
     const h = head(d);
     const row = document.querySelector('header.top .toprow');
-    if (row) looprail.markup.add(row, 'afterbegin', h.title);
+    if (row) row.prepend(h.title);
     const wrap = document.querySelector('header.top .lrwrap');
-    if (wrap) looprail.markup.add(wrap, 'beforeend', h.under);
+    if (wrap) wrap.append(frag(h.under));
     const at = document.querySelector('.railhost');
-    if (at) looprail.markup.add(at, 'beforebegin', view(m, briefs));
+    if (at) at.before(view(m, briefs));
     const foot = document.querySelector('.foot');
     if (foot && d.path) foot.textContent = 'Served by looprail run --web from ' + d.path + '.';
     looprail.design.put(VIEW, line(m, briefs));

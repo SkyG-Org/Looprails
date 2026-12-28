@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const { Store, waitWords, waitLine, waitFacts, waitEnd, until } = load('common/format', 'expert/core/live').live;
+const { Store, waitWords, waitLine, waitFacts, waitEnd, until } = load('common/format', 'expert/core/live-format', 'expert/core/live').live;
 
 type Heard = {
   touched: Set<string>;

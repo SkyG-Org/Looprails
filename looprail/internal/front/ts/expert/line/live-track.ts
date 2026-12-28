@@ -6,7 +6,7 @@
 // a step a loop back happened inside. Each stop is a button that opens the
 // modal of the step in the item's run (live-io), and carries the
 // step's node key and loop (data-node, data-loop) for live-nodes.
-// looprail.track.track(kids, prefix, rec) is the track's HTML.
+// looprail.track.track(kids, prefix, rec) is the track, as an element.
 namespace looprail.track {
   const SLOT = 64;
   const TOP = 20;
@@ -27,11 +27,11 @@ namespace looprail.track {
     x: number;
   }
 
-  export function track(kids: LooprailDesignStep[], prefix: string, rec: looprail.items.Run): string {
+  export function track(kids: LooprailDesignStep[], prefix: string, rec: looprail.items.Run): HTMLElement {
     const M = looprail.items;
     const L = looprail.live;
     const Kit = looprail.kit;
-    const E = looprail.escape.esc;
+    const { el, svg } = looprail.dom;
     const w = kids.length * SLOT;
     const cy = TOP + MINI / 2;
     const at: Record<string, number> = {};
@@ -41,12 +41,12 @@ namespace looprail.track {
       at[c.id] = i;
       return { c, name, cr, st: M.state(cr, name), x: i * SLOT + SLOT / 2 };
     });
-    let svg = '';
+    const ways: SVGElement[] = [];
     stops.forEach((s, i) => {
       if (!i) return;
       const p = stops[i - 1];
       const gone = M.settled(p.st) && s.st !== 'pending';
-      svg += '<path class="rl-tseg' + (gone ? ' is-gone' : '') + '" d="M' + (p.x + MINI / 2 + 2) + ' ' + cy + 'H' + (s.x - MINI / 2 - 2) + '"/>';
+      ways.push(svg('path', { class: 'rl-tseg' + (gone ? ' is-gone' : ''), d: 'M' + (p.x + MINI / 2 + 2) + ' ' + cy + 'H' + (s.x - MINI / 2 - 2) }));
     });
     stops.forEach((s) => {
       if (!s.c.onFail || !(s.c.onFail.to in at) || !s.cr) return;
@@ -56,31 +56,15 @@ namespace looprail.track {
       const x0 = s.x - 3;
       const x1 = t.x + 3;
       const mid = (x0 + x1) / 2;
-      svg +=
-        '<path class="rl-tarc" marker-end="url(#rl-t-arrow-fail)" d="M' +
-        x0 +
-        ' ' +
-        (TOP - 1) +
-        'C' +
-        x0 +
-        ' 3 ' +
-        x1 +
-        ' 3 ' +
-        x1 +
-        ' ' +
-        (TOP - 2) +
-        '"/>' +
-        '<text class="rl-tarc-n" x="' +
-        mid +
-        '" y="9" text-anchor="middle">×' +
-        b.n +
-        (b.more ? '+' : '') +
-        '</text>';
+      ways.push(
+        svg('path', { class: 'rl-tarc', 'marker-end': 'url(#rl-t-arrow-fail)', d: 'M' + x0 + ' ' + (TOP - 1) + 'C' + x0 + ' 3 ' + x1 + ' 3 ' + x1 + ' ' + (TOP - 2) }),
+        svg('text', { class: 'rl-tarc-n', x: mid, y: '9', 'text-anchor': 'middle' }, '\u00d7' + b.n + (b.more ? '+' : '')),
+      );
     });
-    let h = '<span class="rl-track" style="width:' + w + 'px"><svg class="rl-tsvg" width="' + w + '" height="' + (TOP + MINI + 2) + '" aria-hidden="true">' + svg + '</svg>';
+    const out = el('span', { class: 'rl-track', attrs: { style: 'width:' + w + 'px' } }, svg('svg', { class: 'rl-tsvg', width: w, height: TOP + MINI + 2, 'aria-hidden': 'true' }, ways));
     stops.forEach((s) => {
-      let count = '';
-      let inside = '';
+      let count: HTMLElement | null = null;
+      let inside: HTMLElement | null = null;
       let said = s.c.name + ', ' + L.says(s.st, s.cr ? L.until(s.cr.v) : '');
       if (s.c.forEach && s.cr) {
         const cr = s.cr;
@@ -88,49 +72,36 @@ namespace looprail.track {
         const n = M.indices(cr, rail);
         const p = n.filter((i) => M.item(cr, i, rail).status === 'passed').length;
         if (n.length) {
-          count = '<span class="rl-ms-c">' + p + (cr.labels ? '/' + cr.labels.length : '') + '</span>';
+          count = el('span', { class: 'rl-ms-c' }, p + (cr.labels ? '/' + cr.labels.length : ''));
           said += ', ' + p + ' passed' + (cr.labels ? ' of ' + cr.labels.length : '');
         }
       }
       if (s.c.kind === 'looprail' && s.cr) {
         const l = M.loops(s.name + (s.c.forEach ? '[' : '/'), rec);
         if (l.length) {
-          inside = '<span class="rl-ms-loop" aria-hidden="true">↺</span>';
+          inside = el('span', { class: 'rl-ms-loop', attrs: { 'aria-hidden': 'true' } }, '\u21ba');
           said += ', looped back inside';
         }
       }
       const key = 'm|' + s.name + (rec.cur ? '' : '@' + rec.sel);
       const loop = M.loop(s.cr);
       looprail.io.offer(key, () => looprail.io.step(s.c, s.name, s.cr));
-      h +=
-        '<button type="button" class="rl-ms st-' +
-        E(s.st) +
-        (s.st === 'running' || s.st === 'asking' ? ' is-active' : '') +
-        '" style="left:' +
-        (s.x - SLOT / 2) +
-        'px;width:' +
-        SLOT +
-        'px"' +
-        ' data-io="' +
-        E(key) +
-        '" aria-haspopup="dialog" data-node="' +
-        E(s.name) +
-        '"' +
-        (loop === null ? '' : ' data-loop="' + loop + '"') +
-        ' title="' +
-        E(said) +
-        '" aria-label="' +
-        E(said) +
-        '">' +
-        '<span class="rl-ms-at">' +
-        Kit.mini(s.c.kind, MINI) +
-        count +
-        inside +
-        '</span><span class="rl-ms-n">' +
-        E(s.c.name) +
-        '</span></button>';
+      out.append(
+        el(
+          'button',
+          {
+            type: 'button',
+            class: ['rl-ms', 'st-' + s.st, (s.st === 'running' || s.st === 'asking') && 'is-active'],
+            attrs: { style: 'left:' + (s.x - SLOT / 2) + 'px;width:' + SLOT + 'px', 'aria-haspopup': 'dialog', 'aria-label': said },
+            dataset: { io: key, node: s.name, loop },
+            title: said,
+          },
+          el('span', { class: 'rl-ms-at' }, Kit.miniEl(s.c.kind, MINI), count, inside),
+          el('span', { class: 'rl-ms-n' }, s.c.name),
+        ),
+      );
     });
-    return h + '</span>';
+    return out;
   }
 
   // at says where an item's run stands: the step that asks, runs, waits or

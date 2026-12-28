@@ -11,5 +11,5 @@ import "testing"
 // testdata/live-modal.js checks.
 func TestLiveModal(t *testing.T) {
 	browserTest(t)
-	liveScenarioWith(t, "state.toml", "live-state-run.js", "live-modal.js")
+	liveScenarioWith(t, "state.toml", "live-state-run.ts", "live-modal.js")
 }

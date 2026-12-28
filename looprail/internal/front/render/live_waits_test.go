@@ -13,13 +13,19 @@ var fixedSleep = regexp.MustCompile(`setTimeout\([^,]+,\s*[0-9]+\s*\)`)
 
 // The live page's scenarios wait on what a step causes, with until, never
 // with a fixed sleep, which fails on a loaded machine and hides a wait that
-// waits for nothing. Only testdata/live-prelude.js holds timers with a
-// literal delay: until's poll and the requestAnimationFrame stub.
+// waits for nothing: the JavaScript ones of testdata and the strict checks
+// of testdata/checks alike. Only testdata/live-prelude.js holds timers with
+// a literal delay: until's poll and the requestAnimationFrame stub.
 func TestLiveScenariosUseNoFixedSleep(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "live-*.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checks, err := filepath.Glob(filepath.Join(checksDir, "live-*.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, checks...)
 	if len(files) < 2 {
 		t.Fatalf("found %d live scenarios in testdata", len(files))
 	}

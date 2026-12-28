@@ -1,5 +1,5 @@
 // live-modal.js checks the shell of the live page's modals,
-// looprail.modal, on a run of state.toml that live-state-run.js
+// looprail.modal, on a run of state.toml that checks/live-state-run.ts
 // sets: make refuses a modal with no data-el; a modal opens with the page
 // behind inert and not scrolling, focus inside, Tab kept in and focus back
 // once Esc or the scrim closes it; one modal is open at a time; its size,

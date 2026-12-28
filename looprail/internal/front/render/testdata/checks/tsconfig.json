@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "types": [],
+    "rootDir": "../../..",
+    "noEmit": true,
+    "newLine": "lf",
+    "removeComments": true,
+    "noEmitOnError": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": [
+    "**/*.ts",
+    "../../../ts/testkit/**/*.ts",
+    "../test-globals.d.ts",
+    "../../assets/gen/common/*.ts",
+    "../../assets/gen/expert/**/*.ts",
+    "../../../ts/common/capabilities.d.ts",
+    "../../../ts/common/events.d.ts",
+    "../../../ts/common/modal.d.ts",
+    "../../../ts/expert/capabilities.d.ts",
+    "../../../ts/expert/events.d.ts",
+    "../../../ts/expert/core/icons.d.ts",
+    "../../../ts/expert/core/views.d.ts",
+    "../../../ts/expert/page/views.d.ts"
+  ]
+}

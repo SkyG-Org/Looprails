@@ -2,6 +2,7 @@ package render
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,22 +19,69 @@ func liveScenarioWith(t *testing.T, fixture string, scripts ...string) {
 	browseSizes(t, "file://"+liveFile(t, fixture, scripts...), "390,844", "1440,1000")
 }
 
-// The live page holds the run's state views and looprailState answers
+// The live page holds the run's state views and looprail.state answers
 // from them and the design: what each run declares, the tree of the runs,
 // what each step does with state, the history of an entry, what a run of
 // a step saw at its start, and the pieces the other scripts draw, as
-// testdata/live-state.js checks on a run of testdata/looprails/state.toml
-// that testdata/live-state-run.js sets.
+// testdata/checks/live-state.ts checks, in jsdom, on a run of
+// testdata/looprails/state.toml that testdata/checks/live-state-run.ts
+// sets.
 func TestLiveState(t *testing.T) {
-	browserTest(t)
-	liveScenarioWith(t, "state.toml", "live-state-run.js", "live-state.js")
+	liveComponent(t, liveFile(t, "state.toml", "live-state-run.ts", "live-state.ts"), "")
 }
 
-// A looprail that declares no state has looprailState say so, and the
-// page shows nothing of it.
+// A looprail that declares no state has looprail.state say so, and the
+// page shows nothing of it, as testdata/checks/live-state.ts checks, in
+// jsdom.
 func TestLiveStateOfALooprailWithNone(t *testing.T) {
-	browserTest(t)
-	liveScenarioWith(t, "ship.toml", "live-state.js")
+	liveComponent(t, liveFile(t, "ship.toml", "live-state.ts"), "")
+}
+
+// The chips of what a step does with an entry look pressable, with the
+// pointer, and the state file's, which traces nothing, has a dashed
+// border and the default cursor, as state.css styles them: the last of
+// the rules for .lst-chip and its kind's class sets each, as they are of
+// one specificity.
+func TestTheStateChipsLookPressable(t *testing.T) {
+	css, err := os.ReadFile("assets/css/state.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := cssRules(string(css))
+	for _, c := range []struct{ kind, prop, want string }{
+		{"write", "cursor", "pointer"}, {"read", "cursor", "pointer"}, {"back", "cursor", "pointer"},
+		{"file", "cursor", "default"}, {"file", "border-style", "dashed"}, {"back", "border-style", "dashed"},
+		{"write", "border-style", "solid"},
+	} {
+		if got := cascaded(rules, c.prop, ".lst-chip", ".lst-chip-"+c.kind); got != c.want {
+			t.Errorf("the %s chip's %s is %q, want %q", c.kind, c.prop, got, c.want)
+		}
+	}
+}
+
+// cascaded is the value of prop that the last rule of rules with one of
+// selectors, each a lone class, sets, outside every at-rule. A border
+// shorthand sets border-style to its solid, dashed or dotted word.
+func cascaded(rules []cssRule, prop string, selectors ...string) string {
+	got := ""
+	for _, r := range rules {
+		if !slices.ContainsFunc(splitCSSSelectors(r.selector), func(s string) bool { return slices.Contains(selectors, s) }) {
+			continue
+		}
+		for _, d := range r.decls {
+			switch {
+			case d[0] == prop:
+				got = d[1]
+			case prop == "border-style" && d[0] == "border":
+				for _, w := range strings.Fields(d[1]) {
+					if w == "solid" || w == "dashed" || w == "dotted" {
+						got = w
+					}
+				}
+			}
+		}
+	}
+	return got
 }
 
 // isStateSelector says whether sel names one of the pieces of state.css:

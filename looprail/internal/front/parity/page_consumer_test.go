@@ -3,12 +3,14 @@ package parity
 // pageScript is the TypeScript source of the script of the live page that
 // reads the design event itself, from the server's design message, which
 // carries it as it came. stateScript and stateViewScript read the design's
-// state, and detailScript a wait step's settings.
+// state, with stateModelScript, the rules stateScript reads it by, and
+// detailScript a wait step's settings.
 const (
-	pageScript      = "../ts/expert/state/live-design.ts"
-	stateScript     = "../ts/expert/state/live-state.ts"
-	stateViewScript = "../ts/expert/state/live-state-view.ts"
-	detailScript    = "../ts/expert/detail/live-detail.ts"
+	pageScript       = "../ts/expert/state/live-design.ts"
+	stateScript      = "../ts/expert/state/live-state.ts"
+	stateModelScript = "../ts/expert/state/live-state-model.ts"
+	stateViewScript  = "../ts/expert/state/live-state-view.ts"
+	detailScript     = "../ts/expert/detail/live-detail.ts"
 )
 
 // designReaders names, for each field of the design the page consumes that
@@ -22,15 +24,15 @@ var designReaders = map[string]string{
 	"design.state.schema":                  stateScript,
 	"design.steps.state":                   stateScript,
 	"design.steps.state_file":              stateScript,
-	"design.steps.takes":                   stateScript,
-	"design.steps.takes.step":              stateScript,
-	"design.steps.takes.output":            stateScript,
+	"design.steps.takes":                   stateModelScript,
+	"design.steps.takes.step":              stateModelScript,
+	"design.steps.takes.output":            stateModelScript,
 	"design.steps.runs.state":              stateScript,
 	"design.steps.runs.state.name":         stateScript,
 	"design.steps.runs.state.description":  stateViewScript,
 	"design.steps.runs.state.default":      stateScript,
 	"design.steps.runs.state.schema":       stateScript,
-	"design.steps.runs.state_outputs":      stateScript,
+	"design.steps.runs.state_outputs":      stateModelScript,
 	"design.steps.wait":                    detailScript,
 	"design.steps.wait.until":              detailScript,
 	"design.steps.wait.timeout":            detailScript,

@@ -304,118 +304,45 @@ namespace looprail.live {
   // keeps, as the server does.
   const OPLINES = 200;
 
-  const label: Record<string, string> = {
-    asking: 'needs input',
-    waiting: 'waiting for its condition',
-    pending: 'waiting',
-    running: 'running',
-    passed: 'passed',
-    failed: 'failed',
-    skipped: 'skipped',
-  };
-  const order = ['running', 'failed', 'pending', 'passed', 'skipped'];
-
-  // An End is a way a run ends: the mark that leads the tab's text, the
-  // words that start the run bar's, and the shape inside its icon's ring,
-  // one of its own for each, so no end rests on its colour. A shape is an
-  // SVG element and its attributes.
-  interface End {
-    mark: string;
-    head: string;
-    shape: [string, Record<string, string>];
+  // F is looprail.runFormat, what live.js says of the run in words, which
+  // the page carries after this file: it is read only as a message or a
+  // paint comes, never as the page loads.
+  function F(): typeof looprail.runFormat {
+    return looprail.runFormat;
   }
-
-  const ENDS: Record<string, End> = {
-    passed: { mark: '✓', head: 'The run passed', shape: ['path', { d: 'M7 12.5l3.2 3.2L17 9' }] },
-    failed: { mark: '✗', head: 'The run failed', shape: ['path', { d: 'M8 8l8 8M16 8l-8 8' }] },
-    cancelled: {
-      mark: '■',
-      head: 'The run was cancelled',
-      shape: ['rect', { x: '8.5', y: '8.5', width: '7', height: '7', rx: '1', fill: 'currentColor', stroke: 'none' }],
-    },
-    interrupted: { mark: '!', head: 'The run was interrupted', shape: ['path', { d: 'M12 6.5v6.5M12 16.9v.2' }] },
-  };
 
   // again says whether the step view v ran before the run it is on.
   export function again(v: { attempts?: unknown[]; dropped?: number; cut?: number[] } | null | undefined): boolean {
-    return !!v && ((v.attempts || []).length > 0 || !!v.dropped || (v.cut || []).length > 0);
+    return F().again(v);
   }
 
   export function waiting(v: LooprailStepView | null | undefined): boolean {
-    if (!v || v.status !== 'running') return false;
-    const items = v.items || [];
-    if (!items.length) return !!v.wait;
-    const running = items.filter((it) => it.status === 'running');
-    return running.length > 0 && running.every((it) => !!it.wait);
+    return F().waiting(v);
   }
 
   export function waitWords(w: LooprailWaitView): string {
-    const since = w.since ? looprail.format.dayTime(w.since) : '';
-    return 'waiting for: ' + w.description + (since ? ', since ' + since : '');
+    return F().waitWords(w);
   }
 
   export function until(v: LooprailStepView | null | undefined): string {
-    if (!v || !waiting(v)) return '';
-    if (v.wait) return v.wait.until || '';
-    const it = (v.items || []).filter((x) => x.status === 'running' && x.wait)[0];
-    return (it && it.wait && it.wait.until) || '';
+    return F().until(v);
   }
 
   export function waitFacts(w: LooprailWaitView): string[] {
-    return (w.until ? ['until.' + w.until] : []).concat(w.waited ? ['waited ' + w.waited] : [], w.facts || []);
+    return F().waitFacts(w);
   }
 
   export function waitLine(w: LooprailWaitView): string {
-    return [waitWords(w)].concat(w.waited ? ['waited ' + w.waited] : [], w.facts || []).join(' · ');
+    return F().waitLine(w);
   }
 
   export function waitEnd(kind: string | undefined, status: string | undefined, outcome: string | undefined, error: string | undefined): string {
-    if (kind !== 'wait') return '';
-    if (status === 'passed') return 'its condition held';
-    if (status !== 'failed') return '';
-    if (outcome === 'timed_out') return 'it timed out';
-    if (outcome) return '';
-    const first = (error || '').trim().split('\n')[0];
-    return 'its condition failed' + (first ? ': ' + first : '');
+    return F().waitEnd(kind, status, outcome, error);
   }
 
   // elapsed is looprail.format's, for the scripts that call it here.
   export function elapsed(from?: string | number | Date | null, to?: string | number | Date | null): string {
     return looprail.format.elapsed(from, to);
-  }
-
-  // pathOf is the page path of a step or prefix, as ticket/checks for
-  // ticket@1[1]/checks@2/.
-  function pathOf(name: string | null | undefined): string {
-    return String(name || '')
-      .replace(/@\d+/g, '')
-      .replace(/\[\d+\]/g, '')
-      .replace(/\/$/, '');
-  }
-
-  // refParts are the names of a reference, as steps."a b".outputs.x.
-  function refParts(ref: string): string[] {
-    const out: string[] = [],
-      re = /"((?:[^"\\]|\\.)*)"|[^."\s]+/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(ref))) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[0]);
-    return out;
-  }
-
-  // join adds a line to lines, keeping the last most: a thought or message
-  // arrives in chunks, which join the line before them.
-  function join(r: LooprailLiveLine[], line: LooprailLiveLine, most: number): void {
-    const last = r[r.length - 1];
-    const chunk = line.kind === 'thought' || line.kind === 'message';
-    if (chunk && last && last.kind === line.kind && last.item === line.item) last.text = (last.text + line.text).slice(-4000);
-    else r.push({ item: line.item, kind: line.kind, text: line.text });
-    if (r.length > most) r.splice(0, r.length - most);
-  }
-
-  // idOf is a record's identity: its id, else, from a server that sends
-  // none, its prefixed step and seq.
-  function idOf(r: LooprailRecord): string {
-    return r.id ? String(r.id) : r.step + '#' + r.seq;
   }
 
   // Store holds the run's views as its messages make them, with no page
@@ -506,18 +433,11 @@ namespace looprail.live {
     // and failed otherwise. It is '' while the run goes, and once looprail
     // stopped following it with no exit.
     end(): string {
-      if (!this.over || this.run.exit == null) return '';
-      if (this.run.end && Object.prototype.hasOwnProperty.call(ENDS, this.run.end)) return this.run.end;
-      return this.run.exit === 0 ? 'passed' : 'failed';
+      return F().endOf(this.run, this.over);
     }
 
     says(status: string, on?: string): string {
-      if (this.end()) {
-        if (status === 'pending') return 'not run';
-        if (status === 'running') return 'stopped';
-      }
-      if (status === 'waiting' && on) return 'waits on ' + on;
-      return label[status] || status;
+      return F().says(status, !!this.end(), on);
     }
 
     executions(path: string): LooprailStepView[] {
@@ -541,7 +461,7 @@ namespace looprail.live {
       const pre = last ? name.slice(0, name.lastIndexOf('/') + 1) : path.indexOf('/') < 0 ? '' : null;
       if (pre === null) return null;
       return (ref: string) => {
-        const p = refParts(ref);
+        const p = F().refParts(ref);
         let from: Record<string, unknown> | null | undefined = null;
         if (p[0] === 'inputs' && p.length === 2) from = (this.run.inputs || {})[pre];
         else if (p[0] === 'steps' && p[2] === 'outputs' && p.length === 4) {
@@ -558,7 +478,7 @@ namespace looprail.live {
     // beside is the latest execution of the step name in the run of the
     // looprail prefix pre names.
     private beside(pre: string, name: string): LooprailStepView | null {
-      const x = this.executions(pathOf(pre + name)).filter((v) => {
+      const x = this.executions(F().pathOf(pre + name)).filter((v) => {
         const n = v.name || '';
         return n.indexOf(pre) === 0 && n.indexOf('/', pre.length) < 0;
       });
@@ -574,7 +494,7 @@ namespace looprail.live {
       const execs = this.executions(path);
       if (execs.some(waiting) && !execs.some((v) => v.status === 'running' && !waiting(v))) return 'waiting';
       const states = execs.map((v) => v.status);
-      for (const st of order) if (states.indexOf(st) >= 0) return st;
+      for (const st of F().order) if (states.indexOf(st) >= 0) return st;
       // A step of the child of a looprail step that was skipped never runs.
       const up = path.lastIndexOf('/');
       return up > 0 && this.status(path.slice(0, up)) === 'skipped' ? 'skipped' : null;
@@ -622,10 +542,10 @@ namespace looprail.live {
       const v = this.steps.get(name);
       if (!v || !line) return;
       if (line.kind === 'tool' && line.text.indexOf('call: ') === 0) v.tools = (v.tools || 0) + 1;
-      join(v.recent || (v.recent = []), line, 80);
+      F().joinLine(v.recent || (v.recent = []), line, 80);
       if (line.item !== undefined && line.item !== null) {
         const by = v.lines || (v.lines = {});
-        join(by[line.item] || (by[line.item] = []), line, 40);
+        F().joinLine(by[line.item] || (by[line.item] = []), line, 40);
       }
       this.hooks.touch(v.path);
     }
@@ -698,7 +618,7 @@ namespace looprail.live {
     // was handed on before.
     private record(r: LooprailRecord | null | undefined): void {
       if (!r) return;
-      const id = idOf(r);
+      const id = F().idOf(r);
       if (this.handed.has(id)) return;
       this.handed.add(id);
       if (this.handed.size > IDS) {
@@ -715,7 +635,7 @@ namespace looprail.live {
     // follow a gap, so the page holds every record only from its oldest.
     private seed(list: LooprailRecord[]): void {
       const full = list.length >= KEPT,
-        met = list.some((r) => this.handed.has(idOf(r)));
+        met = list.some((r) => this.handed.has(F().idOf(r)));
       if (this.begun === null) this.begun = full ? Date.parse(list[0].at) || 0 : 0;
       else if (full && !met) this.begun = Date.parse(list[0].at) || this.begun;
       list.forEach((r) => this.record(r));
@@ -729,10 +649,10 @@ namespace looprail.live {
       const had = held ? held.get(s.key) : this.states.get(s.key);
       this.states.set(s.key, s);
       if (had && JSON.stringify(had) === JSON.stringify(s)) return;
-      this.hooks.touch(pathOf(s.prefix));
+      this.hooks.touch(F().pathOf(s.prefix));
       const entries = s.entries || {};
       Object.keys(entries).forEach((e) => {
-        (entries[e].writers || []).forEach((w) => this.hooks.touch(pathOf(w)));
+        (entries[e].writers || []).forEach((w) => this.hooks.touch(F().pathOf(w)));
       });
       this.hooks.state(s, !had);
     }
@@ -896,7 +816,7 @@ namespace looprail.live {
     if (end) document.body.dataset.end = end;
     else delete document.body.dataset.end;
     if (end && store.watched) document.body.classList.add('ending');
-    if (looprail.page) looprail.page.tabLead(end ? ENDS[end].mark + ' ' + end : '');
+    if (looprail.page) looprail.page.tabLead(end ? F().ends[end].mark + ' ' + end : '');
   }
 
   // Bar is the run bar and the parts of it the page paints.
@@ -926,12 +846,6 @@ namespace looprail.live {
     playFrom = 0,
     playTimer = 0,
     playDue = 0;
-  // PLAYS is how the animated icons step while the tab shows, in frames a
-  // second, and the frames a hidden tab steps through at 1 a second, made
-  // to read at that rate: the pupil a quarter turn at a time, the bot
-  // shrinking every other second.
-  const PLAYS: Record<string, { fps: number; hidden: number[] }> = { running: { fps: 4, hidden: [0, 2, 4, 6] }, waiting: { fps: 4, hidden: [0, 1] } };
-
   // flush paints what changed. Before the page's scripts start, as while
   // the run offers to update its file and has no design yet, it paints
   // only the run bar and what onBefore registered.
@@ -1031,14 +945,7 @@ namespace looprail.live {
   // runTime is how long the run has gone: from its first step's start to
   // now, or to its last step's end once it is over.
   function runTime(): string {
-    let from = Infinity,
-      to = -Infinity;
-    store.steps.forEach((v) => {
-      if (v.started) from = Math.min(from, new Date(v.started).getTime());
-      if (v.finished) to = Math.max(to, new Date(v.finished).getTime());
-    });
-    if (from === Infinity) return '';
-    return looprail.format.elapsed(from, store.over ? Math.max(from, to) : null);
+    return F().took(store.steps.values(), store.over);
   }
 
   // paintWhere paints the header's identity: the run's title, once a
@@ -1080,112 +987,9 @@ namespace looprail.live {
     });
   }
 
-  // A Meter is a limit that caps, as the run bar shows it: its key, its
-  // name without the agent. prefix, its slots in use and waiting, and
-  // whether it is saturated (full, or with a step waiting) or idle.
-  interface Meter {
-    key: string;
-    name: string;
-    used: number;
-    max: number;
-    waiting: number;
-    full: boolean;
-    idle: boolean;
-  }
-
-  // meters are the limits that cap, as the run bar's meters: the saturated
-  // first, then by name, so the order holds still while nothing fills or
-  // empties.
-  function meters(ls: Record<string, LooprailLimitView>): Meter[] {
-    return Object.keys(ls || {})
-      .filter((k) => ls[k] && (ls[k].max || 0) > 0)
-      .map((k) => {
-        const l = ls[k],
-          max = l.max || 0,
-          used = l.in_use || 0,
-          waiting = l.waiting || 0;
-        return { key: k, name: k.indexOf('agent.') === 0 ? k.slice(6) : k, used, max, waiting, full: used >= max || waiting > 0, idle: used === 0 && waiting === 0 };
-      })
-      .sort((a, b) => (b.full ? 1 : 0) - (a.full ? 1 : 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  }
-
-  // A stat group of the run bar is { label, parts }: parts each a list of
-  // [text, class] pieces. part is one value and its word.
-  type Piece = [string, string];
-  interface Group {
-    label: string;
-    parts: Piece[][];
-  }
-
-  function part(n: string, word: string): Piece[] {
-    return [
-      [n, 'sn'],
-      [' ' + word, 'sw'],
-    ];
-  }
-
-  function tokens(t: LooprailTokens | null): Piece[][] {
-    if (!t) return [];
-    const count = looprail.kit.count;
-    const parts: Piece[][] = [];
-    if (t.in || t.out) parts.push(part(count(t.in), 'in'), part(count(t.out), 'out'));
-    // A cut-off turn's harness reported no spend, which the counts leave out.
-    if (t.unknown) parts.push(t.in || t.out ? part('+', 'unknown') : part('unknown', '(cut off)'));
-    if (t.context) parts.push(part(count(t.context), 'ctx'));
-    return parts;
-  }
-
-  // code is what the agents changed and read, as the CODE group shows it.
-  function code(c: LooprailChanges | undefined): Piece[][] {
-    if (!c) return [];
-    const parts: Piece[][] = [
-      [
-        ['+' + (c.added || 0), 'add'],
-        [' −' + (c.removed || 0), 'del'],
-      ],
-    ];
-    if (c.files_edited) parts.push(part(String(c.files_edited), 'edited'));
-    parts.push(part(String(c.files_read || 0), 'read'));
-    return parts;
-  }
-
-  // groups are the stat groups of the run bar's Slots & totals: the tokens
-  // and what the agents changed, each left out when it has nothing. The
-  // status bar's progress bar shows the steps.
-  function groups(t: LooprailTokens | null, c: LooprailChanges | undefined): Group[] {
-    const out: Group[] = [];
-    const tk = tokens(t),
-      cd = code(c);
-    if (tk.length) out.push({ label: 'tokens', parts: tk });
-    if (cd.length) out.push({ label: 'code', parts: cd });
-    return out;
-  }
-
-  // summed is what Slots & totals says on one line while it is folded:
-  // the slots in use of those there are, the context, or else the tokens
-  // in and out, and the code added and removed.
-  function summed(ms: Meter[], t: LooprailTokens | null, c: LooprailChanges | undefined): Piece[] {
-    const out: Piece[] = [];
-    const used = ms.reduce((n, m) => n + m.used, 0),
-      max = ms.reduce((n, m) => n + m.max, 0);
-    if (max) out.push([String(used), 'sn'], ['/' + max + ' busy', 'sw']);
-    const count = looprail.kit.count;
-    if (t && (t.context || t.in || t.out)) {
-      if (out.length) out.push([' · ', 'sw']);
-      out.push(t.context ? [count(t.context), 'sn'] : [count(t.in + t.out), 'sn'], [t.context ? ' ctx' : ' tok', 'sw']);
-    }
-    if (c) {
-      if (out.length) out.push([' · ', 'sw']);
-      out.push(['+' + (c.added || 0), 'add'], [' −' + (c.removed || 0), 'del']);
-    }
-    return out;
-  }
-
-  function changes(c: LooprailChanges | undefined): string {
-    if (!c) return '';
-    const edited = c.files_edited ? c.files_edited + (c.files_edited === 1 ? ' file edited, ' : ' files edited, ') : '';
-    return '+' + c.added + ' -' + c.removed + ', ' + edited + c.files_read + (c.files_read === 1 ? ' file read' : ' files read');
-  }
+  type Meter = looprail.runFormat.Meter;
+  type Group = looprail.runFormat.Group;
+  type Piece = looprail.runFormat.Piece;
 
   // meterEl is one meter of the run bar: its name, a thin bar of its slots
   // in use, used/max and a +N badge while steps wait. A screen reader
@@ -1245,53 +1049,6 @@ namespace looprail.live {
     b.stats.hidden = !gs.length;
   }
 
-  // tally counts the steps by state, and adds up their tokens. Once the
-  // run ended, a step still running counts as stopped and one still
-  // pending as notrun.
-  function tally(end: boolean): { n: Record<string, number>; t: LooprailTokens | null } {
-    const n: Record<string, number> = {};
-    let t: LooprailTokens | null = null;
-    store.steps.forEach((v) => {
-      const st = (end && v.status === 'running' ? 'stopped' : end && v.status === 'pending' ? 'notrun' : v.status) ?? 'undefined';
-      n[st] = (n[st] || 0) + 1;
-      if (v.tokens)
-        t = {
-          in: (t ? t.in : 0) + (v.tokens.in || 0),
-          out: (t ? t.out : 0) + (v.tokens.out || 0),
-          context: (t ? t.context || 0 : 0) + (v.tokens.context || 0),
-          unknown: (t ? !!t.unknown : false) || !!v.tokens.unknown,
-        };
-    });
-    return { n, t };
-  }
-
-  // waits are the wait steps, and items, of the latest loops that wait on
-  // their condition, each in words with the time left of its timeout,
-  // apart from the answers the run waits for: no person answers them.
-  function waits(): string[] {
-    const out: string[] = [];
-    const said = (w: LooprailWaitView) => waitWords(w) + (w.left ? ', ' + w.left + ' left' : '');
-    store.steps.forEach((v) => {
-      if (v.earlier) return;
-      if (v.wait) out.push((v.shown || v.name) + ' ' + said(v.wait));
-      for (const it of v.items || []) if (it.wait) out.push((v.shown || v.name) + ' item ' + (it.index + 1) + ' ' + said(it.wait));
-    });
-    return out;
-  }
-
-  // named are the steps of the latest loops in status, by name, as a
-  // phrase: step a, steps a and b, or the first three and how many more.
-  function named(status: string): string {
-    const ns: string[] = [];
-    store.steps.forEach((v) => {
-      if (!v.earlier && v.status === status) ns.push(v.shown || v.name || '');
-    });
-    if (!ns.length) return '';
-    if (ns.length === 1) return 'step ' + ns[0];
-    const shown = ns.length > 3 ? ns.slice(0, 3).concat([ns.length - 3 + ' more']) : ns;
-    return 'steps ' + shown.slice(0, -1).join(', ') + ' and ' + shown[shown.length - 1];
-  }
-
   const SVG = 'http://www.w3.org/2000/svg';
 
   function svgEl(tag: string, attrs: Record<string, string>): SVGElement {
@@ -1303,7 +1060,7 @@ namespace looprail.live {
   // endIcon is the icon of the end: a ring with the end's own shape in it.
   function endIcon(end: string): SVGElement {
     const s = svgEl('svg', { class: 'endicon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' });
-    s.append(svgEl('circle', { cx: '12', cy: '12', r: '10' }), svgEl(...ENDS[end].shape));
+    s.append(svgEl('circle', { cx: '12', cy: '12', r: '10' }), svgEl(...F().ends[end].shape));
     return s;
   }
 
@@ -1334,23 +1091,21 @@ namespace looprail.live {
   // as they ended and the changes. The badge and the words are drawn again
   // only when they change, so a screen reader hears the end once.
   function paintEnd(b: Bar, end: string): void {
-    const run = store.run,
-      tl = tally(true);
-    paintParts(b, [], groups(tl.t, run.changes), summed([], tl.t, run.changes));
+    const f = F(),
+      run = store.run,
+      tl = f.tally(store.steps.values(), true);
+    paintParts(b, [], f.groups(tl.t, run.changes), f.summed([], tl.t, run.changes));
     const badge = 'runstate is-end end-' + end;
     if (b.pill.className !== badge || b.pill.textContent !== end) {
       b.pill.className = badge;
       b.pill.replaceChildren(endIcon(end), document.createTextNode(end));
     }
-    const failed = named('failed'),
-      stopped = named('running');
+    const failed = f.named(store.steps.values(), 'failed'),
+      stopped = f.named(store.steps.values(), 'running');
     const key = JSON.stringify([end, run.exit, run.verdict || '', failed, stopped, run.resume || '', run.kept || '', isGone]);
     if (key === shownEnd) return;
     shownEnd = key;
-    let why = run.verdict || '';
-    if (end === 'failed' && failed) why = failed + ' failed';
-    else if (end !== 'passed' && stopped) why += (why ? ' ' : '') + 'while ' + stopped + ' ran';
-    b.text.replaceChildren(ENDS[end].head + ', exit ' + run.exit + (why ? ': ' + why : '') + '.');
+    b.text.replaceChildren(f.endWords(end, run, failed, stopped));
     if (run.resume) b.text.append(' To continue it, run ', el('code', '', run.resume), ' ', copyButton(run.resume));
     if (run.kept) b.text.append(' ' + run.kept);
     if (isGone) b.text.append(' ' + GONE);
@@ -1387,7 +1142,7 @@ namespace looprail.live {
       b.pill.className = 'runstate st-pending';
       b.pill.textContent = 'not followed';
       b.text.textContent = (run.verdict || 'looprail stopped following the run') + '.';
-      if (run.changes) b.text.append(' Changes: ' + changes(run.changes) + '.');
+      if (run.changes) b.text.append(' Changes: ' + F().changes(run.changes) + '.');
       if (run.resume) b.text.append(' To continue it, run ', el('code', '', run.resume));
       if (isGone) b.text.append(' ' + GONE);
       paintParts(b, [], [], []);
@@ -1396,45 +1151,26 @@ namespace looprail.live {
     const idle = run.state === 'running' && !!run.idle;
     b.pill.className = 'runstate st-' + (run.pause ? 'asking' : idle ? 'waiting' : run.state === 'running' ? 'running' : 'pending');
     b.pill.textContent = run.pause || (idle ? 'waiting' : run.state);
-    const tl = tally(false),
+    const f = F(),
+      tl = f.tally(store.steps.values(), false),
       notes: string[] = [],
       waiting = store.open.size;
-    const ms = meters(store.limits),
-      gs = groups(tl.t, run.changes);
+    const ms = f.meters(store.limits),
+      gs = f.groups(tl.t, run.changes);
     if (run.pause === 'pausing') notes.push('pausing: the running steps finish, and no new step starts');
     else if (run.pause === 'paused') notes.push('paused: no step runs until the run is resumed');
     if (waiting) notes.push(waiting === 1 ? 'the run waits for an answer' : 'the run waits for ' + waiting + ' answers');
-    notes.push(...waits());
+    notes.push(...f.waits(store.steps.values()));
     if (!notes.length && !ms.length && !gs.length) notes.push('The run is starting.');
     b.text.textContent = notes.join(' · ');
     b.text.hidden = !notes.length;
-    paintParts(b, ms, gs, summed(ms, tl.t, run.changes));
+    paintParts(b, ms, gs, f.summed(ms, tl.t, run.changes));
   }
 
-  // runIcon names the tab's icon for the run: its end, passed, failed,
-  // cancelled or interrupted, once it ended with an exit, '' for the bot
-  // while the page is not connected, looprail stopped following it or no
-  // run event came, waiting while a request is open, a person has it
-  // pausing or paused or it waits only on wait steps, else running.
+  // runIcon names the tab's icon for the run, as looprail.runFormat
+  // picks it.
   function runIcon(): string {
-    const end = store.end();
-    if (end) return end;
-    if (store.over || !connected || !store.ran) return '';
-    return store.open.size || store.run.pause || store.run.idle ? 'waiting' : 'running';
-  }
-
-  // play is how the tab's icon named name steps, or null when it holds
-  // still: running steps while the run goes, waiting only while a request
-  // is open, not while a person has the run paused. Both step also when
-  // the system asks for reduced motion: the icon sits outside the page, is
-  // 16 px and moves at most 4 times a second. A hidden tab steps through
-  // its own frames at 1 a second.
-  function play(name: string): { key: string; frames: string[]; seq: number[]; fps: number } | null {
-    const frames = (looprail.frames || {})[name],
-      p = PLAYS[name];
-    if (!p || !frames || !frames.length || (name === 'waiting' && !store.open.size)) return null;
-    if (document.hidden) return { key: name + ' hidden', frames, seq: p.hidden, fps: 1 };
-    return { key: name, frames, seq: frames.map((_f, i) => i), fps: p.fps };
+    return F().runIcon({ end: store.end(), over: store.over, connected, ran: store.ran, open: store.open.size, pause: store.run.pause, idle: store.run.idle });
   }
 
   // paintIcon sets the tab's icon, only when it changes, so the browser
@@ -1448,7 +1184,7 @@ namespace looprail.live {
     if (!favicon) return;
     const icons = looprail.icons || {},
       name = runIcon();
-    const p = play(name),
+    const p = F().play(name, (looprail.frames || {})[name], store.open.size, document.hidden),
       now = performance.now();
     let href = (name && icons[name]) || bot;
     if (p) {
@@ -1456,9 +1192,9 @@ namespace looprail.live {
         playing = p.key;
         playFrom = now;
       }
-      const k = Math.floor(((now - playFrom) * p.fps) / 1000),
-        due = playFrom + ((k + 1) * 1000) / p.fps;
-      href = p.frames[p.seq[k % p.seq.length]];
+      const at = F().frame(p, playFrom, now),
+        due = at.due;
+      href = at.href;
       if (!playTimer || due !== playDue) {
         clearTimeout(playTimer);
         playDue = due;

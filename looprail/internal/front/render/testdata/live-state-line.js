@@ -4,7 +4,7 @@
 // On a looprail that declares no state, rows.toml, whose looprail steps
 // declare none either, no chip, pip, Its state button or bar shows.
 //
-// On state.toml, fed live-state-run.js: the chips of each stop before any
+// On state.toml, fed checks/live-state-run.ts: the chips of each stop before any
 // step ran, what it references only; the write chips once the state views
 // come; the pips of the small nodes of each item row, a count where that
 // run changed the state and a ring where it only reads; the Its state

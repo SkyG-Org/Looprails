@@ -10,7 +10,7 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `simple/` | The Simple page, with its `tsconfig.json`. |
 | `linemap/` | The line map page, with its `tsconfig.json`: one script per subject, each adding to `looprail.linemap`, such as `data.ts`, `layout.ts`, `map.ts`, `spotlight.ts`, `card.ts` (the full card), `source.ts`, `syntax.ts`, `trail.ts` (the trail of a dive), `state-page.ts`, `setup-page.ts` and `app.ts`. |
 | `mcpapp/` | The MCP app (`ui://looprail/runs` and `ui://looprail/run`), with its `tsconfig.json`: `model.ts` (pure JSON-RPC/payload/draft helpers) and `app.ts` (`postMessage` transport and typed DOM views under `looprail.mcpapp`). |
-| `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. |
+| `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. An area's pure rules are a module of their own beside the script that draws, with its `*.test.ts`: `core/live-format.ts` (`looprail.runFormat`, the run bar's words and the tab's icon), `records/live-records-model.ts` (`looprail.recordsModel`, the loop paths, folds, joins, summaries and search queries) and `state/live-state-model.ts` (`looprail.stateModel`, the state's keys, tree, history and the State view's lines). `live-format.js` loads after `live.js`, which reads it only when it paints. |
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
 | `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled on demand into temp folders by `internal/browsertest` rather than stamped into page packs. |
@@ -38,7 +38,7 @@ The types several scripts read are hand-written `.d.ts` files beside them, which
 Each page file is a script, not a module, and puts what it exports in a namespace under one root, `looprail`: `looprail.format`, `looprail.lineFit`. A page carries its scripts one after another, and each adds its namespace to the one `looprail` global. Browser check helpers in `testkit/` use their own `looprailTest` namespace so they never clash with `looprail`.
 
 - Each file of `common/` and `expert/` declares one namespace, `looprail.<name>`, named for what it does, with no `live` prefix: `live-control.ts` is `looprail.control`, `live-answer.ts` `looprail.answer`, `page/line.ts` `looprail.pageLine`. Two files may add to one namespace, as `page/design.ts` and `state/live-design.ts` do to `looprail.design`, but one file opens it once.
-- A script builds its elements with `looprail.dom` (`common/dom.ts`): `el(tag, attrs, ...children)` makes an element, its properties, classes, `dataset`, attributes, style and listeners typed by its tag, and writes every string child as text; `frag(...children)` makes a fragment, so a part is drawn in one repaint with `replaceChildren(frag(...))`. Nothing it is given is parsed as markup, so it needs no escape. `looprail.markup` is left for HTML a server or markdown-it rendered, and for the markup and SVG the views still build as strings ([the lint](../lint/README.md)).
+- A script builds its elements with `looprail.dom` (`common/dom.ts`): `el(tag, attrs, ...children)` makes an element, its properties, classes, `dataset`, attributes, style and listeners typed by its tag, and writes every string child as text; `frag(...children)` makes a fragment, so a part is drawn in one repaint with `replaceChildren(frag(...))`. Nothing it is given is parsed as markup, so it needs no escape. `svg(tag, attrs, ...children)` makes an SVG element the same way, and `looprail.kit.miniEl`, `iconEl` and `defsEl` draw a kind's pictures as nodes, the twins of the strings `mini`, `icon` and `defs`, which `common/kit-pictures.test.ts` holds to serialize alike. `looprail.markup` is left for HTML a server or markdown-it rendered, and for the markup the trail, the notes, the line map and the Line's SVG rail still build as strings ([the lint](../lint/README.md)).
 - `looprail.dom` narrows what the DOM gives, so a script asks rather than casts: `asElement(x, Kind?)`, `asInput`, `target(e)`, `closest`, `one` and `all` give elements of a type, `data(e, key)` a data- attribute as a string, and `isRecord` says a value is a plain object.
 
 - `tsc` 7, which the dev shell pins at 7.0.2, has no `amd` or `system` for `--module`, so the files cannot be modules joined by a loader.
@@ -89,13 +89,13 @@ The Simple page's own script only swaps in the HTML the server draws, so the hel
 
 | The Expert page's helper | Its work on the Simple page | What holds the two alike |
 | ------------------------ | --------------------------- | ------------------------ |
-| `key`, `parent` and `inside` of `expert/records/live-records.ts`, the loop paths | The `progress` package, which builds the tree of loop paths, and `crumb` in `web/simple/view.go` | The replay tests of `web/simple` |
+| `key`, `parent` and `inside` of `expert/records/live-records-model.ts`, which `live-records.ts` gives on, the loop paths | The `progress` package, which builds the tree of loop paths, and `crumb` in `web/simple/view.go` | The replay tests of `web/simple` |
 | `values.ts`: `secret`, the mask | `SecretName` and `Mask` in `render/json.go` | `TestDetailsFollowTheSharedRules` |
 | `json.ts`: `value`, `lineOf`, `long`, `text`, `clip`, `words`, `summary`, `holds`, `bounded`, the value component | `Value`, `ValueLineOf`, `ValueLong`, `ValueTextOf`, `Words`, `Summary`, `Holds` and `Bounded` in `render/value.go` and `text.Clip`, the same markup, for the Run details card, the header's inputs, the Steps panel, `render/rows.go` and `render/model.go`. `json.js` opens a chip's viewer on every page | `json.test.ts` and `TestJSONFollowsTheSharedCases`, over `common/json.cases.json` |
 | `json.ts`: `html`, `hide`, `parse`, a value whole as a tree | `JSON`, `HideJSON` and `ParseJSON` in `render/json.go`, the same markup. No page draws a tree on the server now: the viewer draws its tree in the browser with `html` | The same |
 | `live-chips.ts`: `relative` and `runId`, the header's relative paths and run id | `relative` and `runID` in `web/simple/head.go`. The head sends each path chip's relative path in `data-rel`, so the Simple page's script computes neither | `live-chips.test.ts` and `TestTheHeaderShowsPathsAsTheExpertPageDoes`, over `common/head.cases.json` |
 | `markdown.prose`, the rule `expert/detail/live-detail.ts` renders an agent's output by | `prose` in `web/simple/md.go`, which an agent step's Output in the Steps panel uses | Nothing |
-| `kit.count`, the run bar's token counts | `count` in `web/simple/runbar.go`, with the meters, totals and folded line of `meters`, `tokens`, `code` and `summed` in `expert/core/live.ts` | `TestCountWritesNumbersAsTheExpertPage` and `TestTheRunBarShowsTheSlotsAndTotals` in `web/simple` |
+| `kit.count`, the run bar's token counts | `count` in `web/simple/runbar.go`, with the meters, totals and folded line of `meters`, `tokens`, `code` and `summed` in `expert/core/live-format.ts` | `TestCountWritesNumbersAsTheExpertPage` and `TestTheRunBarShowsTheSlotsAndTotals` in `web/simple` |
 | `kit.short` | None: the Simple page shows no short path | Nothing |
 | The labels, sections and classes of `expert/detail/live-detail.ts` and `expert/line/live-io.ts` | `web/simple/steps.go` and the `detail` template of `web/simple/assets/page.html.tmpl` | `TestTheStepsPanelReadsAsTheExpertPage` |
 
@@ -148,6 +148,34 @@ The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.jso
 - The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
 - [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
 
+### The Expert page's scenarios
+
+A scenario of the Expert page is a strict TypeScript check of `render/testdata/checks/`, on `testkit/`, which `internal/browsertest` compiles once per test binary. `checks/prelude.d.ts` types what `render/testdata/live-prelude.js`, which runs first on a live page in place of the server, gives it, such as `check`, `until`, `send`, `push` and `pass`. Each check is one IIFE, since the checks compile as one program.
+
+- `testScript` in `render/live_test.go` puts a check in a page's head, and `liveFile` takes one by its name, `live-core.ts`, beside the scripts of `testdata/` that are still JavaScript.
+- `liveComponent` runs such a page in jsdom, by `expert/core/scenario/scenario.component.ts`, at each width it is given and with a query in its address: the scenario passes once it marks the body `data-test="passed"`. Each Go test runs its own, so a scenario keeps its test's name.
+- A scenario that measures no layout runs only there. What only a browser can measure, a fit at a width, an overflow or real focus order, stays in a slim Chromium test that runs the same check, or in a Go test that reads the CSS.
+- A check that also runs in Chromium guards what it measures with the page's `data-component`, which only the jsdom window sets.
+- `live-state-run.ts` is no scenario: it sets `window.testStateRun` and `window.testStates`, typed by `checks/state.d.ts`, for the state scenarios after it, and for `live-modal.js` and `live-state-line.js`. `internal/cli`'s `TestStatusWebPageDrawsTheRecordedStateRun` runs `live-state-io.ts` and `live-state-view.ts` on the page `status --web` serves.
+
+| Check | Its tests in jsdom | What stays in Chromium or in a CSS test |
+| --- | --- | --- |
+| `live-core.ts` | `TestLiveCore` | Nothing |
+| `live-records.ts` | `TestLiveRecords` | Nothing |
+| `live-loops.ts`, `live-loops-line.ts` | `TestLiveLoops` | Nothing |
+| `live-rows.ts` | `TestLiveRows` | `TestLiveRowsRail`, `live-rows-rail.ts`: the rail's unused and taken on_fail paths, which the Line draws from layout |
+| `live-nodes.ts`, `live-node-param.ts` | `TestLiveNodes`, `TestLiveOpensTheNodeOfItsAddress` | `TestLiveNodesReveal`, `live-nodes-reveal.ts`: an opened node scrolls into view |
+| `live-detail.ts` | `TestLiveDetail`, `TestLiveDetailItems` | `TestLiveDetailInTheBrowser`: the feed's scroll, the question under Answer and contrast. `TestTheQuestionTakesARowOfItsOwn` holds the question's CSS |
+| `live-elements.ts` | `TestLiveElementsAreFoundByTheirName` | Nothing |
+| `live-favicon.ts` | `TestLiveFaviconFollowsTheRun`, on the fake clock | Nothing |
+| `setup.ts`, `live-setup.ts` | `TestSetupInTheBrowser`, `TestLiveSetup` | `TestTheSetupCardKeepsItsFolderAndChipsInIt` and `TestTheSetupShowsInPlaceOfTheLine` hold the CSS |
+| `page.ts` | `TestPageInTheBrowser` | `TestPageLayoutInTheBrowser`: colours, the return paths, the steps panel's fit and the saved look on reload |
+| `live-state.ts` | `TestLiveState`, `TestLiveStateOfALooprailWithNone` | `TestTheStateChipsLookPressable` holds the chips' cursor and border |
+| `live-state-history.ts` | `TestLiveStateViewTruncatedHistory` | Nothing |
+| `live-state-view.ts` | `TestLiveStateViewOfALooprailWithNone` | `TestLiveStateView`, at 390, 820 and 1440: focus, themes, stacking, overflow, back and reload |
+| `live-state-io.ts` | `TestLiveStateIO`, `TestLiveStateIOOfAnAgentStep`, `TestLiveStateIOOfALooprailWithNone` | `TestLiveStateIOReadsInBothThemes`: contrast and overflow |
+| `live-state-render.ts` | `TestThePageDrawsTheStateAsTheLivePage` | Nothing |
+
 ### Replaying a reduction
 
 Set `LOOPRAIL_BROWSER_REPLAY` to a comma-separated list for one uncached run. Each name adds its Chromium assertions while the component proof and the other groups keep running. For example, from the dev shell run
@@ -156,7 +184,7 @@ Set `LOOPRAIL_BROWSER_REPLAY` to a comma-separated list for one uncached run. Ea
 LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Components)$' ./internal/front/render
 ```
 
-- The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
+- The Expert groups are `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently. Core, Records and State history have no group: they run in jsdom alone.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
 - The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
 
@@ -209,17 +237,17 @@ The browser cases are in `web/simple/page_test.go`. The replacements are in `sim
 
 #### Expert
 
-The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Records, Trail and Keys, `state.toml` for history and `ship.toml` for the other cases. Trail and Keys run at both widths.
+The original cases are in `render/testdata/`. `TestLiveComponents` uses `rows.toml` for Trail and Keys, at both widths, and `ship.toml` for the other cases. Core, Records and State history are now scenarios of `render/testdata/checks/` that their own tests run in jsdom alone, as above, so their Chromium assertions are gone.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
-| `live-core.js`, replace one execution at a shared path | Core, status and execution count | Snapshot, item paths and reconnect | Keep running status at docs/stale. Both failed. |
-| `live-records.js`, joins and input paths | Records, plan, item and canary | Snapshot, folds, updates and reconnect | Review, join paths with !. Both failed on canary. |
-| `live-records.js`, newest three, parent rollup and retry summary | Records, burst and summaries | Live row delivery | Review, keep two rows or break the summary separator. Both failed on each fault. |
-| `live-records.js`, search filter, count, pages, cursor and error | Records, search client | Reconnect snapshot | Drop the before cursor. Both failed on page one. |
-| `live-records.js`, fetched rows, late count and retention | Records, latest and held | No repaint, reconnect hands on only new records | Allow stale replacement. Both failed when the older row displaced canary. |
-| `live-state-history.js`, tied changes | State history, counts and last value | Visible truncation and lag | Drop the second change at one tick. Both saw ten instead of eleven. |
-| `live-state-history.js`, eviction after 50,000 records | State history, missing count and window | Visible truncated history | Review, double the page limit. Both failed on missing truncation. |
+| `live-core.js`, replace one execution at a shared path | `TestLiveCore`, `checks/live-core.ts` in jsdom | None, removed | Keep running status at docs/stale. Both failed. |
+| `live-records.js`, joins and input paths | `TestLiveRecords`, `checks/live-records.ts` in jsdom | None, removed | Review, join paths with !. Both failed on canary. |
+| `live-records.js`, newest three, parent rollup and retry summary | The same | None, removed | Review, keep two rows or break the summary separator. Both failed on each fault. |
+| `live-records.js`, search filter, count, pages, cursor and error | The same | None, removed | Drop the before cursor. Both failed on page one. |
+| `live-records.js`, fetched rows, late count and retention | The same | None, removed | Allow stale replacement. Both failed when the older row displaced canary. |
+| `live-state-history.js`, tied changes | `TestLiveStateViewTruncatedHistory`, `checks/live-state-history.ts` in jsdom | None, removed | Drop the second change at one tick. Both saw ten instead of eleven. |
+| `live-state-history.js`, eviction after 50,000 records | The same | None, removed | Review, double the page limit. Both failed on missing truncation. |
 | `live-trail.js`, quiet items, grouping and bound after expansion | Trail, fold and expand | Grouping, scrolling, raw value dialog and initial bound | Reverse groups or raise the budget to 600. Both failed. Review phone expansion exposed 500 browser and 498 component rows. |
 | `live-keys.js`, bracket movement | Keys, next and previous episode | Search, G, scrolling and dispatch | Review, reverse the ] direction. Both failed on the first episode move. Both also caught G going to row zero. |
 | `live-requests.js`, c2 Start over | `requests/ship.component.js`, checkpoint | c1 Continue and real reply journey | Send continue true. Both failed on c2. |

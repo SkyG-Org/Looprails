@@ -4,8 +4,8 @@
 // makes a fragment of children, so a caller draws a part in one repaint,
 // container.replaceChildren(frag(...)). No value it is given is parsed as
 // markup, so it needs no escape: a script builds with it, and reserves
-// markup.ts for HTML a server or markdown-it rendered, or an SVG of its
-// own.
+// markup.ts for HTML a server or markdown-it rendered, or an SVG it still
+// writes as a string. svg makes an element of SVG the same way.
 //
 // It also narrows what the DOM gives as a wider type, so a caller asks
 // rather than casts: asElement and asInput give an element of a type, or
@@ -26,6 +26,11 @@
 //     In attrs, dataset and style, a value null, undefined or false sets
 //     nothing.
 //   frag(...children)    A DocumentFragment of children.
+//   svg(tag, attrs?, ...children)  The SVG element tag, in the SVG
+//                        namespace, each of attrs an attribute set with
+//                        setAttribute in the order given, as viewBox or
+//                        aria-hidden: null, undefined or false sets
+//                        nothing, true sets it empty.
 //   A child is a Node, a string or a number, each as a text node, a list
 //   of children, or null, undefined or false, which add nothing.
 //
@@ -87,6 +92,22 @@ namespace looprail.dom {
   export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs<HTMLElementTagNameMap[K]> | null, ...children: Child[]): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
     if (attrs) set(e, attrs);
+    add(e, children);
+    return e;
+  }
+
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  // svg is the SVG element tag with attrs set, in their order, and
+  // children appended.
+  export function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs?: Readonly<Record<string, Value>> | null, ...children: Child[]): SVGElementTagNameMap[K] {
+    const e = document.createElementNS(SVG, tag);
+    if (attrs) {
+      for (const [n, v] of Object.entries(attrs)) {
+        const s = shown(v);
+        if (s !== null) e.setAttribute(n, s);
+      }
+    }
     add(e, children);
     return e;
   }

@@ -65,7 +65,7 @@ var (
 // a run.
 var (
 	stateStyles  = []string{"state.css"}
-	stateScripts = []string{"state-file.js", "live-state-line.js", "live-state-view.js", "live-state.js"}
+	stateScripts = []string{"state-file.js", "live-state-line.js", "live-state-model.js", "live-state-view.js", "live-state.js"}
 )
 
 type assets struct {
@@ -115,7 +115,7 @@ type assets struct {
 // shared modules of ../ts/common/ itself, live-modal.js among them, and
 // HeaderStyle holds shell.css.
 var (
-	simpleScripts = []string{"live.js", "live-answer.js", "live-ask.js", "live-confirm.js", "live-control.js", "live-detail.js", "live-failure.js", "live-grid.js", "live-jsonedit.js",
+	simpleScripts = []string{"live.js", "live-answer.js", "live-ask.js", "live-confirm.js", "live-control.js", "live-detail.js", "live-failure.js", "live-format.js", "live-grid.js", "live-jsonedit.js",
 		"live-migrate.js", "live-opfeed.js", "live-opstatus.js", "live-opview.js", "live-outputs.js", "live-requests.js", "live-signal.js"}
 	simpleStyles = []string{"modal.css", "requests.css"}
 )
