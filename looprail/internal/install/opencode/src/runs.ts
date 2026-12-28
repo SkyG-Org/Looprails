@@ -1,0 +1,388 @@
+// Runs is the server part's hold on the project's looprail runs: one
+// looprail --std process per run it follows, the run's state reduced from
+// that process's stdout, and replies written to its stdin. A run started
+// here is followed by its own `looprail run --std`, a resumed one by
+// `looprail runs resume --std`, and any other live run of the project, one
+// the CLI or a detached run started, by `looprail runs status --std`. Go
+// keeps the rules: what a reply may say, who answered first, what a control
+// does; this only passes them on and says what the run's events said.
+//
+// It imports only node and ./state.ts, so the tests run it under node
+// against a stand-in looprail.
+
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { type Change, isLive, newRun, type PendingRequest, type RunDetail, type RunSummary, replyFor, summarize, apply } from "./state.ts";
+
+export type ErrorCode = "not_found" | "refused" | "process_error";
+
+// RpcError is a failure the contract names: the RPC layer hands its code
+// and data to the caller.
+export class RpcError extends Error {
+	code: ErrorCode;
+	data: Record<string, unknown>;
+	constructor(code: ErrorCode, message: string, data: Record<string, unknown> = {}) {
+		super(message);
+		this.code = code;
+		this.data = { message, ...data };
+	}
+}
+
+export type Listener = {
+	updated(run: RunDetail): void;
+	opened(runId: string, request: PendingRequest): void;
+	closed(runId: string, requestId: string): void;
+	ended(runId: string, state: string, exit: number, summary: string): void;
+};
+
+export type Looprail = {
+	name: string;
+	file: string;
+	scope: string;
+	description?: string;
+	inputs?: { name: string; description?: string; default?: unknown; schema?: object }[];
+};
+
+type Followed = {
+	run: RunDetail;
+	child?: ChildProcess;
+	// waiters hear each event of the run until they say they are done.
+	waiters: Set<(event: Record<string, unknown>) => boolean>;
+	// lastLine is when the process last printed, for getRun to know it
+	// caught up.
+	lastLine: number;
+	exited: boolean;
+};
+
+export type Options = {
+	// command is how looprail starts: its binary and any arguments before
+	// the command's own.
+	command: string[];
+	// project is the folder whose runs these are.
+	project: string;
+	listener: Listener;
+	// wait is how long a reply waits for the run's word on it, in ms.
+	wait?: number;
+};
+
+// LIVE_STATES are the states looprail runs --json gives a run that may be
+// live: unfinished is one that is not paused, live or interrupted, which
+// runs status --std tells apart by ending at once.
+const LIVE_STATES = new Set(["unfinished", "running", "starting", "paused", "pausing"]);
+
+export class Runs {
+	readonly opts: Required<Options>;
+	readonly followed = new Map<string, Followed>();
+	private replies = 0;
+	private starts = 0;
+
+	constructor(opts: Options) {
+		this.opts = { wait: 5000, ...opts };
+	}
+
+	// exec runs a looprail command to its end and gives its stdout.
+	exec(args: string[], okExits: number[] = [0]): Promise<{ stdout: string; exit: number }> {
+		const [bin, ...pre] = this.opts.command;
+		return new Promise((resolve, reject) => {
+			execFile(bin, [...pre, ...args], { cwd: this.opts.project, maxBuffer: 64 << 20 }, (err, stdout, stderr) => {
+				const exit = err ? (typeof err.code === "number" ? err.code : -1) : 0;
+				if (err && !okExits.includes(exit)) {
+					reject(new RpcError("process_error", (stderr || err.message).trim(), { exit, stderr }));
+					return;
+				}
+				resolve({ stdout, exit });
+			});
+		});
+	}
+
+	async listLooprails(): Promise<{ looprails: Looprail[] }> {
+		const { stdout } = await this.exec(["list", "--json", "--project", this.opts.project]);
+		const listing = JSON.parse(stdout) as { loops?: (Looprail & { errors?: unknown[] })[] };
+		return {
+			looprails: (listing.loops ?? []).map((l) => ({ name: l.name, file: l.file, scope: l.scope, description: l.description, inputs: l.inputs })),
+		};
+	}
+
+	// listRuns lists the project's runs, and follows each live one it does
+	// not follow yet, so its requests reach the panels.
+	async listRuns(): Promise<{ runs: RunSummary[] }> {
+		const { stdout } = await this.exec(["runs", "--json", "--project", this.opts.project]);
+		const rows = (JSON.parse(stdout || "[]") ?? []) as { run: string; loop: string; state: string; steps: string; started: string }[];
+		const out: RunSummary[] = [];
+		for (const row of rows) {
+			let f = this.followed.get(row.run);
+			if (!f && LIVE_STATES.has(row.state)) {
+				// Until its events come, the run is as the list has it.
+				f = this.attach(row.run);
+				f.run.looprail = row.loop;
+				f.run.state = row.state;
+				f.run.startedAt = row.started;
+			}
+			if (f) {
+				out.push(summarize(f.run));
+				continue;
+			}
+			const [passed, steps] = row.steps.split("/").map((n) => Number.parseInt(n, 10));
+			out.push({ id: row.run, looprail: row.loop, state: row.state, steps: steps || 0, passed: passed || 0, running: 0, pending: 0, tokens: 0, startedAt: row.started });
+		}
+		for (const f of this.followed.values()) {
+			if (!out.some((r) => r.id === f.run.id)) out.push(summarize(f.run));
+		}
+		return { runs: out };
+	}
+
+	// getRun gives the run as its events say, once the process following it
+	// printed what was written so far.
+	async getRun(runId: string): Promise<{ run: RunDetail }> {
+		const f = this.followed.get(runId) ?? (await this.known(runId)) ?? this.attach(runId);
+		await this.caughtUp(f);
+		if (f.exited && f.run.steps.length === 0 && f.run.state === "starting") {
+			this.followed.delete(runId);
+			throw new RpcError("not_found", `no run ${runId} in ${this.opts.project}${f.run.lastError ? `: ${f.run.lastError}` : ""}`);
+		}
+		return { run: f.run };
+	}
+
+	async startRun(file: string, inputs?: Record<string, unknown>, sessionId?: string): Promise<{ run: RunDetail }> {
+		const args = ["run", "--std", file];
+		if (inputs && Object.keys(inputs).length > 0) args.push(JSON.stringify(inputs));
+		const f = this.follow(`starting-${++this.starts}`, args);
+		f.run.sessionId = sessionId;
+		await this.until(f, (e) => (e.event === "run" && typeof e.dir === "string") || ["inputs", "confirm", "checkpoint", "proceed", "migrate", "authorize", "done", "error"].includes(String(e.event)));
+		if (f.exited && f.run.exit === undefined) throw new RpcError("process_error", f.run.lastError || `looprail run ${file} ended before it started`);
+		return { run: f.run };
+	}
+
+	async controlRun(runId: string, control: "pause" | "resume" | "kill"): Promise<{ run: RunDetail }> {
+		const f = await this.live(runId);
+		if (!f.run.controls) throw new RpcError("refused", `${runId} takes no controls now`);
+		await this.reply(f, { control }, (e) => e.event === "run" || e.event === "done");
+		return { run: f.run };
+	}
+
+	// resumeRun continues a run that is not live from its checkpoint; a
+	// paused live run resumes through its controls.
+	async resumeRun(runId: string, force?: boolean): Promise<{ run: RunDetail }> {
+		const f = this.followed.get(runId);
+		if (f && !f.exited && isLive(f.run)) {
+			if (f.run.state === "paused" || f.run.state === "pausing") return this.controlRun(runId, "resume");
+			throw new RpcError("refused", `${runId} is running`);
+		}
+		const args = ["runs", "resume", "--std", "--project", this.opts.project];
+		if (force) args.push("--force");
+		args.push(runId);
+		const sessionId = f?.run.sessionId;
+		this.followed.delete(runId);
+		const next = this.follow(runId, args);
+		next.run.sessionId = sessionId;
+		await this.until(next, (e) => e.event === "run" && e.state === "running");
+		if (next.exited && next.run.exit === undefined) throw new RpcError("refused", next.run.lastError || `${runId} could not resume`);
+		return { run: next.run };
+	}
+
+	async answerRequest(runId: string, requestId: string, payload: Record<string, unknown>): Promise<{ run: RunDetail }> {
+		const f = await this.live(runId);
+		const request = f.run.pending.find((p) => p.id === requestId);
+		if (!request) throw new RpcError("not_found", `${runId} waits on no request ${requestId}`);
+		await this.reply(f, payload, (e) => (e.event === "closed" && e.id === requestId) || !f.run.pending.some((p) => p.id === requestId), request);
+		return { run: f.run };
+	}
+
+	async signalStep(runId: string, step: string, fail?: boolean, message?: string): Promise<{ outcome: string; text: string }> {
+		const args = ["runs", "signal", "--json", "--project", this.opts.project, runId, step, fail ? "fail" : "release"];
+		if (message) args.push(message);
+		const { stdout } = await this.exec(args, [0, 1]);
+		const out = JSON.parse(stdout) as { outcome: string; text: string; reason?: string };
+		if (out.outcome === "refused") throw new RpcError("refused", out.reason || out.text);
+		return { outcome: out.outcome, text: out.text };
+	}
+
+	async askOperator(runId: string, question: string): Promise<{ answer: string }> {
+		const { stdout, exit } = await this.exec(["runs", "ask", "--project", this.opts.project, runId, question], [0, 1]);
+		if (exit !== 0) throw new RpcError("refused", stdout.trim() || `${runId}'s operator gave no answer`);
+		return { answer: stdout.trim() };
+	}
+
+	// getStepLogs gives the last records of the step's latest log, one line
+	// each, with the text of one block, a thought or a message, joined.
+	async getStepLogs(runId: string, step: string, tail = 50): Promise<{ lines: string[] }> {
+		const { run } = await this.getRun(runId);
+		const s = run.steps.find((x) => x.name === step);
+		if (!s) throw new RpcError("not_found", `${runId} has no step ${step}`);
+		if (!s.log || !run.dir) return { lines: [] };
+		const dir = path.join(run.dir, s.log);
+		let files: string[] = [];
+		try {
+			files = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl")).sort();
+		} catch {
+			return { lines: [] };
+		}
+		const lines: string[] = [];
+		let block = "";
+		let kind = "";
+		for (const name of files) {
+			for (const raw of fs.readFileSync(path.join(dir, name), "utf8").split("\n")) {
+				if (!raw.trim()) continue;
+				let r: { kind?: string; text?: string; block?: string };
+				try {
+					r = JSON.parse(raw);
+				} catch {
+					continue;
+				}
+				const text = (r.text ?? "").replace(/\s+$/, "");
+				// A thought or a message comes a few words at a time; a call's
+				// result follows the call.
+				if (r.block && r.block === block && lines.length > 0) {
+					lines[lines.length - 1] += r.kind === kind ? text : ` → ${text}`;
+					continue;
+				}
+				block = r.block ?? "";
+				kind = r.kind ?? "";
+				lines.push(`${r.kind ?? ""}: ${text}`);
+			}
+		}
+		return { lines: lines.slice(-Math.max(1, tail)).map((l) => l.split("\n")[0] ?? "") };
+	}
+
+	// close stops following every run: a run this process started goes on
+	// until its stdin's end reaches it, as with run --std.
+	close(): void {
+		for (const f of this.followed.values()) f.child?.stdin?.end();
+	}
+
+	// attach follows a run another process runs.
+	attach(runId: string): Followed {
+		return this.follow(runId, ["runs", "status", "--std", "--project", this.opts.project, runId]);
+	}
+
+	// known is a run this process follows under another key: one it started
+	// before the run had its folder.
+	private async known(runId: string): Promise<Followed | undefined> {
+		for (const f of this.followed.values()) if (f.run.id === runId) return f;
+		return undefined;
+	}
+
+	private async live(runId: string): Promise<Followed> {
+		let f = this.followed.get(runId) ?? (await this.known(runId));
+		if (!f) {
+			f = this.attach(runId);
+			await this.caughtUp(f);
+		}
+		if (f.exited || !isLive(f.run)) throw new RpcError("refused", `${runId} is not live`);
+		return f;
+	}
+
+	private follow(key: string, args: string[]): Followed {
+		const [bin, ...pre] = this.opts.command;
+		const f: Followed = { run: newRun(key), waiters: new Set(), lastLine: 0, exited: false };
+		this.followed.set(key, f);
+		const child = spawn(bin, [...pre, ...args], { cwd: this.opts.project, stdio: ["pipe", "pipe", "pipe"] });
+		f.child = child;
+		let buf = "";
+		let stderr = "";
+		child.stdout?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk: string) => {
+			buf += chunk;
+			for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+				const line = buf.slice(0, i);
+				buf = buf.slice(i + 1);
+				if (line.trim()) this.event(f, line);
+			}
+		});
+		child.stderr?.setEncoding("utf8");
+		child.stderr?.on("data", (chunk: string) => {
+			stderr = (stderr + chunk).slice(-4000);
+		});
+		child.stdin?.on("error", () => {});
+		child.on("error", (err) => {
+			f.run.lastError = err.message;
+		});
+		child.on("close", () => {
+			f.exited = true;
+			if (!f.run.lastError && stderr.trim()) f.run.lastError = stderr.trim().split("\n").pop();
+			if (f.run.exit === undefined && f.lastLine > 0) {
+				// Its process died before its done event, or it was never live.
+				f.run.state = "interrupted";
+				this.opts.listener.updated(f.run);
+			}
+			for (const w of [...f.waiters]) w({ event: "exit" });
+			f.waiters.clear();
+		});
+		return f;
+	}
+
+	private event(f: Followed, line: string): void {
+		let e: Record<string, unknown>;
+		try {
+			e = JSON.parse(line);
+		} catch {
+			return;
+		}
+		f.lastLine = Date.now();
+		const before = f.run.id;
+		const changes: Change[] = apply(f.run, e);
+		if (f.run.id !== before) {
+			// The run has its folder now: it goes by the folder's name.
+			for (const [k, v] of this.followed) if (v === f) this.followed.delete(k);
+			this.followed.set(f.run.id, f);
+		}
+		const { listener } = this.opts;
+		for (const c of changes) {
+			if (c.type === "updated") listener.updated(f.run);
+			if (c.type === "opened") listener.opened(f.run.id, c.request);
+			if (c.type === "closed") listener.closed(f.run.id, c.requestId);
+			if (c.type === "ended") listener.ended(f.run.id, c.state, c.exit, c.summary);
+		}
+		for (const w of [...f.waiters]) if (w(e)) f.waiters.delete(w);
+	}
+
+	// until waits for an event done says is the one, the process's end, or
+	// opts.wait.
+	private until(f: Followed, done: (e: Record<string, unknown>) => boolean): Promise<void> {
+		if (f.exited) return Promise.resolve();
+		return new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				f.waiters.delete(waiter);
+				resolve();
+			}, this.opts.wait);
+			const waiter = (e: Record<string, unknown>) => {
+				if (e.event !== "exit" && !done(e)) return false;
+				clearTimeout(timer);
+				resolve();
+				return true;
+			};
+			f.waiters.add(waiter);
+		});
+	}
+
+	// caughtUp waits until the process printed what the run wrote so far:
+	// it ended, or a moment passed with no line after its first.
+	private async caughtUp(f: Followed): Promise<void> {
+		const started = Date.now();
+		while (!f.exited && Date.now() - started < this.opts.wait) {
+			if (f.lastLine > 0 && Date.now() - f.lastLine > 150) return;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+	}
+
+	// reply writes one --std reply, the payload for request or a reply of
+	// its own, and waits for the run's word on it: an error that names it
+	// is a refusal, and taken says what else ends the wait.
+	private async reply(f: Followed, payload: Record<string, unknown>, taken: (e: Record<string, unknown>) => boolean, request?: PendingRequest): Promise<void> {
+		const id = `oc-${process.pid}-${++this.replies}`;
+		const line = request ? replyFor(request, payload, id) : { id, ...payload };
+		let refusal = "";
+		const word = this.until(f, (e) => {
+			if (e.event === "error" && e.reply === id) {
+				refusal = [e.error, e.message].filter(Boolean).join(": ");
+				return true;
+			}
+			return taken(e);
+		});
+		if (!f.child?.stdin?.writable) throw new RpcError("process_error", `nothing follows ${f.run.id} to take the reply`);
+		f.child.stdin.write(`${JSON.stringify(line)}\n`);
+		await word;
+		if (refusal) throw new RpcError("refused", refusal);
+	}
+}

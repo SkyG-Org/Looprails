@@ -1,0 +1,9 @@
+# The OpenCode Desktop part of looprail's plugin. It reaches the runs only
+# through the server part's Plugin RPC, registered as "looprail", so it
+# works the same against a local or a remote OpenCode server.
+id = "looprail"
+name = "Looprail"
+description = "Live looprail runs: steps, requests, logs, and pause, resume, kill, start and answer."
+contract = "1.22"
+capabilities = ["server-rpc"]
+entry = "init.ts"

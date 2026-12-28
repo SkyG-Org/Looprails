@@ -405,3 +405,72 @@ func (h *heldBack) release(show bool) {
 	h.done = true
 	h.buf = bytes.Buffer{}
 }
+
+// statusStd is runs status --std: it attaches to the run in dir as run
+// --std does, so stdout is the run's events.jsonl byte for byte from its
+// first line, and appends each line of stdin to the run's replies. It
+// never stops the run: the end of stdin, or ctx ending on a signal,
+// detaches with 130. Once the run ended it exits 0 when the run passed and
+// 1 when it failed; 1 too when its process died before its done event.
+// What the replies refuse, as a line that is no JSON object or one sent
+// once nothing runs the run, goes to stderr, never stdout.
+func statusStd(ctx context.Context, dir string, stdin io.Reader, stdout, stderr io.Writer, wrap frontWrap) int {
+	follow, detach := context.WithCancel(ctx)
+	defer detach()
+	front := &stdStatus{PassThrough: attach.NewPassThrough(stdout, runner.StdMode), attached: make(chan struct{})}
+	errs := drawOn(stderr)
+	if stdin != nil {
+		go func() {
+			defer detach()
+			select {
+			case <-front.attached:
+			case <-follow.Done():
+				return
+			}
+			sc := events.NewScanner(stdin)
+			for sc.Scan() {
+				line := bytes.TrimSpace(sc.Bytes())
+				if len(line) == 0 {
+					continue
+				}
+				if err := front.Reply(line); err != nil {
+					errs.Error(err.Error())
+				}
+			}
+		}()
+	}
+	err := attachFront(follow, followStatusStd, dir, front, wrap)
+	switch {
+	case front.exit != nil && *front.exit == 0:
+		return 0
+	case front.exit != nil:
+		return 1
+	case follow.Err() != nil:
+		return 130
+	case err != nil:
+		errs.Error(err.Error())
+		return 2
+	}
+	errs.Error("the run's process died before it finished: looprail runs resume continues it from its checkpoint")
+	return 1
+}
+
+// stdStatus is the front end of runs status --std: run --std's pass-through,
+// which keeps the run's exit code from its done event.
+type stdStatus struct {
+	*attach.PassThrough
+	attached chan struct{}
+	exit     *int
+}
+
+func (s *stdStatus) Attached(reply func([]byte) error, reader *content.Reader) {
+	s.PassThrough.Attached(reply, reader)
+	close(s.attached)
+}
+
+func (s *stdStatus) Event(raw []byte, line events.Line, err error) {
+	if d, ok := line.Value.(*events.Done); ok && err == nil {
+		s.exit = &d.Exit
+	}
+	s.PassThrough.Event(raw, line, err)
+}

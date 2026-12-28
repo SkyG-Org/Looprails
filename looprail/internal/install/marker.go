@@ -44,7 +44,7 @@ func commentStyle(name string) (string, string, bool) {
 	switch filepath.Ext(name) {
 	case ".md":
 		return "<!-- ", " -->", true
-	case ".ts", ".js", ".mjs":
+	case ".ts", ".tsx", ".js", ".mjs":
 		return "// ", "", true
 	case ".toml", ".yaml", ".yml":
 		return "# ", "", true

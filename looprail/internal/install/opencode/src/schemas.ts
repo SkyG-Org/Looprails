@@ -1,0 +1,108 @@
+// The JSON Schemas of looprail's Plugin RPC contract, "looprail": each
+// method's input and output, and each live event's payload. src/rpc.ts
+// registers them; they import nothing, so the tests read them under node.
+
+const str = { type: "string" } as const;
+const num = { type: "number" } as const;
+const bool = { type: "boolean" } as const;
+// Objects take keys they do not name, so a newer looprail's events, which
+// may carry more, still pass.
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required }) as const;
+const open = { type: "object", additionalProperties: true } as const;
+
+export const StepSummarySchema = obj(
+	{
+		name: str,
+		kind: str,
+		status: str,
+		model: str,
+		tokensIn: num,
+		tokensOut: num,
+		durationMs: num,
+		startedAt: str,
+		waiting: str,
+		note: str,
+		error: str,
+		log: str,
+	},
+	["name", "kind", "status"],
+);
+
+export const PendingRequestSchema = obj(
+	{
+		id: str,
+		kind: { type: "string", enum: ["inputs", "question", "confirm", "checkpoint", "proceed", "authorize", "migrate"] },
+		step: str,
+		ask: str,
+		questionKind: str,
+		choices: { type: "array", items: str },
+		options: { type: "array", items: obj({ id: str, label: str, description: str }, ["id"]) },
+		fields: { type: "array", items: obj({ name: str, description: str, default: {}, schema: open }, ["name"]) },
+		schema: {},
+		default: {},
+	},
+	["id", "kind", "ask"],
+);
+
+export const RunDetailSchema = obj(
+	{
+		id: str,
+		looprail: str,
+		title: str,
+		file: str,
+		dir: str,
+		state: str,
+		controls: bool,
+		operator: bool,
+		startedAt: str,
+		steps: { type: "array", items: StepSummarySchema },
+		pending: { type: "array", items: PendingRequestSchema },
+		exit: num,
+		end: str,
+		summary: str,
+		lastError: str,
+		sessionId: str,
+	},
+	["id", "looprail", "state", "controls", "steps", "pending"],
+);
+
+export const RunSummarySchema = obj(
+	{ id: str, looprail: str, title: str, state: str, steps: num, passed: num, running: num, pending: num, tokens: num, startedAt: str },
+	["id", "looprail", "state", "steps", "passed", "running", "pending", "tokens"],
+);
+
+const run = obj({ run: RunDetailSchema }, ["run"]);
+const input = obj({ name: str, description: str, default: {}, schema: open }, ["name"]);
+
+export const METHODS = {
+	listLooprails: {
+		input: obj({}),
+		output: obj({ looprails: { type: "array", items: obj({ name: str, file: str, scope: str, description: str, inputs: { type: "array", items: input } }, ["name", "file", "scope"]) } }, ["looprails"]),
+	},
+	listRuns: { input: obj({}), output: obj({ runs: { type: "array", items: RunSummarySchema } }, ["runs"]) },
+	getRun: { input: obj({ runId: str }, ["runId"]), output: run },
+	startRun: { input: obj({ file: str, inputs: open, sessionId: str }, ["file"]), output: run },
+	controlRun: { input: obj({ runId: str, control: { type: "string", enum: ["pause", "resume", "kill"] } }, ["runId", "control"]), output: run },
+	resumeRun: { input: obj({ runId: str, force: bool }, ["runId"]), output: run },
+	answerRequest: { input: obj({ runId: str, requestId: str, payload: open }, ["runId", "requestId", "payload"]), output: run },
+	signalStep: { input: obj({ runId: str, step: str, fail: bool, message: str }, ["runId", "step"]), output: obj({ outcome: str, text: str }, ["outcome", "text"]) },
+	askOperator: { input: obj({ runId: str, question: str }, ["runId", "question"]), output: obj({ answer: str }, ["answer"]) },
+	getStepLogs: { input: obj({ runId: str, step: str, tail: num }, ["runId", "step"]), output: obj({ lines: { type: "array", items: str } }, ["lines"]) },
+} as const;
+
+export const ERRORS = {
+	not_found: obj({ message: str }, ["message"]),
+	refused: obj({ message: str }, ["message"]),
+	process_error: obj({ message: str, exit: num, stderr: str }, ["message"]),
+} as const;
+
+export const EVENTS = {
+	"run.updated": run,
+	"request.opened": obj({ runId: str, request: PendingRequestSchema }, ["runId", "request"]),
+	"request.closed": obj({ runId: str, requestId: str }, ["runId", "requestId"]),
+	"run.ended": obj({ runId: str, state: str, exit: num, summary: str }, ["runId", "state", "exit", "summary"]),
+} as const;
+
+export type MethodName = keyof typeof METHODS;
+export type ErrorCode = keyof typeof ERRORS;
+export type EventName = keyof typeof EVENTS;

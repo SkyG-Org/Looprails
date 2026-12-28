@@ -22,25 +22,25 @@ import (
 
 func init() {
 	register(&node{
-		name: "status", parent: "runs", position: 20, usage: "[--watch | --web] <run folder | run id>",
+		name: "status", parent: "runs", position: 20, usage: "[--watch | --web | --std] <run folder | run id>",
 		summary: "Show a run's state, or follow it live", example: "looprail runs status --watch a-028aac4ddb2f",
 		details: []string{
 			"A run id is one looprail runs lists, under --project. It prints the operator's note under each step, and its latest status update: headline, estimate in words and confidence, or unknown.",
 			"Under Waiting on you, it lists each question the run waits on: its id, step, ask and choices. A typed question, an agent's or a human step's, adds its kind, options or form fields and attachments.",
 			"A failure's question also shows its error, summary and the operator's response, any fix whole. Each shows its answer command, and an agent's those that decline it or give the operator's proposal.",
 			"Once the run ended, it lists the outputs, each value whole, of its passed steps if it failed, as get_looprail_status does. --watch and the web pages get them at the end, and a --detach run keeps them.",
-			"--watch follows the run until it ends: at a terminal it redraws the steps and the questions waiting, otherwise it prints a line per step change. --web follows it on the pages run --web serves.",
-			"--watch and --web exit 0 when the run passed and 1 when it failed or its process died, and then print how to continue it. Ctrl-C stops watching, never the run.",
+			"--watch follows the run until it ends: at a terminal it redraws the steps and questions, else it prints a line per step change. --web follows it on run --web's pages. Both say how to continue it.",
+			"--std prints the run's events.jsonl as run --std does, and appends stdin's JSON lines to its replies; the end of stdin detaches. All three exit 0 when the run passed, 1 when it failed or died.",
 		},
 		arguments: []argument{{name: "run", required: true, complete: completeRunID, about: "A run folder, or the id of a run under --project."}},
 		values:    joinValues(projectValues, map[string]value{"addr": {complete: completeNone}}),
-		conflicts: [][]string{{"json", "watch", "web"}},
+		conflicts: [][]string{{"json", "watch", "web", "std"}},
 		requires:  map[string][]string{"addr": {"web"}},
 		exits: []exitCode{
 			{0, "Printed the run, or with --watch or --web, the run passed."},
-			{1, "With --watch or --web, the run failed or its process died."},
+			{1, "With --watch, --web or --std, the run failed or its process died."},
 			{2, "The invocation was wrong, or the run folder could not be read."},
-			{130, "Ctrl-C stopped watching. The run goes on."},
+			{130, "Ctrl-C stopped watching, or with --std stdin ended. The run goes on."},
 		},
 		output:  outputOf[statusReport],
 		aliases: []alias{{path: "status", until: "2027-06-04"}},
@@ -55,8 +55,8 @@ func init() {
 // statusOptions are the flags of runs status, and dir the run that the old
 // status's deprecated --dir names.
 type statusOptions struct {
-	dir, project, addr string
-	asJSON, watch, web bool
+	dir, project, addr      string
+	asJSON, watch, web, std bool
 }
 
 // statusFlags registers the flags of runs status on fs.
@@ -66,6 +66,7 @@ func statusFlags(fs *flag.FlagSet) any {
 	fs.BoolVar(&o.asJSON, "json", false, "print the record and checkpoint as JSON, with the open questions in waiting and, once the run ended, its outputs in state.outputs")
 	fs.BoolVar(&o.watch, "watch", false, "follow the run until it ends, with each typed question's kind, options under their groups, proposal and answer command, and exit 0 when it passed or 1 when it failed")
 	fs.BoolVar(&o.web, "web", false, "follow the run on the Simple and Expert pages served on 127.0.0.1 until it ends, and exit as --watch does")
+	fs.BoolVar(&o.std, "std", false, "attach to the run over the --std protocol: print its events as JSON lines, append the JSON lines of stdin to its replies, detach at the end of stdin, and exit as --watch does")
 	fs.StringVar(&o.addr, "addr", "", "with --web, the loopback `address` or port to serve on (default a free port of 127.0.0.1)")
 	return o
 }
@@ -88,7 +89,7 @@ func statusRun(c *call, h webHooks) int {
 		o.dir = pos[0]
 		pos = nil
 	}
-	if o.dir == "" || len(pos) > 0 || moreThanOne(o.watch, o.asJSON, o.web) || (o.addr != "" && !o.web) {
+	if o.dir == "" || len(pos) > 0 || moreThanOne(o.watch, o.asJSON, o.web, o.std) || (o.addr != "" && !o.web) {
 		recordError(telemetry.ClassInvalidInvocation, whereStatus)
 		return c.usage()
 	}
@@ -104,6 +105,9 @@ func statusRun(c *call, h webHooks) int {
 		}
 		gen, settings := webGen(c.env)
 		return statusWeb(ctx, found, o.addr, first, gen, settings, errs, h)
+	}
+	if o.std {
+		return statusStd(ctx, found, stdin, stdout, stderr, h.front)
 	}
 	if o.watch {
 		screen := ui.New(stdout, c.env.get)
