@@ -53,6 +53,13 @@ type Followed = {
 	// caught up.
 	lastLine: number;
 	exited: boolean;
+	// held keeps what a probe's events change, for the panels to hear only
+	// once the probe takes the place of the entry it checks.
+	held?: Change[];
+	// recheckAt is when listRuns next checks an entry whose process ended,
+	// and checking is the probe that checks it now, if one does.
+	recheckAt: number;
+	checking?: { probe: Followed; done: Promise<Followed> };
 };
 
 export type Options = {
@@ -64,6 +71,10 @@ export type Options = {
 	listener: Listener;
 	// wait is how long a reply waits for the run's word on it, in ms.
 	wait?: number;
+	// recheck is how long a run whose process ended, one that died or
+	// ended, waits before listRuns checks it again, in ms: another process
+	// may have resumed it since.
+	recheck?: number;
 };
 
 // LIVE_STATES are the states looprail runs --json gives a run that may be
@@ -90,7 +101,7 @@ export class Runs {
 	private discovering?: ReturnType<typeof setInterval>;
 
 	constructor(opts: Options) {
-		this.opts = { wait: 5000, ...opts };
+		this.opts = { wait: 5000, recheck: 15000, ...opts };
 	}
 
 	// exec runs a looprail command to its end and gives its stdout.
@@ -117,7 +128,9 @@ export class Runs {
 	}
 
 	// listRuns lists the project's runs, and follows each live one it does
-	// not follow yet, so its requests reach the panels.
+	// not follow yet, so its requests reach the panels. A run it followed
+	// whose process ended is checked again, so one resumed elsewhere, from a
+	// terminal, a detached run or another front end, is followed again.
 	async listRuns(): Promise<{ runs: RunSummary[] }> {
 		const { stdout } = await this.exec(["runs", "--json", "--project", this.opts.project]);
 		const rows = (JSON.parse(stdout || "[]") ?? []) as { run: string; loop: string; state: string; steps: string; started: string }[];
@@ -130,6 +143,10 @@ export class Runs {
 				f.run.looprail = row.loop;
 				f.run.state = row.state;
 				f.run.startedAt = row.started;
+			} else if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state)) && Date.now() >= f.recheckAt) {
+				// It died, or ended, and the list may know better: what the
+				// check finds reaches the panels.
+				this.recheck(row.run, f).catch(() => {});
 			}
 			if (f) {
 				out.push(summarize(f.run));
@@ -148,7 +165,8 @@ export class Runs {
 	// printed what was written so far.
 	async getRun(runId: string): Promise<{ run: RunDetail }> {
 		checkId(runId);
-		const f = this.followed.get(runId) ?? (await this.known(runId)) ?? this.attach(runId);
+		let f = this.followed.get(runId) ?? (await this.known(runId)) ?? this.attach(runId);
+		if (f.exited && f.run.exit === undefined && Date.now() >= f.recheckAt) f = await this.recheck(runId, f);
 		await this.caughtUp(f);
 		if (f.exited && f.run.steps.length === 0 && f.run.state === "starting") {
 			this.followed.delete(runId);
@@ -266,7 +284,10 @@ export class Runs {
 	close(): void {
 		if (this.discovering) clearInterval(this.discovering);
 		this.discovering = undefined;
-		for (const f of this.followed.values()) f.child?.stdin?.end();
+		for (const f of this.followed.values()) {
+			f.child?.stdin?.end();
+			f.checking?.probe.child?.stdin?.end();
+		}
 	}
 
 	// discover lists the project's runs now and every everyMs after, so a
@@ -291,9 +312,50 @@ export class Runs {
 	}
 
 	// attach follows a run another process runs.
-	attach(runId: string): Followed {
+	attach(runId: string, probe = false): Followed {
 		checkId(runId);
-		return this.follow(runId, ["runs", "status", "--std", "--project", this.opts.project, "--", runId]);
+		return this.follow(runId, ["runs", "status", "--std", "--project", this.opts.project, "--", runId], probe);
+	}
+
+	// recheck follows the run of old, an entry whose process ended, again,
+	// with a probe whose events the panels do not hear yet. Unless something
+	// else follows the run by then, the probe takes old's place, live or
+	// not, as the newer word on the run. The panels heard of old already, so
+	// they hear only how the probe differs: that the run changed, each
+	// request it waits on that old did not, each of old's that it does not
+	// wait on any more, and, when it ended since old's process died, that it
+	// ended. It gives the entry that follows the run now.
+	private recheck(key: string, old: Followed): Promise<Followed> {
+		if (old.checking) return old.checking.done;
+		const probe = this.attach(key, true);
+		const done = (async () => {
+			await this.caughtUp(probe);
+			old.checking = undefined;
+			old.recheckAt = Date.now() + this.opts.recheck;
+			const held = probe.held ?? [];
+			if (this.followed.get(key) !== old || probe.lastLine === 0) {
+				// The run is followed otherwise now, or the probe said nothing.
+				probe.child?.stdin?.end();
+				return this.followed.get(key) ?? old;
+			}
+			probe.run.sessionId = old.run.sessionId;
+			probe.held = undefined;
+			probe.recheckAt = old.recheckAt;
+			this.followed.set(key, probe);
+			const was = new Set(old.run.pending.map((p) => p.id));
+			const is = new Set(probe.run.pending.map((p) => p.id));
+			const requests: Change[] = [
+				...old.run.pending.filter((p) => !is.has(p.id)).map((p): Change => ({ type: "closed", requestId: p.id })),
+				...probe.run.pending.filter((p) => !was.has(p.id)).map((p): Change => ({ type: "opened", request: p })),
+			];
+			const ended = old.run.exit === undefined && probe.run.exit !== undefined ? held.filter((c) => c.type === "ended") : [];
+			if (!probe.exited || requests.length > 0 || ended.length > 0 || JSON.stringify(summarize(old.run)) !== JSON.stringify(summarize(probe.run))) {
+				this.dispatch(probe, [{ type: "updated" }, ...requests, ...ended]);
+			}
+			return probe;
+		})();
+		old.checking = { probe, done };
+		return done;
 	}
 
 	// known is a run this process follows under another key: one it started
@@ -309,15 +371,20 @@ export class Runs {
 		if (!f) {
 			f = this.attach(runId);
 			await this.caughtUp(f);
+		} else if (f.exited) {
+			// Another process may have resumed it since its own ended.
+			f = await this.recheck(runId, f);
 		}
 		if (f.exited || !isLive(f.run)) throw new RpcError("refused", `${runId} is not live`);
 		return f;
 	}
 
-	private follow(key: string, args: string[]): Followed {
+	// follow starts a looprail --std process for the run keyed key. A probe
+	// is not followed yet: its changes are held, for recheck.
+	private follow(key: string, args: string[], probe = false): Followed {
 		const [bin, ...pre] = this.opts.command;
-		const f: Followed = { run: newRun(key), waiters: new Set(), lastLine: 0, exited: false };
-		this.followed.set(key, f);
+		const f: Followed = { run: newRun(key), waiters: new Set(), lastLine: 0, exited: false, recheckAt: 0, held: probe ? [] : undefined };
+		if (!probe) this.followed.set(key, f);
 		const child = spawn(bin, [...pre, ...args], { cwd: this.opts.project, stdio: ["pipe", "pipe", "pipe"] });
 		f.child = child;
 		let buf = "";
@@ -345,7 +412,7 @@ export class Runs {
 			if (f.run.exit === undefined && f.lastLine > 0) {
 				// Its process died before its done event, or it was never live.
 				f.run.state = "interrupted";
-				this.opts.listener.updated(f.run);
+				this.tell(f, [{ type: "updated" }]);
 			}
 			for (const w of [...f.waiters]) w({ event: "exit" });
 			f.waiters.clear();
@@ -363,11 +430,22 @@ export class Runs {
 		f.lastLine = Date.now();
 		const before = f.run.id;
 		const changes: Change[] = apply(f.run, e);
-		if (f.run.id !== before) {
+		if (f.run.id !== before && !f.held) {
 			// The run has its folder now: it goes by the folder's name.
 			for (const [k, v] of this.followed) if (v === f) this.followed.delete(k);
 			this.followed.set(f.run.id, f);
 		}
+		this.tell(f, changes);
+		for (const w of [...f.waiters]) if (w(e)) f.waiters.delete(w);
+	}
+
+	// tell has the panels hear changes, or holds them while f is a probe.
+	private tell(f: Followed, changes: Change[]): void {
+		if (f.held) f.held.push(...changes);
+		else this.dispatch(f, changes);
+	}
+
+	private dispatch(f: Followed, changes: Change[]): void {
 		const { listener } = this.opts;
 		for (const c of changes) {
 			if (c.type === "updated") listener.updated(f.run);
@@ -375,7 +453,6 @@ export class Runs {
 			if (c.type === "closed") listener.closed(f.run.id, c.requestId);
 			if (c.type === "ended") listener.ended(f.run.id, c.state, c.exit, c.summary);
 		}
-		for (const w of [...f.waiters]) if (w(e)) f.waiters.delete(w);
 	}
 
 	// until waits for an event done says is the one, the process's end, or
