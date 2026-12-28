@@ -60,6 +60,15 @@ type Followed = {
 	// and checking is the probe that checks it now, if one does.
 	recheckAt: number;
 	checking?: { probe: Followed; done: Promise<Followed> };
+	// started is when the run the entry follows started, as its record and
+	// looprail runs --json give it: read from the record once the entry
+	// hears the run end, or from a list that shows the run live. A resume
+	// starts the run again, so a later start says that the run ran again
+	// since, even when it ended as it had.
+	started?: string;
+	// endedAt is when the entry heard the run end, in ms: a run that a list
+	// shows starting later ran again since.
+	endedAt?: number;
 };
 
 export type Options = {
@@ -130,7 +139,8 @@ export class Runs {
 	// listRuns lists the project's runs, and follows each live one it does
 	// not follow yet, so its requests reach the panels. A run it followed
 	// whose process ended is checked again, so one resumed elsewhere, from a
-	// terminal, a detached run or another front end, is followed again.
+	// terminal, a detached run or another front end, is followed again, and
+	// one that ended again since, between two lists, is heard to end again.
 	async listRuns(): Promise<{ runs: RunSummary[] }> {
 		const { stdout } = await this.exec(["runs", "--json", "--project", this.opts.project]);
 		const rows = (JSON.parse(stdout || "[]") ?? []) as { run: string; loop: string; state: string; steps: string; started: string }[];
@@ -143,10 +153,22 @@ export class Runs {
 				f.run.looprail = row.loop;
 				f.run.state = row.state;
 				f.run.startedAt = row.started;
-			} else if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state)) && Date.now() >= f.recheckAt) {
-				// It died, or ended, and the list may know better: what the
-				// check finds reaches the panels.
-				this.recheck(row.run, f).catch(() => {});
+			}
+			let again = false;
+			if (f && !f.exited && LIVE_STATES.has(row.state)) {
+				// The run the entry follows, live.
+				f.started = row.started;
+			} else if (f?.exited && f.run.exit !== undefined && f.started === undefined) {
+				// Its record could not say when the run that ended started.
+				// The list's start is that run's, unless it came after the
+				// entry heard the run end: then the run ran again since.
+				if (f.endedAt !== undefined && Date.parse(row.started) > f.endedAt) again = true;
+				else f.started = row.started;
+			}
+			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || again || row.started !== f.started) && Date.now() >= f.recheckAt) {
+				// It died, ended, or ran again since it ended, and the list
+				// may know better: what the check finds reaches the panels.
+				this.recheck(row.run, f, row.started, again).catch(() => {});
 			}
 			if (f) {
 				out.push(summarize(f.run));
@@ -323,9 +345,13 @@ export class Runs {
 	// not, as the newer word on the run. The panels heard of old already, so
 	// they hear only how the probe differs: that the run changed, each
 	// request it waits on that old did not, each of old's that it does not
-	// wait on any more, and, when it ended since old's process died, that it
-	// ended. It gives the entry that follows the run now.
-	private recheck(key: string, old: Followed): Promise<Followed> {
+	// wait on any more, and, when it ended since old's process died or ran
+	// again since old saw it end, that it ended. The run ran again when the
+	// probe's start is not old's: as the probe's record gives it, or else as
+	// started, the start that the list that asked for the check gives, or
+	// when ranAgain says the list found it ran again. It gives the entry
+	// that follows the run now.
+	private recheck(key: string, old: Followed, started?: string, ranAgain = false): Promise<Followed> {
 		if (old.checking) return old.checking.done;
 		const probe = this.attach(key, true);
 		const done = (async () => {
@@ -341,14 +367,22 @@ export class Runs {
 			probe.run.sessionId = old.run.sessionId;
 			probe.held = undefined;
 			probe.recheckAt = old.recheckAt;
+			probe.started ??= started;
 			this.followed.set(key, probe);
+			const again = old.run.exit !== undefined && (ranAgain || (old.started !== undefined && probe.started !== undefined && probe.started !== old.started));
+			if (old.run.exit !== undefined && !ranAgain && old.started === undefined) {
+				// Nothing says when the run old saw end started: the next list
+				// tells whether it ran again since old heard it end.
+				probe.started = undefined;
+				probe.endedAt = old.endedAt;
+			}
 			const was = new Set(old.run.pending.map((p) => p.id));
 			const is = new Set(probe.run.pending.map((p) => p.id));
 			const requests: Change[] = [
 				...old.run.pending.filter((p) => !is.has(p.id)).map((p): Change => ({ type: "closed", requestId: p.id })),
 				...probe.run.pending.filter((p) => !was.has(p.id)).map((p): Change => ({ type: "opened", request: p })),
 			];
-			const ended = old.run.exit === undefined && probe.run.exit !== undefined ? held.filter((c) => c.type === "ended") : [];
+			const ended = (old.run.exit === undefined || again) && probe.run.exit !== undefined ? held.filter((c) => c.type === "ended") : [];
 			if (!probe.exited || requests.length > 0 || ended.length > 0 || JSON.stringify(summarize(old.run)) !== JSON.stringify(summarize(probe.run))) {
 				this.dispatch(probe, [{ type: "updated" }, ...requests, ...ended]);
 			}
@@ -435,8 +469,27 @@ export class Runs {
 			for (const [k, v] of this.followed) if (v === f) this.followed.delete(k);
 			this.followed.set(f.run.id, f);
 		}
+		// The record says when the run that ended started, for a resume
+		// elsewhere to be told from it.
+		if (changes.some((c) => c.type === "ended")) {
+			f.started = this.startOf(f.run.dir) ?? f.started;
+			f.endedAt = Date.now();
+		}
 		this.tell(f, changes);
 		for (const w of [...f.waiters]) if (w(e)) f.waiters.delete(w);
+	}
+
+	// startOf is when the run in dir started, as its record, state.json,
+	// holds it and looprail runs --json lists it, or undefined when the
+	// record cannot say.
+	private startOf(dir: string | undefined): string | undefined {
+		if (!dir) return undefined;
+		try {
+			const record = JSON.parse(fs.readFileSync(path.join(path.resolve(this.opts.project, dir), "state.json"), "utf8")) as { started?: unknown };
+			return typeof record.started === "string" ? record.started : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 
 	// tell has the panels hear changes, or holds them while f is a probe.
