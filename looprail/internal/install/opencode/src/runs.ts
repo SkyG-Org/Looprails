@@ -60,9 +60,11 @@ type Followed = {
 	// and checking is the probe that checks it now, if one does.
 	recheckAt: number;
 	checking?: { probe: Followed; done: Promise<Followed> };
-	// started is when the run the entry follows started, as looprail runs
-	// --json lists it. A resume starts the run again, so a later start
-	// says that the run ran again since, even when it ended as it had.
+	// started is when the run the entry follows started, as its record and
+	// looprail runs --json give it: read from the record once the entry
+	// hears the run end, or from a list that shows the run live. A resume
+	// starts the run again, so a later start says that the run ran again
+	// since, even when it ended as it had.
 	started?: string;
 };
 
@@ -151,7 +153,7 @@ export class Runs {
 			}
 			if (f && ((!f.exited && LIVE_STATES.has(row.state)) || (f.exited && f.run.exit !== undefined && f.started === undefined))) {
 				// The run the entry follows, live, or the one it saw end when
-				// no list showed it live.
+				// its record could not say when that run started.
 				f.started = row.started;
 			}
 			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || row.started !== f.started) && Date.now() >= f.recheckAt) {
@@ -335,13 +337,12 @@ export class Runs {
 	// they hear only how the probe differs: that the run changed, each
 	// request it waits on that old did not, each of old's that it does not
 	// wait on any more, and, when it ended since old's process died or ran
-	// again since old saw it end, that it ended. started is when the run
-	// started, as the list that asked for the check gives it: one that is not
-	// old's says the run ran again. It gives the entry that follows the run
-	// now.
+	// again since old saw it end, that it ended. The run ran again when the
+	// probe's start is not old's: as the probe's record gives it, or else as
+	// started, the start that the list that asked for the check gives. It
+	// gives the entry that follows the run now.
 	private recheck(key: string, old: Followed, started?: string): Promise<Followed> {
 		if (old.checking) return old.checking.done;
-		const again = old.run.exit !== undefined && started !== undefined && started !== old.started;
 		const probe = this.attach(key, true);
 		const done = (async () => {
 			await this.caughtUp(probe);
@@ -356,8 +357,9 @@ export class Runs {
 			probe.run.sessionId = old.run.sessionId;
 			probe.held = undefined;
 			probe.recheckAt = old.recheckAt;
-			probe.started = started;
+			probe.started ??= started;
 			this.followed.set(key, probe);
+			const again = old.run.exit !== undefined && old.started !== undefined && probe.started !== undefined && probe.started !== old.started;
 			const was = new Set(old.run.pending.map((p) => p.id));
 			const is = new Set(probe.run.pending.map((p) => p.id));
 			const requests: Change[] = [
@@ -451,8 +453,24 @@ export class Runs {
 			for (const [k, v] of this.followed) if (v === f) this.followed.delete(k);
 			this.followed.set(f.run.id, f);
 		}
+		// The record says when the run that ended started, for a resume
+		// elsewhere to be told from it.
+		if (changes.some((c) => c.type === "ended")) f.started = this.startOf(f.run.dir) ?? f.started;
 		this.tell(f, changes);
 		for (const w of [...f.waiters]) if (w(e)) f.waiters.delete(w);
+	}
+
+	// startOf is when the run in dir started, as its record, state.json,
+	// holds it and looprail runs --json lists it, or undefined when the
+	// record cannot say.
+	private startOf(dir: string | undefined): string | undefined {
+		if (!dir) return undefined;
+		try {
+			const record = JSON.parse(fs.readFileSync(path.join(path.resolve(this.opts.project, dir), "state.json"), "utf8")) as { started?: unknown };
+			return typeof record.started === "string" ? record.started : undefined;
+		} catch {
+			return undefined;
+		}
 	}
 
 	// tell has the panels hear changes, or holds them while f is a probe.
