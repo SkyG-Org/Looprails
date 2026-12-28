@@ -40,7 +40,7 @@ async function page(html, run, width = 1440, definition) {
     w.document.getElementById('looprail-definition').textContent = JSON.stringify(definition);
     const clientWidth = Object.getOwnPropertyDescriptor(w.Element.prototype, 'clientWidth').get;
     Object.defineProperty(w.Element.prototype, 'clientWidth', {
-      get() { return this.id === 'lm-mhost' ? width : clientWidth.call(this); },
+      get() { return this.id === 'lmap-mhost' ? width : clientWidth.call(this); },
     });
   }
   w.matchMedia = media => ({ media, matches: media.includes('max-width') && width < 900, addEventListener() {} });

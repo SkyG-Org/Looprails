@@ -11,40 +11,43 @@ namespace looprail.linemap.legend {
   const group = (name: string, items: string[]): string =>
     '<div class="lg" data-group="' + name + '"><span class="cap">' + name + '</span>' + items.map((x) => '<span class="lgi">' + x + '</span>').join('') + '</div>';
 
+  // G1-G5: html is the key of f, folded unless open.
+  export function html(f: FileDef, open: boolean): string {
+    const kinds = [...new Set(['inputs', ...f.steps.map((s) => s.kind)])];
+    return (
+      '<details' +
+      (open ? ' open' : '') +
+      '><summary>Key to the map</summary>' +
+      group(
+        'Kinds',
+        kinds.map((k) => '<span class="k-' + esc(k) + '">' + kit.mini(k, 20) + '</span>' + esc(k)),
+      ) +
+      group('Tracks', [
+        line('e main') + 'needs',
+        line('e thin') + 'one slot of a for_each',
+        line('e skip') + 'the way past, when <code>when</code> is false',
+        line('e fail') + 'on_fail, the way back',
+      ]) +
+      group('Marks', [
+        dot('jn') + 'fork: start together',
+        dot('jn join') + 'join: needs all',
+        '<svg class="ln dot" viewBox="0 0 12 12" aria-hidden="true"><path class="gate" d="M6 1V11"/></svg>gate: passes on what it accepts',
+        '<span class="lgc"><span class="si"></span></span>dashed ring: has a <code>when</code>',
+        '<span class="no">1</span>the step\'s place in the file',
+      ]) +
+      group('State', [
+        '<span class="sm w"><i>=</i></span>sets',
+        '<span class="sm w"><i>+</i></span>appends',
+        '<span class="sm r">' + eye + '</span>a template reads',
+        '<span class="sm im">' + eye + '</span>reads the whole state file',
+        '<span class="sm o"><i>→</i></span>becomes an output',
+      ]) +
+      '</details>'
+    );
+  }
+
   // G1-G5: draw writes the key of f into el, folded unless it was open.
   export function draw(el: HTMLElement, f: FileDef): void {
-    const open = !!el.querySelector('details[open]');
-    const kinds = [...new Set(['inputs', ...f.steps.map((s) => s.kind)])];
-    looprail.markup.put(
-      el,
-      '<details' +
-        (open ? ' open' : '') +
-        '><summary>Key to the map</summary>' +
-        group(
-          'Kinds',
-          kinds.map((k) => '<span class="k-' + esc(k) + '">' + kit.mini(k, 20) + '</span>' + esc(k)),
-        ) +
-        group('Tracks', [
-          line('e main') + 'needs',
-          line('e thin') + 'one slot of a for_each',
-          line('e skip') + 'the way past, when <code>when</code> is false',
-          line('e fail') + 'on_fail, the way back',
-        ]) +
-        group('Marks', [
-          dot('jn') + 'fork: start together',
-          dot('jn join') + 'join: needs all',
-          '<svg class="ln dot" viewBox="0 0 12 12" aria-hidden="true"><path class="gate" d="M6 1V11"/></svg>gate: passes on what it accepts',
-          '<span class="lgc"><span class="si"></span></span>dashed ring: has a <code>when</code>',
-          '<span class="no">1</span>the step\'s place in the file',
-        ]) +
-        group('State', [
-          '<span class="sm w"><i>=</i></span>sets',
-          '<span class="sm w"><i>+</i></span>appends',
-          '<span class="sm r">' + eye + '</span>a template reads',
-          '<span class="sm im">' + eye + '</span>reads the whole state file',
-          '<span class="sm o"><i>→</i></span>becomes an output',
-        ]) +
-        '</details>',
-    );
+    looprail.markup.put(el, html(f, !!el.querySelector('details[open]')));
   }
 }

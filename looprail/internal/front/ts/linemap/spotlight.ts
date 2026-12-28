@@ -93,35 +93,32 @@ namespace looprail.linemap.spotlight {
     return id === 'inputs' ? 'where the line starts' : 'where the line ends';
   }
 
-  // B3-B5: drawStrip writes the strip over the map: the glance at the
-  // line, or with a stop in the spotlight "Spotlight", its shape, its name
-  // and where it sits, then the stop before, the stop after and the end of
-  // the spotlight; or, with the steps of the state key touch marked,
-  // "Marked", what is marked, and ✕, which clears the marks. A press on
-  // one of those buttons keeps the focus on it, or on ✕ once it is
-  // disabled.
-  export function drawStrip(el: HTMLElement, f: FileDef, at: string[], id: string | null, touch: string | null = null): void {
-    const had = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.role : undefined;
+  // Strip is what the strip over the map is: its classes and its markup.
+  export interface Strip {
+    className: string;
+    html: string;
+  }
+
+  // B3-B5: strip is the strip over the map: the glance at the line, or
+  // with a stop in the spotlight "Spotlight", its shape, its name and
+  // where it sits, then the stop before, the stop after and the end of the
+  // spotlight; or, with the steps of the state key touch marked, "Marked",
+  // what is marked, and ✕, which clears the marks.
+  export function strip(f: FileDef, at: string[], id: string | null, touch: string | null = null): Strip {
     if (!id && touch) {
-      el.className = 'lm-strip lm-now lm-marked';
-      looprail.markup.put(
-        el,
-        '<p class="pk-n"><span class="cap">Marked</span><span>the steps that set, append or read <code>state.' +
+      return {
+        className: 'lmap-strip lmap-now lmap-marked',
+        html:
+          '<p class="pk-n"><span class="cap">Marked</span><span>the steps that set, append or read <code>state.' +
           esc(touch) +
-          '</code></span></p><div class="pk-b"><button class="lm-btn" type="button" data-role="clear" data-clear aria-label="Clear the marks" title="Clear the marks (Esc)">✕</button></div>',
-      );
-      if (had) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
-      return;
+          '</code></span></p><div class="pk-b"><button class="lmap-btn" type="button" data-role="clear" data-clear aria-label="Clear the marks" title="Clear the marks (Esc)">✕</button></div>',
+      };
     }
-    if (!id) {
-      el.className = 'lm-strip lm-glance';
-      looprail.markup.put(el, '<p class="gl">' + words.glance(f).map(esc).join('<span class="sep"> · </span>') + '</p>');
-      return;
-    }
+    if (!id) return { className: 'lmap-strip lmap-glance', html: '<p class="gl">' + words.glance(f).map(esc).join('<span class="sep"> · </span>') + '</p>' };
     const order = layout.of(f).order;
     const i = order.indexOf(id);
     const nav = (to: string | undefined, role: string, mark: string, word: string): string =>
-      '<button class="lm-btn" type="button" data-role="' +
+      '<button class="lmap-btn" type="button" data-role="' +
       role +
       '"' +
       (to ? ' data-key="' + esc(marks.key(at, to)) + '" title="' + word + ': ' + esc(to) + '"' : ' disabled') +
@@ -131,10 +128,10 @@ namespace looprail.linemap.spotlight {
       '">' +
       mark +
       '</button>';
-    el.className = 'lm-strip lm-now k-' + esc(marks.kindOf(f, id));
-    looprail.markup.put(
-      el,
-      '<p class="pk-n"' +
+    return {
+      className: 'lmap-strip lmap-now k-' + esc(marks.kindOf(f, id)),
+      html:
+        '<p class="pk-n"' +
         marks.tint(f, id) +
         '><span class="cap">Spotlight</span><span class="pk-i">' +
         marks.picture(f, id, 20) +
@@ -145,10 +142,25 @@ namespace looprail.linemap.spotlight {
         '</span></p><div class="pk-b">' +
         nav(order[i - 1], 'prev', '←', 'The stop before') +
         nav(order[i + 1], 'next', '→', 'The stop after') +
-        '<button class="lm-btn" type="button" data-role="clear" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button></div>',
-    );
-    if (had) el.querySelector<HTMLElement>('[data-role="' + had + '"]:not(:disabled)')?.focus({ preventScroll: true });
-    if (had && !el.contains(document.activeElement)) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
+        '<button class="lmap-btn" type="button" data-role="clear" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button></div>',
+    };
+  }
+
+  // drawStrip writes the strip into el. A press on one of its buttons
+  // keeps the focus on it, or on ✕ once it is disabled; with the steps of
+  // a state key marked, on ✕.
+  export function drawStrip(el: HTMLElement, f: FileDef, at: string[], id: string | null, touch: string | null = null): void {
+    const had = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.role : undefined;
+    const s = strip(f, at, id, touch);
+    el.className = s.className;
+    looprail.markup.put(el, s.html);
+    if (!had || (!id && !touch)) return;
+    if (!id) {
+      el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
+      return;
+    }
+    el.querySelector<HTMLElement>('[data-role="' + had + '"]:not(:disabled)')?.focus({ preventScroll: true });
+    if (!el.contains(document.activeElement)) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
   }
 
   // links are the steps of names as links that put each in the spotlight,
@@ -183,16 +195,16 @@ namespace looprail.linemap.spotlight {
       esc(id) +
       ', in the spotlight"' +
       marks.tint(f, id) +
-      '><button class="lm-btn sp-x" type="button" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button>' +
+      '><button class="lmap-btn sp-x" type="button" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button>' +
       (named ? '<p class="sp-h k-' + esc(kind) + '"><span class="pk-i">' + marks.picture(f, id, 22) + '</span><b class="nm">' + esc(id) + '</b>' + marks.pill(kind) + '</p>' : '') +
       '<p class="sp-d">' +
       esc(words.describe(f, id)) +
       '</p>' +
       (rows.length ? '<dl class="sp-f">' + rows.map((r) => '<div><dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd></div>').join('') + '</dl>' : '') +
       (chips ? '<p class="chips">' + chips + '</p>' : '') +
-      '<p class="sp-b"><button class="lm-btn" type="button" data-card="' +
+      '<p class="sp-b"><button class="lmap-btn" type="button" data-card="' +
       esc(key) +
-      '">Full card</button><button class="lm-btn" type="button" data-card="' +
+      '">Full card</button><button class="lmap-btn" type="button" data-card="' +
       esc(key) +
       '" data-view="toml">TOML</button></p></div>'
     );

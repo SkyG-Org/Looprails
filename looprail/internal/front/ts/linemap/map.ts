@@ -34,11 +34,11 @@ namespace looprail.linemap.map {
   // shell is the page's parts, written once: the head, which is T3 when
   // dived in and hidden at the root, the bar, the map and its key.
   const shell =
-    '<div class="lm-mhead" id="lm-mhead" hidden></div>' +
-    '<div class="lm-bar" id="lm-bar"><div class="lm-layers" id="lm-layers" role="group" aria-labelledby="lm-layers-cap"></div><div class="lm-strip lm-glance" id="lm-strip" aria-live="polite"></div></div>' +
-    '<div class="lm-mhost" id="lm-mhost"><div class="lm-mscroll"><div class="lm-map"></div></div></div>' +
-    '<div class="lm-legend" id="lm-legend"></div>' +
-    '<section class="lm-insp" id="lm-insp" hidden></section><div class="lm-scrim" id="lm-scrim" hidden></div>';
+    '<div class="lmap-mhead" id="lmap-mhead" hidden></div>' +
+    '<div class="lmap-bar" id="lmap-bar"><div class="lmap-layers" id="lmap-layers" role="group" aria-labelledby="lmap-layers-cap"></div><div class="lmap-strip lmap-glance" id="lmap-strip" aria-live="polite"></div></div>' +
+    '<div class="lmap-mhost" id="lmap-mhost"><div class="lmap-mscroll"><div class="lmap-map"></div></div></div>' +
+    '<div class="lmap-legend" id="lmap-legend"></div>' +
+    '<section class="lmap-insp" id="lmap-insp" hidden></section><div class="lmap-scrim" id="lmap-scrim" hidden></div>';
 
   // wideFits says f draws wide in a box of width box, with the layers
   // shown.
@@ -53,15 +53,15 @@ namespace looprail.linemap.map {
       looprail.markup.put(host, '');
       return;
     }
-    if (!host.querySelector('#lm-mhost')) looprail.markup.put(host, shell);
+    if (!host.querySelector('#lmap-mhost')) looprail.markup.put(host, shell);
     listen();
     const place = app().current();
-    const head = host.querySelector<HTMLElement>('#lm-mhead')!;
+    const head = host.querySelector<HTMLElement>('#lmap-mhead')!;
     head.hidden = !place.at.length;
     looprail.markup.put(head, looprail.linemap.trail.childHead(looprail.linemap.data.doc(), place.file, place.at));
-    const box = host.querySelector<HTMLElement>('#lm-mhost')!;
-    const map = box.querySelector<HTMLElement>('.lm-map')!;
-    app().drawLayers(host.querySelector<HTMLElement>('#lm-layers')!);
+    const box = host.querySelector<HTMLElement>('#lmap-mhost')!;
+    const map = box.querySelector<HTMLElement>('.lmap-map')!;
+    app().drawLayers(host.querySelector<HTMLElement>('#lmap-layers')!);
     const shown = marks.shownOf(place.layers);
     const avail = box.clientWidth;
     const W = looprail.linemap.wide.width(f, shown);
@@ -69,34 +69,34 @@ namespace looprail.linemap.map {
     else looprail.linemap.narrow.draw(map, f, place.at, place.sel, shown);
     box.dataset.map = map.classList.contains('hmap') ? 'wide' : 'narrow';
     const picked = spotlight.idOf(f, place.at, place.sel);
-    spotlight.drawStrip(host.querySelector<HTMLElement>('#lm-strip')!, f, place.at, picked, place.touch);
+    spotlight.drawStrip(host.querySelector<HTMLElement>('#lmap-strip')!, f, place.at, picked, place.touch);
     spotlight.mark(map, f, picked, place.touch);
-    looprail.linemap.legend.draw(host.querySelector<HTMLElement>('#lm-legend')!, f);
-    looprail.linemap.card.draw(host.querySelector<HTMLElement>('#lm-insp')!, host.querySelector<HTMLElement>('#lm-scrim')!);
+    looprail.linemap.legend.draw(host.querySelector<HTMLElement>('#lmap-legend')!, f);
+    looprail.linemap.card.draw(host.querySelector<HTMLElement>('#lmap-insp')!, host.querySelector<HTMLElement>('#lmap-scrim')!);
   }
 
   // opened brings the full card the spotlight card just opened to the
   // reader: the focus on the sheet's Close under the breakpoint, else the
   // panel scrolled to its top.
   function opened(): void {
-    const insp = document.getElementById('lm-insp');
+    const insp = document.getElementById('lmap-insp');
     if (!insp || insp.hidden) return;
     if (matchMedia(app().narrow).matches) insp.querySelector<HTMLElement>('[data-close]')?.focus({ preventScroll: true });
     else insp.scrollIntoView({ block: 'start' });
   }
 
   // stopOf is the stop of the map that holds t.
-  const stopOf = (t: EventTarget | null): HTMLElement | null => (t instanceof Element ? t.closest<HTMLElement>('.lm-map .st.stop[data-key]') : null);
+  const stopOf = (t: EventTarget | null): HTMLElement | null => (t instanceof Element ? t.closest<HTMLElement>('.lmap-map .st.stop[data-key]') : null);
 
   // near marks the tracks of the map that touch the stop id, and no track
   // of the page for none.
   function near(id: string | null): void {
-    for (const el of document.querySelectorAll<SVGElement>('.lm-map .e[data-a]')) el.classList.toggle('near', !!id && (el.dataset.a === id || el.dataset.b === id));
+    for (const el of document.querySelectorAll<SVGElement>('.lmap-map .e[data-a]')) el.classList.toggle('near', !!id && (el.dataset.a === id || el.dataset.b === id));
   }
 
   // focusStop puts the keyboard's focus on the stop of key.
   function focusStop(key: string): void {
-    const el = [...document.querySelectorAll<HTMLElement>('.lm-map .st.stop[data-key]')].find((x) => x.dataset.key === key);
+    const el = [...document.querySelectorAll<HTMLElement>('.lmap-map .st.stop[data-key]')].find((x) => x.dataset.key === key);
     if (!el) return;
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -140,13 +140,13 @@ namespace looprail.linemap.map {
         else app().select(key);
         return;
       }
-      if (!t.closest('#lm-page-map')) return;
+      if (!t.closest('#lmap-page-map')) return;
       const hit = (sel: string): HTMLElement | null => t.closest<HTMLElement>(sel);
       let el: HTMLElement | null;
-      if ((el = hit('#lm-layers button[data-layer]'))) app().setLayer(el.dataset.layer!);
-      else if ((el = hit('.lm-map button.srow[data-state]'))) app().setTouch(app().current().touch === el.dataset.state ? null : el.dataset.state!);
+      if ((el = hit('#lmap-layers button[data-layer]'))) app().setLayer(el.dataset.layer!);
+      else if ((el = hit('.lmap-map button.srow[data-state]'))) app().setTouch(app().current().touch === el.dataset.state ? null : el.dataset.state!);
       else if (hit('[data-clear]')) end();
-      else if ((el = hit('#lm-strip [data-role][data-key]'))) app().select(el.dataset.key!);
+      else if ((el = hit('#lmap-strip [data-role][data-key]'))) app().select(el.dataset.key!);
       else if ((el = hit('.spot [data-card]'))) {
         app().select(el.dataset.card!, { card: true, view: el.dataset.view === 'toml' ? 'toml' : 'card', still: true });
         opened();
@@ -158,7 +158,7 @@ namespace looprail.linemap.map {
         // it to the stop it named.
         const had = document.activeElement === el;
         if (marks.followStep(e, el) && had) focusStop(el.dataset.key!);
-      } else if (app().current().sel && hit('#lm-mhost') && !hit('.st, .spot, button, a')) end();
+      } else if (app().current().sel && hit('#lmap-mhost') && !hit('.st, .spot, button, a')) end();
     });
     document.addEventListener('keydown', (e: KeyboardEvent) => {
       const from = stopOf(e.target);
@@ -178,7 +178,7 @@ namespace looprail.linemap.map {
       const place = app().current();
       if (place.sel && place.card) {
         app().select(place.sel, { still: true });
-        document.querySelector<HTMLElement>('#lm-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
+        document.querySelector<HTMLElement>('#lmap-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
       } else if (place.sel || place.touch) end();
     });
     document.addEventListener('pointerover', (e: PointerEvent) => near(stopOf(e.target)?.dataset.step || null));
