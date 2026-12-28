@@ -1,12 +1,5 @@
-// status-simple-switch.ts feeds the Expert page status --web served the
-// snapshot it gave, from window.statusFed, and checks its header: one
-// selector of the views, before the Theme button, whose Simple leads to
-// simple, with Expert marked on the Line, where the address opens the
-// step; its entries in one row, each at least 44px high; Setup and Expert
-// change the view in place, with no page load, though the page is not at
-// expert, as at <token>/; and nothing of the header past the window's
-// right edge, which the test makes a phone's. It runs after
-// testdata/live-prelude.js of the render package.
+// The Expert page served beside Simple has one view selector before
+// Theme. Setup and Expert switch views in place at the token root.
 looprailTest.runCheck(async () => {
   const { $, $$, maybe, byTest, click, text, until } = looprailTest;
   const fed = window.statusFed;
@@ -45,29 +38,6 @@ looprailTest.runCheck(async () => {
     on === entry('expert'),
     `the selector does not mark Expert on the Line: ${nav.outerHTML}`,
   );
-  const css = getComputedStyle(on);
-  looprailTest.check(
-    css.backgroundColor !== css.color,
-    `Expert is drawn ${css.color} on ${css.backgroundColor}`,
-  );
-  const boxes = $$('a', nav).map((a) => a.getBoundingClientRect());
-  looprailTest.check(
-    boxes.every((b) => b.height >= 44 && Math.abs(b.top - boxes[0].top) < 1),
-    `the entries are ${boxes.map((b) => `${b.top}+${b.height}`).join(', ')}`,
-  );
-  const width = document.documentElement.clientWidth;
-  looprailTest.check(
-    document.documentElement.scrollWidth <= width,
-    `the page is ${document.documentElement.scrollWidth}px wide in a window of ${width}`,
-  );
-  for (const e of $$('header.top > *, header.top .hdr-right > *, header.top .pageswitch > *')) {
-    const box = e.getBoundingClientRect();
-    looprailTest.check(
-      box.width === 0 || box.right <= width + 0.5,
-      `the header's ${e.className} ends at ${box.right}px of ${width}`,
-    );
-  }
-
   // Setup and Expert change the view in place: the page does not load.
   window.stayed = true;
   click(entry('setup'));

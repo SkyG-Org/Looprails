@@ -85,6 +85,22 @@ func TestATabLoadsAsANewTabWould(t *testing.T) {
   return "";`))
 }
 
+// A load ends when its page passes, not when its budget is spent: the
+// first page's interval stops long before the hour it had. Virtual time
+// runs on for the few seconds the pause takes to reach the tab on a busy
+// machine, so the bound is ten minutes, not the moment it passed.
+func TestALoadEndsWithItsVerdict(t *testing.T) {
+	Chromium(t)
+	t.Parallel()
+	p := NewProfile(t)
+	p.Browse(t, time.Hour, "800,600", testPage(t, 0, `
+  setInterval(() => localStorage.setItem("at", String(performance.now())), 10);
+  return "";`))
+	p.Browse(t, 20*time.Second, "800,600", testPage(t, 0, `
+  const at = Number(localStorage.getItem("at"));
+  return at < 600000 ? "" : "the first page ran on to " + at + "ms";`))
+}
+
 // The Shared profile is one profile, whose tabs share its storage.
 func TestTheSharedProfileIsOne(t *testing.T) {
 	Chromium(t)
