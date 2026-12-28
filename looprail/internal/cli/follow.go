@@ -18,6 +18,7 @@ const (
 	followStatus      = "status"
 	followStatusWeb   = "status --web"
 	followStatusWatch = "status --watch"
+	followStatusStd   = "status --std"
 	followMCP         = mcpserver.FollowMode
 )
 
