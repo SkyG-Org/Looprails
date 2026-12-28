@@ -104,12 +104,13 @@ func looprails(t *testing.T) []drawn {
 
 // Every looprail of looprails renders a page whose definition document
 // shows a looprail. This test loads no page, so run alone it does not
-// check how a page draws: TestLineModels holds, with no page, the line of
-// every file at every route a dive reaches it by; TestLineComponents draws
-// each looprail in jsdom at each width (ts/linemap/walk.component.ts), with
-// no script error, its stops in the line's order, with no stop picked and
-// with one, and dives and comes back on the files of the walks.
-// TestTheKeyboardWalksTheLine measures what jsdom cannot on those files.
+// check how a page draws: TestLineComponents does, in jsdom, for each of
+// them at each width (ts/linemap/walk.component.ts): no script error, both
+// termini, one stop per step in the line's order, with no stop picked and
+// with one, and the same in every looprail step dived into, at any depth,
+// and the line left back after Back. TestLineModels holds what the maps
+// write and every address with no page. TestTheKeyboardWalksTheLine
+// measures what jsdom cannot on the few files of walks.
 func TestEveryLooprailFileDraws(t *testing.T) {
 	for _, p := range looprails(t) {
 		d := pageDocument(t, p.page)
@@ -300,24 +301,10 @@ func TestWalkSelection(t *testing.T) {
 	}
 }
 
-// Every looprail of looprails draws on its page in jsdom, at both widths
-// (ts/linemap/walk.component.ts): its stops in the line's order, with no
-// layer on, with its first stop picked and with every layer on. The files
-// of the table of walks are walked in full there, as Chromium walks them:
-// the keys and the spotlight of keys.ts, every set of layers by its chips
-// and every route of their looprail steps. TestLineModels holds, with no
-// page, what the maps write for each set of layers of every looprail and
-// the address of each of its stops.
 func TestLineComponents(t *testing.T) {
 	all := looprails(t)
 	keys := checkScript(t, "keys.ts")
-	var walks []string
-	for _, row := range representatives(t) {
-		if !slices.Contains(walks, row.name) {
-			walks = append(walks, row.name)
-		}
-	}
-	dives := onlyDived(t, all)
+	full := fullLayers(t, all)
 	// Keep the number of Node processes bounded even as the inventory
 	// grows. Each takes a batch of inputs and both viewport sizes.
 	t.Parallel()
@@ -333,7 +320,7 @@ func TestLineComponents(t *testing.T) {
 			t.Parallel()
 			browsertest.Components(t, "../ts", "linemap", map[string]any{
 				"definitions": componentDefinitions(t, batch), "page": string(batch[0].page),
-				"widths": widths, "keys": keys, "walks": walks, "dives": dives,
+				"widths": widths, "keys": keys, "full": full, "empty": i == 0,
 			})
 		})
 	}
@@ -344,51 +331,41 @@ func TestLineComponents(t *testing.T) {
 // dive reaches it by, the line's order, the address of every stop under
 // each of the sixteen sets of layers, and the stops, badges, zones, chips,
 // ledger rows and nested chips the wide and the narrow map write for each
-// set. TestLineComponents keeps to what only a page holds.
+// set, and the strip and spotlight card of every stop. TestLineComponents
+// walks the same looprails on their pages in jsdom.
 func TestLineModels(t *testing.T) {
 	all := looprails(t)
 	t.Parallel()
 	browsertest.Components(t, "../ts", "linemap/line", map[string]any{"definitions": componentDefinitions(t, all)})
 }
 
-// onlyDived are, for each looprail of all by its name, a route that dives
-// to each file of its document that no looprail of all draws at its root,
-// so that its page draws that file too.
-func onlyDived(t *testing.T, all []drawn) map[string][]string {
+// fullLayers names, for each looprail of all, the files of its document
+// whose page the walk draws under every set of layers: each distinct file
+// once, in the first looprail of all whose walk reaches it. A file drawn
+// so in one looprail draws the same in any other, at any route.
+func fullLayers(t *testing.T, all []drawn) map[string][]string {
 	t.Helper()
-	sig := func(f *FileDef) string {
-		b, err := json.Marshal(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	docs := map[string]*Definition{}
-	roots := map[string]bool{}
-	for _, p := range all {
-		d := pageDocument(t, p.page)
-		docs[p.name] = d
-		roots[sig(d.Files[d.Root])] = true
-	}
+	owned := map[string]bool{}
 	out := map[string][]string{}
 	for _, p := range all {
-		d := docs[p.name]
-		seen := map[string]bool{d.Root: true}
-		var visit func(key string, at []string)
-		visit = func(key string, at []string) {
+		d := pageDocument(t, p.page)
+		var visit func(key string)
+		visit = func(key string) {
+			b, err := json.Marshal(d.Files[key])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !owned[string(b)] {
+				owned[string(b)] = true
+				out[p.name] = append(out[p.name], key)
+			}
 			for _, s := range d.Files[key].Steps {
-				if s.Runs == nil || d.Files[s.Runs.File] == nil || seen[s.Runs.File] {
-					continue
+				if s.Runs != nil && d.Files[s.Runs.File] != nil {
+					visit(s.Runs.File)
 				}
-				seen[s.Runs.File] = true
-				route := append(slices.Clone(at), s.Name)
-				if !roots[sig(d.Files[s.Runs.File])] {
-					out[p.name] = append(out[p.name], strings.Join(route, "/"))
-				}
-				visit(s.Runs.File, route)
 			}
 		}
-		visit(d.Root, nil)
+		visit(d.Root)
 	}
 	return out
 }

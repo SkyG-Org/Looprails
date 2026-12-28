@@ -253,17 +253,8 @@ addEventListener('load', () => {
       }
       if (bad) got[r] = where + bad;
     };
-    // In jsdom, which has no layout, the spotlight card and the full card
-    // of a stop read the same at both widths: their text and markup are
-    // line/line.component.ts's for every stop, with no page, and only the
-    // sheet, the scrim and where the narrow card sits change under 900 px.
-    // So jsdom walks every stop on the wide map, and on the narrow map the
-    // first stop, the first step and the last stop; Chromium, which
-    // measures where each card sits, walks every stop at both widths.
-    const ids = order();
-    const picks = browser || innerWidth >= 900 ? ids : [...new Set([ids[0], ids[1], ids[ids.length - 1]])];
     try {
-      for (const id of picks) {
+      for (const id of order()) {
         stopOf(id).click();
         const cards = $$('#lmap-page-map .spot');
         const picked =
@@ -2115,17 +2106,14 @@ addEventListener('load', () => {
       (innerWidth < 900 ? chips().map(big).find(Boolean) || '' : '');
     if (bad) return bad;
     try {
-      // Each layer's marks show only while it is on, and then when the
-      // file gives it something to draw. A chip keeps the focus.
-      // Chromium flips one chip at a time through every set of layers;
-      // jsdom presses each chip on and off again, since what the maps
-      // write for every set is line/line.component.ts's, with no page.
-      const flips = component ? allLayers.flatMap((l) => [l, l]) : Array.from({ length: 15 }, (_, k) => allLayers[Math.log2((k + 1) ^ ((k + 1) >> 1) ^ (k ^ (k >> 1)))]);
-      let ids: string[] = [];
-      for (const flip of flips) {
+      // Every set of layers, one chip at a time: each layer's marks show
+      // only while it is on, and then when the file gives it something
+      // to draw. A chip keeps the focus.
+      for (let i = 1; i < 16; i++) {
+        const flip = allLayers[Math.log2(i ^ (i >> 1) ^ ((i - 1) ^ ((i - 1) >> 1)))];
         chip(flip).focus();
         chip(flip).click();
-        ids = allLayers.filter((l) => (l === flip) !== ids.includes(l));
+        const ids = allLayers.filter((_, j) => (i ^ (i >> 1)) & (1 << j));
         const when = 'with ' + (ids.join('+') || 'no layer') + ': ';
         if ((document.activeElement as HTMLElement | null)?.dataset?.layer !== flip) return when + 'the focus left the chip ' + flip;
         const on = chips()

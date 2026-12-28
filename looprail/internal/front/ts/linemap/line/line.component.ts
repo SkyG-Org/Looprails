@@ -37,7 +37,9 @@ const scripts = modules.map((name) => new vm.Script(fs.readFileSync(built(name),
 
 // linemap runs the modules in a context of their own, as the unit tests
 // load them, with no document; then the page block holds d, and every
-// kind has a fill.
+// kind has a fill. The stubs are those of map-wide.test.ts and
+// spotlight.test.ts: a document with only the definition block, a theme
+// that fills every kind, and a step link's address as #sel=<key>.
 function linemap(d: Definition): Linemap {
   const text = JSON.stringify(d);
   const context = vm.createContext({});
@@ -204,7 +206,8 @@ for (const [name, d] of Object.entries(definitions)) {
 type StepDef = looprail.linemap.data.StepDef;
 
 // stagesOf are the stages of the steps of f, worked out from the needs
-// alone: one past the last of the needs that are steps of f.
+// alone, as rows.ts works them out for the same checks of a page: one
+// past the last of the needs that are steps of f.
 function stagesOf(f: FileDef): Map<string, number> {
   const byName = new Map(f.steps.map((s) => [s.name, s]));
   const out = new Map<string, number>();
