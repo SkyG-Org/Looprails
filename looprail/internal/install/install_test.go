@@ -143,6 +143,13 @@ func TestOpenCodeNotesAndSkipped(t *testing.T) {
 		t.Errorf("claude alone notes = %v", r.Notes)
 	}
 
+	// No harness chosen: the restart note stays, as it did before OpenCode.
+	o.Selection = Selection{Explicit: true}
+	r = Install(o)
+	if slices.Contains(r.Notes, liveNote) || !slices.Contains(r.Notes, restartNote) {
+		t.Errorf("no harness notes = %v", r.Notes)
+	}
+
 	// Absent OpenCode is skipped.
 	bare := checkFixture{project: t.TempDir(), home: t.TempDir(), path: t.TempDir()}
 	ob := bare.options(false)

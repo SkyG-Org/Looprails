@@ -588,10 +588,13 @@ type plan struct {
 	failed []File
 	// dirs is the folders install alone writes into: each skill's and
 	// extension's looprail folder.
-	dirs                []string
-	keptLine            []string
-	noProject, shared   []string
-	liveReload, restart bool
+	dirs              []string
+	keptLine          []string
+	noProject, shared []string
+	// liveReload is the chosen harnesses that load config changes live;
+	// restart says a chosen harness needs its sessions restarted.
+	liveReload []string
+	restart    bool
 }
 
 func newPlan(o Options) *plan {
@@ -646,7 +649,7 @@ func newPlan(o Options) *plan {
 	for _, c := range chosen {
 		h := c.harness
 		if h.ReloadsLive {
-			p.liveReload = true
+			p.liveReload = append(p.liveReload, h.Name)
 		} else {
 			p.restart = true
 		}
@@ -781,10 +784,13 @@ func (p *plan) notes() []string {
 		notes = append(notes, "The project registration runs looprail from PATH, so it needs to be on PATH wherever the harness starts it.")
 		notes = append(notes, "A harness may ask you to trust the project before it starts a server from a project config file.")
 	}
-	if p.liveReload {
-		notes = append(notes, "OpenCode reloads config changes live; no restart is required for OpenCode sessions.")
+	if len(p.liveReload) > 0 {
+		names := joinNames(p.liveReload)
+		notes = append(notes, fmt.Sprintf("%s reloads config changes live; no restart is required for %s sessions.", names, names))
 	}
-	if p.restart {
+	// The restart note goes unless every chosen harness reloads live, so
+	// a run that chose none keeps it, as before.
+	if p.restart || len(p.liveReload) == 0 {
 		notes = append(notes, "Restart the harness sessions to load the tools and the skill.")
 	}
 	return notes

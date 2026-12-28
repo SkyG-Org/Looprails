@@ -248,11 +248,7 @@ func (o object) decode() map[string]any {
 }
 
 func (o object) set(key string, v any) object {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.Encode(v)
-	val := json.RawMessage(bytes.TrimSpace(buf.Bytes()))
+	val := json.RawMessage(jsonCompact(v))
 	for i, m := range o {
 		if m.key == key {
 			o[i].val = val
@@ -796,6 +792,7 @@ func jsonStrings(ss []string) []byte {
 	return b.Bytes()
 }
 
+// jsonCompact is v as one line of JSON, with <, > and & kept as they are.
 func jsonCompact(v any) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -1050,35 +1047,44 @@ type jsoncParser struct {
 }
 
 func (p *jsoncParser) skip() error {
-	for p.pos < len(p.src) {
-		switch p.src[p.pos] {
+	var err error
+	p.pos, err = skipJSONCSpace(p.src, p.pos)
+	return err
+}
+
+// skipJSONCSpace returns the index of the first byte at or after i that is
+// neither white space nor inside a // or /* */ comment. It is the one place
+// JSONC comments are read: the parser, stripJSONC and the trailing-comma
+// check all use it.
+func skipJSONCSpace(src []byte, i int) (int, error) {
+	for i < len(src) {
+		switch src[i] {
 		case ' ', '\t', '\n', '\r':
-			p.pos++
+			i++
 		case '/':
-			if p.pos+1 >= len(p.src) {
-				return nil
+			if i+1 >= len(src) {
+				return i, nil
 			}
-			switch p.src[p.pos+1] {
+			switch src[i+1] {
 			case '/':
-				p.pos += 2
-				for p.pos < len(p.src) && p.src[p.pos] != '\n' {
-					p.pos++
+				i += 2
+				for i < len(src) && src[i] != '\n' {
+					i++
 				}
 			case '*':
-				p.pos += 2
-				end := bytes.Index(p.src[p.pos:], []byte("*/"))
+				end := bytes.Index(src[i+2:], []byte("*/"))
 				if end < 0 {
-					return errors.New("it is not valid JSON: unclosed comment")
+					return i, errors.New("it is not valid JSON: unclosed comment")
 				}
-				p.pos += end + 2
+				i += 2 + end + 2
 			default:
-				return nil
+				return i, nil
 			}
 		default:
-			return nil
+			return i, nil
 		}
 	}
-	return nil
+	return i, nil
 }
 
 func (p *jsoncParser) parseValue() (*jsoncNode, error) {
@@ -1267,24 +1273,18 @@ func stripJSONC(src []byte) []byte {
 			}
 			out = append(out, src[i:j]...)
 			i = j
-		case '/':
-			if i+1 < len(src) && src[i+1] == '/' {
-				i += 2
-				for i < len(src) && src[i] != '\n' {
-					i++
-				}
-				continue
+		case ' ', '\t', '\n', '\r', '/':
+			// src is already validated, so a comment here is closed.
+			j, _ := skipJSONCSpace(src, i)
+			if j == i {
+				out = append(out, src[i])
+				j++
+			} else {
+				out = append(out, ' ')
 			}
-			if i+1 < len(src) && src[i+1] == '*' {
-				if end := bytes.Index(src[i+2:], []byte("*/")); end >= 0 {
-					i = i + 2 + end + 2
-					continue
-				}
-			}
-			out = append(out, src[i])
-			i++
+			i = j
 		case ',':
-			j := skipJSONCWSAndComments(src, i+1)
+			j, _ := skipJSONCSpace(src, i+1)
 			if j < len(src) && (src[j] == '}' || src[j] == ']') {
 				i++
 				continue
@@ -1297,31 +1297,4 @@ func stripJSONC(src []byte) []byte {
 		}
 	}
 	return out
-}
-
-func skipJSONCWSAndComments(src []byte, i int) int {
-	for i < len(src) {
-		switch src[i] {
-		case ' ', '\t', '\n', '\r':
-			i++
-		case '/':
-			if i+1 < len(src) && src[i+1] == '/' {
-				i += 2
-				for i < len(src) && src[i] != '\n' {
-					i++
-				}
-				continue
-			}
-			if i+1 < len(src) && src[i+1] == '*' {
-				if end := bytes.Index(src[i+2:], []byte("*/")); end >= 0 {
-					i = i + 2 + end + 2
-					continue
-				}
-			}
-			return i
-		default:
-			return i
-		}
-	}
-	return i
 }
