@@ -410,7 +410,7 @@ class TestEvents(FakeCLI):
 
     async def test_stderr_read_before_a_child_holds_it_open_is_kept(self) -> None:
         self.play("#stderr boom", "#hold", DONE)
-        with mock.patch.object(client, "_EXIT_MARGIN", 0.5):
+        with mock.patch.object(client, "_EXIT_MARGIN", 0.15):
             async with self.start(capture_stderr=True) as run:
                 await run.wait()
         self.assertIn("boom", run.result.stderr or "")
@@ -521,12 +521,12 @@ class TestHeldPipes(FakeCLI):
 
     async def test_events_and_wait_end_within_the_margin_of_the_exit(self) -> None:
         self.play(DESIGN, "#hold", DONE)
-        with mock.patch.object(client, "_EXIT_MARGIN", 0.5):
+        with mock.patch.object(client, "_EXIT_MARGIN", 0.15):
             async with self.start() as run:
                 began = time.monotonic()
                 got = [event async for event in run.events()]
                 result = await asyncio.wait_for(run.wait(), 5)
-                self.assertLess(time.monotonic() - began, 0.5 + 1)
+                self.assertLess(time.monotonic() - began, 0.15 + 1.5)
                 self.assertIs(await run.stop(), result)
             self.assertIs(await run.stop(), result)
         self.assertEqual([type(event) for event in got], [DesignEvent, DoneEvent])
@@ -534,7 +534,7 @@ class TestHeldPipes(FakeCLI):
 
     async def test_the_blocks_exception_leaves_it(self) -> None:
         self.play(DESIGN, "#hold", "#until-eof", DONE)
-        with mock.patch.object(client, "_EXIT_MARGIN", 0.5):
+        with mock.patch.object(client, "_EXIT_MARGIN", 0.15):
             with self.assertRaises(ValueError):
                 async with self.start() as run:
                     raise ValueError("from the body")

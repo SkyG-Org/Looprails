@@ -81,11 +81,6 @@ decisions = {
 lifetime = "item"
 llm = [
   {
-    command = ["agy", "acp"],
-    model = "gemini-4-hydrogen",
-    config = { thought_level = "high" }
-  },
-  {
     provider = "claude",
     model = "claude-opus-5-5",
     config = { effort = "high" }
@@ -94,6 +89,11 @@ llm = [
     provider = "codex",
     model = "gpt-6.3-astra",
     config = { reasoning_effort = "high" }
+  },
+  {
+    command = ["agy", "acp"],
+    model = "gemini-4-hydrogen",
+    config = { thought_level = "high" }
   },
   {
     provider = "grok",
