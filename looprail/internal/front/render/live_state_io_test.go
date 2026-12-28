@@ -14,12 +14,12 @@ func TestLiveStateIO(t *testing.T) {
 
 // The State part keeps its text readable in both themes and never
 // overflows its modal, which only a browser that lays the page out can
-// say: testdata/checks/live-state-io.ts runs on state.toml in headless
-// Chromium at a phone's size, where the modal is narrowest, and checks
-// the contrast and the width of fix's part and of ticket's as well.
+// say: testdata/checks/live-state-io-legible.ts runs on state.toml in
+// headless Chromium at a phone's size, where the modal is narrowest, and
+// checks the contrast and the width of fix's part and of ticket's.
 func TestLiveStateIOIsLegibleInEachTheme(t *testing.T) {
 	browserTest(t)
-	browse(t, "390,844", "file://"+liveFile(t, "state.toml", "live-state-run.ts", "live-state-io.ts"))
+	browse(t, "390,844", "file://"+liveFile(t, "state.toml", "live-state-run.ts", "live-state-io-legible.ts"))
 }
 
 // An agent step that changes state shows what it saw and changed as a

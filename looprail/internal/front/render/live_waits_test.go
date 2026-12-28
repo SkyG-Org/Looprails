@@ -15,8 +15,9 @@ var fixedSleep = regexp.MustCompile(`setTimeout\([^,]+,\s*[0-9]+\s*\)`)
 // what a step causes, with until, never with a fixed sleep, which fails on
 // a loaded machine and hides a wait that waits for nothing. Only
 // testdata/live-prelude.js holds timers with a literal delay: until's poll
-// and the requestAnimationFrame stub, which checks/page.ts and
-// checks/setup.ts hold too, for the static pages, which carry no prelude.
+// and the requestAnimationFrame stub, which checks/page.ts,
+// checks/page-layout.ts and checks/setup.ts hold too, for the static pages,
+// which carry no prelude.
 func TestLiveScenariosUseNoFixedSleep(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "live-*.js"))
 	if err != nil {
@@ -32,7 +33,7 @@ func TestLiveScenariosUseNoFixedSleep(t *testing.T) {
 	}
 	for _, f := range files {
 		switch filepath.Base(f) {
-		case "live-prelude.js", "page.ts", "setup.ts":
+		case "live-prelude.js", "page.ts", "page-layout.ts", "setup.ts":
 			continue
 		}
 		src, err := os.ReadFile(f)

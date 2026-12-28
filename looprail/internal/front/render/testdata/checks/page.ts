@@ -4,21 +4,16 @@
 // live prelude, so the check brings its own helpers. TestPageInTheBrowser
 // runs it in jsdom on both pages, at a phone's width and a desktop's,
 // where what shows is what the attributes and modes the scripts set say.
-// TestPageLayoutInTheBrowser runs it on the folder in Chromium too, where
-// it also checks what only a layout and the sheets show: the colours the
-// look gives, the return paths that do not cross, the step list beside or
-// over the details, and, after the folder's run ends with dark, moss and
-// deuteranopia chosen in the Theme dialog, that a fresh copy in the same
-// browser applies the saved choice before the page paints.
+// What only a layout and the sheets show, the colours the look gives, the
+// return paths that do not cross, the step list beside or over the
+// details, and the saved look applied by a fresh copy of the page,
+// page-layout.ts checks in Chromium.
 (() => {
-  // layout says the page is drawn with its sheets, in a browser, not in
-  // jsdom, which draws nothing.
-  const layout = !document.documentElement.hasAttribute('data-component');
   window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
   window.addEventListener('error', (e) => {
     document.body.dataset.failure = e.message + ' at ' + e.lineno;
   });
-  if (!layout) {
+  {
     // jsdom has no modal dialog, which the Theme dialog is.
     const dialog = HTMLDialogElement.prototype;
     dialog.showModal = function (this: HTMLDialogElement) {
@@ -58,9 +53,9 @@
       return v;
     };
     const text = (e: Element | null | undefined) => e?.textContent ?? '';
-    // shown says e shows: in a browser it has a box, in jsdom it lies in
+    // shown says e shows: in jsdom, which lays nothing out, it lies in
     // nothing hidden.
-    const shown = (e: Element | null | undefined): e is HTMLElement => !!e && (layout ? e.getClientRects().length > 0 : !e.closest('[hidden]'));
+    const shown = (e: Element | null | undefined): e is HTMLElement => !!e && !e.closest('[hidden]');
     const go = async (hash: string) => {
       location.hash = hash;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -78,48 +73,13 @@
       check($$('.stepdata li[data-id]').length > 0, 'the page has no steps for the line to read');
     };
 
-    // returnPaths reads each on_fail path of the line: its gutter lane and
-    // the heights it leaves and arrives at.
-    type Path = { from: number; lane: number; to: number };
-    const returnPaths = (): Path[] =>
-      $$('.rl-svg path.e.fail').map((p) => {
-        const n = (p.getAttribute('d')?.match(/-?[\d.]+/g) ?? []).map(Number);
-        return { from: n[1], lane: n[3], to: n[9] };
-      });
-    const noneCross = (paths: Path[]) => {
-      for (const p of paths)
-        for (const q of paths) {
-          if (p === q || p.lane <= q.lane) continue;
-          const lo = Math.min(p.from, p.to);
-          const hi = Math.max(p.from, p.to);
-          check(!(q.from > lo && q.from < hi) && !(q.to > lo && q.to < hi), 'the return paths cross: ' + JSON.stringify(paths));
-        }
-    };
-
     try {
-      if (query.get('phase') === 'reload') {
-        // The parent saved the choice, which a document in another process of
-        // the browser does not always see: then the frame saves it itself and
-        // loads again, so the look is judged on a load that found it saved.
-        const tries = Number(query.get('tries') || 0);
-        const stored = localStorage.getItem('looprail-theme-style');
-        if (stored !== 'moss' && tries < 3) {
-          localStorage.setItem('looprail-theme', 'dark');
-          localStorage.setItem('looprail-theme-style', 'moss');
-          localStorage.setItem('looprail-color-vision', 'deuteranopia');
-          location.replace('?phase=reload&tries=' + (tries + 1));
-          return;
-        }
-        parent.postMessage({ look: startLook, background: getComputedStyle(document.body).backgroundColor, stored, tries }, '*');
-        return;
-      }
       // This listener runs before the page's own, which route the page.
       await new Promise((resolve) => setTimeout(resolve, 0));
       check(
         !startLook.theme && !startLook.palette && !startLook.vision && !root.dataset.theme,
         'a look is set with no choice saved: ' + JSON.stringify(startLook),
       );
-      if (layout) check(getComputedStyle(document.body).backgroundColor === 'rgb(255, 250, 240)', 'with no choice the page does not follow the light device');
       noGraph();
       // The elements a rendered page shares with the live page are found by
       // their data-el, and a folder's chooser too.
@@ -173,14 +133,6 @@
             : text($('.rl-name', e)),
         );
       check(items().join(' ') === 'inputs code [lint|vet] join review approve notify docs', 'the line reads ' + items().join(' '));
-      // The line's tracks are drawn from where its stops lie, which only a
-      // browser lays out.
-      if (layout) {
-        const paths = returnPaths();
-        check(paths.length === 2, 'the line draws ' + paths.length + ' return paths');
-        noneCross(paths);
-        check(paths[0].lane > paths[1].lane, 'the shorter return path is not innermost');
-      }
       check(
         $$('.rl-fail').map(text).join('; ') === 'If it fails: back to code, up to 3 times; If it fails: back to code, up to 2 times',
         'the return paths read ' + $$('.rl-fail').map(text),
@@ -196,16 +148,14 @@
       // by its offsetParent: in jsdom, which lays out nothing, an element
       // in nothing hidden has its parent for one.
       const offset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
-      if (!layout) {
-        Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
-          configurable: true,
-          get(this: HTMLElement) {
-            return this.closest('[hidden]') ? null : this.parentElement;
-          },
-        });
-      }
+      Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.closest('[hidden]') ? null : this.parentElement;
+        },
+      });
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      if (!layout && offset) Object.defineProperty(HTMLElement.prototype, 'offsetParent', offset);
+      if (offset) Object.defineProperty(HTMLElement.prototype, 'offsetParent', offset);
       check($('.rl-ov')?.hidden, 'Escape did not close the brief');
       const here = $('[data-act="here"]', stop('docs'));
       check(here && here.textContent === 'Show 2 steps here', 'the looprail step offers ' + text(here));
@@ -217,8 +167,6 @@
             .join() === 'inputs,stale,post',
         'the looprail step did not open in place',
       );
-      // Its panel is drawn on the tracks, which only a browser lays out.
-      if (layout) check($('.rl-svg .rl-prect'), 'the opened looprail has no panel');
       click($('[data-act="in"]', stop('docs')));
       const crumbs = () =>
         $$('.rl-crumbs > *')
@@ -252,32 +200,24 @@
       await go('ship~join');
       await until(() => document.body.dataset.mode === 'detail', 'the card of join from its address');
       const view = must($('.view[data-view="ship"]'), 'the view of ship');
-      const outline = $('.outline', view);
       const wide = innerWidth >= 900;
       check(text($('.entry[aria-current="step"] .nm', view)) === 'join', 'the step list does not mark join');
-      if (layout) check(shown(outline) === wide, 'the step list ' + (wide ? 'does not show beside' : 'covers') + ' the details');
       const showSteps = $('.detail-tools [data-panel]', view);
       const scrim = must($('.scrim'), 'the scrim');
       const panel = () => document.body.dataset.panel;
       const hide = () => document.body.dataset.hide;
-      if (layout) check(shown(showSteps) === !wide, 'the Show steps button ' + (wide ? 'shows on a desktop' : 'is missing on a phone'));
       if (!wide) {
         check(panel() === 'hidden' && scrim.hidden, 'the step list covers the details on a phone');
         click(showSteps);
-        check((layout ? shown(outline) : panel() === 'shown') && !scrim.hidden, 'Show steps did not open the step list');
+        check(panel() === 'shown' && !scrim.hidden, 'Show steps did not open the step list');
         click(scrim);
-        check(layout ? !shown(outline) : panel() === 'hidden' && scrim.hidden, 'the scrim did not close the step list');
+        check(panel() === 'hidden' && scrim.hidden, 'the scrim did not close the step list');
       } else {
         check(panel() === 'shown' && scrim.hidden, 'the step list does not show beside the details');
         click($('.panebtn[data-pane="left"]', view));
-        check(
-          layout
-            ? $('.filter', view)?.getClientRects().length === 0 && shown($('.panebtn[data-pane="left"]', view))
-            : hide() === 'left' && !$('.panebtn[data-pane="left"]', view)?.closest('[hidden]'),
-          'the step list did not hide to a strip',
-        );
+        check(hide() === 'left' && !$('.panebtn[data-pane="left"]', view)?.closest('[hidden]'), 'the step list did not hide to a strip');
         click($('.panebtn[data-pane="left"]', view));
-        check(layout ? shown($('.filter', view)) : hide() === '', 'the step list did not come back');
+        check(hide() === '', 'the step list did not come back');
       }
 
       // The filter finds a step by a word only its brief has.
@@ -322,30 +262,19 @@
         s.value = value;
         s.dispatchEvent(new Event('change', { bubbles: true }));
       };
-      // bg is the page's background, which only a browser computes, and
-      // bgIs says it is want there; jsdom lays out nothing to read.
-      const bg = () => (layout ? getComputedStyle(document.body).backgroundColor : '');
-      const bgIs = (want: string) => !layout || bg() === want;
       pick('mode', 'dark');
       check(
-        root.dataset.theme === 'dark' && localStorage.getItem('looprail-theme') === 'dark' && bgIs('rgb(31, 22, 17)'),
-        'Dark did not show and save: ' + bg(),
+        root.dataset.theme === 'dark' && localStorage.getItem('looprail-theme') === 'dark',
+        'Dark did not show and save',
       );
       check(text($('#thm-mode-hint')) === 'Stays dark, whatever the device does.', 'the Mode hint under dark says ' + text($('#thm-mode-hint')));
       pick('style', 'moss');
       check(
-        root.dataset.palette === 'moss' && localStorage.getItem('looprail-theme-style') === 'moss' && bgIs('rgb(22, 24, 15)'),
-        'Moss did not show and save: ' + bg(),
+        root.dataset.palette === 'moss' && localStorage.getItem('looprail-theme-style') === 'moss',
+        'Moss did not show and save',
       );
-      const fill = getComputedStyle(root).getPropertyValue('--f-agent').trim();
       pick('vision', 'deuteranopia');
       check(root.dataset.vision === 'deuteranopia' && localStorage.getItem('looprail-color-vision') === 'deuteranopia', 'Deuteranopia did not show and save');
-      if (layout) {
-        check(
-          getComputedStyle(root).getPropertyValue('--f-agent').trim() !== fill && bgIs('rgb(22, 24, 15)'),
-          'the correction did not move the kinds alone',
-        );
-      }
       click($('[data-thm-reset]', themeDialog));
       check(
         !root.dataset.theme && !root.dataset.palette && !root.dataset.vision && (must($('#thm-style'), 'the style') as HTMLSelectElement).value === 'autumn',
@@ -363,28 +292,6 @@
         () => !themeDialog.open && document.activeElement === themeOpener && themeOpener.getAttribute('aria-expanded') === 'false',
         'Done closing the dialog and returning the focus',
       );
-      if (layout) {
-        // Load the rendered file again in this session, so the new document
-        // reads the choice without racing a browser shutdown and profile
-        // flush.
-        const frame = document.createElement('iframe');
-        type Saved = { look: typeof startLook; background: string };
-        const loaded = new Promise<Saved>((resolve) => {
-          window.addEventListener('message', function onTheme(event) {
-            if (event.source !== frame.contentWindow) return;
-            window.removeEventListener('message', onTheme);
-            resolve(event.data as Saved);
-          });
-        });
-        frame.src = '?phase=reload';
-        document.body.appendChild(frame);
-        const saved = await loaded;
-        check(
-          saved.look.theme === 'dark' && saved.look.palette === 'moss' && saved.look.vision === 'deuteranopia',
-          'the look chosen did not survive the reload: ' + JSON.stringify(saved),
-        );
-        check(saved.background === 'rgb(22, 24, 15)', 'the reloaded page did not apply dark moss: ' + saved.background);
-      }
       document.body.dataset.test = 'passed';
     } catch (e) {
       document.body.dataset.failure = e instanceof Error ? e.message : String(e);

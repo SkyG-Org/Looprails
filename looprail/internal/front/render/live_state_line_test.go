@@ -11,13 +11,14 @@ func TestLiveStateOnTheLine(t *testing.T) {
 	liveComponent(t, liveFile(t, "state.toml", "live-state-run.ts", "live-state-line.ts"), "", 390, 1440)
 }
 
-// The same check where the page is laid out, at a phone's width and a
-// desktop's, for what jsdom cannot say: the stops a trace does not light
-// fade, its bar fits the window, a focused chip shows its focus, and each
-// theme draws the pips and the bar apart from what is under them.
+// What jsdom cannot say of the state on the Line, where the page is laid
+// out, at a phone's width and a desktop's: a focused chip shows its focus,
+// the stops a trace does not light fade, its bar fits the window, and each
+// theme draws the pips and the bar apart from what is under them, as
+// testdata/checks/live-state-line-layout.ts checks in Chromium.
 func TestLiveStateOnTheLineInTheBrowser(t *testing.T) {
 	browserTest(t)
-	liveScenarioWith(t, "state.toml", "live-state-run.ts", "live-state-line.ts")
+	liveScenarioWith(t, "state.toml", "live-state-run.ts", "live-state-line-layout.ts")
 }
 
 // A looprail that declares no state, and runs looprails that declare

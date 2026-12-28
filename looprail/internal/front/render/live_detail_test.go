@@ -36,11 +36,11 @@ func TestLiveDetailItems(t *testing.T) {
 // What only a layout shows of a step's details, the newest line of the
 // feed in view, the panel staying scrolled over a repaint, the question
 // in a row of its own under Answer and the contrast of every text in both
-// themes, testdata/checks/live-detail.ts checks in Chromium, at a
-// desktop's size, where it also runs what jsdom does.
+// themes, testdata/checks/live-detail-layout.ts checks in Chromium, at a
+// desktop's size.
 func TestLiveDetailInTheBrowser(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "ship.toml", "live-detail.ts", "1440,1000")
+	liveScenario(t, "ship.toml", "live-detail-layout.ts", "1440,1000")
 }
 
 // The question of a step takes a row of its own below its tag and

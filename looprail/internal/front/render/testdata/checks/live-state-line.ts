@@ -18,15 +18,11 @@
 // it in jsdom. What only a page laid out can say, that the stops not
 // traced fade, that the bar fits the window, that a focused chip shows its
 // focus and that each theme draws the pips and the bar apart from what is
-// under them, runs where the page is laid out, in Chromium, which
-// TestLiveStateOnTheLineInTheBrowser does at a phone's width and a
-// desktop's.
+// under them, live-state-line-layout.ts checks in Chromium.
 (() => {
   document.addEventListener('DOMContentLoaded', async () => {
     const S = looprail.state;
     const run: TestStateRun | undefined = window.testStateRun;
-    // drawn says the page is laid out, as in Chromium, and not in jsdom.
-    const drawn = !document.documentElement.hasAttribute('data-component');
     // need is the element selector finds under root, which the check needs.
     const need = (selector: string, root?: ParentNode | null): HTMLElement => {
       const e = $(selector, root);
@@ -104,14 +100,6 @@
         'the bar says ' + text,
       );
       check(chip('ticket', 'back', 'errors').getAttribute('aria-pressed') === 'true', 'the chip traced is not pressed');
-      if (drawn) {
-        check(
-          +getComputedStyle(need(':scope > .rl-row', stop('plan'))).opacity < 0.5 && getComputedStyle(need(':scope > .rl-row', stop('ticket'))).opacity === '1',
-          'the stops do not fade',
-        );
-        const r = b.getBoundingClientRect();
-        check(r.left >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1, 'the bar is out of the window: ' + JSON.stringify(r));
-      }
     };
 
     await until(() => document.body.dataset.rail === 'on' && $('.railhost .rl-item[data-path="plan"]'), 'the Line view');
@@ -227,7 +215,7 @@
     await until(() => document.body.dataset.mode === 'line' && $('.railhost .rl-item[data-path="ticket"]'), 'the Line again');
     cleared('a trace cleared from the store');
 
-    // The keyboard reaches every chip and button, and each shows its focus.
+    // The keyboard reaches every chip and button, and each takes the focus.
     const reach = $$('.railhost .lsl-chips .lst-chip, .railhost .lsl-open');
     check(
       reach.length > 10 && reach.every((b) => b instanceof HTMLButtonElement && b.tabIndex === 0 && !b.disabled),
@@ -236,23 +224,9 @@
     for (const b of reach.slice(0, 3)) {
       b.focus();
       check(document.activeElement === b, 'a ' + b.className + ' takes no focus');
-      if (drawn) check(!b.matches(':focus-visible') || getComputedStyle(b).outlineStyle !== 'none', 'a focused ' + b.className + ' shows no focus');
     }
-    // The light and the dark theme each draw the pips and the bar apart
-    // from what is under them.
+    // The trace comes back once more, and Esc ends it.
     await traceErrors();
-    if (drawn) {
-      for (const theme of ['light', 'dark']) {
-        document.documentElement.dataset.theme = theme;
-        const p = getComputedStyle(pip('ticket[1]/fix'));
-        const b = getComputedStyle(need('.railhost .lsl-bar'));
-        check(
-          p.backgroundColor !== p.color && b.backgroundColor !== b.color && b.backgroundColor !== 'rgba(0, 0, 0, 0)',
-          'the ' + theme + ' theme draws the pip ' + p.color + ' on ' + p.backgroundColor,
-        );
-      }
-      delete document.documentElement.dataset.theme;
-    }
     esc();
     cleared('Esc');
 

@@ -6,16 +6,13 @@
 // step's whole output, with a repaint keeping what was open; on
 // fanout.toml each item of a for_each step. TestLiveDetail and
 // TestLiveDetailItems run it in jsdom. What only a layout shows, the
-// newest line of the feed in view, a repaint keeping the panel scrolled
-// and the contrast of the text in both themes, it checks only in a
-// browser, where TestLiveDetailInTheBrowser runs it; the question's own
-// scrolling row is the sheet's, which TestTheQuestionTakesARowOfItsOwn
-// holds.
+// newest line of the feed in view, a repaint keeping the panel scrolled,
+// the question in a row of its own under Answer and the contrast of the
+// text in both themes, live-detail-layout.ts checks in Chromium; the
+// question's own scrolling row is the sheet's, which
+// TestTheQuestionTakesARowOfItsOwn holds.
 (() => {
-  // layout says the page is drawn with its sheets, in a browser, not in
-  // jsdom, which draws nothing.
-  const layout = !document.documentElement.hasAttribute('data-component');
-  if (!layout) {
+  {
     // jsdom has no modal dialog, which the value viewer opens.
     const dialog = HTMLDialogElement.prototype;
     dialog.showModal = function (this: HTMLDialogElement) {
@@ -34,17 +31,15 @@
       });
     }
   }
-  // visible says e shows: in a browser it has a box, in jsdom it lies in
+  // visible says e shows: in jsdom, which lays nothing out, it lies in
   // nothing hidden.
-  const visible = (e: Element | null | undefined): e is HTMLElement =>
-    !!e && (layout ? e.getClientRects().length > 0 : !e.closest('[hidden]'));
+  const visible = (e: Element | null | undefined): e is HTMLElement => !!e && !e.closest('[hidden]');
   const text = (e: Element | null | undefined) => e?.textContent ?? '';
-  // seen is the text of e a person reads: its innerText in a browser; in
-  // jsdom, which has no innerText, its text but that of what is hidden and
-  // of what a closed fold holds beside its summary.
+  // seen is the text of e a person reads: as jsdom has no innerText, its
+  // text but that of what is hidden and of what a closed fold holds beside
+  // its summary.
   const seen = (e: HTMLElement | null | undefined): string => {
     if (!e) return '';
-    if (layout) return e.innerText;
     const copy = e.cloneNode(true) as HTMLElement;
     for (const gone of copy.querySelectorAll('[hidden], details:not([open]) > :not(summary)')) gone.remove();
     return copy.textContent ?? '';
@@ -179,13 +174,6 @@
       'a message still streaming shows as Markdown, or a whole one does not',
     );
     check(!$('.lio-ov')?.hidden, 'a live line closed the modal');
-    if (layout) {
-      const feedBox = must($('.lv-feed', det()), 'the feed of code');
-      check(
-        feedBox.scrollHeight <= feedBox.clientHeight + 1 || feedBox.scrollTop + feedBox.clientHeight >= feedBox.scrollHeight - 8,
-        'the newest line is not in view',
-      );
-    }
 
     // A running step's time ticks without a repaint.
     const tick = must($('.lv-head .lv-time', det()), 'the time of code');
@@ -324,11 +312,9 @@
     // the one the repaint took: in jsdom, which lays out nothing, a chip
     // in nothing hidden shows.
     const rects = Element.prototype.getClientRects;
-    if (!layout) {
-      Element.prototype.getClientRects = function (this: Element) {
-        return (this.closest('[hidden]') ? [] : [new DOMRect(0, 0, 1, 1)]) as unknown as DOMRectList;
-      };
-    }
+    Element.prototype.getClientRects = function (this: Element) {
+      return (this.closest('[hidden]') ? [] : [new DOMRect(0, 0, 1, 1)]) as unknown as DOMRectList;
+    };
     click($('.jv-close', open));
     Element.prototype.getClientRects = rects;
     check(!$('dialog.jv-dlg[open]') && document.activeElement === chip('config'), 'Close does not give the focus back to the chip');
@@ -350,27 +336,10 @@
     await until(() => atts[1].open, 'the second attempt to open');
     has(atts[1], 'second try failed', 'the second attempt');
     has(atts[1], 'Check the edge case', 'the second attempt');
-    // In a browser the panel scrolls, and stays where it was over a repaint.
-    const scroller = (e: Element): Element => {
-      for (let p = e.parentElement; p; p = p.parentElement) {
-        const o = getComputedStyle(p).overflowY;
-        if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight + 50) return p;
-      }
-      return must(document.scrollingElement, 'the page scroller');
-    };
-    const box = layout ? scroller(must(rev(), 'the step view of review')) : null;
-    let top = 0;
-    if (box) {
-      check(box.scrollHeight > box.clientHeight + 50, 'the step view of review does not scroll');
-      box.scrollTop = Math.min(300, box.scrollHeight - box.clientHeight);
-      top = box.scrollTop;
-      check(top > 0, 'the panel did not scroll');
-    }
     await send({ type: 'step', step: { ...review, tokens: { in: 10, out: 5 } } });
     has(rev(), '10 in / 5 out', 'review after the step');
     const again = $$('.lv-att', rev()) as HTMLDetailsElement[];
     check(again.length === 3 && again[1].open && !again[0].open && again[1] !== atts[1], 'the open attempt did not stay open');
-    if (box) check(Math.abs(box.scrollTop - top) <= 1, 'the panel scrolled from ' + top + ' to ' + box.scrollTop);
 
     // A question shows a line with Answer, which calls answerAt and opens the
     // question's modal; a run only followed shows the asks: line the server
@@ -411,19 +380,8 @@
     await until(() => visible(shownAsk()), 'the question line in the step view of notify');
     const line = must(shownAsk(), 'the question line');
     const md = must($(':scope > .md', line), 'the question');
-    const answer = must($('.lv-answer', line), 'Answer');
+    check($('.lv-answer', line), 'the question line has no Answer');
     check(md.classList.contains('lv-q'), 'the question is not the box of its own row: ' + md.className);
-    if (layout) {
-      const mr = md.getBoundingClientRect();
-      check(
-        getComputedStyle(md).overflowY === 'auto' && getComputedStyle(md).maxHeight !== 'none',
-        'the question does not scroll: ' + getComputedStyle(md).overflowY + ' ' + getComputedStyle(md).maxHeight,
-      );
-      check(
-        mr.width > line.clientWidth * 0.8 && answer.getBoundingClientRect().bottom <= mr.top + 1,
-        'the question does not take a row under Answer: ' + JSON.stringify([mr, answer.getBoundingClientRect(), line.clientWidth]),
-      );
-    }
     document.removeEventListener('looprail-answer', watch);
     await send({ type: 'closed', id: 'q1' });
     await send({ type: 'live', name: 'notify', line: { kind: 'log', text: 'asks: Go on? (answer it where the run was started)' } });
@@ -436,77 +394,8 @@
     click($('summary', first()));
     await until(() => first().open, 'the first attempt to open');
     markdownShows($('.lv-prose', first()), "the first attempt's output");
-    if (layout) contrast(must(rev(), 'the step view of review'));
     pass();
   });
-
-  // contrast checks the text of the section keeps a contrast of 4.5 to 1
-  // in both themes, as the browser computes its colours.
-  function contrast(rev: HTMLElement): void {
-    type RGBA = [number, number, number, number];
-    const rgba = (c: string): RGBA => {
-      const n = (c.match(/-?[\d.]+(e-?\d+)?/g) || []).map(Number);
-      if (c.startsWith('color(')) return [n[0] * 255, n[1] * 255, n[2] * 255, n.length > 3 ? n[3] : 1];
-      return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1];
-    };
-    const over = (top: RGBA, under: number[]): RGBA => {
-      const [r, g, b] = [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
-      return [r, g, b, 1];
-    };
-    const lum = (c: number[]) => {
-      const f = (v: number) => {
-        v /= 255;
-        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-      };
-      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
-    };
-    const background = (e: Element, theme: string): number[] => {
-      const layers: RGBA[] = [];
-      for (let n: Element | null = e; n; n = n.parentElement) {
-        const c = rgba(getComputedStyle(n).backgroundColor);
-        if (c[3] > 0) {
-          layers.push(c);
-          if (c[3] >= 1) break;
-        }
-      }
-      let base: number[] = theme === 'dark' ? [0, 0, 0] : [255, 255, 255];
-      for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
-      return base;
-    };
-    const ownText = (e: Element) => [...e.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? '').trim());
-    for (const theme of ['light', 'dark']) {
-      document.documentElement.dataset.theme = theme;
-      const checked: Element[] = [];
-      for (const root of [rev, ...$$('.cards > .card .lv')]) {
-        for (const e of [root, ...$$('*', root)].filter(ownText)) {
-          const st = getComputedStyle(e);
-          if (st.display === 'none' || st.visibility === 'hidden') continue;
-          const bg = background(e, theme);
-          const fg = over(rgba(st.color), bg);
-          const a = lum(fg);
-          const b = lum(bg);
-          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-          check(
-            ratio >= 4.5,
-            theme +
-              ': ' +
-              JSON.stringify(text(e).slice(0, 40)) +
-              ' (' +
-              e.className +
-              ') has a contrast of ' +
-              ratio.toFixed(2) +
-              ', ' +
-              st.color +
-              ' on ' +
-              bg.map(Math.round),
-          );
-          checked.push(e);
-        }
-      }
-      check(checked.length > 50, theme + ': the contrast checked ' + checked.length + ' texts');
-    }
-    delete document.documentElement.dataset.theme;
-  }
 
   // fanout feeds the for_each step of fanout.toml three items and checks
   // each shows with its own state and lines.

@@ -461,10 +461,10 @@ func typeCheck(tsc string, files []string) ([]byte, error) {
 }
 
 // pageChecked writes the folder page and the file page with the check
-// testdata/checks/page.ts first in their heads, and answers their files.
-func pageChecked(t *testing.T) (folder, file string) {
+// testdata/checks/<check> first in their heads, and answers their files.
+func pageChecked(t *testing.T, check string) (folder, file string) {
 	t.Helper()
-	script := testScript(t, "page.ts")
+	script := testScript(t, check)
 	dir := t.TempDir()
 	write := func(name, page string) string {
 		path := filepath.Join(dir, name)
@@ -484,20 +484,21 @@ func pageChecked(t *testing.T) (folder, file string) {
 // shows and saves each choice, as testdata/checks/page.ts checks, in jsdom
 // at a phone's width and a desktop's.
 func TestPageInTheBrowser(t *testing.T) {
-	folder, file := pageChecked(t)
+	folder, file := pageChecked(t, "page.ts")
 	t.Run("folder", func(t *testing.T) { liveComponent(t, folder, "", 390, 1440) })
 	t.Run("file", func(t *testing.T) { liveComponent(t, file, "?page=file", 390, 1440) })
 }
 
-// What only a layout shows of the folder's page, testdata/checks/page.ts
-// checks in Chromium, at a phone's width and a desktop's: the colours the
-// look gives, the return paths in lanes that do not cross, the list of the
-// steps beside the details or over them, and the look chosen in the Theme
-// dialog applying before a fresh copy of the page paints.
+// What only a layout shows of the folder's page,
+// testdata/checks/page-layout.ts checks in Chromium, at a phone's width
+// and a desktop's: the colours the look gives, the return paths in lanes
+// that do not cross, the panel of a looprail opened in place, the list of
+// the steps beside the details or over them, and the look chosen in the
+// Theme dialog applying before a fresh copy of the page paints.
 func TestPageLayoutInTheBrowser(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	folder, _ := pageChecked(t)
+	folder, _ := pageChecked(t, "page-layout.ts")
 	for _, size := range []string{"390,844", "1440,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()

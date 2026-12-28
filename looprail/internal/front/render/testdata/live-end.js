@@ -103,10 +103,15 @@ document.addEventListener('DOMContentLoaded', async function () {
  focus.focus();
  const had = document.activeElement;
  check($('#runbar').getAttribute('role') === 'status' && $('#runbar').getAttribute('aria-live') === 'polite', 'the run bar is not a polite live region');
+ // The entrance lasts under half a second, which a loaded machine can
+ // spend before the checks below, so its animations are taken as the
+ // page marks the end, in the task that marks it, before any time passes.
+ const entrance = new Map();
+ const take = () => document.getAnimations().filter(a => /^end-/.test(named(a))).forEach(a => entrance.has(named(a)) || entrance.set(named(a), a));
+ const watch = new MutationObserver(take);
+ watch.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] });
  await send({ type: 'run', run: done('failed', 1, 'a step failed') });
- // The entrance lasts under half a second of real time, so take its
- // animations as soon as the end is painted, before the checks below.
- const entrance = document.getAnimations().filter(a => /^end-/.test(named(a)));
+ watch.disconnect();
  check(document.activeElement === had, 'the end moved the focus to ' + (document.activeElement && document.activeElement.className));
  check(live.end() === 'failed' && document.body.dataset.end === 'failed' && pill().textContent === 'failed', 'the failed run shows ' + pill().textContent);
  has(words(), 'The run failed, exit 1: step lint failed. To continue it, run ' + resume);
@@ -120,8 +125,9 @@ document.addEventListener('DOMContentLoaded', async function () {
   check(style(pill()).animationName === 'none' && style(top(), '::before').animationName === 'none', 'under reduced motion the end animates: ' + style(pill()).animationName);
  } else {
   check(document.body.classList.contains('ending') && style(pill()).animationName === 'end-pop' && style(top(), '::before').animationName === 'end-strip', 'the page that saw the run end has no entrance');
-  check(entrance.length === 2 && entrance.every(a => a.effect.getTiming().iterations === 1), 'the entrance is ' + entrance.map(a => named(a) + ' x' + a.effect.getTiming().iterations).join(', '));
-  entrance.forEach(a => a.finish());
+  const seen = [...entrance.values()];
+  check(seen.length === 2 && seen.every(a => a.effect.getTiming().iterations === 1), 'the entrance is ' + seen.map(a => named(a) + ' x' + a.effect.getTiming().iterations).join(', '));
+  seen.forEach(a => a.finish());
  }
  const loops = document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity);
  check(!loops.length, 'once the run ended these still loop: ' + loops.map(a => named(a) + ' on ' + target(a)).join(', '));
