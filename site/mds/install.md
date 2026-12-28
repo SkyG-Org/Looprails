@@ -47,7 +47,7 @@ looprail install --global   # your home folder
 
 `install` registers looprail's [MCP](../guide/#glossary-mcp) server and writes the `looprail` skill for the selected harnesses below. In a project it also offers to [set up your editor](#set-up-your-editor). Restart the harness session afterwards, except for OpenCode, which reloads its config live.
 
-- At an interactive terminal, `install` opens a picker pre-populated from `install.harnesses` in `~/.looprail/config.toml` (defaulting to every detected harness in its default mode) so you can toggle harnesses and cycle integration modes (`full`, `native` or `mcp`). Pressing `Esc` cancels without writing any files.
+- At an interactive terminal, `install` opens a picker pre-populated from `install.harnesses` in `~/.looprail/config.toml` (defaulting to every detected harness in its default mode) so you can toggle harnesses and cycle integration modes (`full`, `native`, `embedded` or `mcp`). Pressing `Esc` cancels without writing any files.
 - `--harnesses <spec>` applies and saves a selection without prompting: `all`, or comma-separated `<id>` or `<id>:<mode>` entries (`claude`, `codex`, `grok`, `goose`, `pi`, `opencode`), such as `--harnesses claude:mcp,codex` or `--harnesses opencode:native`. `--yes` skips interactive prompts and uses the saved selection.
 - `--project <path>` installs into another project, and `--json` prints what was written (non-interactive, using the saved selection).
 - A project install runs `looprail` from `PATH`, so start the harness from the project's root. A global install runs the binary you installed with, so run it again after you move or upgrade that binary.
