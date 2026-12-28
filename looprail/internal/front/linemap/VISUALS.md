@@ -13,6 +13,11 @@ Beside the rows, `map_test.go` holds these tests.
 
 - `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no page.
 - `TestLineComponents` checks how each of them draws, in jsdom at both widths (`ts/linemap/walk.component.ts`). It finds no script error, both termini and one stop per step in the order of the line's stages, with no stop picked and with one. After the walk it finds the same in every looprail step dived into, at any depth, and back out. It draws a looprail with no step too, which no file can be: both termini, joined by one track.
+- `TestLineModels` runs `ts/linemap/line/line.component.ts` on each of them, with no page and no window. It covers:
+  - every file at every dive route, and the line's order;
+  - the address of every stop under each of the sixteen sets of layers;
+  - for each set, the stops, badges, zones, chips and ledger rows of the wide and the narrow map;
+  - the strip and the spotlight card of every stop.
 - `TestEveryLooprailStepRunsAFileOfTheDocument` holds every looprail step of them to a file of the document, so the chip's "file not found" form is never drawn for a file `spec` accepted.
 - `TestTheKeyboardWalksTheLine` loads the files of the table of walks below in Chromium, at both widths, and runs `testdata/checks/any.ts` and `keys.ts` for what jsdom cannot measure. That is the size of the window, the stops' reading order on the page and their natural Tab order, real focus, a focused stop that `:focus-visible` leaves undimmed, the scroll after a dive and that nothing is wider than the window. 
   - It walks the line with the keyboard, moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
@@ -277,7 +282,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 `TestWalkSelection` holds this table to at most four files, each of which has the feature of its row, and covering between them split and join, fan, return path, nested, long or overflowing names and layered state, with nested and return path under reduced motion too. `TestTheKeyboardWalksTheLine` loads each file once at each width, eight loads; `TestTheWalkHoldsStillUnderReducedMotion` the files of the rows that say both.
 
-`TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.ts` for every input at both widths. It follows nested addresses, renders all 16 layer combinations per distinct file at each width, and checks toggles, zones, badges, state marks and lifetime rails.
+`TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.ts` for every input at both widths. It keeps the DOM matrix: all 16 layer combinations per distinct file at each width, with their clicks, keys and dives into nested addresses. `TestLineModels` holds the address round trip and the marks of each set, with no page.
 
 | Feature | File | Motion |
 | --- | --- | --- |

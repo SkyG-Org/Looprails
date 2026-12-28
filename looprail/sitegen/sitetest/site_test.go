@@ -253,7 +253,7 @@ func TestTheSitemapListsEveryPage(t *testing.T) {
 
 func TestTwoBuildsGiveTheSameBytes(t *testing.T) {
 	t.Parallel()
-	a, b := Build(t, "2026.12.7"), Build(t, "2026.12.7")
+	a, b := BuildFresh(t, "2026.12.7"), BuildFresh(t, "2026.12.7")
 	for _, name := range Pages {
 		x, err := os.ReadFile(filepath.Join(a, name))
 		if err != nil {

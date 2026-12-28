@@ -127,7 +127,24 @@ func TestLiveComponents(t *testing.T) {
 		fixtures[name] = liveFile(t, "rows.toml", script)
 	}
 	t.Parallel()
-	browsertest.Components(t, "../ts", "expert/*", fixtures)
+	// Each area of the page's component tests runs in a Node process of
+	// its own, beside the others, as every case boots its own window.
+	areas, err := filepath.Glob(filepath.Join("..", "ts", "expert", "*", "*.component.ts"))
+	if err != nil || len(areas) == 0 {
+		t.Fatalf("component tests in ../ts/expert: %v, %v", areas, err)
+	}
+	seen := map[string]bool{}
+	for _, file := range areas {
+		area := filepath.Base(filepath.Dir(file))
+		if seen[area] {
+			continue
+		}
+		seen[area] = true
+		t.Run(area, func(t *testing.T) {
+			t.Parallel()
+			browsertest.Components(t, "../ts", "expert/"+area, fixtures)
+		})
+	}
 }
 
 // undesignedFile is liveFile for a run that sends its design only once a

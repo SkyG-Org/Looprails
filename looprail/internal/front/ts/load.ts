@@ -101,6 +101,51 @@ export type PageDOM = {
 // compiling identical inline scripts once per Node process.
 const scripts = new Map<string, vm.Script>();
 
+// Prepared is a generated page with its inline classic scripts cut out of
+// its markup, each compiled, in page order: the window parses only the
+// rest, and runs the scripts as loadPage runs them, in its own realm.
+export interface Prepared {
+  markup: string;
+  scripts: vm.Script[];
+}
+
+const prepared = new Map<string, Prepared>();
+const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+
+// prepare cuts the inline classic scripts out of html, once per Node
+// process for each page: a script whose type is none or text/javascript,
+// the scripts loadPage runs. The page's data blocks, scripts of another
+// type, stay in its markup. A script with a src fails, as in loadPage.
+export function prepare(html: string): Prepared {
+  let p = prepared.get(html);
+  if (p) return p;
+  const list: vm.Script[] = [];
+  const markup = html.replace(scriptTag, (tag: string, attrs: string, code: string) => {
+    if (/\bsrc\s*=/i.test(attrs)) throw new Error('external script ' + tag.slice(0, 120));
+    const type = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+    const t = type ? (type[1] ?? type[2] ?? type[3]) : '';
+    if (t && t !== 'text/javascript') return tag;
+    let compiled = scripts.get(code);
+    if (!compiled) {
+      compiled = new vm.Script(code, { filename: 'page-' + list.length + '.js' });
+      scripts.set(code, compiled);
+    }
+    list.push(compiled);
+    return '';
+  });
+  p = { markup, scripts: list };
+  prepared.set(html, p);
+  return p;
+}
+
+// runPrepared runs the scripts prepare cut out of the page dom shows, in
+// page order, in the document's own global scope.
+export function runPrepared(dom: PageDOM, p: Prepared): void {
+  const context = dom.getInternalVMContext();
+  for (const s of p.scripts) s.runInContext(context);
+  loadPage(dom);
+}
+
 export function loadPage(dom: PageDOM): void {
   const context = dom.getInternalVMContext();
   for (const [i, script] of [...dom.window.document.scripts].entries()) {
