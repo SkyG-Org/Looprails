@@ -57,7 +57,9 @@ func TestPageIDsAreReserved(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"lrpick", "theme-open", "theme-dialog", "thm-title", "runbar", "requests"} {
-		if !strings.Contains(page+a.JS+a.ThemeJS, `id="`+id+`"`) && !strings.Contains(a.JS, `.id = '`+id+`';`) {
+		// A script sets an id as an attribute, a property, or in the attrs of
+		// looprail.dom.el.
+		if !strings.Contains(page+a.JS+a.ThemeJS, `id="`+id+`"`) && !strings.Contains(a.JS, `.id = '`+id+`';`) && !strings.Contains(a.JS, `id: '`+id+`'`) {
 			t.Errorf("the test finds no id %q on the page", id)
 		}
 	}

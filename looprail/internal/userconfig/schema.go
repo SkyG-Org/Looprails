@@ -46,6 +46,26 @@ const (
 	FirstPageExpert = "expert"
 )
 
+// KeyOnProviderError is the setting that says what a named agent does on a
+// provider error when it has a next llm row, and EnvOnProviderError the
+// variable that outranks it.
+const (
+	KeyOnProviderError = "run.on_provider_error"
+	EnvOnProviderError = "LOOPRAIL_ON_PROVIDER_ERROR"
+)
+
+// The values run.on_provider_error takes: ask a person whether to switch to
+// the next llm row, the default, switch without asking, or fail the step.
+const (
+	ProviderErrorAsk    = "ask"
+	ProviderErrorSwitch = "switch"
+	ProviderErrorFail   = "fail"
+)
+
+// ProviderErrorModes are the values run.on_provider_error takes, the first
+// its default.
+var ProviderErrorModes = []string{ProviderErrorAsk, ProviderErrorSwitch, ProviderErrorFail}
+
 // Key is one setting of the file.
 type Key struct {
 	// Name is section.key, as the file and looprail config name it.
@@ -102,6 +122,8 @@ func buildKeys() []Key {
 			Doc: "The harnesses and modes looprail install configures: all, or comma-separated <id> or <id>:<mode> entries.", check: checkInstallHarnesses},
 		{Name: "run.dir", Type: String, Default: "each project's own runs folder", Env: EnvRunDir,
 			Doc: "One runs folder for every project; ~ is your home.", check: checkDir},
+		{Name: KeyOnProviderError, Type: String, Default: ProviderErrorAsk, Env: EnvOnProviderError,
+			Doc: "What a named agent does when its llm row fails with a provider error and it has a next row: ask asks a person whether to switch, switch switches without asking, fail fails the step.", check: oneOf(ProviderErrorModes)},
 		{Name: "web.first_page", Type: String, Default: FirstPageSimple, Env: EnvFirstPage,
 			Doc: "The page run --web and runs status --web open first: simple or expert. Each page links to the other.", check: checkFirstPage},
 		{Name: KeyEmoji, Type: String, Default: EmojiModes[0], Env: EnvEmoji,

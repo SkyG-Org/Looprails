@@ -72,7 +72,7 @@ namespace looprail.markdown {
   // too.
   type Host = typeof globalThis & { markdownit?: MarkdownItFactory };
 
-  const host = globalThis as Host;
+  const host: Host = globalThis;
   const esc = looprail.escape.esc;
   const REF = /\{\{[\s\S]*?\}\}/g;
   // A reference with no value is its number between U+E000 and U+E001,
@@ -192,7 +192,7 @@ namespace looprail.markdown {
   // true on a page with no run: looprail.live, which only the live page
   // carries, so it is a check at run time.
   function briefRefs(path?: string): Refs | true {
-    const page = looprail as { live?: { refs?(path: string): Refs | null } };
+    const page: looprail.Hooks = looprail;
     const live = page.live;
     return (live && live.refs && path && live.refs(path)) || true;
   }

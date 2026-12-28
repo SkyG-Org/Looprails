@@ -246,7 +246,7 @@ namespace looprail.items {
   // drawn is the Line view the live page paints the run on, read when
   // called: line.js sets it once kit is ready, before the run is painted.
   function drawn(): LooprailLine {
-    const line = looprail.line;
+    const line = looprail.pageLine.line;
     if (!line) throw new Error('live-model: the Line view is not drawn yet');
     return line;
   }

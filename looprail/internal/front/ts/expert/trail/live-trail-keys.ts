@@ -67,8 +67,11 @@ namespace looprail.trailKeys {
       box.innerHTML =
         '<input type="search" class="tk-q" placeholder="/  search the records" aria-label="Search the records of the run" autocomplete="off" spellcheck="false"><span class="tk-n" aria-live="polite"></span>';
       slot.appendChild(box);
-      const input = box.querySelector('.tk-q') as HTMLInputElement;
-      ui = { box, input, said: box.querySelector('.tk-n') as HTMLElement };
+      // The HTML just set holds both, so neither is missing.
+      const input = looprail.dom.one(box, '.tk-q', HTMLInputElement);
+      const said = looprail.dom.one(box, '.tk-n');
+      if (!input || !said) return;
+      ui = { box, input, said };
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -285,7 +288,7 @@ namespace looprail.trailKeys {
       let n: Node | null;
       while ((n = walk.nextNode())) {
         const p = n.parentElement;
-        if (p && !p.closest('mark, button, .tr-t') && (n.nodeValue || '').toLowerCase().indexOf(low) >= 0) nodes.push(n as Text);
+        if (n instanceof Text && p && !p.closest('mark, button, .tr-t') && (n.nodeValue || '').toLowerCase().indexOf(low) >= 0) nodes.push(n);
       }
       nodes.forEach((t) => {
         const s = t.nodeValue || '';
@@ -310,8 +313,8 @@ namespace looprail.trailKeys {
     // of the header h: its own, or that of a step inside it.
     function under(h: HTMLElement, key: string, loop: number): boolean {
       const k = h.dataset.key || '';
-      if (key === k) return loop === +(h.dataset.loop as string);
-      return R.inside(key, k) && (key.slice(k.length).indexOf('/') >= 0 || loop === +(h.dataset.loop as string));
+      if (key === k) return loop === Number(h.dataset.loop);
+      return R.inside(key, k) && (key.slice(k.length).indexOf('/') >= 0 || loop === Number(h.dataset.loop));
     }
 
     // mark marks the hits drawn, and counts on each header the hits held

@@ -179,6 +179,40 @@ func TestSpawnTellsTheRunnerItRunsForMCP(t *testing.T) {
 	}
 }
 
+// A run the server starts takes run.on_provider_error with
+// LOOPRAIL_ON_PROVIDER_ERROR over it, as run does, and a value of the
+// variable it does not take refuses the run before its folder is made.
+func TestSpawnTakesOnProviderErrorAsRunDoes(t *testing.T) {
+	project := t.TempDir()
+	runs := t.TempDir()
+	t.Setenv(rundir.RunDirEnv, runs)
+	t.Setenv("HOME", t.TempDir())
+	wf := filepath.Join(project, "wf.toml")
+	if err := os.WriteFile(wf, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := filepath.Join(project, "runner.opts")
+	s := New(Config{Scope: project, Cwd: project, Command: []string{"sh", "-c", `head -n 1 > "$0"`, opts}})
+	t.Setenv("LOOPRAIL_ON_PROVIDER_ERROR", "fail")
+	if _, err := s.Start(context.Background(), wf, nil, Fresh, false); err != nil {
+		t.Fatal(err)
+	}
+	s.wg.Wait()
+	var got runner.Options
+	if b, err := os.ReadFile(opts); err != nil || json.Unmarshal(b, &got) != nil || got.OnProviderError != "fail" {
+		t.Fatalf("the runner's options: %v %+v", err, got)
+	}
+	t.Setenv("LOOPRAIL_ON_PROVIDER_ERROR", "maybe")
+	before, _ := os.ReadDir(runs)
+	_, err := s.Start(context.Background(), wf, nil, Fresh, false)
+	if err == nil || !strings.Contains(err.Error(), "LOOPRAIL_ON_PROVIDER_ERROR=maybe") || !strings.Contains(err.Error(), "takes ask, switch or fail") {
+		t.Fatalf("maybe: %v", err)
+	}
+	if after, _ := os.ReadDir(runs); len(after) != len(before) {
+		t.Errorf("the refused run left a folder: %v", after)
+	}
+}
+
 // A run found when the server started says where it was found, when it
 // ended and that resume_looprail continues it; what it did is in its
 // events, which a front end follows.

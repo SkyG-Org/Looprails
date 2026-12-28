@@ -34,7 +34,7 @@
 // internal/front/ts/common/, into assets/gen/, which Git does not track: run
 // "go generate ./..." in looprail/ (or looprail-dev gen) once in a fresh
 // clone and after a change to a .ts file. Every page carries render's own
-// copy of common/escape.js, common/markup.js, common/kit.js and
+// copy of common/escape.js, common/markup.js, common/dom.js, common/kit.js and
 // common/theme.js (render.SharedScript), then the site's scripts, then its
 // page's, each in name order, at the end of its body. render's theme-head
 // script (render.ThemeHead) runs in the head. No .js may be under static/:

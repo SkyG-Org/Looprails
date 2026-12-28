@@ -6,7 +6,7 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 
 | Folder | Holds |
 | ------ | ----- |
-| `common/` | Modules shared across pages, such as `escape.ts`, `markup.ts`, `values.ts`, `json.ts`, `authorize.ts` (sign-in helpers mirroring `protocol/events`) and `events.d.ts` (held to `protocol/events` by `TestEventTypesMatchTheProtocol`). |
+| `common/` | Modules shared across pages, such as `escape.ts`, `markup.ts`, `dom.ts` (the typed DOM builder, below), `values.ts`, `json.ts`, `authorize.ts` (sign-in helpers mirroring `protocol/events`) and `events.d.ts` (held to `protocol/events` by `TestEventTypesMatchTheProtocol`). |
 | `simple/` | The Simple page, with its `tsconfig.json`. |
 | `linemap/` | The line map page, with its `tsconfig.json`: one script per subject, each adding to `looprail.linemap`, such as `data.ts`, `layout.ts`, `map.ts`, `spotlight.ts`, `card.ts` (the full card), `source.ts`, `syntax.ts`, `trail.ts` (the trail of a dive), `state-page.ts`, `setup-page.ts` and `app.ts`. |
 | `mcpapp/` | The MCP app (`ui://looprail/runs` and `ui://looprail/run`), with its `tsconfig.json`: `model.ts` (pure JSON-RPC/payload/draft helpers) and `app.ts` (`postMessage` transport and typed DOM views under `looprail.mcpapp`). |
@@ -16,10 +16,11 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled on demand into temp folders by `internal/browsertest` rather than stamped into page packs. |
 | [`site/ts/`](../../../../site/ts/) | Not here: the website's TypeScript, which compiles these `common/` modules with its own for their types and carries render's copy of them (`render.SharedScript`), as `sitegen/build`'s package doc says. |
 | `load.ts` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
-| `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests: fresh window, fake clock, blocked network and generated fixtures. |
-| `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts` and `**/*.test.ts` against emitted page declarations and `@types/node`. |
+| `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests, `*.component.js` and `*.component.ts` alike: fresh window, fake clock, blocked network and generated fixtures. |
+| `dom.d.ts` | What `dom.js` gives a strict `*.component.ts` suite: `page`, `live`, `ship`, `fixtures`, and the types `Case`, `Ship` and `ComponentWindow`. |
+| `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts`, `dom.d.ts`, `**/*.test.ts` and `**/*.component.ts` against emitted page declarations and `@types/node`. |
 
-Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts`, and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
+Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` include their own `**/*.ts` plus `../../front/ts/testkit/**/*.ts`.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
@@ -29,11 +30,16 @@ The types several scripts read are hand-written `.d.ts` files beside them, which
 | `expert/core/icons.d.ts` | `looprail.icons` and `looprail.frames`, which `runIconsJS` in `render/favicon.go` puts on the root. |
 | `expert/page/views.d.ts` | The steps the Line draws, `LooprailDesignStep`, and the shapes `line.ts` and `page.ts` give, such as `LooprailLine`. |
 | `common/modal.d.ts` | The options and the parts of a modal of `live-modal.ts`. |
-| `expert/events.d.ts` | The events the scripts send each other with a detail. |
+| `expert/events.d.ts` | The Expert page's events and the type of each detail, added to `LooprailEventDetails` of `common/dom.ts`. `looprail.dom.emit` and `on` send and hear them, and `addEventListener` types each as a `CustomEvent` of its detail. |
+| `common/capabilities.d.ts`, `expert/capabilities.d.ts` | `looprail.Hooks`: the parts of the root a script reads only when the page carries them, such as `looprail.live`, `looprail.kit` in the MCP app or `looprail.state`. A script reads them through `const page: looprail.Hooks = looprail`, never a cast. |
 
 ## The shape
 
 Each page file is a script, not a module, and puts what it exports in a namespace under one root, `looprail`: `looprail.format`, `looprail.lineFit`. A page carries its scripts one after another, and each adds its namespace to the one `looprail` global. Browser check helpers in `testkit/` use their own `looprailTest` namespace so they never clash with `looprail`.
+
+- Each file of `common/` and `expert/` declares one namespace, `looprail.<name>`, named for what it does, with no `live` prefix: `live-control.ts` is `looprail.control`, `live-answer.ts` `looprail.answer`, `page/line.ts` `looprail.pageLine`. Two files may add to one namespace, as `page/design.ts` and `state/live-design.ts` do to `looprail.design`, but one file opens it once.
+- A script builds its elements with `looprail.dom` (`common/dom.ts`): `el(tag, attrs, ...children)` makes an element, its properties, classes, `dataset`, attributes, style and listeners typed by its tag, and writes every string child as text; `frag(...children)` makes a fragment, so a part is drawn in one repaint with `replaceChildren(frag(...))`. Nothing it is given is parsed as markup, so it needs no escape. `looprail.markup` is left for HTML a server or markdown-it rendered, and for the markup and SVG the views still build as strings ([the lint](../lint/README.md)).
+- `looprail.dom` narrows what the DOM gives, so a script asks rather than casts: `asElement(x, Kind?)`, `asInput`, `target(e)`, `closest`, `one` and `all` give elements of a type, `data(e, key)` a data- attribute as a string, and `isRecord` says a value is a plain object.
 
 - `tsc` 7, which the dev shell pins at 7.0.2, has no `amd` or `system` for `--module`, so the files cannot be modules joined by a loader.
 - It removed `outFile`: a tsconfig that sets it fails with TS5102. So no page is built as one file, and each page joins its compiled files in Go.
@@ -57,17 +63,19 @@ Two things are left out on purpose:
 - The bundles are joined on first use, not in `go generate`. The Expert page and the Simple page both carry `vendor/markdown-it.min.js`. Joining them ahead would put it in the pack twice, since it is longer than gzip's 32 KB window, and add its 45 KB, gzipped, to the binary.
 
 - The Expert page: `loadAssets` in `render/design.go` names its scripts by base name, in `pageScripts`, `stateScripts` and `theme-head.js`, and joins them in that order. It reads each from `builtDir`, and from nowhere else. The live set is `live.js`, then `live-answer.js`, which the scripts that answer a request read as they load (`liveHead`), then every other `live*.js` by base name, which `TestTheLiveScriptsLoadInTheirOrder` holds. Two compiled scripts of one base name panic.
-- The line map page: `shared`, `scripts` and `sheets` in `linemap/page.go` list what it carries, in order: `common/escape.js`, `common/markup.js`, `common/kit.js` and `common/theme.js`, through `render.SharedScript`, then `linemap/data.js`, `linemap/syntax.js`, `linemap/source.js`, `linemap/address.js`, `linemap/layout.js`, `linemap/words.js`, `linemap/marks.js`, `linemap/card.js`, `linemap/spotlight.js`, `linemap/trail.js`, `linemap/state-page.js`, `linemap/setup-page.js`, `linemap/map-wide.js`, `linemap/map-narrow.js`, `linemap/legend.js`, `linemap/map.js` and `linemap/app.js`.
+- The line map page: `shared`, `scripts` and `sheets` in `linemap/page.go` list what it carries, in order.
+  - First `common/escape.js`, `common/markup.js`, `common/dom.js`, `common/kit.js` and `common/theme.js`, through `render.SharedScript`.
+  - Then `linemap/data.js`, `linemap/syntax.js`, `linemap/source.js`, `linemap/address.js`, `linemap/layout.js`, `linemap/words.js`, `linemap/marks.js`, `linemap/card.js`, `linemap/spotlight.js`, `linemap/trail.js`, `linemap/state-page.js`, `linemap/setup-page.js`, `linemap/map-wide.js`, `linemap/map-narrow.js`, `linemap/legend.js`, `linemap/map.js` and `linemap/app.js`.
   - Its one style is `render.Tokens()`, then `linemap/assets/linemap.css`.
   - `linemap.HTML` and `linemap.Folder` write them into `linemap/assets/page.html.tmpl`, through its renderer, with the definition document as one JSON block, `#looprail-definition`, which `data.ts` reads.
   - It is a file, not a served page: it fetches nothing, and its Content-Security-Policy allows no host.
   - It carries no script of `expert/` but `theme-head`, and none of the old render's page sheets; `TestThePageCarriesNothingOfTheOldPage` in `linemap` holds both. It leaves its compiled `common/` out of its pack, as `web/simple` does.
-- The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/authorize.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
-  - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last comes `simple/page.js`.
+- The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/dom.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/authorize.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
+  - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last come `simple/model.js` and `simple/page.js`, which put what they share under `looprail.simple`, as `TestTheSimpleScriptsDefineNoGlobalButTheRoot` holds.
 - `common/theme.ts` is the Theme dialog of both pages, which the Expert page carries as `theme.js` among its `pageScripts`. `expert/theme/theme-head.ts` applies a stored look before a page the server does not serve paints.
 - The Simple page's body is `data-page="simple"`, which runs `live.js` headless: it follows the run's events and starts the scripts that draw the Expert page's requests, modals, controls, outputs and Ask Operator view, and paints none of the header, which the server draws.
-- A shared module is carried by each page that lists it. The Expert page carries `escape.js`, `markup.js` and `format.js` first, so every script after them can use them, and `values.js`, `json.js`, `content.js` and `authorize.js` after `kit.js`.
-- The MCP app, `mcpserver/app.html`, carries `render.Tokens()` and `render.JSONStyle()` for styles, `escape.js`, `markup.js`, `values.js` and `json.js` through `render.JSONScript()`, and `common/authorize.js` (through `render.SharedScript`) followed by `mcpapp/model.js` and `mcpapp/app.js` from its own pack, inlined as it is served.
+- A shared module is carried by each page that lists it. The Expert page carries `escape.js`, `markup.js`, `dom.js` and `format.js` first, so every script after them can use them, and `values.js`, `json.js`, `content.js` and `authorize.js` after `kit.js`.
+- The MCP app, `mcpserver/app.html`, carries `render.Tokens()` and `render.JSONStyle()` for styles, `escape.js`, `markup.js`, `dom.js`, `values.js` and `json.js` through `render.JSONScript()`, and `common/authorize.js` (through `render.SharedScript`) followed by `mcpapp/model.js` and `mcpapp/app.js` from its own pack, inlined as it is served.
 - `content.ts` names the addresses of the server's content route, which the Expert page reads through `looprail.live` and the Simple page's Steps panel on Show log.
 - The Steps panel is drawn on the server, in `web/simple/steps.go` and `web/simple/assets/page.html.tmpl`, with the headings, section order and `lv-` class names of `expert/detail/live-detail.ts` and `expert/line/live-io.ts`, copied, not shared. `TestTheStepsPanelReadsAsTheExpertPage` in `web/simple` fails when one of those headings or classes is no longer in the Expert page. [What the Simple page does on the server](#what-the-simple-page-does-on-the-server) lists the rest.
 - The Simple page draws its values on the server with `render.Value`, the twin of `json.ts`'s `value`. A shared module whose name starts with `live`, as `common/live-chips.ts`, the header's path chips, or `common/live-modal.ts`, is in the Expert page's live set, so its static page leaves it out.
@@ -118,15 +126,16 @@ They read the sources at `builtSources` and the package's files in the checkout 
 
 ## Unit tests
 
-A module that decides with no page under it has its tests beside it, as `<name>.test.ts`, such as `common/format.test.ts`. They run under `node --test` (using Node's native type stripping) on the compiled scripts.
+A module that decides with no page under it has its tests beside it, as `<name>.test.ts`, such as `common/format.test.ts`, and so has every module of `common/`. They run under `node --test` (using Node's native type stripping) on the compiled scripts.
 
 - A test loads what it tests with `import { load } from '<path to ts>/load.ts'`, then calls `load('common/format')`, which runs the compiled scripts named, by their path under `ts/` without `.ts`, in one global scope, and returns the typed `looprail` namespace. It finds them in the `outDir` of the page's `tsconfig.json`: `simple/` names the Simple page's, `linemap/` the line map page's, `mcpapp/` the MCP app's, and every other the Expert page's.
+- A module that draws, such as `dom.ts`, `theme.ts` or `live-modal.ts`, is tested in a jsdom window instead. `loadWindow(html, ...names)` runs the scripts in a fresh window of the page `html` and returns the window, its `looprail` on it. `run(window, ...names)` runs more in it, once a test gave the window what jsdom lacks, such as `matchMedia`. Both take jsdom from `LOOPRAIL_PAGE_MODULES`, as the component tests do. Without it, `TestPageModulesInNode` leaves out only these tests, and fails on them under `CI`.
 - `TestPageModulesInNode` in `render` finds every `*.test.ts` under `ts/` and fails if `load.js` or any `*.test.js` exists, so a new test needs no change to it. A test that fails fails it.
 - `common/schema.cases.json` holds the page's reading of an input's text, `kit.schema`, to the run's, `Draft.Check` in `front/confirm` and `FromText`: each case is `{name, schema, text, json | error, page?}`, and `kit.test.ts` and `TestAnInputsTextIsReadByTheSharedSchemaCases` run them all.
   - `json` is the JSON the page writes of the value, which the run reads as the same value.
   - `error` is the run's message, where the page's check fails too.
   - A case with `page: "unchecked"` has a pattern only Go reads, such as `\A`, `(?P<n>…)` or `[[:alpha:]]`: the page cannot compile it and passes over it, as it never refuses on a schema rule.
-- `TestPageScriptsTypeCheck` checks `load.ts` and all `**/*.test.ts` files with `tsc -p ../ts/tsconfig.test.json --noEmit --typeRoots "$LOOPRAIL_NODE_TYPES"` against `@types/node` pinned in `nix/dev/page-tests/package-lock.json` and the pages' emitted declarations, and `TestPageScriptsLint` lints them with Biome.
+- `TestPageScriptsTypeCheck` checks `load.ts`, `dom.d.ts` and all `**/*.test.ts` and `**/*.component.ts` files with `tsc -p ../ts/tsconfig.test.json --noEmit --typeRoots "$LOOPRAIL_NODE_TYPES"` against `@types/node` pinned in `nix/dev/page-tests/package-lock.json` and the pages' emitted declarations, and `TestPageScriptsLint` lints them with Biome.
 
 ## Component tests
 
@@ -134,7 +143,7 @@ Run `looprail-dev test affected` in the dev shell. For a narrow run, use `loopra
 
 The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`, passing that module path only to the Node child. Re-enter the shell after a dependency change; no test installs packages. CI fails if Node or the pinned modules are missing.
 
-- Each Go test batches generated fixtures for `node --test`. Put `*.component.js` in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.js`, which runs each check script of `internal/cli` on the page and records `status --web` served.
+- Each Go test batches generated fixtures for `node --test`. Put `*.component.js`, or strict `*.component.ts` typed by `dom.d.ts`, in an Expert area, in `simple/`, in `linemap/` for walks or in `linemap/rows/` for visual rows. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.js`, which runs each check script of `internal/cli` on the page and records `status --web` served.
 - `dom.js` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
 - The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
 - [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
@@ -148,7 +157,7 @@ LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Co
 ```
 
 - The Expert groups are `core`, `records`, `state-history`, `requests`, `confirm`, `trail` and `keys`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently.
-- Simple has `updates` and `chips`. Run `TestSimpleComponents` and `TestTheHeaderChipsCopyTheirPaths` to include the old browser probes on their original Go fixtures.
+- Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
 - `walks` restores both full walks for every input. `map-rows` and `detail-rows` add the respective checks back to `TestEachRowIsDrawn`, including T3 and V1. Keep `TestWalkSelection` and `TestEveryRowHasASubTest` as checks of the default selection.
 
 To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
@@ -184,16 +193,19 @@ The new layer matrix separately caught hiding state marks only when State and Fa
 
 #### Simple
 
-The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.js`.
+The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.ts`. A row whose Chromium test is gone retains no assertion.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
-| `TestAnUpdateSwapsThePartsIn`, now and title | Running page, partial update | The served page subscribes to the relative view URL with its query and applies an SSE message | Review, running demo, write wrong instead of the update title. Both failed. |
+| `TestAnUpdateSwapsThePartsIn`, now and title | Running page, view stream and partial update; `viewURL` in `simple/model.test.ts`; `TestTheViewStreamDrawsThePinnedStop` in `front/web` | None, removed | Review, running demo, write wrong instead of the update title. Both failed. |
 | `TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing`, identical first update | Identical update, mutations and node identity | Served update | `wave_tickets` at q1, bypass the first fragment comparison. Both failed on unwanted replacements. |
 | Same case, changed update replaces only now | Identical update, second message | Served update | Review, `wave_tickets` at q1, discard the changed now part. Both failed on zero replacements. |
-| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock | Served focus, click, path, announcement and blur | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
+| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock | None, removed | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
 | `TestTheHeaderKeepsItsChipsAsItIsDrawnAnew`, hover through redraw | Copy and defer, tip and identity | Served focus and blur | Review, `single_ticket` at line 400, omit chip resynchronisation. Both lost the tip. |
 | Same case, defer redraw until feedback ends | Copy and defer, Second and Third titles | Served copy feedback | `single_ticket` at line 400, bypass the flashing guard. Both failed on premature replacement. |
+| `TestTheEstimateExplainsItselfOnlyInItsTip`, open, hush and forget through redraws | Estimate, aria-expanded and data-hush | None, removed; that the focus shows the tip is `page.css` alone | `single_ticket` at line 400. Not compared against a faulty script; a forced failure showed the case runs to its end. |
+| `TestReleaseOnThePageAsksAndPostsTheSignal`, Release… and its post | Release… on the Steps panel | None, removed | Wait on until.signal, pinned. Not compared against a faulty script; a forced failure showed the case runs to its end. |
+| `TestTheExpertModalsAnswerTheRunOnThePage`, Stop, request, failure, grid, step question, sign-in and Outputs | Expert controls and requests | `web/simple/testdata/modals.ts`, below | `build` failed and asking, pinned. Not compared against a faulty script; a forced failure showed the case runs to its end. |
 
 #### Expert
 
@@ -223,15 +235,13 @@ Confirm runs at 390×844 and 1400×1000, keeping the c2 edited review and refusa
 
 ### Simple and Gen cases kept in Chromium
 
-None of these has a matching component journey with the same fault demonstrated. The Simple tests are in `web/simple/page_test.go` and the Gen test is in `web/simple/gen_test.go`.
+None of these has a matching component journey with the same fault demonstrated. The Simple tests are in `web/simple/page_test.go` and the Gen test is in `web/simple/gen_test.go`. Their checks are strict TypeScript in `web/simple/testdata/`, which `internal/browsertest` compiles with `testkit/`.
 
 | Test | Browser obligation |
 | --- | --- |
 | `TestAValueOpensInTheViewer` | Inline fit, native viewer and focus return after redraw |
 | `TestTheRunDetailsCardAndEveryInput` | Nested dialogs, phone fit and scroll position |
-| `TestTheEstimateExplainsItselfOnlyInItsTip` | Focus, Escape and tip visibility through redraw |
-| `TestTheExpertModalsAnswerTheRunOnThePage` | Simple page integration with Expert modals and controls |
-| `TestReleaseOnThePageAsksAndPostsTheSignal` | Server-rendered wait, Release modal and signal post |
+| `TestTheExpertModalsAnswerTheRunOnThePage` | Native `:modal` viewer, +N chip hit test below `.inrow`, group heading colours and tall-modal fit, at a phone's and a desktop's width |
 | `TestTheGenViewAtAPhonesWidthInEachTheme` | Phone and desktop overflow, screen height and themes |
 
 ### Migration evidence and pending benchmarks

@@ -143,26 +143,76 @@ namespace looprail.json {
     return !folds(v) || (!hasSecret(v) && Array.from(compact(v)).length + n <= WIDE);
   }
 
-  function punct(s: string): string {
-    return '<span class="jt-p">' + s + '</span>';
+  // A Part is a piece of what html and value draw: a text, an element of
+  // its tag, attributes and parts, or a list of parts. markupOf writes it
+  // as the markup render/json.go draws too, every text and attribute
+  // escaped, and nodeOf as DOM nodes, through looprail.dom, so a page
+  // draws a tree or a chip without parsing markup.
+  type Part = string | Tag | readonly Part[];
+  type Name = 'span' | 'div' | 'details' | 'summary' | 'button';
+  interface Tag {
+    tag: Name;
+    // at are its attributes in order: true writes one with no value.
+    at: readonly (readonly [string, string | true])[];
+    kids: readonly Part[];
+  }
+
+  function h(tag: Name, at: readonly (readonly [string, string | true] | null)[], ...kids: Part[]): Tag {
+    return { tag, at: at.filter((a): a is readonly [string, string | true] => a !== null), kids };
+  }
+
+  // cls is the attribute class.
+  function cls(c: string): readonly [string, string] {
+    return ['class', c];
+  }
+
+  function markupOf(p: Part): string {
+    if (typeof p === 'string') return E(p);
+    if (!isTag(p)) return p.map(markupOf).join('');
+    const at = p.at.map(([k, v]) => ' ' + k + (v === true ? '' : '="' + E(v) + '"')).join('');
+    return '<' + p.tag + at + '>' + p.kids.map(markupOf).join('') + '</' + p.tag + '>';
+  }
+
+  function nodeOf(p: Part): looprail.dom.Child {
+    if (typeof p === 'string') return p;
+    return isTag(p) ? element(p) : p.map(nodeOf);
+  }
+
+  function isTag(p: Part): p is Tag {
+    return typeof p !== 'string' && !Array.isArray(p);
+  }
+
+  function punct(s: string): Tag {
+    return h('span', [cls('jt-p')], s);
   }
 
   // inline is v on one line, each token coloured by its type.
-  function inline(v: unknown): string {
-    if (v === null || v === undefined) return '<span class="jt-null">null</span>';
-    if (typeof v === 'boolean') return '<span class="jt-bool">' + v + '</span>';
-    if (typeof v === 'number') return '<span class="jt-num">' + compact(v) + '</span>';
-    if (typeof v === 'string') return '<span class="jt-str">' + E(JSON.stringify(v)) + '</span>';
-    if (Array.isArray(v)) return punct('[') + v.map(inline).join(punct(', ')) + punct(']');
-    if (!isObject(v)) return '<span class="jt-null">null</span>';
+  function inline(v: unknown): Part {
+    if (v === null || v === undefined) return h('span', [cls('jt-null')], 'null');
+    if (typeof v === 'boolean') return h('span', [cls('jt-bool')], String(v));
+    if (typeof v === 'number') return h('span', [cls('jt-num')], compact(v));
+    if (typeof v === 'string') return h('span', [cls('jt-str')], JSON.stringify(v));
+    if (Array.isArray(v)) return [punct('['), joined(v.map(inline), ', '), punct(']')];
+    if (!isObject(v)) return h('span', [cls('jt-null')], 'null');
     const o = v;
-    return (
-      punct('{') +
-      keys(o)
-        .map((k) => '<span class="jt-key">' + E(JSON.stringify(k)) + '</span>' + punct(': ') + inline(o[k]))
-        .join(punct(', ')) +
-      punct('}')
-    );
+    return [
+      punct('{'),
+      joined(
+        keys(o).map((k) => [h('span', [cls('jt-key')], JSON.stringify(k)), punct(': '), inline(o[k])]),
+        ', ',
+      ),
+      punct('}'),
+    ];
+  }
+
+  // joined is parts with the punctuation sep between each two.
+  function joined(parts: Part[], sep: string): Part[] {
+    const out: Part[] = [];
+    parts.forEach((p, i) => {
+      if (i) out.push(punct(sep));
+      out.push(p);
+    });
+    return out;
   }
 
   // seg is a key as one segment of a node's path, as a JSON Pointer
@@ -177,9 +227,9 @@ namespace looprail.json {
 
   // label is the key of an entry, before its value: a key as JSON, an
   // item by its index.
-  function label(k: string | number): string {
-    if (typeof k === 'number') return '<span class="jt-idx">' + k + '</span>' + punct(': ');
-    return '<span class="jt-key">' + E(JSON.stringify(k)) + '</span>' + punct(': ');
+  function label(k: string | number): Part {
+    if (typeof k === 'number') return [h('span', [cls('jt-idx')], String(k)), punct(': ')];
+    return [h('span', [cls('jt-key')], JSON.stringify(k)), punct(': ')];
   }
 
   function labelWidth(k: string | number): number {
@@ -187,35 +237,32 @@ namespace looprail.json {
   }
 
   // node is the entry k of a fold, its value v at path.
-  function node(c: Ctx, v: unknown, k: string | number, path: string, depth: number): string {
+  function node(c: Ctx, v: unknown, k: string | number, path: string, depth: number): Part {
     const head = label(k);
-    if (typeof k === 'string' && secret(k)) return '<div class="jt-r">' + head + hidden(c, v, k, path, depth) + '</div>';
-    if (fits(v, labelWidth(k))) return '<div class="jt-r">' + head + inline(v) + '</div>';
+    if (typeof k === 'string' && secret(k)) return h('div', [cls('jt-r')], head, hidden(c, v, k, path, depth));
+    if (fits(v, labelWidth(k))) return h('div', [cls('jt-r')], head, inline(v));
     return fold(c, v, head, path, depth);
   }
 
   // hidden is the value v of the secret name at path: the mask, and the
   // value under Reveal.
-  function hidden(c: Ctx, v: unknown, name: string, path: string, depth: number): string {
-    let body: string;
-    if (depth === 0 && typeof v === 'string') body = '<span class="jt-text">' + E(v) + '</span>';
+  function hidden(c: Ctx, v: unknown, name: string, path: string, depth: number): Part {
+    let body: Part;
+    if (depth === 0 && typeof v === 'string') body = h('span', [cls('jt-text')], v);
     else if (fits(v, 0)) body = inline(v);
     else body = fold(c, v, '', path, depth);
     const jk = 's' + path;
-    return (
-      '<details class="jt-sec" data-jk="' +
-      E(jk) +
-      '"' +
-      (isOpen(c, jk, false) ? ' open' : '') +
-      '><summary><span class="jt-mask" aria-hidden="true">' +
-      looprail.values.mask +
-      '</span><span class="jt-rv">Reveal<span class="jt-sr"> ' +
-      E(name) +
-      '</span></span><span class="jt-hd">Hide<span class="jt-sr"> ' +
-      E(name) +
-      '</span></span></summary>' +
-      body +
-      '</details>'
+    return h(
+      'details',
+      [cls('jt-sec'), ['data-jk', jk], isOpen(c, jk, false) ? ['open', true] : null],
+      h(
+        'summary',
+        [],
+        h('span', [cls('jt-mask'), ['aria-hidden', 'true']], looprail.values.mask),
+        h('span', [cls('jt-rv')], 'Reveal', h('span', [cls('jt-sr')], ' ' + name)),
+        h('span', [cls('jt-hd')], 'Hide', h('span', [cls('jt-sr')], ' ' + name)),
+      ),
+      body,
     );
   }
 
@@ -225,67 +272,75 @@ namespace looprail.json {
 
   // fold is the object or list v at path, under head, as a fold of its
   // entries.
-  function fold(c: Ctx, v: unknown, head: string, path: string, depth: number): string {
+  function fold(c: Ctx, v: unknown, head: Part, path: string, depth: number): Part {
     const list = Array.isArray(v) ? v : null;
     const o = isObject(v) ? v : {};
     const ks = list ? [] : keys(o);
     const n = list ? list.length : ks.length;
     const shut = list ? ']' : '}';
     const jk = 'f' + path;
-    let h =
-      '<details class="jt-n" data-jk="' +
-      E(jk) +
-      '"' +
-      (isOpen(c, jk, depth < c.open) ? ' open' : '') +
-      '><summary>' +
-      head +
-      punct(list ? '[' : '{') +
-      '<span class="jt-c">' +
-      (list ? count(n, 'item', 'items') : count(n, 'key', 'keys')) +
-      '</span><span class="jt-p jt-shut">' +
-      shut +
-      '</span></summary><div class="jt-kids">';
+    const kids: Part[] = [];
     const upto = Math.min(n, shown.get(c.id + '\nm' + path) ?? c.more);
     for (let i = 0; i < upto; i++) {
-      if (list) h += node(c, list[i], i, path + '/' + i, depth + 1);
-      else h += node(c, o[ks[i]], ks[i], path + '/' + seg(ks[i]), depth + 1);
+      if (list) kids.push(node(c, list[i], i, path + '/' + i, depth + 1));
+      else kids.push(node(c, o[ks[i]], ks[i], path + '/' + seg(ks[i]), depth + 1));
     }
     if (upto < n) {
       const left = n - upto;
       const next = Math.min(c.more, left);
-      h += '<button type="button" class="jt-more" data-jk="' + E('m' + path) + '">Show ' + next + ' more' + (left > next ? ' of ' + left : '') + '</button>';
+      kids.push(h('button', [['type', 'button'], cls('jt-more'), ['data-jk', 'm' + path]], 'Show ' + next + ' more' + (left > next ? ' of ' + left : '')));
     }
-    return h + '</div><span class="jt-p jt-end">' + shut + '</span></details>';
+    return h(
+      'details',
+      [cls('jt-n'), ['data-jk', jk], isOpen(c, jk, depth < c.open) ? ['open', true] : null],
+      h(
+        'summary',
+        [],
+        head,
+        punct(list ? '[' : '{'),
+        h('span', [cls('jt-c')], list ? count(n, 'item', 'items') : count(n, 'key', 'keys')),
+        h('span', [cls('jt-p jt-shut')], shut),
+      ),
+      h('div', [cls('jt-kids')], kids),
+      h('span', [cls('jt-p jt-end')], shut),
+    );
   }
 
   function ctx(o: Opts): Ctx {
     return { id: o.id || '', open: o.open ?? OPEN, more: Math.max(1, o.more ?? MORE) };
   }
 
+  // tree is v drawn: a string as text, a value that fits inline as one
+  // line, anything else as a tree; nothing for no value.
+  function tree(v: unknown, opts?: Opts): Part {
+    if (v === undefined) return [];
+    const o = opts || {};
+    const c = ctx(o);
+    const name = o.name || '';
+    const masked = name !== '' && secret(name);
+    if (!masked && typeof v === 'string') return h('span', [cls('jt jt-text')], v);
+    if (!masked && fits(v, 0)) return h('span', [cls('jt jt-line')], inline(v));
+    const copy = o.copy !== false && !masked;
+    return h(
+      'div',
+      [
+        cls('jt jt-tree'),
+        ['data-jt', c.id],
+        ['data-v', compact(v)],
+        name ? ['data-name', name] : null,
+        o.open !== undefined ? ['data-open', String(c.open)] : null,
+        o.more !== undefined ? ['data-more', String(c.more)] : null,
+        copy ? null : ['data-copy', '0'],
+      ],
+      copy ? h('button', [['type', 'button'], cls('jt-copy'), ['aria-label', 'Copy the value' + (name ? ' of ' + name : '') + ' as JSON']], 'Copy') : [],
+      masked ? hidden(c, v, name, '', 0) : fold(c, v, '', '', 0),
+    );
+  }
+
   // html is v drawn as markup: a string as text, a value that fits inline
   // as one line, anything else as a tree.
   export function html(v: unknown, opts?: Opts): string {
-    if (v === undefined) return '';
-    const o = opts || {};
-    const c = ctx(o);
-    const named = o.name !== undefined && o.name !== '';
-    const masked = named && secret(o.name as string);
-    if (!masked && typeof v === 'string') return '<span class="jt jt-text">' + E(v) + '</span>';
-    if (!masked && fits(v, 0)) return '<span class="jt jt-line">' + inline(v) + '</span>';
-    const copy = o.copy !== false && !masked;
-    let attrs = ' data-jt="' + E(c.id) + '" data-v="' + E(compact(v)) + '"';
-    if (named) attrs += ' data-name="' + E(o.name) + '"';
-    if (o.open !== undefined) attrs += ' data-open="' + c.open + '"';
-    if (o.more !== undefined) attrs += ' data-more="' + c.more + '"';
-    if (!copy) attrs += ' data-copy="0"';
-    return (
-      '<div class="jt jt-tree"' +
-      attrs +
-      '>' +
-      (copy ? '<button type="button" class="jt-copy" aria-label="Copy the value' + (named ? ' of ' + E(o.name) : '') + ' as JSON">Copy</button>' : '') +
-      (masked ? hidden(c, v, o.name as string, '', 0) : fold(c, v, '', '', 0)) +
-      '</div>'
-    );
+    return markupOf(tree(v, opts));
   }
 
   // ---- the value component ----
@@ -464,32 +519,43 @@ namespace looprail.json {
     return compact(bounds(v) ? bounded(v) : v);
   }
 
-  // value is v drawn as the value component: its line inline when the
+  // chip is v drawn as the value component: its line inline when the
   // line holds it, else a chip that shows the line and opens the whole
-  // value in the viewer. render.Value draws the same markup.
-  export function value(v: unknown, opts?: ValueOpts): string {
+  // value in the viewer.
+  function chip(v: unknown, opts?: ValueOpts): Tag {
     if (v === undefined) v = null;
     const o = opts || {};
     const line = lineOf(v, o.name, o.schema);
-    if (o.chip === undefined && !long(line, v, o.name)) return '<span class="jv jv-line">' + E(line) + '</span>';
+    if (o.chip === undefined && !long(line, v, o.name)) return h('span', [cls('jv jv-line')], line);
     const label = o.label || o.name || '';
-    let h = '<button type="button" class="jv jv-chip" data-v="' + E(viewed(v)) + '"';
-    if (o.name) h += ' data-name="' + E(o.name) + '"';
-    if (label !== (o.name || '')) h += ' data-label="' + E(label) + '"';
-    if (bounds(v)) h += ' data-open="1"';
-    h += ' aria-haspopup="dialog" aria-label="View ' + (label ? 'all of ' + E(label) : 'the whole value') + '"';
-    if (o.chip !== undefined) h +=' title="' + E(line) + '"';
-    return h + '>' + E(o.chip ?? line) + '</button>';
+    return h(
+      'button',
+      [
+        ['type', 'button'],
+        cls('jv jv-chip'),
+        ['data-v', viewed(v)],
+        o.name ? ['data-name', o.name] : null,
+        label !== (o.name || '') ? ['data-label', label] : null,
+        bounds(v) ? ['data-open', '1'] : null,
+        ['aria-haspopup', 'dialog'],
+        ['aria-label', 'View ' + (label ? 'all of ' + label : 'the whole value')],
+        o.chip !== undefined ? ['title', line] : null,
+      ],
+      o.chip ?? line,
+    );
+  }
+
+  // value is v drawn as the value component, as markup. render.Value
+  // draws the same markup.
+  export function value(v: unknown, opts?: ValueOpts): string {
+    return markupOf(chip(v, opts));
   }
 
   // ---- on a page ----
 
   // valueEl is v drawn as the value component, as an element.
   export function valueEl(v: unknown, opts?: ValueOpts): HTMLElement {
-    const box = document.createElement('span');
-    looprail.markup.put(box, value(v, opts));
-    const first = box.firstElementChild;
-    return first instanceof HTMLElement ? first : box;
+    return element(chip(v, opts));
   }
 
   // dialogs counts the dialogs sheet made, so each heading has an id of
@@ -629,10 +695,14 @@ namespace looprail.json {
   // view is v drawn as an element, its tree wired by keep.
   export function view(v: unknown, opts?: Opts): HTMLElement {
     keep(document);
-    const box = document.createElement('div');
-    looprail.markup.put(box, html(v, opts));
-    const first = box.firstElementChild;
-    return first instanceof HTMLElement ? first : box;
+    const t = tree(v, opts);
+    return isTag(t) ? element(t) : looprail.dom.el('div');
+  }
+
+  // element is the part t as an element.
+  function element(t: Tag): HTMLElement {
+    const attrs: Record<string, string | true> = Object.fromEntries(t.at);
+    return looprail.dom.el(t.tag, { attrs }, t.kids.map(nodeOf));
   }
 
   // optsOf are the options a tree on the page was drawn with.
@@ -647,7 +717,8 @@ namespace looprail.json {
   }
 
   function copyText(text: string): Promise<boolean> {
-    const K = (looprail as { kit?: typeof looprail.kit }).kit;
+    const page: looprail.Hooks = looprail;
+    const K = page.kit;
     if (K && K.copy) return K.copy(text);
     try {
       return navigator.clipboard.writeText(text).then(

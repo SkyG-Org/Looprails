@@ -31,9 +31,9 @@ var _ = run_go_generate_in_looprail_first
 var packed = packfs.Open(builtPack)
 
 // sharedScripts are the shared modules of render every page carries first,
-// in order: kit draws the step kinds and starts the scripts waiting on
-// ready, and theme wires the Theme button to its dialog.
-var sharedScripts = []string{"common/escape.js", "common/markup.js", "common/kit.js", "common/theme.js"}
+// in order: dom builds elements, kit draws the step kinds and starts the
+// scripts waiting on ready, and theme wires the Theme button to its dialog.
+var sharedScripts = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/kit.js", "common/theme.js"}
 
 // siteDir is the folder of builtDir that holds the site's own scripts,
 // with the paths they have under site/ts/.

@@ -72,6 +72,8 @@ type options struct {
 	errMsg        string
 	errKind       string
 	errStatus     int
+	errData       string
+	stop          string
 	errOn         string
 	crash         bool
 	prompts       string
@@ -282,6 +284,8 @@ func serve(args []string) int {
 	fs.StringVar(&opt.errMsg, "error", "", "fail the prompt with this error message")
 	fs.StringVar(&opt.errKind, "error-kind", "", "the errorKind in the error's data, as claude-agent-acp sends")
 	fs.IntVar(&opt.errStatus, "error-status", 0, "the API status in the error's data, as cmd acp sends")
+	fs.StringVar(&opt.errData, "error-data", "", "a JSON object whose fields go in the error's data, as codex-acp sends them")
+	fs.StringVar(&opt.stop, "stop", "", "end the turn with this stop reason in place of end_turn, such as refusal")
 	fs.StringVar(&opt.errOn, "error-on", "", "fail with -error only a prompt that holds this text, answering the others")
 	fs.BoolVar(&opt.crash, "crash", false, "exit during the prompt")
 	fs.StringVar(&opt.prompts, "prompts", "", "append each prompt to this file")
@@ -574,9 +578,17 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 		os.Exit(3)
 	case a.opt.limit:
 		return acp.PromptResponse{}, &acp.RequestError{Code: -32603, Message: "Internal error: You've hit your limit · resets 5pm (UTC)"}
-	case (a.opt.errMsg != "" || a.opt.errKind != "" || a.opt.errStatus != 0) && strings.Contains(text, a.opt.errOn):
+	case (a.opt.errMsg != "" || a.opt.errKind != "" || a.opt.errStatus != 0 || a.opt.errData != "") && strings.Contains(text, a.opt.errOn):
 		re := &acp.RequestError{Code: -32603, Message: "Internal error: " + a.opt.errMsg}
+		if a.opt.errMsg == "" {
+			re.Message = "Internal error"
+		}
 		data := map[string]any{}
+		if a.opt.errData != "" {
+			if err := json.Unmarshal([]byte(a.opt.errData), &data); err != nil {
+				return acp.PromptResponse{}, err
+			}
+		}
 		if a.opt.errKind != "" {
 			data["errorKind"] = a.opt.errKind
 		}
@@ -710,7 +722,11 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 			return acp.PromptResponse{}, err
 		}
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: &acp.Usage{InputTokens: 10, OutputTokens: 5, CachedReadTokens: new(100), TotalTokens: 115}}, nil
+	stop := acp.StopReasonEndTurn
+	if a.opt.stop != "" {
+		stop = acp.StopReason(a.opt.stop)
+	}
+	return acp.PromptResponse{StopReason: stop, Usage: &acp.Usage{InputTokens: 10, OutputTokens: 5, CachedReadTokens: new(100), TotalTokens: 115}}, nil
 }
 
 // Cancel ends the autonomous turns still live and reports each stopped, as

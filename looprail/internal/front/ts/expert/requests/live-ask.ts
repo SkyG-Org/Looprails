@@ -33,7 +33,7 @@
 // live-requests.js moves on, and a refusal shows in the modal, which stays
 // open. What was picked or typed, and the errors that show, stay by
 // request id while the page is open: across a close, a reopen and a redraw.
-// Every answer goes through looprail.requests.send, every file through
+// Every answer goes through looprail.answer.send, every file through
 // looprail.live.upload, and clicks bind by delegation on document. It is
 // looprail.ask:
 //
@@ -95,7 +95,7 @@ namespace looprail.ask {
   // message that show.
   const kept: Record<string, Kept> = {};
 
-  const req = looprail.requests;
+  const req = looprail.answer;
   const el = req.el;
   const nameOf = req.nameOf;
   const make = req.buttons('lra', 'btn');
@@ -437,8 +437,11 @@ namespace looprail.ask {
       answer.append(choiceList(r, 'checkbox', picks(r)));
       acts.append(button('Send the answer', 'primary', 'submit'));
     } else if (k === 'form') {
-      const values = (def && typeof def === 'object' ? def : {}) as Record<string, unknown>;
-      c.fields = (r.form || []).map((f) => formField(f, given(values[f.name]) ? values[f.name] : f.default, answer));
+      const values = def && typeof def === 'object' ? def : {};
+      c.fields = (r.form || []).map((f) => {
+        const v: unknown = Reflect.get(values, f.name);
+        return formField(f, given(v) ? v : f.default, answer);
+      });
       acts.append(button('Send the answer', 'primary', 'submit'));
     } else {
       const id = 'lra-box-' + ++seq;
@@ -483,12 +486,12 @@ namespace looprail.ask {
   }
 
   function paintUploads(c: Asked, box?: HTMLElement): void {
-    const list = (box || c.view?.body)?.querySelector('.lra-sent');
+    const list = (box || c.view?.body)?.querySelector<HTMLElement>('.lra-sent');
     const names = c.uploads || c.r.uploads || [];
     if (!list) return;
     list.replaceChildren(...names.map((n) => el('li', '', n)));
     list.setAttribute('aria-label', names.length ? 'Files sent with the answer' : '');
-    (list as HTMLElement).hidden = !names.length;
+    list.hidden = !names.length;
   }
 
   // say shows words in the foot's message, and keeps them for the request.
@@ -530,7 +533,7 @@ namespace looprail.ask {
   }
 
   // post sends an answer, what as the toast says it, through
-  // looprail.requests.send. A refusal's reason, under its field or in the
+  // looprail.answer.send. A refusal's reason, under its field or in the
   // foot, stays for the request.
   function post(c: Asked, body: Answer, what: string): void {
     req.send(c, body, what, {

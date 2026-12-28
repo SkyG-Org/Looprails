@@ -43,7 +43,7 @@
 // puts it in the queue to wait as its row: it never replaces the modal
 // that is open. A request marked elsewhere, as status --web shows one,
 // never opens by itself: its row's Show opens it read-only. Every answer
-// goes through looprail.requests.send, of live-answer.js, which shares the
+// goes through looprail.answer.send, of live-answer.js, which shares the
 // helpers, the close button and the posting with the other request
 // scripts, and clicks bind by delegation on document. It is the rest of
 // looprail.requests, which live-ask.js and live-failure.js call at ready
@@ -79,6 +79,10 @@
 // key(c, e), which hears a key pressed in the modal first: a Drawer. One may
 // also give opened(c), which hears that the modal shows c's parts again.
 namespace looprail.requests {
+  // What every drawer shares, from live-answer.js, which loads first.
+  type Answering = looprail.answer.Answering;
+  const { el, buttons, nameOf, later, refocus, send, setBusy, signIn, signInHarness, harnessActions } = looprail.answer;
+
   // Part is a node or words, as head takes them.
   export type Part = Node | string;
 
@@ -378,7 +382,7 @@ namespace looprail.requests {
   }
 
   // harnessForm says form signs in to agent harnesses, not MCP servers.
-  function harnessForm(form: LooprailAuthorize | undefined): boolean {
+  function harnessForm(form: LooprailAuthorize | undefined): form is LooprailAuthorize & { harnesses: LooprailAuthorizeHarness[] } {
     return !!form && !!form.harnesses && form.harnesses.length > 0;
   }
 
@@ -582,7 +586,7 @@ namespace looprail.requests {
       c.lead = button('Stop', '', 'continue', false);
       acts.append(button('Proceed', 'primary', 'continue', true), c.lead);
     } else if (r.kind === 'authorize' && harnessForm(r.authorize)) {
-      ({ title, sub } = harnessParts(c, r.authorize as LooprailAuthorize, v.body, acts));
+      ({ title, sub } = harnessParts(c, r.authorize, v.body, acts));
     } else if (r.kind === 'authorize' && r.authorize) {
       ({ title, sub } = signInParts(c, r.authorize, v.body, acts));
     } else {
@@ -957,7 +961,7 @@ namespace looprail.requests {
   // looprail-answer for a path opens the modal of the request there, a
   // failure first, or, while any modal or dialog is open, puts it in the
   // queue, where it waits as its row.
-  function answerAt(e: CustomEvent): void {
+  function answerAt(e: LooprailEvents['looprail-answer']): void {
     const d: { path?: unknown; item?: unknown } = e.detail || {};
     const m = looprail.modal;
     const f = looprail.failure;

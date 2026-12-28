@@ -94,7 +94,7 @@ func TestAPageInlinesTheSharedThenItsOwnFilesInNameOrder(t *testing.T) {
 	}
 }
 
-// A page carries render's escape, markup, kit and theme first, then the
+// A page carries render's escape, markup, dom, kit and theme first, then the
 // site's own scripts, then its page's, each folder's in name order.
 func TestAPageCarriesRendersModulesThenTheSitesThenItsOwn(t *testing.T) {
 	s, err := loadScripts()
@@ -108,7 +108,7 @@ func TestAPageCarriesRendersModulesThenTheSitesThenItsOwn(t *testing.T) {
 	at := 0
 	for _, part := range []string{
 		render.SharedScript("common/escape.js"), render.SharedScript("common/markup.js"),
-		render.SharedScript("common/kit.js"), render.SharedScript("common/theme.js"),
+		render.SharedScript("common/dom.js"), render.SharedScript("common/kit.js"), render.SharedScript("common/theme.js"),
 		s[""][0], s["landing"][0],
 	} {
 		i := strings.Index(js[at:], part)

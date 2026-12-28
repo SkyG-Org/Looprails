@@ -291,3 +291,12 @@ test('dom and guard helpers work in jsdom', async () => {
   await kit.until(() => cleanDom.window.document.body.dataset.test === 'passed', 'clean runCheck pass', 500);
 });
 `
+
+func TestScriptEndsWhereItsCodeDoes(t *testing.T) {
+	t.Parallel()
+	got := Script(`const s = "</script><b>"; const u = '</SCRIPT>';`)
+	want := `<script>const s = "<\/script><b>"; const u = '<\/SCRIPT>';</script>`
+	if got != want {
+		t.Errorf("Script gave %s, want %s", got, want)
+	}
+}

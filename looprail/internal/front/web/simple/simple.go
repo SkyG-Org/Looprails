@@ -123,10 +123,13 @@ var assets = packfs.Open(builtPack)
 
 // scripts are the compiled scripts the page carries, in order, under
 // builtDir: the shared modules, then the Expert page's scripts that
-// draw its modals, render.SimpleScript, then its own.
+// draw its modals, render.SimpleScript, then its own: model.js, what
+// page.js decides with no page under it, then page.js. Each puts what it
+// shares under looprail.simple, so the page defines no global of its own
+// but the root.
 var (
-	common  = []string{"common/escape.js", "common/markup.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
-	scripts = []string{"simple/page.js"}
+	common  = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
+	scripts = []string{"simple/model.js", "simple/page.js"}
 )
 
 func read(name string) string {
@@ -187,12 +190,19 @@ func (funcs) fold(name string, open bool, hidden ...bool) fold {
 }
 func (funcs) selector(s render.Selector) (htmlsafe.HTML, error) { return render.ViewSelector(s) }
 
-// doc is what the page's template draws.
+// doc is what the page's template draws. Its styles come in this order:
+// the tokens, the pages' shared base (render.BaseStyle: the resets, the
+// Markdown prose, the states' colours and the keyframes), the value
+// viewer's, the one header's, the step details' the Steps panel reads as
+// (render.DetailStyle), the Expert page's modals', and last the page's own,
+// assets/page.css, which holds only what lays out the Simple page.
 type doc struct {
 	View
 	Tokens, CSS   htmlsafe.CSS
+	BaseCSS       htmlsafe.CSS
 	JSONCSS       htmlsafe.CSS
 	HeaderCSS     htmlsafe.CSS
+	DetailCSS     htmlsafe.CSS
 	LiveCSS       htmlsafe.CSS
 	JS, ThemeHead htmlsafe.JS
 	Sprite        htmlsafe.HTML
@@ -207,7 +217,7 @@ func Page(v View) ([]byte, error) {
 
 // pageDoc is what the whole page of v draws.
 func pageDoc(v View) doc {
-	return doc{View: v, Tokens: render.Tokens(), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), LiveCSS: render.SimpleStyle(), CSS: pageCSS(), JS: pageJS(), ThemeHead: render.ThemeHead(), Sprite: render.Sprite()}
+	return doc{View: v, Tokens: render.Tokens(), BaseCSS: htmlsafe.CSS(render.BaseStyle()), JSONCSS: render.JSONStyle(), HeaderCSS: render.HeaderStyle(), DetailCSS: htmlsafe.CSS(render.DetailStyle()), LiveCSS: render.SimpleStyle(), CSS: pageCSS(), JS: pageJS(), ThemeHead: render.ThemeHead(), Sprite: render.Sprite()}
 }
 
 // Selector is the selector of the run's views, the views part, which the

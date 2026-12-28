@@ -511,7 +511,7 @@ namespace looprail.records {
 
   function design(name: string): LooprailDesignStep | null {
     const v = looprail.live.step(name);
-    const line = looprail.line;
+    const line = looprail.pageLine.line;
     const at = v ? v.path : name.replace(/\[\d+\]/g, '');
     return line && given(at) ? line.stepAt(at) : null;
   }
@@ -739,7 +739,7 @@ namespace looprail.records {
 
   function query(f: Filter, extra?: At & { count?: number }): Promise<Reply> {
     const q = new URLSearchParams({ of: 'search' });
-    const all = Object.assign({}, f, extra || {}) as Record<string, unknown>;
+    const all: Record<string, unknown> = { ...f, ...extra };
     PARAMS.forEach((k) => {
       const v = all[k];
       if (given(v) && v !== '') q.set(k, Array.isArray(v) ? v.join(',') : String(v));
@@ -802,7 +802,7 @@ namespace looprail.records {
   // A step that moved to an earlier loop of its looprail step starts again
   // under its old name: what was held of it is that loop's.
   document.addEventListener('looprail-moved', (e) => {
-    const k = (e as CustomEvent<{ from: string; to: string }>).detail.from;
+    const k = e.detail.from;
     const mine = (x: string): boolean => x === k || x.indexOf(k + '~') === 0 || x.indexOf(k + '[') === 0;
     [newest, up, steps, calls, counts].forEach((m: Map<string, unknown>) => {
       Array.from(m.keys()).forEach((x) => {

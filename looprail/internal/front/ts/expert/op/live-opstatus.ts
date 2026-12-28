@@ -225,8 +225,8 @@ namespace looprail.opStatus {
     const lines = t.lines || [];
     const had = new Map<string | undefined, HTMLElement>();
     const stuck = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 4;
-    Array.from(ol.children as HTMLCollectionOf<HTMLElement>).forEach((li) => {
-      had.set(li.dataset.n, li);
+    Array.from(ol.children).forEach((li) => {
+      if (li instanceof HTMLElement) had.set(li.dataset.n, li);
     });
     const out = lines.map((l, i) => {
       const last = i === lines.length - 1;

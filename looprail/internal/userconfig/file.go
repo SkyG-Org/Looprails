@@ -272,6 +272,26 @@ func (f *File) RunDir() string {
 	return ExpandHome(f.Home, dir)
 }
 
+// OnProviderError is run.on_provider_error as it stands in e and the file:
+// ProviderErrorAsk, the default, ProviderErrorSwitch or ProviderErrorFail.
+// A value of LOOPRAIL_ON_PROVIDER_ERROR that is none of them is an error
+// that names it.
+func (f *File) OnProviderError(e Environment) (string, error) {
+	k, _ := Lookup(KeyOnProviderError)
+	s := f.Setting(k, e)
+	v, ok := s.Value.(string)
+	if !ok {
+		return ProviderErrorAsk, nil
+	}
+	if err := k.Check(v); err != nil {
+		if s.Source.Kind == SourceEnv {
+			return "", fmt.Errorf("%s=%s: %w", EnvOnProviderError, v, err)
+		}
+		return "", err
+	}
+	return v, nil
+}
+
 // InstallAutoUpdate says whether install.auto_update is enabled in the file.
 func (f *File) InstallAutoUpdate() bool {
 	if f == nil {

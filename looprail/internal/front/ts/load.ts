@@ -4,6 +4,7 @@
 // The unit tests, *.test.ts beside the files they test, use it under
 // node --test, which TestPageModulesInNode runs.
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as vm from 'node:vm';
@@ -37,6 +38,47 @@ export function load(...names: string[]): typeof looprail {
     vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
   }
   return (globalThis as unknown as { looprail: typeof looprail }).looprail;
+}
+
+// Window is a jsdom window, with the looprail its scripts fill.
+export type Window = typeof globalThis & { looprail: typeof looprail };
+
+type JSDOMClass = new (
+  html: string,
+  opts: { url: string; runScripts: 'outside-only'; pretendToBeVisual: boolean },
+) => { window: Window; getInternalVMContext(): vm.Context };
+
+// jsdom is the shell's jsdom, from LOOPRAIL_PAGE_MODULES, which nix develop
+// sets, as dom.js loads it for the component tests.
+function jsdom(): JSDOMClass {
+  const modules = process.env.LOOPRAIL_PAGE_MODULES;
+  if (!modules || !path.isAbsolute(modules)) throw new Error('LOOPRAIL_PAGE_MODULES must be an absolute directory: run the tests in nix develop');
+  const required: { JSDOM: JSDOMClass } = createRequire(import.meta.url)(path.join(modules, 'jsdom'));
+  return required.JSDOM;
+}
+
+const contexts = new WeakMap<object, vm.Context>();
+
+// loadWindow runs the compiled scripts of the named TypeScript files, as
+// load does, in a fresh jsdom window of the page html, for a module that
+// draws: the window's document is the one the scripts see. It returns the
+// window, whose looprail they fill. run runs more of them in it later, as
+// after a test gave the window what jsdom lacks, such as matchMedia.
+export function loadWindow(html: string, ...names: string[]): Window {
+  const JSDOM = jsdom();
+  const dom = new JSDOM(html, { url: 'https://page.invalid/', runScripts: 'outside-only', pretendToBeVisual: true });
+  contexts.set(dom.window, dom.getInternalVMContext());
+  run(dom.window, ...names);
+  return dom.window;
+}
+
+export function run(w: Window, ...names: string[]): void {
+  const context = contexts.get(w);
+  if (!context) throw new Error('run: not a window of loadWindow');
+  for (const name of names) {
+    const file = built(name);
+    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  }
 }
 
 type DOMScript = {

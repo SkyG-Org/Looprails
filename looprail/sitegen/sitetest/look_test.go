@@ -43,7 +43,7 @@ func renderAsset(t *testing.T, name string) string {
 // Every page draws with render's look and scripts, so the site cannot drift
 // from a page looprail render wrote: its style starts with render.Tokens
 // and render.BaseStyle, its head runs render.ThemeHead before the style,
-// its body carries render's escape, markup, kit and theme modules, each
+// its body carries render's escape, markup, dom, kit and theme modules, each
 // icon it draws is render's, and its favicon is render's.
 func TestEveryPageCarriesRendersLook(t *testing.T) {
 	t.Parallel()
@@ -68,7 +68,7 @@ func TestEveryPageCarriesRendersLook(t *testing.T) {
 				t.Error("the page's head does not run render's theme-head script before its style")
 			}
 			body := page[strings.Index(page, "<body"):]
-			for _, s := range []string{"common/escape.js", "common/markup.js", "common/kit.js", "common/theme.js"} {
+			for _, s := range []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/kit.js", "common/theme.js"} {
 				if !strings.Contains(body, render.SharedScript(s)) {
 					t.Errorf("the page does not carry render's %s", s)
 				}

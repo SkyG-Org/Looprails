@@ -312,10 +312,12 @@ type PageStubRoot = {
       waiting: () => boolean;
       waitLine: (w: LooprailWaitView) => string;
     };
-    line?: {
-      stepAt: (p: string) => LooprailDesignStep | null;
-      step: (id: string) => LooprailDesignStep | null;
-      kids: (id: string) => LooprailDesignStep[];
+    pageLine?: {
+      line?: {
+        stepAt: (p: string) => LooprailDesignStep | null;
+        step: (id: string) => LooprailDesignStep | null;
+        kids: (id: string) => LooprailDesignStep[];
+      };
     };
   };
 };
@@ -336,7 +338,8 @@ function page<T>(views: LooprailStepView[], design: LooprailDesignStep[], fn: ()
     waiting: () => false,
     waitLine: (w) => 'waits on ' + (w.until ?? ''),
   };
-  L.line = {
+  L.pageLine = {};
+  L.pageLine.line = {
     stepAt: (p) => (str('stepAt', p), design.find((s) => s.path === p) || null),
     step: (id) => (str('step', id), design.find((s) => s.id === id) || null),
     kids: (id) => (str('kids', id), design.filter((s) => s.parent === id)),
@@ -345,7 +348,7 @@ function page<T>(views: LooprailStepView[], design: LooprailDesignStep[], fn: ()
     return fn();
   } finally {
     delete L.live;
-    delete L.line;
+    delete L.pageLine;
   }
 }
 

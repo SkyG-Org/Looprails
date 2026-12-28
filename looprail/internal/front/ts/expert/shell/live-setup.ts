@@ -3,7 +3,7 @@
 // table does not hold, or holds with another max_parallel, was set by the
 // run's --limit, as a page that follows a run it did not start finds out.
 // It also shows the home's kind limits, when the server names them.
-namespace looprail.liveSetup {
+namespace looprail.setup {
   const L = looprail.live;
 
   function cell(tr: HTMLElement, cls: string, words: string): void {
