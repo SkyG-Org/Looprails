@@ -11,8 +11,13 @@ import (
 )
 
 // fakeLooprail stands in for looprail: runs --json lists one live run,
-// wf-1; runs status --std prints its events and answers each reply on stdin
-// as the run would, refusing a kill; run --std starts wf-2, which passes.
+// wf-1, and three whose process died: wf-4 and wf-5 until the file resumed
+// in the project says another process resumed them, wf-4 asking its
+// question again under a new id and wf-5 under the same one, and wf-6
+// until the file finished says it passed since. runs status --std prints a
+// run's events and answers each reply on stdin as the run would, refusing
+// a kill, or ends at once for a run that is not live; run --std starts
+// wf-2, which passes.
 const fakeLooprail = `import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
@@ -21,7 +26,13 @@ const args = process.argv.slice(2).filter((a) => a !== "--");
 const out = (e) => process.stdout.write(JSON.stringify(e) + "\n");
 if (args[0] === "runs" && args[1] === "--json") {
 	const later = fs.existsSync(path.join(args[3], "later")) ? [{ run: "wf-3", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T20:00:00Z" }] : [];
-	out([...later, { run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
+	const finished = fs.existsSync(path.join(args[3], "finished"));
+	const dead = [
+		{ run: "wf-4", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T18:00:00Z" },
+		{ run: "wf-5", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T17:00:00Z" },
+		{ run: "wf-6", loop: "wf", state: finished ? "passed" : "unfinished", steps: finished ? "1/1" : "0/1", started: "2026-12-27T16:00:00Z" },
+	];
+	out([...later, { run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, ...dead, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
 	process.exit(0);
 }
 if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
@@ -30,11 +41,23 @@ if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 	const id = args[args.length - 1];
 	out({ event: "run", state: "running", dir: "/p/runs/" + id, controls: true });
 	out({ event: "step", step: "ask", status: "running", loops: 1, started_at: "2026-12-27T19:00:00Z" });
-	out({ event: "question", id: "q1", step: "ask", ask: "Go on?", choices: ["yes", "no"] });
+	// wf-4 asks again under a new id once it is resumed, wf-5 under the
+	// same one.
+	const resumed = fs.existsSync(path.join(process.cwd(), "resumed"));
+	out({ event: "question", id: id === "wf-4" && resumed ? "q2" : "q1", step: "ask", ask: "Go on?", choices: ["yes", "no"] });
+	if ((id === "wf-4" || id === "wf-5") && !resumed) process.exit(1);
+	if (id === "wf-6") {
+		if (fs.existsSync(path.join(process.cwd(), "finished"))) {
+			out({ event: "step", step: "ask", status: "passed", loops: 1 });
+			out({ event: "done", exit: 0, end: "passed" });
+			process.exit(0);
+		}
+		process.exit(1);
+	}
 	const rl = readline.createInterface({ input: process.stdin });
 	rl.on("line", (line) => {
 		const r = JSON.parse(line);
-		if (r.control === "pause") out({ event: "run", state: "running", pause: "paused", controls: true, dir: "/p/runs/wf-1" });
+		if (r.control === "pause") out({ event: "run", state: "running", pause: "paused", controls: true, dir: "/p/runs/" + id });
 		if (r.control === "kill") out({ event: "error", error: "refused", message: "not now", reply: r.id });
 		if (r.answer) out({ event: "closed", id: r.answer, reply: r.id });
 		console.error("reply " + line);
@@ -59,7 +82,8 @@ if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 // TestRunsFollowsAndAnswers drives src/runs.ts under node against the
 // stand-in looprail: it attaches to the live run listRuns finds, pauses it,
 // answers its question, passes on a refusal, and starts a run that is keyed
-// by its folder once it has one.
+// by its folder once it has one. A run whose process died is followed
+// again once another process resumes it.
 func TestRunsFollowsAndAnswers(t *testing.T) {
 	runs, err := filepath.Abs(filepath.Join("src", "runs.ts"))
 	if err != nil {
@@ -78,6 +102,7 @@ const runs = new Runs({
 	command: [process.argv[2], process.argv[3]],
 	project: process.argv[4],
 	wait: 2000,
+	recheck: 50,
 	listener: {
 		updated() {},
 		opened(runId, r) { heard.push("opened " + runId + " " + r.id); },
@@ -112,12 +137,28 @@ try {
 } catch (e) {
 	out.path = e instanceof RpcError ? e.code : String(e);
 }
-// A run that starts after the plugin loads is followed once it is listed.
-(await import("node:fs")).writeFileSync(process.argv[4] + "/later", "");
+out.dead = (await runs.getRun("wf-4")).run.state;
+try {
+	await runs.controlRun("wf-4", "pause");
+	out.deadPause = "taken";
+} catch (e) {
+	out.deadPause = e instanceof RpcError ? e.code : String(e);
+}
+// A run that starts after the plugin loads is followed once it is listed,
+// and so is one resumed elsewhere after its process died.
+const fs = await import("node:fs");
+fs.writeFileSync(process.argv[4] + "/later", "");
+fs.writeFileSync(process.argv[4] + "/resumed", "");
+fs.writeFileSync(process.argv[4] + "/finished", "");
 runs.discover(50);
-await new Promise((r) => setTimeout(r, 400));
+await new Promise((r) => setTimeout(r, 600));
 out.keys = [...runs.followed.keys()].sort();
-out.heard = heard;
+out.resumed = runs.followed.get("wf-4")?.run.state;
+out.resumedPause = (await runs.controlRun("wf-4", "pause")).run.state;
+out.resumedSame = runs.followed.get("wf-5")?.run.state;
+out.finished = runs.followed.get("wf-6")?.run.state;
+for (const id of ["wf-4", "wf-5", "wf-6"]) out[id] = heard.filter((h) => h.includes(" " + id + " "));
+out.heard = heard.filter((h) => !/ wf-[456] /.test(h));
 runs.close();
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -135,15 +176,30 @@ process.exit(0);
 		t.Fatalf("%v: %s", err, b)
 	}
 	want := map[string]any{
-		"listed":   []any{"wf-1 running", "old-1 passed"},
-		"pending":  []any{"q1 Go on?"},
-		"paused":   "paused",
-		"kill":     "refused: refused: not now",
-		"unknown":  "not_found",
-		"answered": 0.0,
-		"started":  "wf-2 ses_1",
-		"ended":    "passed",
-		"keys":     []any{"wf-1", "wf-2", "wf-3"},
+		"listed":       []any{"wf-1 running", "wf-4 unfinished", "wf-5 unfinished", "wf-6 unfinished", "old-1 passed"},
+		"pending":      []any{"q1 Go on?"},
+		"paused":       "paused",
+		"kill":         "refused: refused: not now",
+		"unknown":      "not_found",
+		"answered":     0.0,
+		"started":      "wf-2 ses_1",
+		"ended":        "passed",
+		"keys":         []any{"wf-1", "wf-2", "wf-3", "wf-4", "wf-5", "wf-6"},
+		"dead":         "interrupted",
+		"deadPause":    "refused",
+		"resumed":      "running",
+		"resumedPause": "paused",
+		// The first attach heard the dead run's question. The dead run's
+		// probes say nothing new, and the probe that found it resumed tells
+		// only what changed: q1 is gone and q2 asked, never q1 again.
+		"wf-4": []any{"opened wf-4 q1", "closed wf-4 q1", "opened wf-4 q2"},
+		// wf-5 waits on q1 still once resumed: the panels hear of it once.
+		"resumedSame": "running",
+		"wf-5":        []any{"opened wf-5 q1"},
+		// wf-6 passed after its process died: its question closes, and the
+		// panels hear it ended once.
+		"finished": "passed",
+		"wf-6":     []any{"opened wf-6 q1", "closed wf-6 q1", "ended wf-6 passed 0"},
 		"path":     "not_found",
 		"heard":    []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0", "opened wf-3 q1"},
 	}
