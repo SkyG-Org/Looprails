@@ -288,7 +288,7 @@ Update the matching doc in the same change.
 | A setting of `~/.looprail/config.toml`: its key, default, source order or who may write the file | [Configuration](../../site/mds/configuration.md), and the key in `internal/userconfig/schema.go` |
 | A feature flag, added or retired | Its line in `internal/feature/flags.go`, and its row in [Feature flags](../../site/mds/configuration.md#feature-flags), as [Feature flags](#feature-flags) says |
 | A harness or provider looprail knows | [Setting up agents](../../site/mds/agent-setup.md) |
-| A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and a site event its entry of `SiteEvents`, which `site/static/site.js` must match (`TestThePagesSendTheEventsTheTelemetryPageLists`). |
+| A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and a site event its entry of `SiteEvents`, which `site/ts/telemetry.ts` must match (`TestThePagesInNode`). |
 | A check or a contract test | [Repository checks](checks.md) |
 | The site: Home, Docs' recipes, the cheat sheet, its build or what it publishes | [The website](site.md), and the page's sources as [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says |
 | A term the docs use | [Glossary](../../site/mds/glossary.md) |

@@ -27,6 +27,8 @@ result-*
 # the pages' compiled TypeScript, which `go generate ./...` in looprail/ writes
 /looprail/internal/front/**/assets/gen/
 /looprail/internal/front/**/ts_gen.go
+/looprail/sitegen/build/assets/gen/
+/looprail/sitegen/build/ts_gen.go
 
 # the renderers tmplgen writes from the binary's templates, which `go generate ./...` in looprail/ runs
 /looprail/internal/**/tmpl_gen.go

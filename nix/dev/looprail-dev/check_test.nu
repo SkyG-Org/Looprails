@@ -836,13 +836,16 @@ def "test the archive rules refuse a bad platform wheel" [] {
 
 # The check itself builds a copy of python/ and the license, with the CLI of
 # each release target built from looprail/. A module no rule names passes,
-# and a file of a forbidden kind fails.
+# and a file of a forbidden kind fails. go generate compiles the site's
+# TypeScript too, so the copy holds site/ts/.
 def "test the python-dist check passes a new module and fails on a forbidden file" [] {
   let top = repo
   let checkout = $looprail_dev | path join .. .. .. | path expand
   ^cp -a ($checkout | path join python) ($top | path join python)
   ^cp -a ($checkout | path join LICENSE) ($top | path join LICENSE)
   ^cp -a ($checkout | path join looprail) ($top | path join looprail)
+  mkdir ($top | path join site)
+  ^cp -a ($checkout | path join site/ts) ($top | path join site/ts)
   mkdir ($top | path join nix/packages)
   ^cp -a ($checkout | path join nix/packages/release-targets.json) ($top | path join nix/packages/release-targets.json)
   "VALUE = 1\n" | save ($top | path join python/src/looprail/extra.py)

@@ -11,81 +11,11 @@
 .wrap p {
     margin: 0;
 }
-.k-shell {
-    --k: var(--k-shell);
-    --kf: var(--f-shell);
-}
-.k-shell-gate {
-    --k: var(--k-shell-gate);
-    --kf: var(--f-shell-gate);
-}
-.k-agent {
-    --k: var(--k-agent);
-    --kf: var(--f-agent);
-}
-.k-agent-gate {
-    --k: var(--k-agent-gate);
-    --kf: var(--f-agent-gate);
-}
-.k-decision-model {
-    --k: var(--k-decision-model);
-    --kf: var(--f-decision-model);
-}
-.k-human {
-    --k: var(--k-human);
-    --kf: var(--f-human);
-}
-.k-api {
-    --k: var(--k-api);
-    --kf: var(--f-api);
-}
-.k-mcp {
-    --k: var(--k-mcp);
-    --kf: var(--f-mcp);
-}
-.k-looprail {
-    --k: var(--k-looprail);
-    --kf: var(--f-looprail);
-}
-.k-inputs {
-    --k: var(--k-inputs);
-    --kf: var(--f-inputs);
-}
-.k-script {
-    --k: var(--k-script);
-    --kf: var(--f-script);
-}
-.k-script-gate {
-    --k: var(--k-script-gate);
-    --kf: var(--f-script-gate);
-}
-/* The run states, from live.css. */
+/* The width of the gutter the rail rides in. render's tokens.css and
+   base.css give the kinds, the run states and their colours, the tracks,
+   the arrowheads, the kinds' pictures and the shared keyframes. */
 :root {
-    --st-pending: light-dark(#8a7360, #a8927c);
-    --st-running: light-dark(#2f8a3e, #7fd68c);
-    --st-asking: light-dark(#b8680a, #f7b955);
-    --st-passed: light-dark(#5e6f52, #a9bf98);
-    --st-failed: light-dark(#d42a20, #ff7a66);
-    --st-skipped: light-dark(#9a8c7e, #8f8274);
     --gut: 4.5rem;
-}
-.st-pending {
-    --st: var(--st-pending);
-}
-.st-running {
-    --st: var(--st-running);
-}
-.st-asking {
-    --st: var(--st-asking);
-}
-.st-passed {
-    --st: var(--st-passed);
-}
-.st-failed {
-    --st: var(--st-failed);
-}
-.st-skipped {
-    --st: var(--st-skipped);
 }
 .sprite {
     position: absolute;
@@ -185,63 +115,14 @@ th {
 .in > p.lead b {
     color: var(--fg);
 }
-/* Tracks as shapes.css draws them: solid --edge; hot dashed and drifting in --accent; on_fail dashed in --fail. */
-.e {
-    fill: none;
-    stroke: var(--edge);
-    stroke-width: 2.4;
-    stroke-linecap: round;
-}
+/* Tracks as base.css draws them, and two of the page's own: a track the
+   robot has passed, and the rail's hot track while the robot is still. */
 .e.gone {
     stroke: var(--st-passed);
-}
-.e.hot {
-    stroke: var(--accent);
-    stroke-width: 3.6;
-    stroke-dasharray: 11 7;
-    animation: drift 0.7s linear infinite;
-}
-.e.hot.fail {
-    stroke: var(--fail);
-    stroke-dasharray: 5 4;
-    animation: drift 1.8s linear infinite;
 }
 .e.hot.off {
     visibility: hidden;
     animation-play-state: paused;
-}
-.e.fail {
-    stroke: var(--fail);
-    stroke-dasharray: 5 4;
-    animation: drift 1.8s linear infinite;
-}
-@keyframes drift {
-    to {
-        stroke-dashoffset: -18;
-    }
-}
-.arrow {
-    fill: var(--edge);
-}
-.arrow.fail {
-    fill: var(--fail);
-}
-.arrow.hot {
-    fill: var(--accent);
-}
-.mini {
-    flex: none;
-    display: block;
-}
-.mini .ic {
-    fill: none;
-    stroke: var(--ink);
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-}
-.mini.k-looprail .ic {
-    stroke: var(--k);
 }
 .stop .ring {
     fill: none;
@@ -270,12 +151,6 @@ th {
 .stop.st-running .dot,
 .stop.st-passed .dot {
     display: none;
-}
-@keyframes ride-ring {
-    50% {
-        transform: scale(1.22);
-        opacity: 0.35;
-    }
 }
 .bot .wheel {
     fill: var(--wheel);
@@ -318,37 +193,6 @@ th {
 .runstate.st-running::before,
 .runstate.st-asking::before {
     animation: live-pulse 1.6s ease-in-out infinite;
-}
-@keyframes live-pulse {
-    50% {
-        opacity: 0.35;
-    }
-}
-@keyframes rail-r {
-    from {
-        opacity: 0;
-        transform: translateX(28px);
-    }
-}
-@keyframes rl-pulse {
-    50% {
-        box-shadow:
-            0 0 0 2px var(--bg),
-            0 0 0 7px color-mix(in srgb, var(--st) 40%, transparent);
-    }
-}
-@keyframes rail-flash {
-    0%,
-    55% {
-        background: color-mix(
-            in srgb,
-            var(--accent) 24%,
-            transparent
-        );
-    }
-    100% {
-        background: transparent;
-    }
 }
 .flash {
     animation: rail-flash 1.2s ease-out;
@@ -1265,30 +1109,30 @@ svg .q {
 }
 /* The Quick start and Install, rendered from site/mds/: prose, lists,
    tables and code, in the recipes' measure. */
-.md .in > p,
-.md .in > ul,
-.md .in > ol,
-.md .in > .tablewrap,
-.md .in > figure.code,
-.md .in > pre {
+.prose .in > p,
+.prose .in > ul,
+.prose .in > ol,
+.prose .in > .tablewrap,
+.prose .in > figure.code,
+.prose .in > pre {
     max-width: 46rem;
     margin: 0.6rem 0 0;
 }
-.md .in > ul,
-.md .in > ol {
+.prose .in > ul,
+.prose .in > ol {
     padding-left: 1.3rem;
 }
-.md .in li {
+.prose .in li {
     margin: 0.2rem 0;
 }
-.md .in > h3 {
+.prose .in > h3 {
     font-size: 1.08rem;
     font-weight: 800;
     color: var(--fg);
     margin: 1.4rem 0 0;
     scroll-margin-top: 3.6rem;
 }
-.md .in > h4 {
+.prose .in > h4 {
     font: 650 0.74rem/1.6 var(--sans);
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -1296,15 +1140,15 @@ svg .q {
     margin: 1rem 0 0;
     scroll-margin-top: 3.6rem;
 }
-.md .in > h2 + p {
+.prose .in > h2 + p {
     color: var(--muted);
     font-size: 1.02rem;
     margin-top: 0.45rem;
 }
-.md .tablewrap {
+.prose .tablewrap {
     overflow-x: auto;
 }
-.md figure.code {
+.prose figure.code {
     margin-left: 0;
     margin-right: 0;
 }
@@ -1332,8 +1176,8 @@ td code wbr {
     .sec [id] {
         scroll-margin-top: 56px;
     }
-    .md .in > h3,
-    .md .in > h4 {
+    .prose .in > h3,
+    .prose .in > h4 {
         scroll-margin-top: 56px;
     }
     .side {

@@ -1,16 +1,11 @@
 /* The landing page's own look, cut from site/index.html. site.css gives
    the palette, the code and token colours, the header, the footer, the
-   buttons and the rails behind the page; this adds the run states, the
-   ride, the run-page mock, the Line figure with its callouts and the cards. */
-/* The run states, from live.css. */
-:root {
-  --st-pending: light-dark(#8a7360, #a8927c); --st-running: light-dark(#2f8a3e, #7fd68c);
-  --st-asking: light-dark(#b8680a, #f7b955); --st-passed: light-dark(#5e6f52, #a9bf98);
-  --st-failed: light-dark(#d42a20, #ff7a66);
-  --gut: 4.5rem; --rx: 2.25rem;
-}
-.st-pending { --st: var(--st-pending) } .st-running { --st: var(--st-running) } .st-asking { --st: var(--st-asking) }
-.st-passed { --st: var(--st-passed) } .st-failed { --st: var(--st-failed) }
+   buttons and the rails behind the page, and render's tokens.css and
+   base.css the run states, the tracks, the kit's shapes and the
+   keyframes; this adds the ride, the run-page mock, the Line figure with
+   its callouts and the cards. */
+/* The gutter the rail rides in, and the rail's place in it. */
+:root { --gut: 4.5rem; --rx: 2.25rem }
 .page h1, .page h2, .page h3, .page p { margin: 0 }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden }
 .page .btn[hidden] { display: none }
@@ -29,22 +24,14 @@ section { position: relative; z-index: 1 } section.alt { background: var(--panel
 .hero .lead { max-width: 42rem; color: var(--muted); font-size: 1.08rem }
 .hero .cta { display: flex; gap: .6rem; margin-top: 1.3rem; flex-wrap: wrap }
 .stage { height: 150px; margin-top: 1.6rem }
-/* Tracks as shapes.css draws them: solid --edge; hot dashed and drifting in --accent; on_fail dashed in --fail. */
-.e { fill: none; stroke: var(--edge); stroke-width: 2.4; stroke-linecap: round }
+/* The passed track, beside base.css's .e, .e.hot and .e.fail. */
 .e.gone { stroke: var(--st-passed) }
-.e.hot { stroke: var(--accent); stroke-width: 3.6; stroke-dasharray: 11 7; animation: drift .7s linear infinite }
-.e.hot.fail { stroke: var(--fail); stroke-dasharray: 5 4; animation: drift 1.8s linear infinite }
 /* With no hot span to show, the masked track holds still rather than repaint a page-tall path every frame. */
 .e.hot.off { animation-play-state: paused }
-.e.fail { stroke: var(--fail); stroke-dasharray: 5 4; animation: drift 1.8s linear infinite }
-@keyframes drift { to { stroke-dashoffset: -18 } }
-.mini .ic { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
-.mini.k-looprail .ic { stroke: var(--k-looprail) }
 .stop .ring { fill: none; stroke: var(--st); stroke-width: 3; opacity: 0; transform-box: fill-box; transform-origin: center }
 .stop.st-running .ring { opacity: 1; animation: ride-ring 1.6s ease-in-out infinite }
 .stop.st-passed .ring, .stop.st-failed .ring { opacity: .9 }
 .stop.st-pending .shape { opacity: .55 }
-@keyframes ride-ring { 50% { transform: scale(1.22); opacity: .35 } }
 .lbl { font: 700 12px var(--mono); fill: var(--fg); text-anchor: middle } .sub { font: 11px var(--sans); fill: var(--muted); text-anchor: middle }
 .bot .wheel { fill: var(--wheel) } .bot .axle { stroke: var(--wheel); stroke-width: 3; stroke-linecap: round }
 /* Start from your agent */
@@ -62,7 +49,6 @@ section { position: relative; z-index: 1 } section.alt { background: var(--panel
 .runstate { display: inline-flex; align-items: center; gap: .35rem; padding: .05rem .6rem; font-size: .76rem; font-weight: 650; border-radius: 3px; white-space: nowrap; color: var(--st, var(--muted)); background: color-mix(in srgb, var(--st, var(--muted)) 14%, transparent); border: 1px solid color-mix(in srgb, var(--st, var(--muted)) 40%, transparent) }
 .runstate::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor }
 .runstate.st-running::before, .runstate.st-asking::before { animation: live-pulse 1.6s ease-in-out infinite }
-@keyframes live-pulse { 50% { opacity: .35 } }
 .mon .clock { font-variant-numeric: tabular-nums; color: var(--fg) } .mon .bar .sp { flex: 1 }
 /* The parts of the bar whose text changes as the mock plays keep one width and their place, so the bar never rewraps and the page keeps its height. */
 .mon .bar .runstate { width: 7.4em } .mon .clock { display: inline-block; width: 3.2em }
@@ -76,7 +62,6 @@ section { position: relative; z-index: 1 } section.alt { background: var(--panel
 .rl-head { display: flex; align-items: center; gap: 10px; padding: 2px 0 8px; border-bottom: 1px solid var(--line); margin-bottom: 8px }
 .rl-head svg { width: 34px; height: 34px; flex: none } .rl-hint { font-size: .85rem; font-weight: 600 } .rl-sum { color: var(--muted); font-size: .8rem }
 .rl-body { position: relative } .rl-body.is-in-r { animation: rail-r .25s ease-out }
-@keyframes rail-r { from { opacity: 0; transform: translateX(28px) } }
 .rl-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible }
 .e.rl-lane { stroke: var(--st) } .e.rl-lane.st-running, .e.rl-lane.st-asking { stroke-dasharray: 11 7; animation: drift .7s linear infinite }
 .rl-row { position: relative; display: flex; align-items: flex-start; gap: 10px; min-height: 50px; padding: 7px 8px 7px 0; border-radius: 3px }
@@ -85,7 +70,6 @@ section { position: relative; z-index: 1 } section.alt { background: var(--panel
 .rl-item.st-pending > .rl-row > .mini { opacity: .6 }
 .rl-item.is-active > .rl-row { background: color-mix(in srgb, var(--st) 9%, transparent) }
 .rl-item.is-active > .rl-row > .mini { animation: rl-pulse 1.6s ease-in-out infinite }
-@keyframes rl-pulse { 50% { box-shadow: 0 0 0 2px var(--bg), 0 0 0 7px color-mix(in srgb, var(--st) 40%, transparent) } }
 .rl-tx { flex: 1; min-width: 0 } .rl-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px }
 .rl-name { font: 700 .9rem/1.4 var(--mono) } .rl-ds { font-size: .8rem; line-height: 1.35; color: var(--muted) }
 .rl-st { display: inline-flex; padding: 1px 7px; border-radius: 3px; font: 650 .7rem/1.35 var(--sans); white-space: nowrap; color: color-mix(in srgb, var(--st) 55%, var(--fg)); background: color-mix(in srgb, var(--st) 14%, var(--bg)); border: 1px solid color-mix(in srgb, var(--st) 45%, var(--bg)) }
@@ -117,7 +101,6 @@ section { position: relative; z-index: 1 } section.alt { background: var(--panel
 .read pre { margin-top: 1rem } .read .said { margin-top: 1rem; font-size: .88rem; color: var(--muted) }
 pre span[data-n] { display: block; margin: 0 -.75rem; padding: 0 .75rem; border-left: 3px solid transparent } pre span.hi { border-left-color: var(--accent); background: var(--hover) }
 pre span.flash { animation: rail-flash 1.2s ease-out }
-@keyframes rail-flash { 0%, 55% { background: color-mix(in srgb, var(--accent) 24%, transparent) } 100% { background: transparent } }
 /* Why looprails beat skills */
 .why { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)) }
 .why .card h3 { color: var(--k-agent) }

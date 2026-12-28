@@ -18,15 +18,22 @@ let
     root = ../..;
     fileset = lib.fileset.unions [ ../../site ../../docs ../../assets ];
   };
+  # The generator embeds the site's compiled TypeScript, site/ts/, which
+  # compiles beside the module, so its source is the module and site/ts.
+  sitegenSrc = lib.fileset.toSource {
+    root = ../..;
+    fileset = lib.fileset.unions [ ../../looprail ../../site/ts ];
+  };
   sitegen = pkgs.buildGoModule.override { go = import ./go.nix { inherit pkgs; }; } {
     pname = "looprail-sitegen";
     inherit version vendorHash;
-    src = ../../looprail;
+    src = sitegenSrc;
+    modRoot = "looprail";
     subPackages = [ "sitegen" ];
     env.CGO_ENABLED = "0";
     doCheck = false;
     # The Go the generator draws on embeds the pages' compiled TypeScript,
-    # which Git does not track.
+    # the site's and render's, which Git does not track.
     postConfigure = ''
       go generate ./...
     '';

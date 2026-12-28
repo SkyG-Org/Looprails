@@ -11,48 +11,17 @@ import (
 	"testing"
 	"time"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
-	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 )
 
-// phoneFrame holds the page its fragment names in a frame of a phone's
-// width, since a headless window is never narrower than 500 px, and passes
-// the page's verdict up to the body browsertest reads.
-const phoneFrame = `<!DOCTYPE html><html><head><style>html, body { margin: 0 } iframe { border: 0; display: block }</style></head><body>
-<iframe id="f" width="375" height="800"></iframe>
-<script>
-var f = document.getElementById('f');
-f.src = location.hash.slice(1);
-setInterval(function () {
-  var b = f.contentDocument && f.contentDocument.body;
-  if (b && b.dataset.failure) document.body.dataset.failure = b.dataset.failure;
-  else if (b && b.dataset.test) document.body.dataset.test = b.dataset.test;
-}, 50);
-</script></body></html>`
-
-// serveSite serves the build out over HTTP, as the site is, with head(name)
-// put first in the head of the page at name, and phone.html, which shows
-// the path its fragment names in a frame of a phone's width.
-func serveSite(t *testing.T, out string, head func(name string) string) string {
-	t.Helper()
-	return serveSiteTo(t, out, head, nil)
-}
-
-// serveSiteTo is serveSite with collector answering the pages' telemetry,
-// telemetry.SitePath, when it is not nil.
-func serveSiteTo(t *testing.T, out string, head func(name string) string, collector http.Handler) string {
+// serveSite serves the build out over HTTP, as the site is, with head put
+// first in the head of every page.
+func serveSite(t *testing.T, out, head string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if collector != nil && r.URL.Path == telemetry.SitePath {
-			collector.ServeHTTP(w, r)
-			return
-		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if r.URL.Path == "/phone.html" {
-			w.Write([]byte(phoneFrame))
-			return
-		}
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if name == "" || strings.HasSuffix(r.URL.Path, "/") {
 			name = path.Join(name, "index.html")
@@ -62,98 +31,65 @@ func serveSiteTo(t *testing.T, out string, head func(name string) string, collec
 			http.NotFound(w, r)
 			return
 		}
-		w.Write([]byte(strings.Replace(string(page), "<head>", "<head>"+head(name), 1)))
+		w.Write([]byte(strings.Replace(string(page), "<head>", "<head>"+head, 1)))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL + "/"
 }
 
-// testVersion is the version the browser tests build the site with.
+// testVersion is the version the browser and node tests build the site
+// with.
 const testVersion = "2026.12.7"
 
-// guarded is what serveSite puts first on every page a browser test serves
-// but the header's: a policy that blocks every request to another site, the
-// built version as window.testBuilt and testdata/guard.js, then the
-// testdata scripts the page's name, as Pages names it, maps to.
-func guarded(t *testing.T, scripts map[string][]string) func(string) string {
+// guarded is what serveSite puts first on every page a browser test
+// serves: a policy that blocks every request to another site, the built
+// version as window.testBuilt, and testdata/browser's guard.ts and look.ts,
+// compiled with the shared testkit.
+func guarded(t *testing.T) string {
 	t.Helper()
-	guard := testdata(t, "guard.js")
 	b, err := json.Marshal(map[string]string{"version": testVersion, "href": build.Repo + "/releases/tag/looprail-" + testVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
+	js := checkts.CompileChecks(t, filepath.Join("testdata", "browser"), "guard.ts", "look.ts")
+	if strings.Contains(strings.ToLower(js), "</script") {
+		t.Fatal("the compiled checks hold </script")
+	}
 	policy := `<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: 'unsafe-inline'">`
-	head := policy + "<script>window.testBuilt = " + string(b) + ";</script><script>" + guard + "</script>"
-	own := map[string]string{}
-	for name, files := range scripts {
-		for _, f := range files {
-			own[name] += "<script>" + testdata(t, f) + "</script>"
-		}
-	}
-	return func(name string) string { return head + own[name] }
+	return policy + "<script>window.testBuilt = " + string(b) + ";</script><script>" + js + "</script>"
 }
 
-// testdata is the text of testdata/name. No script may hold </script.
-func testdata(t *testing.T, name string) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(strings.ToLower(string(b)), "</script") {
-		t.Fatalf("testdata/%s holds </script", name)
-	}
-	return string(b)
-}
-
-// widths are the windows every page is opened in: a desktop's and a
-// phone's, light and dark, and with reduced motion. path makes the URL of
-// the page at name, its query telling testdata/pages.js what the tab
-// emulates.
-var widths = []struct {
-	name, size, query string
-	phone             bool
-	opts              []browsertest.Option
-}{
-	{"1280-light", "1280,900", "", false, nil},
-	{"1280-dark", "1280,900", "?dark", false, []browsertest.Option{browsertest.Dark}},
-	{"1280-reduced-motion", "1280,900", "?reduced", false, []browsertest.Option{browsertest.ReducedMotion}},
-	{"375-light", "500,800", "?phone", true, nil},
-	{"375-dark", "500,800", "?phone&dark", true, []browsertest.Option{browsertest.Dark}},
-	{"375-reduced-motion", "500,800", "?phone&reduced", true, []browsertest.Option{browsertest.ReducedMotion}},
-}
-
-// at is the URL of the page at name on the site at base, as widths' w
-// opens it.
-func at(base, name, query string, phone bool) string {
-	if phone {
-		return base + "phone.html#/" + name + query
-	}
-	return base + name + query
-}
-
-// TestEveryPageInTheBrowser opens each page of a release build in headless
-// Chromium, served over HTTP, at each of widths. testdata/pages.js checks
-// that the header and the footer hold Home, Docs, Cheatsheet and Spec, the
-// brand reads Looprails and links Home, the header holds the GitHub link,
-// the version label shows the built version, the rails are drawn behind the
-// page and code is highlighted with no tokeniser script; testdata/guard.js,
-// that the page throws, rejects and logs nothing and requests nothing from
-// another site but GitHub's latest release, which it answers.
-func TestEveryPageInTheBrowser(t *testing.T) {
+// TestThePagesInTheBrowser opens three loads of a release build in headless
+// Chromium, served over HTTP: Home wide and light, Home on a phone, dark
+// and with reduced motion, and the Spec page, the longest, wide and light.
+// testdata/browser/look.ts checks only what needs the layout: the colours
+// the scheme gives, the rails behind the page, the header's label and rows,
+// the sticky header and figure, the page's width, the TOML's contrast,
+// where the Theme dialog opens, and that nothing moves under reduced
+// motion; guard.ts, that the page throws, rejects and logs nothing and
+// requests nothing from another site but GitHub's latest release, which it
+// answers. Everything the scripts decide with no layout is
+// TestThePagesInNode's.
+func TestThePagesInTheBrowser(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	scripts := map[string][]string{}
-	for _, name := range Pages {
-		scripts[name] = []string{"pages.js"}
-	}
-	base := serveSite(t, Build(t, testVersion), guarded(t, scripts))
-	for _, name := range Pages {
-		for _, w := range widths {
-			t.Run(name+"/"+w.name, func(t *testing.T) {
-				t.Parallel()
-				browsertest.Browse(t, 10*time.Second, w.size, at(base, name, w.query, w.phone), w.opts...)
-			})
-		}
+	base := serveSite(t, Build(t, testVersion), guarded(t))
+	for _, c := range []struct {
+		name, page, query string
+		phone             bool
+		opts              []browsertest.Option
+	}{
+		{"home-1280-light", "index.html", "", false, nil},
+		{"home-375-dark-reduced-motion", "index.html", "?phone&dark&reduced", true, []browsertest.Option{browsertest.Dark, browsertest.ReducedMotion}},
+		{"guide-1280-light", "guide/index.html", "", false, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			size, opts := "1280,900", c.opts
+			if c.phone {
+				size, opts = "375,800", append(opts, browsertest.ExactViewport)
+			}
+			browsertest.Shared(t).Browse(t, 10*time.Second, size, base+c.page+c.query, opts...)
+		})
 	}
 }
