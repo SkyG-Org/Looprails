@@ -14,7 +14,7 @@
 // always shows what a step's details show, and on the live page from the
 // run's design event. On the live page a stop opens nothing: live-io.js
 // gives it one In and out button, whose modal holds all of it.
-namespace looprail {
+namespace looprail.pageLine {
   // line is how page.js shows the line of a looprail, or hides it in the
   // other views, and how the live page paints the run on it. It is
   // undefined on a page with no Line, and until looprail.kit is ready.
@@ -70,9 +70,9 @@ namespace looprail {
     // looprail.live, and looprail.io, In and out, so both are checks at run
     // time.
     const page: { live?: unknown; io?: typeof looprail.io } = looprail;
-    const E = Kit.esc;
+    const E = looprail.escape.esc;
     // $ is the element the Line's template always puts there.
-    const $ = (sel: string, el?: ParentNode | null): HTMLElement => (el || root).querySelector(sel) as HTMLElement;
+    const $ = (sel: string, el?: ParentNode | null): HTMLElement => (el || root).querySelector<HTMLElement>(sel)!;
     const $$ = (sel: string, el?: ParentNode | null): HTMLElement[] => Array.from((el || document).querySelectorAll<HTMLElement>(sel));
     const TEXT_W = 46;
     const PAD = 8;
@@ -108,14 +108,17 @@ namespace looprail {
 
     // shown is the looprail shown, which every caller below has one of.
     function shown(): LooprailDesignLooprail {
-      return cur as LooprailDesignLooprail;
+      if (!cur) throw new Error('looprail: no looprail shown');
+      return cur;
     }
     function step(id: string): LooprailDesignStep | undefined {
       return shown().byId?.get(id);
     }
     // known is the step with the id, which the caller holds from the page.
     function known(id: string): LooprailDesignStep {
-      return step(id) as LooprailDesignStep;
+      const s = step(id);
+      if (!s) throw new Error('looprail: no step ' + id);
+      return s;
     }
     function kids(pid: string | null): LooprailDesignStep[] {
       return shown().steps.filter((s) => s.parent === pid);
@@ -298,7 +301,8 @@ namespace looprail {
       trail.hidden = !path.length;
       if (path.length) {
         let h = '<button type="button" class="btn rl-back" data-k="' + (path.length - 1) + '">‹ Back</button><div class="rl-crumbs">';
-        ([null] as (string | null)[]).concat(path).forEach((id, k) => {
+        const ids: (string | null)[] = [null, ...path];
+        ids.forEach((id, k) => {
           const s = id ? step(id) : undefined;
           const name = s ? s.name : now.name;
           const at = s && s.path ? ' data-path="' + E(s.path) + '"' : '';
@@ -396,7 +400,7 @@ namespace looprail {
     }
     function toggleHere(it: HTMLElement, btn: HTMLElement): void {
       const sub = $(':scope > .rl-sub', it);
-      const lst = it.closest<HTMLElement>('.rl-list') as HTMLElement;
+      const lst = it.closest<HTMLElement>('.rl-list')!;
       const id = it.dataset.id ?? '';
       if (!sub.firstChild) {
         const d = Number(lst.dataset.d) + 1;
@@ -492,7 +496,7 @@ namespace looprail {
         .map((k) => {
           const to = k.dataset.fail ?? '';
           const g = stop(k, br);
-          const t = stop(at.get(to) as HTMLElement, br);
+          const t = stop(at.get(to)!, br);
           return { g, t, to, span: Math.abs(g.cy - t.cy), hot: k.classList.contains('is-back'), taken: Number(k.dataset.taken) || 0 };
         })
         .sort((p, q) => p.span - q.span);
@@ -565,7 +569,7 @@ namespace looprail {
       return Array.from(lane.children).filter((c) => c.classList.contains('rl-item'));
     }
     function lanes(sp: Element): HTMLElement[] {
-      return Array.from(sp.children as HTMLCollectionOf<HTMLElement>).filter((c) => c.classList.contains('rl-lane'));
+      return Array.from(sp.children).filter((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('rl-lane'));
     }
     // spurY is the height of a lane's spur: the centre of its first shape.
     function spurY(lane: Element, br: DOMRect): number {
@@ -579,7 +583,7 @@ namespace looprail {
     // that ends it none below its last. The track between the stops of a
     // lane is drawn inside its card, by line.css.
     function drawList(lst: HTMLElement, br: DOMRect, out: string[], depth: number): void {
-      const ks = Array.from(lst.children as HTMLCollectionOf<HTMLElement>).filter((c) => c.classList.contains('rl-item') || isSplit(c));
+      const ks = Array.from(lst.children).filter((c): c is HTMLElement => c instanceof HTMLElement && (c.classList.contains('rl-item') || isSplit(c)));
       if (!ks.length) return;
       const x0 = box(lst, br).x + (Number(lst.dataset.gp) || 0) + 18;
       const n = ks.length;
@@ -613,11 +617,12 @@ namespace looprail {
       if (Number(lst.dataset.n)) returns(ks.filter((k) => !isSplit(k)), br, out);
       ks.forEach((k) => {
         const sub = !isSplit(k) && k.querySelector<HTMLElement>(':scope > .rl-sub');
-        if (!sub || sub.hidden || !sub.firstChild) return;
+        const kid = sub ? sub.firstChild : null;
+        if (!sub || sub.hidden || !(kid instanceof HTMLElement)) return;
         const p = box(sub, br);
         out.push('<rect class="rl-prect p' + (depth % 2) + '" x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '" rx="4"/>');
         out.push('<path class="rl-pedge" d="M' + (p.x + 1.5) + ' ' + (p.y + 12) + 'V' + (p.y + p.h - 12) + '"/>');
-        drawList(sub.firstChild as HTMLElement, br, out, depth + 1);
+        drawList(kid, br, out, depth + 1);
       });
     }
     function draw(): void {
@@ -658,7 +663,8 @@ namespace looprail {
       opener = null;
     }
     sheet.addEventListener('click', (e) => {
-      const t = e.target as Element;
+      const t = looprail.dom.asElement(e.target, Element);
+      if (!t) return;
       if (t.closest('.rl-x') || t.classList.contains('rl-scrim')) closeBrief(true);
     });
     window.addEventListener('keydown', (e) => {
@@ -669,7 +675,8 @@ namespace looprail {
     });
 
     root.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement;
+      const t = looprail.dom.asElement(e.target, Element);
+      if (!t) return;
       const act = t.closest<HTMLElement>('.rl-act');
       const crumb = t.closest<HTMLElement>('.rl-crumb[data-k], .rl-back');
       const row = t.closest('.rl-row');
@@ -678,7 +685,7 @@ namespace looprail {
         return;
       }
       if (act) {
-        const it = act.closest<HTMLElement>('.rl-item') as HTMLElement;
+        const it = act.closest<HTMLElement>('.rl-item')!;
         if (act.dataset.act === 'in') {
           path = chain(it.dataset.id ?? '');
           render('in');
@@ -687,13 +694,15 @@ namespace looprail {
         return;
       }
       // A chip or button of the stop's state does its own thing.
-      if (row && !t.closest('a, button') && !page.live) toggleDetail(row.parentNode as HTMLElement);
+      const item = row ? looprail.dom.asElement(row.parentNode) : null;
+      if (item && !t.closest('a, button') && !page.live) toggleDetail(item);
     });
     root.addEventListener('keydown', (e) => {
-      const t = e.target as HTMLElement;
-      if ((e.key === 'Enter' || e.key === ' ') && t.classList && t.classList.contains('rl-row') && !page.live) {
+      const t = looprail.dom.asElement(e.target, Element);
+      const it = t && t.classList.contains('rl-row') ? looprail.dom.asElement(t.parentNode) : null;
+      if ((e.key === 'Enter' || e.key === ' ') && it && !page.live) {
         e.preventDefault();
-        toggleDetail(t.parentNode as HTMLElement);
+        toggleDetail(it);
       }
     });
     // fit draws the line again for its width, such as when the live page's
@@ -753,7 +762,7 @@ namespace looprail {
           render(null);
         } else fit();
       },
-      steps: (id) => (load(id) as LooprailDesignLooprail).steps,
+      steps: (id) => load(id)!.steps,
       // draw draws the track again, for the live page after it marked the
       // stops with their states.
       draw,

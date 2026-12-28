@@ -17,6 +17,7 @@
 namespace looprail.panel {
   // Sheet is the phone sheet's state.
   export type Sheet = 'peek' | 'half' | 'full';
+  const SHEETS: readonly Sheet[] = ['peek', 'half', 'full'];
 
   // Mount is where a title and controls go, and what scrolls.
   export interface Mount {
@@ -86,7 +87,7 @@ namespace looprail.panel {
     if (now === told) return;
     told = now;
     const detail: Detail = { width: size, collapsed: shut, sheet: state };
-    document.dispatchEvent(new CustomEvent('looprail-panel', { detail }));
+    looprail.dom.emit('looprail-panel', detail);
   }
 
   function paint(): void {
@@ -234,7 +235,7 @@ namespace looprail.panel {
       }
       const snaps: Record<Sheet, number> = { peek: PEEK, half: room * 0.55, full: room };
       let best: Sheet = 'peek';
-      (Object.keys(snaps) as Sheet[]).forEach((s) => {
+      SHEETS.forEach((s) => {
         if (Math.abs(snaps[s] - h) < Math.abs(snaps[best] - h)) best = s;
       });
       setSheet(best);
@@ -294,8 +295,13 @@ namespace looprail.panel {
       ></aside>`,
     );
     // The HTML just added holds every part, so none is missing.
-    const el = host.lastElementChild as HTMLElement;
-    const part = (sel: string): HTMLElement => el.querySelector(sel) as HTMLElement;
+    const el = host.lastElementChild;
+    if (!(el instanceof HTMLElement)) return null;
+    const part = (sel: string): HTMLElement => {
+      const p = el.querySelector<HTMLElement>(sel);
+      if (!p) throw new Error('looprail.panel: no ' + sel);
+      return p;
+    };
     const f: Frame = {
       host,
       el,

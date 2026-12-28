@@ -26,6 +26,28 @@ namespace looprail.theme {
     vision: ['none', 'protanopia', 'deuteranopia', 'tritanopia'],
   };
 
+  // The words of each value in the dialog.
+  const names: Record<Choice, Record<string, string>> = {
+    mode: { auto: 'Auto — follow this device', light: 'Light', dark: 'Dark' },
+    style: {
+      autumn: 'Autumn — the default',
+      hearth: 'Hearth — autumn, warmer',
+      oat: 'Oat — autumn, softer',
+      'ink-and-cream': 'Ink & Cream — higher contrast',
+      clay: 'Clay — terracotta',
+      moss: 'Moss — olive',
+      plum: 'Plum — dusty plum',
+      harbour: 'Harbour — slate blue',
+      tidewater: 'Tidewater — sea green',
+      kingfisher: 'Kingfisher — warm page, cool controls',
+      letterpress: 'Letterpress — neutral paper',
+    },
+    vision: { none: 'Standard colours', protanopia: 'Protanopia — red-weak', deuteranopia: 'Deuteranopia — green-weak', tritanopia: 'Tritanopia — blue-weak' },
+  };
+
+  // The kinds whose colours the Style row shows, after the page's own.
+  const swatches = ['shell', 'shell-gate', 'agent', 'agent-gate', 'decision-model', 'human', 'api', 'mcp', 'looprail', 'wait', 'inputs', 'script'];
+
   // The dataset key of <html> each choice sets; its default sets none.
   const attrs: Record<Choice, 'theme' | 'palette' | 'vision'> = { mode: 'theme', style: 'palette', vision: 'vision' };
 
@@ -77,35 +99,62 @@ namespace looprail.theme {
     return root.dataset.themeStore === 'config' && /^https?:$/.test(location.protocol);
   }
 
-
   // start wires the page's Theme button, when it has one, to a dialog it
   // adds to the body.
   function start(): void {
     const root = document.documentElement;
     const opener = document.getElementById('theme-open');
     if (!opener) return;
-    const dlg = document.createElement('dialog');
-    dlg.className = 'thm';
-    dlg.id = 'theme-dialog';
-    dlg.setAttribute('aria-labelledby', 'thm-title');
+    const { el } = looprail.dom;
     // Its options are the values above, in the same order.
-    dlg.innerHTML = `<div class="thm-head"><h2 id="thm-title">Theme</h2><button class="thm-x" type="button" data-thm-close aria-label="Close">×</button></div>
-<div class="thm-body">
-<div class="thm-row"><label for="thm-mode">Mode</label>
-<select id="thm-mode" data-thm="mode" aria-describedby="thm-mode-hint"><option value="auto">Auto — follow this device</option><option value="light">Light</option><option value="dark">Dark</option></select>
-<p class="thm-hint" id="thm-mode-hint" data-thm-device></p></div>
-<div class="thm-row"><label for="thm-style">Style</label>
-<select id="thm-style" data-thm="style"><option value="autumn">Autumn — the default</option><option value="hearth">Hearth — autumn, warmer</option><option value="oat">Oat — autumn, softer</option><option value="ink-and-cream">Ink &amp; Cream — higher contrast</option><option value="clay">Clay — terracotta</option><option value="moss">Moss — olive</option><option value="plum">Plum — dusty plum</option><option value="harbour">Harbour — slate blue</option><option value="tidewater">Tidewater — sea green</option><option value="kingfisher">Kingfisher — warm page, cool controls</option><option value="letterpress">Letterpress — neutral paper</option></select>
-<div class="thm-sw" aria-hidden="true"><i style="background:var(--bg)"></i><i style="background:var(--panel)"></i><i style="background:var(--card)"></i><i style="background:var(--accent)"></i><i style="background:var(--fg)"></i><span class="gap"></span><i class="k" style="background:var(--f-shell)"></i><i class="k" style="background:var(--f-shell-gate)"></i><i class="k" style="background:var(--f-agent)"></i><i class="k" style="background:var(--f-agent-gate)"></i><i class="k" style="background:var(--f-decision-model)"></i><i class="k" style="background:var(--f-human)"></i><i class="k" style="background:var(--f-api)"></i><i class="k" style="background:var(--f-mcp)"></i><i class="k" style="background:var(--f-looprail)"></i><i class="k" style="background:var(--f-wait)"></i><i class="k" style="background:var(--f-inputs)"></i><i class="k" style="background:var(--f-script)"></i></div></div>
-<div class="thm-row"><label for="thm-vision">Colour vision</label>
-<select id="thm-vision" data-thm="vision" aria-describedby="thm-vision-hint"><option value="none">Standard colours</option><option value="protanopia">Protanopia — red-weak</option><option value="deuteranopia">Deuteranopia — green-weak</option><option value="tritanopia">Tritanopia — blue-weak</option></select>
-<p class="thm-hint" id="thm-vision-hint">Moves the step-kind and state colours further apart. The page, text and buttons keep the style.</p></div>
-</div>
-<div class="thm-foot"><p class="thm-status" role="status" data-thm-status></p><button type="button" data-thm-reset>Reset</button><button type="button" data-thm-close>Done</button></div>`;;
+    const options = (c: Choice): HTMLOptionElement[] => values[c].map((v) => el('option', { value: v }, names[c][v]));
+    const select = (c: Choice, describedBy?: string): HTMLSelectElement =>
+      el('select', { id: 'thm-' + c, dataset: { thm: c }, attrs: { 'aria-describedby': describedBy } }, options(c));
+    const sw = (v: string, k?: boolean): HTMLElement => el('i', { class: k ? 'k' : undefined, style: { background: 'var(--' + v + ')' } });
+    const sel: Record<Choice, HTMLSelectElement> = {
+      mode: select('mode', 'thm-mode-hint'),
+      style: select('style'),
+      vision: select('vision', 'thm-vision-hint'),
+    };
+    const deviceHint = el('p', { class: 'thm-hint', id: 'thm-mode-hint', dataset: { thmDevice: true } });
+    const status = el('p', { class: 'thm-status', dataset: { thmStatus: true }, attrs: { role: 'status' } });
+    const reset = el('button', { type: 'button', dataset: { thmReset: true } }, 'Reset');
+    const closers = [
+      el('button', { class: 'thm-x', type: 'button', dataset: { thmClose: true }, attrs: { 'aria-label': 'Close' } }, '×'),
+      el('button', { type: 'button', dataset: { thmClose: true } }, 'Done'),
+    ];
+    const dlg = el(
+      'dialog',
+      { class: 'thm', id: 'theme-dialog', attrs: { 'aria-labelledby': 'thm-title' } },
+      el('div', { class: 'thm-head' }, el('h2', { id: 'thm-title' }, 'Theme'), closers[0]),
+      el(
+        'div',
+        { class: 'thm-body' },
+        el('div', { class: 'thm-row' }, el('label', { htmlFor: 'thm-mode' }, 'Mode'), sel.mode, deviceHint),
+        el(
+          'div',
+          { class: 'thm-row' },
+          el('label', { htmlFor: 'thm-style' }, 'Style'),
+          sel.style,
+          el(
+            'div',
+            { class: 'thm-sw', attrs: { 'aria-hidden': 'true' } },
+            ['bg', 'panel', 'card', 'accent', 'fg'].map((v) => sw(v)),
+            el('span', { class: 'gap' }),
+            swatches.map((v) => sw('f-' + v, true)),
+          ),
+        ),
+        el(
+          'div',
+          { class: 'thm-row' },
+          el('label', { htmlFor: 'thm-vision' }, 'Colour vision'),
+          sel.vision,
+          el('p', { class: 'thm-hint', id: 'thm-vision-hint' }, 'Moves the step-kind and state colours further apart. The page, text and buttons keep the style.'),
+        ),
+      ),
+      el('div', { class: 'thm-foot' }, status, reset, closers[1]),
+    );
     document.body.appendChild(dlg);
-    const sel = {} as Record<Choice, HTMLSelectElement>;
-    for (const c of choices) sel[c] = dlg.querySelector<HTMLSelectElement>('[data-thm="' + c + '"]')!;
-    const status = dlg.querySelector<HTMLElement>('[data-thm-status]')!;
     const device = window.matchMedia('(prefers-color-scheme: dark)');
     const server = served(root);
     let look = read(root);
@@ -116,7 +165,7 @@ namespace looprail.theme {
     const paint = (): void => {
       apply(root, look);
       for (const c of choices) sel[c].value = look[c];
-      dlg.querySelector('[data-thm-device]')!.textContent = hint(look.mode, device.matches);
+      deviceHint.textContent = hint(look.mode, device.matches);
     };
     const say = (state: string, text: string): void => {
       status.dataset.state = state;
@@ -140,9 +189,10 @@ namespace looprail.theme {
     const post = async (sent: Look): Promise<void> => {
       try {
         const res = await fetch('reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reply: 'theme', set: sent }) });
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        const body: unknown = await res.json().catch(() => ({}));
+        const error = looprail.dom.isRecord(body) && typeof body.error === 'string' ? body.error : '';
         if (res.ok) savedSay();
-        else say('error', refused(body.error || 'the server answered ' + res.status));
+        else say('error', refused(error || 'the server answered ' + res.status));
       } catch {
         say('error', refused('the run’s server did not answer'));
       }
@@ -166,8 +216,8 @@ namespace looprail.theme {
       dialog.open();
       sel.mode.focus();
     });
-    for (const button of dlg.querySelectorAll('[data-thm-close]')) button.addEventListener('click', dialog.close);
-    dlg.querySelector('[data-thm-reset]')!.addEventListener('click', () => {
+    for (const button of closers) button.addEventListener('click', dialog.close);
+    reset.addEventListener('click', () => {
       look = { ...defaults };
       paint();
       save();
@@ -180,7 +230,7 @@ namespace looprail.theme {
       });
     }
     device.addEventListener('change', () => {
-      dlg.querySelector('[data-thm-device]')!.textContent = hint(look.mode, device.matches);
+      deviceHint.textContent = hint(look.mode, device.matches);
     });
     window.addEventListener('resize', () => {
       if (dlg.open) place();
