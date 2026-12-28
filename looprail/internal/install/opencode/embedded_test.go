@@ -129,3 +129,156 @@ process.exit(0);
 		}
 	}
 }
+
+// TestEmbeddedClosesTheViewsNoClientKeeps drives src/embedded.ts under
+// node against the stand-in, at most two views at once and a lease of
+// 300 ms: a terminal view's reply names the seq of the last frame sent
+// before it; of two web views opened at once with one place left, one
+// opens and one is refused; a terminal view no call keeps is closed once
+// its lease passed while a kept web view stays; its place opens again;
+// and the web view, once no call keeps it, is closed too, with SIGINT.
+func TestEmbeddedClosesTheViewsNoClientKeeps(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "looprail.mjs")
+	if err := os.WriteFile(fake, []byte(fakeStatus), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := drive(t, `import * as fs from "node:fs";
+import { spawn } from "node:child_process";
+import { Embedded, type PtySpawn } from `+module(t, "src/embedded.ts")+`;
+const [bin, fake, dir] = process.argv.slice(2);
+const pty: PtySpawn = async (argv, o) => {
+	const child = spawn(argv[0], argv.slice(1), { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe", "ipc"] });
+	child.stdout.setEncoding("utf8");
+	child.stdout.on("data", o.data);
+	child.on("exit", (code, sig) => o.exit(code ?? (sig ? 128 : 1)));
+	return { write: (d) => child.stdin.write(d), resize: (cols, rows) => child.send({ cols, rows }), signal: (s) => child.kill(s), close: () => child.stdin.end() };
+};
+const frames: { ptyId: string; seq: number }[] = [];
+const closed: string[] = [];
+const e = new Embedded({ command: [bin, fake], project: dir, wait: 3000, frameMs: 10, lease: 300, maxViews: 2, pty, listener: { frame: (f) => frames.push(f), closed: (id, code) => closed.push(id + " " + code) } });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const out: Record<string, unknown> = {};
+const one = await e.openTuiPty("wf-1", 30, 6);
+out.replySeq = typeof one.seq === "number" && frames.filter((f) => f.ptyId === one.ptyId).every((f) => f.seq <= one.seq);
+const both = await Promise.allSettled([e.openWebView("wf-2"), e.openWebView("wf-3")]);
+out.atOnce = both.map((r) => (r.status === "fulfilled" ? "open" : (r.reason as { code: string }).code));
+const web = both.find((r) => r.status === "fulfilled")?.value.viewId ?? "";
+for (let i = 0; i < 20 && !closed.some((c) => c.startsWith(one.ptyId + " ")); i++) {
+	e.keepViews([web]);
+	await sleep(50);
+}
+out.unkeptClosed = closed.includes(one.ptyId + " 130");
+out.keptOpen = e.keepViews([one.ptyId, web]).open;
+const again = await e.openTuiPty("wf-4", 30, 6);
+out.again = e.keepViews([web, again.ptyId]).open.length;
+for (let i = 0; i < 20 && !fs.existsSync(dir + "/web-sigint"); i++) {
+	e.keepViews([again.ptyId]);
+	await sleep(50);
+}
+out.webReaped = fs.existsSync(dir + "/web-sigint") && e.keepViews([web, again.ptyId]).open.length === 1;
+e.close();
+console.log(JSON.stringify({ ...out, keptOpen: (out.keptOpen as string[]).map((id) => (id === web ? "web" : id)) }));
+process.exit(0);
+`, node(t), fake, dir)
+	want := map[string]any{"replySeq": true, "atOnce": []any{"open", "refused"}, "unkeptClosed": true, "keptOpen": []any{"web"}, "again": 2.0, "webReaped": true}
+	for k, w := range want {
+		if !reflect.DeepEqual(got[k], w) {
+			t.Errorf("%s = %#v, want %#v", k, got[k], w)
+		}
+	}
+}
+
+// TestPanelsFollowTheirViews drives src/views.ts under node against a
+// stand-in RPC: a frame newer than the reply's screen that comes before
+// the reply shows, an older one does not, and a later frame does; an exit
+// before the reply ends the view; a close during an open drops the new
+// view and closes it; and keep keeps the held views, says which one the
+// server no longer holds, and stops.
+func TestPanelsFollowTheirViews(t *testing.T) {
+	got := drive(t, `import { keep, PtyFollower } from `+module(t, "src/views.ts")+`;
+const row = (text: string) => [{ spans: [{ text }] }];
+const shown: string[] = [];
+const ends: number[] = [];
+const calls: string[] = [];
+// before runs while openTuiPty waits, as the events that come before its
+// reply; hold keeps the reply until the test lets it go.
+let before = () => {};
+let hold: Promise<void> = Promise.resolve();
+let keptOpen: string[] = [];
+const call = async <T>(method: string, input: unknown): Promise<T | undefined> => {
+	calls.push(method + " " + JSON.stringify(input));
+	if (method === "openTuiPty") {
+		before();
+		await hold;
+		const n = calls.filter((c) => c.startsWith("openTuiPty")).length;
+		return { ptyId: "pty-" + n, seq: 1, rows: row("reply " + n) } as T;
+	}
+	if (method === "keepViews") return { open: keptOpen } as T;
+	return { closed: true } as T;
+};
+const f = new PtyFollower(call, { rows: (r) => shown.push(r[0].spans[0].text), ended: (code) => ends.push(code) });
+const out: Record<string, unknown> = {};
+before = () => {
+	f.frame({ ptyId: "pty-1", seq: 2, rows: row("early newer"), cursor: { row: 0, col: 0, visible: true } });
+	f.frame({ ptyId: "pty-9", seq: 5, rows: row("another view"), cursor: { row: 0, col: 0, visible: true } });
+};
+out.first = await f.open("wf-1", 80, 24);
+f.frame({ ptyId: "pty-1", seq: 2, rows: row("old"), cursor: { row: 0, col: 0, visible: true } });
+f.frame({ ptyId: "pty-1", seq: 3, rows: row("later"), cursor: { row: 0, col: 0, visible: true } });
+out.shownNewer = [...shown];
+shown.length = 0;
+before = () => f.frame({ ptyId: "pty-2", seq: 1, rows: row("early same"), cursor: { row: 0, col: 0, visible: true } });
+await f.open("wf-2", 80, 24);
+out.shownSame = [...shown];
+out.closedFirst = calls.includes('closeTuiPty {"ptyId":"pty-1"}');
+before = () => f.closed("pty-3", 130);
+await f.open("wf-3", 80, 24);
+out.ends = [...ends];
+out.endedHolds = f.ptyId;
+before = () => {};
+let release = () => {};
+hold = new Promise((r) => (release = r));
+const pending = f.open("wf-4", 80, 24);
+f.close();
+release();
+out.dropped = await pending;
+out.droppedClosed = calls.includes('closeTuiPty {"ptyId":"pty-4"}') && f.ptyId === "";
+const gone: string[] = [];
+let held = ["web-1", "web-2"];
+keptOpen = ["web-2"];
+const stop = keep(call, () => held, (id) => gone.push(id), 10);
+await new Promise((r) => setTimeout(r, 60));
+held = [];
+const idle = calls.length;
+await new Promise((r) => setTimeout(r, 40));
+out.idle = calls.length === idle;
+held = ["web-2"];
+stop();
+const stopped = calls.length;
+await new Promise((r) => setTimeout(r, 40));
+out.stopped = calls.length === stopped;
+out.kept = calls.some((c) => c === 'keepViews {"ids":["web-1","web-2"]}');
+out.gone = [...new Set(gone)];
+console.log(JSON.stringify(out));
+`)
+	want := map[string]any{
+		"first":         "open",
+		"shownNewer":    []any{"early newer", "later"},
+		"shownSame":     []any{"reply 2"},
+		"closedFirst":   true,
+		"ends":          []any{130.0},
+		"endedHolds":    "",
+		"dropped":       "dropped",
+		"droppedClosed": true,
+		"idle":          true,
+		"stopped":       true,
+		"kept":          true,
+		"gone":          []any{"web-1"},
+	}
+	for k, w := range want {
+		if !reflect.DeepEqual(got[k], w) {
+			t.Errorf("%s = %#v, want %#v", k, got[k], w)
+		}
+	}
+}

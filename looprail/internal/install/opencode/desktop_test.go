@@ -77,3 +77,100 @@ console.log(JSON.stringify(out));
 		}
 	}
 }
+
+// TestEmbeddedDesktopKeepsItsPage drives gui-embedded/init.ts under node
+// against stand-ins for the host's globals, keeping its page every 10 ms:
+// the panel opens the current run's page and keeps it; once the server no
+// longer holds it, the panel offers to open it again, which closes the old
+// view and opens a new one; and closing the panel closes that view and
+// stops keeping it.
+func TestEmbeddedDesktopKeepsItsPage(t *testing.T) {
+	got := drive(t, `const calls: string[] = [];
+// keeping is the panel's live timers of 10 ms, its keep timers.
+const keeping = new Set<unknown>();
+const setI = globalThis.setInterval;
+const clearI = globalThis.clearInterval;
+globalThis.setInterval = ((fn: () => void, ms?: number) => {
+	const t = setI(fn, ms);
+	if (ms === 10) keeping.add(t);
+	return t;
+}) as typeof setInterval;
+globalThis.clearInterval = ((t?: ReturnType<typeof setInterval>) => {
+	keeping.delete(t);
+	clearI(t);
+}) as typeof clearInterval;
+let views = 0;
+let held: string[] = [];
+const g = globalThis as Record<string, unknown>;
+g.Server = {
+	async RpcAsync(_id: string, method: string, input: { runId?: string; viewId?: string; ids?: string[] }) {
+		calls.push(method + " " + (input.runId ?? input.viewId ?? (input.ids ?? []).join(",")));
+		if (method === "listRuns") return { runs: [{ id: "wf-1" }] };
+		if (method === "getRun") return { run: { id: "wf-1", looprail: "wf", state: "running", controls: true, steps: [], pending: [] } };
+		if (method === "openWebView") {
+			const viewId = "web-" + ++views;
+			held = [viewId];
+			return { url: "http://127.0.0.1:4321/" + viewId, viewId };
+		}
+		if (method === "keepViews") return { open: (input.ids ?? []).filter((id) => held.includes(id)) };
+		if (method === "closeWebView") return { closed: held.includes(input.viewId ?? "") };
+		return {};
+	},
+	OnEvent: () => () => {},
+};
+g.App = { SetBadge() {} };
+g.Notifications = { Show() {} };
+type El = { name: string; props: Record<string, unknown>; children: unknown[] };
+g.ui = new Proxy({}, { get: (_t, name) => (props: Record<string, unknown>, ...children: unknown[]) => ({ name, props, children }) });
+const { init } = await import(`+module(t, "gui-embedded/init.ts")+`);
+let panel: { render: () => El; onClose?: () => void } = { render: () => ({ name: "", props: {}, children: [] }) };
+const ctx = {
+	AddPanel: (p: typeof panel) => { panel = p; return { open() {}, refresh() {} }; },
+	AddComposerPill: () => ({ refresh() {} }),
+	AddTitlebarItem: () => ({ refresh() {} }),
+	AddDialog: () => ({ open() {}, refresh() {} }),
+};
+init(ctx, 10);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+await sleep(20);
+// view is the panel's view of the run, under its header.
+const view = () => panel.render().children.at(-1) as El;
+view();
+await sleep(20);
+const out: Record<string, unknown> = {};
+out.page = view().props.url;
+await sleep(40);
+out.kept = calls.filter((c) => c === "keepViews web-1").length > 1;
+out.keeping = keeping.size;
+held = [];
+await sleep(40);
+const again = view();
+out.offer = again.props.label;
+(again.props.onClick as () => void)();
+view();
+await sleep(20);
+out.reopened = view().props.url;
+panel.onClose?.();
+const closedAt = calls.length;
+await sleep(40);
+out.stopped = calls.length === closedAt && keeping.size === 0;
+out.closes = calls.filter((c) => c.startsWith("closeWebView"));
+console.log(JSON.stringify(out));
+// A timer left running would hold node open.
+process.exit(0);
+`)
+	want := map[string]any{
+		"page":     "http://127.0.0.1:4321/web-1",
+		"kept":     true,
+		"keeping":  1.0,
+		"offer":    "Open looprail runs status --web wf-1 again",
+		"reopened": "http://127.0.0.1:4321/web-2",
+		"stopped":  true,
+		"closes":   []any{"closeWebView web-1", "closeWebView web-2"},
+	}
+	for k, w := range want {
+		if !reflect.DeepEqual(got[k], w) {
+			t.Errorf("%s = %#v, want %#v", k, got[k], w)
+		}
+	}
+}
