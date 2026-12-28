@@ -37,9 +37,9 @@ def go-generate-in [c: record] {
   logged $c go generate ./... | ignore
 }
 
-def --wrapped go-test [c: record, ...args: string] {
+def --wrapped go-test [c: record, timeout: string, ...args: string] {
   cd ($c.root | path join looprail)
-  logged $c go test -count=1 -timeout=5m ...$args | ignore
+  logged $c go test -count=1 $"-timeout=($timeout)" ...$args | ignore
 }
 
 # The go test runs the packages file lists for the check NAME, each as its arguments.
@@ -70,10 +70,13 @@ export def go-test-runs [top: path, name: string] {
 def go-tests [c: record, name: string] {
   go-generate-in $c
   let runs = go-test-runs $c.root $name
+  # The web check's browser and Node tests take minutes on a loaded runner, so
+  # its runs get twice the usual timeout.
+  let timeout = if $name == "web" { "10m" } else { "5m" }
   if $name == "web" {
-    parallel-runs $runs {|args| go-test $c ...$args }
+    parallel-runs $runs {|args| go-test $c $timeout ...$args }
   } else {
-    for args in $runs { go-test $c ...$args }
+    for args in $runs { go-test $c $timeout ...$args }
   }
 }
 

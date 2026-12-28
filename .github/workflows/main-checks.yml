@@ -7,6 +7,11 @@ on:
 
 env:
   LD_PRELOAD: ""
+  # The self-hosted runner containers have a two-CPU quota, and Go inside them
+  # does not see the cgroup limit, so without this it sizes test parallelism
+  # for the host's logical CPUs and thrashes the quota and its 8 GiB memory
+  # limit.
+  GOMAXPROCS: "2"
 
 permissions:
   contents: read
