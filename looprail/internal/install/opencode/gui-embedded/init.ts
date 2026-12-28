@@ -42,7 +42,9 @@ export function init(ctx: Ctx): void {
 	// web is the page open for a run; terminal the terminal surface's.
 	type Web = { runId: string; viewId?: string; url?: string; failed?: boolean };
 	let web: Web | undefined;
-	let terminal: { runId: string; handle?: TerminalHandle } | undefined;
+	// command is the terminal UI's command line, as the server part runs
+	// looprail: from $LOOPRAIL_COMMAND or PATH, under the project.
+	let terminal: { runId: string; command?: string[]; cwd?: string; failed?: boolean; handle?: TerminalHandle } | undefined;
 	let looprails: Looprail[] = [];
 	let starting: Looprail | undefined;
 	const values: Record<string, string> = {};
@@ -109,16 +111,30 @@ export function init(ctx: Ctx): void {
 		refresh();
 	}
 
+	async function openTerminal(t: NonNullable<typeof terminal>): Promise<void> {
+		const out = await call<{ command: string[]; cwd: string }>("tuiCommand", { runId: t.runId });
+		if (terminal !== t) return;
+		if (out) {
+			t.command = out.command;
+			t.cwd = out.cwd;
+		} else t.failed = true;
+		refresh();
+	}
+
 	function renderView(run: RunDetail): unknown {
 		if (mode === "TUI") {
 			if (terminal?.runId !== run.id) {
 				detach();
 				terminal = { runId: run.id };
+				void openTerminal(terminal);
 			}
 			const t = terminal;
+			if (t.failed) return el("button", { label: `Open looprail runs status ${run.id} again`, onClick: () => { detach(); refresh(); } });
+			if (!t.command) return el("text", {}, `Opening looprail runs status ${run.id}…`);
 			return el("terminalSurface", {
 				key: `looprail-${run.id}`,
-				command: ["looprail", "runs", "status", run.dir ?? run.id],
+				command: t.command,
+				cwd: t.cwd,
 				onReady: (h: TerminalHandle) => {
 					if (terminal === t) t.handle = h;
 					else h.dispose();

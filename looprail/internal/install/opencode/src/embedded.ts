@@ -112,10 +112,18 @@ export class Embedded {
 		return { closed: true };
 	}
 
+	// tuiCommand is how a terminal runs the run's terminal UI: looprail as
+	// the plugin runs it, under the project, for a host that runs it in a
+	// terminal of its own, as Desktop's terminal surface does.
+	tuiCommand(runId: string): { command: string[]; cwd: string } {
+		checkId(runId);
+		return { command: [...this.opts.command, "runs", "status", "--project", this.opts.project, "--", runId], cwd: this.opts.project };
+	}
+
 	// openTuiPty starts looprail runs status on a PTY of cols by rows, and
 	// gives the screen once it printed, or once wait passed.
 	async openTuiPty(runId: string, cols: number, rows: number): Promise<{ ptyId: string; rows: PtyRow[] }> {
-		checkId(runId);
+		const { command: argv } = this.tuiCommand(runId);
 		cols = size(cols, 80);
 		rows = size(rows, 24);
 		const ptyId = `pty-${++this.next}`;
@@ -128,8 +136,6 @@ export class Embedded {
 				ended = resolve;
 			}),
 		};
-		const [bin, ...pre] = this.opts.command;
-		const argv = [bin, ...pre, "runs", "status", "--project", this.opts.project, "--", runId];
 		const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", BROWSER: "true" };
 		this.ptys.set(ptyId, s);
 		try {

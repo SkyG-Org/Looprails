@@ -230,6 +230,7 @@ export default Plugin.define({
 			getStepLogs: handle((i: { runId: string; step: string; tail?: number }) => runs.getStepLogs(i.runId, i.step, i.tail)),
 			openWebView: handle((i: { runId: string }) => embedded.openWebView(i.runId)),
 			closeWebView: handle((i: { viewId: string }) => embedded.closeWebView(i.viewId)),
+			tuiCommand: handle(async (i: { runId: string }) => embedded.tuiCommand(i.runId)),
 			openTuiPty: handle((i: { runId: string; cols: number; rows: number }) => embedded.openTuiPty(i.runId, i.cols, i.rows)),
 			resizeTuiPty: handle(async (i: { ptyId: string; cols: number; rows: number }) => embedded.resizeTuiPty(i.ptyId, i.cols, i.rows)),
 			sendTuiPtyInput: handle(async (i: { ptyId: string; data: string }) => embedded.sendTuiPtyInput(i.ptyId, i.data)),

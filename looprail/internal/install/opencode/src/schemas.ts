@@ -101,6 +101,7 @@ export const METHODS = {
 	getStepLogs: { input: obj({ runId: str, step: str, tail: num }, ["runId", "step"]), output: obj({ lines: { type: "array", items: str } }, ["lines"]) },
 	openWebView: { input: obj({ runId: str }, ["runId"]), output: obj({ url: str, viewId: str }, ["url", "viewId"]) },
 	closeWebView: { input: obj({ viewId: str }, ["viewId"]), output: obj({ closed: bool }, ["closed"]) },
+	tuiCommand: { input: obj({ runId: str }, ["runId"]), output: obj({ command: { type: "array", items: str }, cwd: str }, ["command", "cwd"]) },
 	openTuiPty: { input: obj({ runId: str, cols: num, rows: num }, ["runId", "cols", "rows"]), output: obj({ ptyId: str, rows }, ["ptyId", "rows"]) },
 	resizeTuiPty: { input: obj({ ptyId: str, cols: num, rows: num }, ["ptyId", "cols", "rows"]), output: obj({ ok: bool }, ["ok"]) },
 	sendTuiPtyInput: { input: obj({ ptyId: str, data: str }, ["ptyId", "data"]), output: obj({ ok: bool }, ["ok"]) },

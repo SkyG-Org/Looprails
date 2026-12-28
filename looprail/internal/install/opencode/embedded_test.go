@@ -38,7 +38,8 @@ if (web) {
 
 // TestEmbeddedServesThePageAndTheTerminal drives src/embedded.ts under
 // node against the stand-in: the web view gives the page's address, opens
-// no browser and detaches with SIGINT; the terminal view streams frames,
+// no browser and detaches with SIGINT; a host's own terminal gets the
+// command the plugin runs; the terminal view streams frames,
 // takes keys, answers the cursor query, resizes and detaches with SIGINT,
 // and a closed view is gone.
 func TestEmbeddedServesThePageAndTheTerminal(t *testing.T) {
@@ -83,6 +84,7 @@ try {
 } catch (err) {
 	out.badId = (err as { code: string }).code;
 }
+out.tuiCommand = e.tuiCommand("wf-1");
 const p = await e.openTuiPty("wf-1", 30, 6);
 out.first = text(p.rows)[0];
 out.cpr = (await until("cpr"))[3];
@@ -111,6 +113,7 @@ process.exit(0);
 		"browser":       "true",
 		"badId":         "not_found",
 		"first":         "looprail · wf-1",
+		"tuiCommand":    map[string]any{"command": []any{node(t), fake, "runs", "status", "--project", dir, "--", "wf-1"}, "cwd": dir},
 		"cpr":           `cpr "\u001b[1;16R"`,
 		"key":           `key "j"`,
 		"size":          []any{8.0, "size 40x8"},

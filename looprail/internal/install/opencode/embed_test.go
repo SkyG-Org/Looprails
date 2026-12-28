@@ -310,7 +310,7 @@ console.log(JSON.stringify({ methods: s.METHODS, errors: Object.keys(s.ERRORS), 
 	}
 	want := []string{
 		"answerRequest", "askOperator", "closeTuiPty", "closeWebView", "controlRun", "getRun", "getStepLogs", "listLooprails", "listRuns",
-		"openTuiPty", "openWebView", "resizeTuiPty", "resumeRun", "sendTuiPtyInput", "signalStep", "startRun",
+		"openTuiPty", "openWebView", "resizeTuiPty", "resumeRun", "sendTuiPtyInput", "signalStep", "startRun", "tuiCommand",
 	}
 	if names := slices.Sorted(maps.Keys(got.Methods)); !slices.Equal(names, want) {
 		t.Errorf("methods = %v, want %v", names, want)
