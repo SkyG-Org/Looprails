@@ -224,7 +224,7 @@ def security [c: record] {
   if $c.staged {
     logged $c gitleaks git --pre-commit --staged --redact --no-banner $c.top | ignore
   } else {
-    let range = if $c.changes == null { [] } else { [$"--log-opts=(merge-base $c.top)..HEAD"] }
+    let range = if $c.all_refs or $c.changes == null { [] } else { [$"--log-opts=(merge-base $c.top)..HEAD"] }
     logged $c gitleaks git ...$range --redact --no-banner . | ignore
     logged $c gitleaks git --pre-commit --staged --redact --no-banner . | ignore
     logged $c gitleaks git --pre-commit --redact --no-banner . | ignore
@@ -232,6 +232,7 @@ def security [c: record] {
       logged $c gitleaks dir --redact --no-banner ($c.top | path join $file) | ignore
     }
   }
+  if $c.independent { return }
   if $c.changes == null or ($c.changes | any {|f| $f in [looprail/go.mod looprail/go.sum] }) {
     go-generate-in $c
     cd ($c.root | path join looprail)
@@ -780,7 +781,7 @@ export def registry [] {
     conflicts: { tier: commit, run: {|c| conflicts $c } }
     binaries: { tier: commit, run: {|c| binaries $c } }
     docs: { tier: commit, run: {|c| docs $c } }
-    lrp: { tier: commit, run: {|c| lrp $c } }
+    lrp: { generates: true, tier: commit, run: {|c| lrp $c } }
     naming: { tier: commit, run: {|c| naming $c } }
     go-format: {
       tier: commit
@@ -800,27 +801,27 @@ export def registry [] {
     }
     toml-format: { tier: commit, run: {|c| cd $c.root; logged $c tombi format --offline --check | ignore } }
     toml-lint: { tier: commit, run: {|c| cd $c.root; logged $c tombi lint --offline --error-on-warnings | ignore } }
-    vet: { tier: commit, run: {|c| go-generate-in $c; cd ($c.root | path join looprail); logged $c go vet ./... | ignore } }
-    staticcheck: { tier: commit, run: {|c| go-generate-in $c; cd ($c.root | path join looprail); logged $c staticcheck ./... | ignore } }
+    vet: { generates: true, tier: commit, run: {|c| go-generate-in $c; cd ($c.root | path join looprail); logged $c go vet ./... | ignore } }
+    staticcheck: { generates: true, tier: commit, run: {|c| go-generate-in $c; cd ($c.root | path join looprail); logged $c staticcheck ./... | ignore } }
     tidy: { tier: commit, run: {|c| cd ($c.root | path join looprail); logged $c go mod tidy -diff | ignore } }
-    parity: { tier: commit, run: {|c| go-tests $c parity } }
-    structure: { tier: commit, run: {|c| go-tests $c structure } }
+    parity: { generates: true, tier: commit, run: {|c| go-tests $c parity } }
+    structure: { generates: true, tier: commit, run: {|c| go-tests $c structure } }
     python-lint: { tier: commit, run: {|c| python-lint $c } }
     python-format: { tier: commit, run: {|c| python-format $c } }
     python-types: { tier: commit, run: {|c| python-types $c } }
     python-unit: { tier: commit, run: {|c| python-unit $c } }
-    generated: { tier: push, run: {|c| go-tests $c generated } }
-    format: { tier: push, run: {|c| go-tests $c format } }
-    std: { tier: push, run: {|c| go-tests $c std } }
-    mcp: { tier: push, run: {|c| go-tests $c mcp } }
-    acp: { tier: push, run: {|c| go-tests $c acp } }
-    shell: { tier: push, run: {|c| go-tests $c shell } }
-    web: { tier: push, run: {|c| go-tests $c web } }
-    structure-vocabulary: { tier: push, run: {|c| go-tests $c structure-vocabulary } }
-    tooling: { tier: push, run: {|c| tooling $c } }
-    looprails: { tier: push, run: {|c| looprails $c } }
+    generated: { generates: true, tier: push, run: {|c| go-tests $c generated } }
+    format: { generates: true, tier: push, run: {|c| go-tests $c format } }
+    std: { generates: true, tier: push, run: {|c| go-tests $c std } }
+    mcp: { generates: true, tier: push, run: {|c| go-tests $c mcp } }
+    acp: { generates: true, tier: push, run: {|c| go-tests $c acp } }
+    shell: { generates: true, tier: push, run: {|c| go-tests $c shell } }
+    web: { generates: true, tier: push, run: {|c| go-tests $c web } }
+    structure-vocabulary: { generates: true, tier: push, run: {|c| go-tests $c structure-vocabulary } }
+    tooling: { generates: true, tier: push, run: {|c| tooling $c } }
+    looprails: { generates: true, tier: push, run: {|c| looprails $c } }
     security: { tier: push, run: {|c| security $c } }
-    python-dist: { tier: push, run: {|c| python-dist $c } }
+    python-dist: { generates: true, tier: push, run: {|c| python-dist $c } }
     nix-build: {
       tier: push
       run: {|c|
@@ -877,10 +878,15 @@ def changes [top: path, staged: bool] {
 export def selected-checks [top: path, names: list<string>, --staged] {
   let files = changes $top $staged
   if $files == null { return $names }
-  let config = if $staged {
-    ^git -C $top show $":($packages_file)" | from toml
-  } else { go-packages $top }
-  checks-for-files $names $config $files
+  try {
+    let config = if $staged {
+      ^git -C $top show $":($packages_file)" | from toml
+    } else { go-packages $top }
+    checks-for-files $names $config $files
+  } catch {|e|
+    print --stderr $"Cannot select checks from ($packages_file), running the full selection: ($e.msg)"
+    $names
+  }
 }
 
 export def checks-for-files [names: list<string>, config: record, files: list<string>] {
@@ -891,19 +897,20 @@ export def checks-for-files [names: list<string>, config: record, files: list<st
   # The local exception for Go and documentation edits leaves all other
   # package inputs governed by the same list as the named nix-build check.
   let build = $files | any {|file|
-    $file !~ '^looprail/.*\.go$|^docs/.*\.md$' and (relevant $config.nix_build_sources $file)
+    $file !~ '^looprail/.*\.go$|^(docs|site/mds)/.*\.md$' and (relevant $config.nix_build_sources $file)
   }
   $names | where {|name| $name not-in $skipped and ($name != "nix-build" or $build) }
 }
 
-def generation-checks [top: path] {
-  (go-packages $top checks | columns) ++ [vet staticcheck looprails python-dist tooling]
+# This must work even when the package file itself is broken.
+def generation-checks [] {
+  registry | transpose name check | where {|c| $c.check.generates? == true } | get name
 }
 
 # Share generated inputs within a sequential batch too. On failure let the
 # individual checks retry and record diagnostics in the usual way.
 export def prepare-checks [top: path, names: list<string>] {
-  let builds = generation-checks $top
+  let builds = generation-checks
   if not ($names | any {|name| $name in $builds }) { return false }
   try { go-generate $top | ignore; true } catch { false }
 }
@@ -943,8 +950,13 @@ def run-one [top: path, name: string, check: closure, staged: bool, json: bool, 
 # for each that fails both runs, .tmp/checks/<name>.flaky with the first
 # failure for each that passed only on the rerun, and removes the file it did
 # not write. Returns one result per check in execution order.
-export def check-runs [top: path, names: list<string>, --staged, --json, --registry: record, --all, --prepared] {
-  let context = { changes: (if not $all { changes $top $staged }), prepared: ($prepared and not $staged) }
+export def check-runs [top: path, names: list<string>, --staged, --json, --registry: record, --all, --prepared, --all-refs, --independent] {
+  let context = {
+    changes: (if not $all { changes $top $staged })
+    prepared: ($prepared and not $staged)
+    all_refs: $all_refs
+    independent: $independent
+  }
   let checks = $registry | default (registry)
   let dir = failure-dir $top
   mkdir $dir
@@ -978,9 +990,9 @@ export def check-runs [top: path, names: list<string>, --staged, --json, --regis
 }
 
 # The names of the checks check-runs finds failed.
-export def run-checks [top: path, names: list<string>, --staged, --registry: record, --prepared] {
+export def run-checks [top: path, names: list<string>, --staged, --registry: record, --prepared, --all-refs] {
   let checks = $registry | default (registry)
-  let results = check-runs $top $names --staged=$staged --registry $checks --prepared=$prepared
+  let results = check-runs $top $names --staged=$staged --registry $checks --prepared=$prepared --all-refs=$all_refs
   $results | where status == failed | get name
 }
 
@@ -998,7 +1010,7 @@ export def "main check list" [
   let names = registry | columns
   let candidates = if $affected and not $all { selected-checks (root) $names } else { $names }
   let selected = if $independent {
-    let builds = generation-checks (root)
+    let builds = generation-checks
     $candidates | where {|name| $name not-in $builds }
   } else { $candidates }
   let output = { checks: ($selected | each {|name| { name: $name } }) }
@@ -1020,6 +1032,7 @@ export def "main check" [
   name?: string@check-words
   --all # ignore path filters, including those in security and nix-build
   --prepared # go generate already ran in this checkout
+  --independent # generation failed, run only the independent part of security
   --staged # check an isolated export of the Git index
   --json # write the check results as JSON on stdout
   --state # append the failed results to a looprail's failures state and exit 0
@@ -1035,7 +1048,7 @@ export def "main check" [
   let top = root
   let selected = if $name == "all" and not $full { selected-checks $top $names --staged=$staged } else { $names }
   let ready = $prepared or ($name == "all" and not $staged and (prepare-checks $top $selected))
-  let results = check-runs $top $selected --staged=$staged --json=$json --all=$full --prepared=$ready
+  let results = check-runs $top $selected --staged=$staged --json=$json --all=$full --prepared=$ready --independent=$independent
   if $json {
     print (results-json $name $results)
   }

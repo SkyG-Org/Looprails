@@ -40,28 +40,47 @@ def affected-packages [] {
   affected-selection $files $pkgs $read_by_tests $module
 }
 
-# Only subtract whole packages scheduled by this same invocation. Let Go
-# expand patterns such as ./sitegen/... and the full-suite fallback.
-export def remaining-packages [selected: list, checked: list] {
-  if ($selected | is-empty) or ($checked | is-empty) { return $selected }
+# Unfiltered packages share a go test invocation. A package covered in
+# part gets the opposite filters: -skip what checks ran, -run what they
+# skipped. Multiple -run checks on one package contribute one union.
+export def remaining-runs [selected: list, checked: list] {
+  if ($selected | is-empty) { return [] }
+  if ($checked | is-empty) { return [$selected] }
   let config = go-packages (root)
-  let checks = $config.checks | transpose name runs
-  let whole = $checks | where {|c| $c.name in $checked } | each {|c|
-    $c.runs | where {|r| $r.run? == null and $r.skip? == null } | get packages | flatten
-  } | flatten
+  let runs = $config.checks | transpose name runs | where {|c| $c.name in $checked } | get runs | flatten
+  let whole = $runs | where {|r| $r.run? == null and $r.skip? == null } | get packages | flatten
   let split = $config.split_coverage? | default {} | transpose names packages
     | where {|s| $s.names | split row " " | all {|name| $name in $checked } } | get packages | flatten
   let covered = $whole ++ $split | uniq
-  if ($covered | is-empty) { return $selected }
-  let done = ^go list ...$covered | complete
-  if $done.exit_code != 0 { return $selected }
+  let tested = if ($covered | is-empty) { [] } else {
+    let done = ^go list ...$covered | complete
+    if $done.exit_code == 0 { $done.stdout | lines } else { [] }
+  }
   let packages = if $selected == ["./..."] {
     let all = ^go list ./... | complete
-    if $all.exit_code != 0 { return $selected }
+    if $all.exit_code != 0 { return [$selected] }
     $all.stdout | lines
   } else { $selected }
-  let tested = $done.stdout | lines
-  $packages | where {|pkg| $pkg not-in $tested }
+  let module = ^go list -m | str trim
+  let remaining = $packages | where {|p| $p not-in $tested }
+  mut plain = []
+  mut filtered = []
+  for pkg in $remaining {
+    let local = $pkg | str replace $module "."
+    let filters = $runs | where {|r| $local in $r.packages }
+    let ran = $filters | get --optional run | compact
+    let skipped = $filters | get --optional skip | compact
+    if ($ran | is-empty) and ($skipped | is-empty) {
+      $plain ++= [$pkg]
+    } else {
+      $filtered ++= [[
+        ...(if ($skipped | is-empty) { [] } else { [-run $skipped.0] })
+        ...(if ($ran | is-empty) { [] } else { [-skip ($ran | str join "|")] })
+        $pkg
+      ]]
+    }
+  }
+  if ($plain | is-empty) { $filtered } else { [$plain ...$filtered] }
 }
 
 # Go emits events for every subtest and every repetition of a test. Keep those
@@ -103,24 +122,31 @@ def plain-output [events: list, failed: list, verbose: bool] {
   | get --optional Output | compact | str join
 }
 
-def json-tests [args: list, filtered: bool, verbose: bool, json: bool, state: bool] {
-  let run = ^go test -json ...$args | complete
-  print --stderr --no-newline $run.stderr
-  let events = $run.stdout | lines | each {|line| $line | from json }
-  let tests = test-results $events $run.stderr $run.exit_code
-  let failed = $tests | where status == failed
+def json-tests [batches: list, filtered: bool, verbose: bool, json: bool, state: bool] {
+  mut results = []
+  mut code = 0
+  for args in $batches {
+    let run = ^go test -json ...$args | complete
+    print --stderr --no-newline $run.stderr
+    if $run.exit_code != 0 { $code = $run.exit_code }
+    let events = $run.stdout | lines | each {|line| $line | from json }
+    let tests = test-results $events $run.stderr $run.exit_code
+    let failed = $tests | where status == failed
+    if $json {
+      $results ++= $tests
+      if $verbose { print --stderr --no-newline ($events | get --optional Output | compact | str join) }
+    } else {
+      print --no-newline (plain-output $events ($failed | get --optional name | default []) $verbose)
+    }
+    if $state {
+      for result in $failed { lr-append-state failures ($result | to json --raw) }
+    }
+  }
   if $json {
-    if $verbose { print --stderr --no-newline ($events | get --optional Output | compact | str join) }
-    let output = if $filtered and ($tests | length) == 1 { $tests | first } else { { tests: $tests } }
+    let output = if $filtered and ($results | length) == 1 { $results | first } else { { tests: $results } }
     print ($output | to json --raw)
-  } else {
-    print --no-newline (plain-output $events ($failed | get --optional name | default []) $verbose)
   }
-  if $state {
-    for result in $failed { lr-append-state failures ($result | to json --raw) }
-    return
-  }
-  if $run.exit_code != 0 { exit $run.exit_code }
+  if not $state and $code != 0 { exit $code }
 }
 
 # Keep stdout available for test results or the prepare step's outputs.
@@ -169,20 +195,29 @@ export def "main test" [
     "all" => { ["-count=1"] }
     _ => { error make --unspanned { msg: $"unknown test mode '($mode)': use unit, affected, race or all" } }
   }
-  let selected = if ($pkgs | is-not-empty) { $pkgs } else if $affected { affected-packages } else { ["./..."] }
-  let sel = if $mode == "affected" and ($pkgs | is-empty) and $checked != null {
-    remaining-packages $selected ($checked | split row ",")
-  } else { $selected }
-  if ($sel | is-empty) {
+  let batches = try {
+    let selected = if ($pkgs | is-not-empty) { $pkgs } else if $affected { affected-packages } else { ["./..."] }
+    if $mode == "affected" and ($pkgs | is-empty) and $checked != null and $run == null {
+      remaining-runs $selected ($checked | split row ",")
+    } else if ($selected | is-empty) { [] } else { [$selected] }
+  } catch {|e|
+    if not $state { error make --unspanned { msg: $e.msg } }
+    lr-append-state failures ({ name: "test selection", status: failed, report: $e.msg } | to json --raw)
+    null
+  }
+  if $batches == null { return }
+  if ($batches | is-empty) {
     print --stderr=$json "No packages to test."
     if $json { print ({ tests: [] } | to json --raw) }
     return
   }
-  if $affected { print --stderr=$json ($sel | str join "\n") }
+  if $affected { print --stderr=$json ($batches | flatten | str join "\n") }
   if not $prepared and not (generate-inputs $state $json) { return }
-  let args = $flags ++ $extra ++ $sel
+  let args = $batches | each {|batch| $flags ++ $extra ++ $batch }
   let gorace = if $mode == "race" { [($env.GORACE? | default "") "atexit_sleep_ms=0"] | where {|o| $o != "" } | str join " " } else { $env.GORACE? | default "" }
   with-env { GORACE: $gorace } {
-    if $json or $state { json-tests $args ($run != null) $verbose $json $state } else { ^go test ...$args }
+    if $json or $state or ($args | length) > 1 {
+      json-tests $args ($run != null) $verbose $json $state
+    } else { ^go test ...$args.0 }
   }
 }

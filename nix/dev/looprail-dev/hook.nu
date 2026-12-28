@@ -23,7 +23,8 @@ export def run-hook [top: path, hook: string, --registry: record, --tests: closu
     selected-checks $top $candidates --staged=$staged
   } else { $names }
   let prepared = $registry == null and not $staged and (prepare-checks $top $selected)
-  let failed = run-checks $top $selected --staged=$staged --registry $checks --prepared=$prepared
+  # Git may push branches other than HEAD. The hook does not pass their IDs.
+  let failed = run-checks $top $selected --staged=$staged --registry $checks --prepared=$prepared --all-refs=($hook == "pre-push")
   if $hook != "pre-push" { return $failed }
   # Not `default`: it would run the closure and hand back its result.
   let checked = $selected | where {|name| $name not-in $failed } | str join ","

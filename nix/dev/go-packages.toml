@@ -254,14 +254,16 @@ docs = '\.md$'
 naming = '^(\.agents/looprails/|nix/dev/looprail-dev/check\.nu$)'
 go-format = '^looprail/.*\.go$'
 nix-format = '\.nix$'
-"toml-lint toml-format" = '\.toml$'
+toml-format = '\.toml$'
+toml-lint = '\.toml$|^(looprail/looprail\.schema|nix/dev/schemas/[^/]+)\.json$'
 "vet staticcheck tidy" = '^looprail/(.*\.go|go\.(mod|sum))$'
 lrp = '^looprail/(internal/spec/|lrp/|looprail\.schema\.json$)'
 parity = "^looprail/internal/(front/|protocol/|notify/|run/|agent/|cli/)"
 "structure structure-vocabulary" = '^looprail/(.*\.go|go\.(mod|sum)|internal/structure/.*)$'
 "python-lint python-format python-types" = '^(python/|nix/dev/.*\.py$)'
-"python-unit python-dist" = '^(python/|looprail/(internal/(protocol/|spec/|docgen/python/|run/rundir/(rundir|operator|question|signal|status)\.go$|cli/(?![^/]*_test\.go$)(runs|status|validate|list|runstd|helpjson|registry)(_[^/]*)?\.go$)|looprail[^/]*\.schema\.json$)|docs/examples/python-client/|nix/packages/((looprail-)?python[^/]*\.nix|release-targets\.json)$|flake\.)'
-generated = '^(looprail/(cmd/looprail-gen/|internal/(cli|spec|protocol|docgen)/|sitegen/guide/|looprail[^/]*\.schema\.json$)|python/src/looprail/|docs/|site/|README\.md$|\.agents/skills/)'
+"python-unit python-dist" = '^(python/|looprail/(internal/(protocol/|spec/|docgen/python/|run/rundir/(rundir|checkpoint|operator|question|signal|status)\.go$|cli/(?![^/]*_test\.go$)(runs|status|validate|list|runstd|helpjson|registry)(_[^/]*)?\.go$)|looprail[^/]*\.schema\.json$)|docs/examples/python-client/|nix/packages/((looprail-)?python[^/]*\.nix|release-targets\.json)$|flake\.)'
+# The retired-name tests in generated search every tracked file.
+generated = "."
 format = '^(looprail/(internal/(anchor|docgen/specdoc|spec)/|lrp/|looprail\.schema\.json$)|docs/examples/)'
 std = "^looprail/internal/(front/std|protocol/events|notify|run)/"
 mcp = "^looprail/internal/(front/(mcpserver|ts/(mcpapp|common)|render|attach|parity/testdata)|run)/"
@@ -271,8 +273,8 @@ web = '^(looprail/(looprail\.schema\.json$|internal/(front/|browsertest/|cli/(st
 tooling = '^(nix/dev/|\.githooks/|\.agents/looprails/checks\.toml$)'
 looprails = '^(\.agents/looprails/|docs/examples/|looprail/internal/spec/)'
 
-# These filtered runs together cover the entire package. A lone -run or
-# -skip elsewhere must leave the package in test affected.
+# These filtered runs together cover the entire package. For partial
+# coverage test affected runs the complement of the check filters.
 [split_coverage]
 web = ["./internal/front/render", "./internal/front/linemap"]
 "structure structure-vocabulary" = ["./internal/structure"]
