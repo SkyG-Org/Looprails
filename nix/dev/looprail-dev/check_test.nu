@@ -2174,6 +2174,15 @@ def "test the help names looprail-dev and its commands, never main or custom" []
   assert equal $unknown.stderr "looprail-dev: \"nope\" is not a command\n"
 }
 
+def "test web-threads bounds web parallelism by GOMAXPROCS" [] {
+  with-env { GOMAXPROCS: "1" } { assert equal (web-threads) 1 }
+  with-env { GOMAXPROCS: "2" } { assert equal (web-threads) 1 }
+  with-env { GOMAXPROCS: "4" } { assert equal (web-threads) 2 }
+  with-env { GOMAXPROCS: "8" } { assert equal (web-threads) 3 }
+  hide-env --ignore-errors GOMAXPROCS
+  assert equal (web-threads) 3
+}
+
 def main [] {
   let tests = [
     { name: "named check JSON on stdout and exit status", run: { test named check JSON on stdout and exit status } }
@@ -2261,6 +2270,7 @@ def main [] {
     { name: "the launcher hands main each argument whole, also one that starts with a dash", run: { test the launcher hands main each argument whole, also one that starts with a dash } }
     { name: "an unknown command prints one line naming it and exits 2, and so does a bare looprail-dev with its help", run: { test an unknown command prints one line naming it and exits 2, and so does a bare looprail-dev with its help } }
     { name: "the help names looprail-dev and its commands, never main or custom", run: { test the help names looprail-dev and its commands, never main or custom } }
+    { name: "web-threads bounds web parallelism by GOMAXPROCS", run: { test web-threads bounds web parallelism by GOMAXPROCS } }
   ]
   let failed = $tests | each {|t|
     try { do $t.run; print $"ok  ($t.name)"; null } catch {|e| print --stderr $"FAIL ($t.name): ($e.msg)"; $t.name }
