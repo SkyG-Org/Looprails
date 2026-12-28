@@ -49,6 +49,7 @@ func TestNamesAreTheTicketsTools(t *testing.T) {
 }
 
 func TestServerListsItsTools(t *testing.T) {
+	t.Parallel()
 	for _, git := range []bool{false, true} {
 		f := newFixture(t)
 		if git {
@@ -594,6 +595,7 @@ func TestProposeValueChecksTheValueAgainstTheQuestion(t *testing.T) {
 }
 
 func TestToolsChangeNothingOutsideTheOperatorFolder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	worktrees(t, f)
 	writeFile(t, filepath.Join(f.project, "src", "main.go"), "package main\n\nfunc main() { panic(1) }\n")
@@ -771,6 +773,7 @@ var toolCalls = map[string]struct {
 // with its defaults and with its largest page, and finds each result at
 // most 64 KB of text.
 func TestEveryToolResultFitsTheCap(t *testing.T) {
+	t.Parallel()
 	f := newLargeFixture(t)
 	c := connect(t, f.runDir)
 	for _, name := range Names(true) {
@@ -1069,6 +1072,7 @@ func worktrees(t *testing.T, f fixture) string {
 }
 
 func TestGitToolsReadAListedWorktree(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	outside := worktrees(t, f)
 	c := connect(t, f.runDir)
@@ -1106,6 +1110,7 @@ func TestGitToolsReadAListedWorktree(t *testing.T) {
 }
 
 func TestFsToolsReadAWorktreeOutsideTheWorkingFolder(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	outside := worktrees(t, f)
 	if err := os.Symlink(f.outside, filepath.Join(outside, "escape")); err != nil {
@@ -1133,6 +1138,7 @@ func TestFsToolsReadAWorktreeOutsideTheWorkingFolder(t *testing.T) {
 }
 
 func TestAWorktreeIsAGitWorkTree(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	worktrees(t, f)
 	base := filepath.Dir(f.project)

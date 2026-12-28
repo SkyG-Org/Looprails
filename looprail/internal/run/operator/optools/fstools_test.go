@@ -124,6 +124,7 @@ func TestFsGlob(t *testing.T) {
 }
 
 func TestFsGrep(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	writeFile(t, filepath.Join(f.project, ".gitignore"), ".looprail/\n*.log\n")
 	writeFile(t, filepath.Join(f.project, "src", "app.log"), "main log\n")

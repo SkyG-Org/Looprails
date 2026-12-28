@@ -2,9 +2,10 @@
 // from the repository the test binary was started in.
 //
 // A test that runs git, itself or through the code it tests, calls Isolate
-// first. Otherwise, run from a Git hook, it inherits GIT_DIR,
-// GIT_INDEX_FILE and the other variables that point git at the outer
-// repository, and writes to that repository's index.
+// first, or its package's TestMain calls IsolateMain. Otherwise, run from a
+// Git hook, it inherits GIT_DIR, GIT_INDEX_FILE and the other variables
+// that point git at the outer repository, and writes to that repository's
+// index.
 package gittest
 
 import (
@@ -45,4 +46,16 @@ func Isolate(t testing.TB) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// IsolateMain unsets, for the whole test binary, the variables Isolate
+// unsets. A package whose tests run git in parallel calls it from TestMain
+// before m.Run, and its tests then call no Isolate.
+func IsolateMain() error {
+	for _, name := range locating {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -18,7 +18,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/SkyG-Org/Looprail/looprail/internal/gittest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/engine"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/logs"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/operator"
@@ -157,7 +156,6 @@ func fixtureEvents(t *testing.T, started, finished time.Time) string {
 // gitInit makes the working folder a git repository with one commit.
 func gitInit(t *testing.T, dir string) {
 	t.Helper()
-	gittest.Isolate(t)
 	gitRun(t, dir, "init", "-q", "-b", "main")
 	gitRun(t, dir, "config", "maintenance.auto", "false")
 	gitRun(t, dir, "config", "gc.auto", "0")

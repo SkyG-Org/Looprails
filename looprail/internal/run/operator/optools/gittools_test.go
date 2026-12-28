@@ -29,6 +29,7 @@ func gitFixture(t *testing.T) fixture {
 }
 
 func TestGitLineTools(t *testing.T) {
+	t.Parallel()
 	f := gitFixture(t)
 	c := connect(t, f.runDir)
 	for _, tc := range []struct {
@@ -122,6 +123,7 @@ func TestGitLineTools(t *testing.T) {
 // and finds every call that would compare refused, the others answered, and
 // the filter never run. The working folder's own folder src is not refused.
 func TestGitToolsRunNoFilterOfAnotherRepo(t *testing.T) {
+	t.Parallel()
 	f := gitFixture(t)
 	base := t.TempDir()
 	other, marker := filepath.Join(base, "other"), filepath.Join(base, "filter-ran")
@@ -172,6 +174,7 @@ func TestGitToolsRunNoFilterOfAnotherRepo(t *testing.T) {
 }
 
 func TestGitRepoTools(t *testing.T) {
+	t.Parallel()
 	f := gitFixture(t)
 	head, err := runGit(t.Context(), f.project, "rev-parse", "HEAD")
 	if err != nil {
