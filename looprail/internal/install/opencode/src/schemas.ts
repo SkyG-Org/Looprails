@@ -85,6 +85,11 @@ const run = obj({ run: RunDetailSchema }, ["run"]);
 const rows = { type: "array", items: PtyRowSchema } as const;
 const input = obj({ name: str, description: str, default: {}, schema: open }, ["name"]);
 
+// KEEP_MS is how often a client calls keepViews with the web and terminal
+// views it holds; the server closes a view no call kept for four times as
+// long.
+export const KEEP_MS = 15000;
+
 export const METHODS = {
 	listLooprails: {
 		input: obj({}),
@@ -102,10 +107,11 @@ export const METHODS = {
 	openWebView: { input: obj({ runId: str }, ["runId"]), output: obj({ url: str, viewId: str }, ["url", "viewId"]) },
 	closeWebView: { input: obj({ viewId: str }, ["viewId"]), output: obj({ closed: bool }, ["closed"]) },
 	tuiCommand: { input: obj({ runId: str }, ["runId"]), output: obj({ command: { type: "array", items: str }, cwd: str }, ["command", "cwd"]) },
-	openTuiPty: { input: obj({ runId: str, cols: num, rows: num }, ["runId", "cols", "rows"]), output: obj({ ptyId: str, rows }, ["ptyId", "rows"]) },
+	openTuiPty: { input: obj({ runId: str, cols: num, rows: num }, ["runId", "cols", "rows"]), output: obj({ ptyId: str, seq: num, rows }, ["ptyId", "seq", "rows"]) },
 	resizeTuiPty: { input: obj({ ptyId: str, cols: num, rows: num }, ["ptyId", "cols", "rows"]), output: obj({ ok: bool }, ["ok"]) },
 	sendTuiPtyInput: { input: obj({ ptyId: str, data: str }, ["ptyId", "data"]), output: obj({ ok: bool }, ["ok"]) },
 	closeTuiPty: { input: obj({ ptyId: str }, ["ptyId"]), output: obj({ closed: bool }, ["closed"]) },
+	keepViews: { input: obj({ ids: { type: "array", items: str } }, ["ids"]), output: obj({ open: { type: "array", items: str } }, ["open"]) },
 } as const;
 
 export const ERRORS = {

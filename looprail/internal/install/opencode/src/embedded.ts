@@ -5,14 +5,23 @@
 // Screen and sends on as frames. Closing either sends the process SIGINT,
 // which detaches it and leaves the run going.
 //
-// It imports only node, ./runs.ts and ./terminal.ts, and takes the PTY as
-// an option, so the tests run it under node against a stand-in.
+// A view lives while its client holds it: the client calls keepViews with
+// the ids it holds at least every KEEP_MS, and a call on a PTY keeps it
+// too. A view no call kept for lease ms is closed, as its client crashed,
+// reloaded or lost the server. At most maxViews are open at once: opening
+// one more closes the one kept longest ago.
+//
+// It imports only node, ./runs.ts, ./schemas.ts and ./terminal.ts, and
+// takes the PTY as an option, so the tests run it under node against a
+// stand-in.
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { checkId, RpcError } from "./runs.ts";
+import { KEEP_MS } from "./schemas.ts";
 import { type Cursor, type PtyRow, Screen } from "./terminal.ts";
 
 export type PtyFrame = { ptyId: string; seq: number; rows: PtyRow[]; cursor: Cursor };
+
 
 export type EmbeddedListener = {
 	frame(frame: PtyFrame): void;
@@ -44,13 +53,18 @@ export type EmbeddedOptions = {
 	wait?: number;
 	// frameMs is the least time between two frames of one PTY.
 	frameMs?: number;
+	// lease is how long a view lives with no call that keeps it, in ms.
+	lease?: number;
+	// maxViews is how many views, web and terminal together, are open at
+	// once.
+	maxViews?: number;
 };
 
 // SERVING is the line runs status --web prints once its page is up.
 const SERVING = /following the run at (\S+)/;
 
-type View = { child: ChildProcess; exited: Promise<void> };
-type Session = { pty?: Pty; screen: Screen; seq: number; timer?: ReturnType<typeof setTimeout>; printed: boolean; exited: Promise<number> };
+type View = { child: ChildProcess; exited: Promise<void>; kept: number };
+type Session = { pty?: Pty; screen: Screen; seq: number; timer?: ReturnType<typeof setTimeout>; printed: boolean; exited: Promise<number>; kept: number; closed?: boolean };
 
 const size = (n: number, def: number) => (Number.isFinite(n) && n >= 1 ? Math.min(1000, Math.floor(n)) : def);
 
@@ -59,15 +73,31 @@ export class Embedded {
 	private readonly views = new Map<string, View>();
 	private readonly ptys = new Map<string, Session>();
 	private next = 0;
+	private sweeper?: ReturnType<typeof setInterval>;
 
 	constructor(opts: EmbeddedOptions) {
-		this.opts = { wait: 15000, frameMs: 33, pty: defaultPty, ...opts };
+		this.opts = { wait: 15000, frameMs: 33, lease: 4 * KEEP_MS, maxViews: 8, pty: defaultPty, ...opts };
+	}
+
+	// keepViews keeps each view of ids open for another lease, and gives
+	// those still open.
+	keepViews(ids: string[]): { open: string[] } {
+		const now = Date.now();
+		const open: string[] = [];
+		for (const id of ids) {
+			const v = this.views.get(id) ?? this.ptys.get(id);
+			if (!v) continue;
+			v.kept = now;
+			open.push(id);
+		}
+		return { open };
 	}
 
 	// openWebView serves the run's page on a free loopback port, with no
 	// browser opened, and gives its address with the page's token.
 	async openWebView(runId: string): Promise<{ url: string; viewId: string }> {
 		checkId(runId);
+		await this.makeRoom();
 		const [bin, ...pre] = this.opts.command;
 		const child = spawn(bin, [...pre, "runs", "status", "--web", "--addr", "127.0.0.1:0", "--project", this.opts.project, "--", runId], {
 			cwd: this.opts.project,
@@ -98,7 +128,8 @@ export class Embedded {
 			child.on("error", (err) => fail(err.message));
 			child.on("close", (code) => fail(stderr.trim().split("\n").pop() || `looprail runs status --web ended with ${code}`));
 		});
-		this.views.set(viewId, { child, exited });
+		this.views.set(viewId, { child, exited, kept: Date.now() });
+		this.sweep();
 		void exited.then(() => this.views.delete(viewId));
 		return { url, viewId };
 	}
@@ -121,9 +152,11 @@ export class Embedded {
 	}
 
 	// openTuiPty starts looprail runs status on a PTY of cols by rows, and
-	// gives the screen once it printed, or once wait passed.
-	async openTuiPty(runId: string, cols: number, rows: number): Promise<{ ptyId: string; rows: PtyRow[] }> {
+	// gives the screen once it printed, or once wait passed, with the seq
+	// of the last frame sent before it: a frame of a higher seq is newer.
+	async openTuiPty(runId: string, cols: number, rows: number): Promise<{ ptyId: string; seq: number; rows: PtyRow[] }> {
 		const { command: argv } = this.tuiCommand(runId);
+		await this.makeRoom();
 		cols = size(cols, 80);
 		rows = size(rows, 24);
 		const ptyId = `pty-${++this.next}`;
@@ -132,12 +165,14 @@ export class Embedded {
 			screen: new Screen(cols, rows, (d) => s.pty?.write(d)),
 			seq: 0,
 			printed: false,
+			kept: Date.now(),
 			exited: new Promise((resolve) => {
 				ended = resolve;
 			}),
 		};
 		const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", BROWSER: "true" };
 		this.ptys.set(ptyId, s);
+		this.sweep();
 		try {
 			s.pty = await this.opts.pty(argv, {
 				cwd: this.opts.project,
@@ -161,9 +196,16 @@ export class Embedded {
 			if (e instanceof RpcError) throw e;
 			throw new RpcError("process_error", e instanceof Error ? e.message : String(e));
 		}
+		// A view closed while its process started, to make room, detaches
+		// that process now.
+		if (s.closed) {
+			s.pty.signal("SIGINT");
+			void this.within(s.exited).then(() => s.pty?.close());
+			throw new RpcError("not_found", `terminal view ${ptyId} was closed while it opened`);
+		}
 		const started = Date.now();
 		while (!s.printed && this.ptys.has(ptyId) && Date.now() - started < Math.min(this.opts.wait, 1000)) await new Promise((r) => setTimeout(r, 20));
-		return { ptyId, rows: s.screen.snapshot() };
+		return { ptyId, seq: s.seq, rows: s.screen.snapshot() };
 	}
 
 	resizeTuiPty(ptyId: string, cols: number, rows: number): { ok: boolean } {
@@ -187,6 +229,8 @@ export class Embedded {
 	async closeTuiPty(ptyId: string): Promise<{ closed: boolean }> {
 		const s = this.ptys.get(ptyId);
 		if (!s) return { closed: false };
+		this.ptys.delete(ptyId);
+		s.closed = true;
 		s.pty?.signal("SIGINT");
 		if (!(await this.within(s.exited))) s.pty?.signal("SIGKILL");
 		s.pty?.close();
@@ -195,9 +239,12 @@ export class Embedded {
 
 	// close detaches every view this process holds.
 	close(): void {
+		clearInterval(this.sweeper);
+		this.sweeper = undefined;
 		for (const v of this.views.values()) v.child.kill("SIGINT");
 		this.views.clear();
 		for (const s of this.ptys.values()) {
+			s.closed = true;
 			s.pty?.signal("SIGINT");
 			void this.within(s.exited).then(() => s.pty?.close());
 		}
@@ -206,7 +253,35 @@ export class Embedded {
 	private session(ptyId: string): Session {
 		const s = this.ptys.get(ptyId);
 		if (!s) throw new RpcError("not_found", `no terminal view ${ptyId}`);
+		s.kept = Date.now();
 		return s;
+	}
+
+	// closeView closes the web or terminal view id.
+	private closeView(id: string): Promise<{ closed: boolean }> {
+		return this.views.has(id) ? this.closeWebView(id) : this.closeTuiPty(id);
+	}
+
+	// makeRoom closes the views kept longest ago until one more fits.
+	private async makeRoom(): Promise<void> {
+		const all = [...this.views.entries(), ...this.ptys.entries()].sort(([, a], [, b]) => a.kept - b.kept);
+		const over = all.length - Math.max(1, this.opts.maxViews) + 1;
+		await Promise.all(all.slice(0, Math.max(0, over)).map(([id]) => this.closeView(id)));
+	}
+
+	// sweep closes, every quarter lease, each view no call kept for a
+	// lease, while any is open. It holds no process open.
+	private sweep(): void {
+		if (this.sweeper) return;
+		this.sweeper = setInterval(() => {
+			const stale = Date.now() - this.opts.lease;
+			for (const [id, v] of [...this.views.entries(), ...this.ptys.entries()]) if (v.kept < stale) void this.closeView(id);
+			if (this.views.size === 0 && this.ptys.size === 0) {
+				clearInterval(this.sweeper);
+				this.sweeper = undefined;
+			}
+		}, Math.max(10, this.opts.lease / 4));
+		(this.sweeper as { unref?: () => void }).unref?.();
 	}
 
 	private schedule(ptyId: string, s: Session): void {

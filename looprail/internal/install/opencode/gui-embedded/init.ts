@@ -7,9 +7,11 @@
 // pill, the titlebar item and the notifications of src/desktop.ts keep the
 // runs' state while the panel is closed. Closing the panel or picking
 // another run closes the page's process or the terminal, and the run goes
-// on.
+// on. The panel keeps the page's process with keepViews every KEEP_MS, so
+// the server closes it once this Desktop is gone.
 
 import { Desktop, type DesktopCtx, el } from "../src/desktop.ts";
+import { KEEP_MS } from "../src/schemas.ts";
 import type { RunDetail } from "../src/state.ts";
 
 declare const ui: Record<string, unknown>;
@@ -27,6 +29,18 @@ export function init(ctx: DesktopCtx): void {
 	let terminal: { runId: string; command?: string[]; cwd?: string; failed?: boolean; handle?: TerminalHandle } | undefined;
 
 	const d = new Desktop(ctx, { id: "looprail-embedded", render: () => renderPanel(), onClose: () => detach(), selected: () => detach() });
+
+	// A page the server closed, as when this Desktop lost it for a lease,
+	// offers to open it again.
+	setInterval(async () => {
+		const held = web;
+		if (!held?.viewId) return;
+		const out = await d.call<{ open: string[] }>("keepViews", { ids: [held.viewId] });
+		if (out && !out.open.includes(held.viewId) && web === held) {
+			held.failed = true;
+			d.refresh();
+		}
+	}, KEEP_MS);
 
 	// detach closes the page's process and the terminal: the run goes on.
 	function detach(): void {

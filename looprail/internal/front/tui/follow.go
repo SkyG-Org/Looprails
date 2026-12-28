@@ -24,10 +24,13 @@ const Mode = "tui"
 type Followed struct {
 	// Left says a person left while a runner still ran the run, and Keep
 	// that they chose to leave it going, which looprail run asks; Exit is
-	// the run's exit code once it ended, nil before.
-	Left bool
-	Keep bool
-	Exit *int
+	// the run's exit code once it ended, nil before. Stopped says the
+	// screen ended on Ctrl-C, a signal or the end of ctx, as a hang-up of
+	// its terminal gives, not on q.
+	Left    bool
+	Keep    bool
+	Stopped bool
+	Exit    *int
 }
 
 // Attacher hands front every event of the run in dir, as attach.Attach
@@ -37,10 +40,13 @@ type Attacher func(ctx context.Context, dir string, front attach.Front) error
 // Follow shows the run in dir on the terminal in and out, from its first
 // event, as through hands them on, and follows it until a person leaves
 // with q or Ctrl-C, or ctx ends. Leaving stops only the screen: the run
-// goes on.
+// goes on. It takes no signal: the caller's ctx ends on the signals that
+// stop it, such as SIGINT or the SIGHUP of a closed terminal. bubbletea's
+// own handler would block on sending its interrupt once ctx ended the
+// program, and hang it.
 func Follow(ctx context.Context, dir string, in io.Reader, out io.Writer, version string, through Attacher) (Followed, error) {
 	decideLook(out)
-	return follow(ctx, dir, panes, version, through, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen())
+	return follow(ctx, dir, panes, version, through, tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen(), tea.WithoutSignalHandler())
 }
 
 // Run shows the run a runner started in dir on the terminal in and out,
@@ -61,8 +67,8 @@ func follow(ctx context.Context, dir string, reg *Registry, version string, thro
 
 // followIn follows the run in dir with the program a, as through hands it
 // the run's events.
-func followIn(ctx context.Context, dir string, a *app, through Attacher, opts ...tea.ProgramOption) (Followed, error) {
-	ctx, cancel := context.WithCancel(ctx)
+func followIn(parent context.Context, dir string, a *app, through Attacher, opts ...tea.ProgramOption) (Followed, error) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	p := tea.NewProgram(a, append(opts, tea.WithContext(ctx))...)
 	attached := make(chan struct{})
@@ -76,10 +82,7 @@ func followIn(ctx context.Context, dir string, a *app, through Attacher, opts ..
 	final, err := p.Run()
 	cancel()
 	<-attached
-	// A SIGINT the program caught itself, as from a process that closes
-	// the terminal it runs in, leaves as q does.
-	interrupted := errors.Is(err, tea.ErrInterrupted)
-	if interrupted || errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
+	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		err = nil
 	}
 	if err != nil {
@@ -88,8 +91,11 @@ func followIn(ctx context.Context, dir string, a *app, through Attacher, opts ..
 	if a, _ = final.(*app); a == nil {
 		return Followed{}, nil
 	}
-	left := (a.left || interrupted) && a.st.Run.Exit == nil && !a.st.Over
-	return Followed{Left: left, Keep: left && a.keep, Exit: a.st.Run.Exit}, a.err
+	// The end of the caller's ctx, as a signal or a hang-up of the
+	// terminal gives, leaves as Ctrl-C does.
+	stopped := parent.Err() != nil || a.left && a.interrupted
+	left := (a.left || stopped) && a.st.Run.Exit == nil && !a.st.Over
+	return Followed{Left: left, Keep: left && a.keep, Stopped: stopped, Exit: a.st.Run.Exit}, a.err
 }
 
 // viewer is the attach.Viewer that hands the program each change.

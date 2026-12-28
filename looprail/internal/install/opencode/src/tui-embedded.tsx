@@ -5,11 +5,13 @@
 // in a PTY and streams as pty.frame events. The panel's keys go to it,
 // but for ctrl+tab, the next run, ctrl+f, fullscreen, and ctrl+q, which
 // closes the panel; a resize of the panel resizes the PTY. Closing the
-// panel or picking another run closes the PTY, and the run goes on.
+// panel or picking another run closes the PTY, and the run goes on. The
+// panel keeps its PTY with keepViews every KEEP_MS, so the server closes
+// it once this TUI is gone.
 
 import { Plugin } from "@opencode/plugin/tui";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import type { PtyFrame, PtyRow, Span } from "./rpc.ts";
+import { KEEP_MS, type PtyFrame, type PtyRow, type Span } from "./rpc.ts";
 import { keyBytes } from "./terminal.ts";
 import { dataOf, type HostKey, type PanelApi, setupLooprail, type TuiContext } from "./tui.tsx";
 
@@ -38,18 +40,36 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 	const [area, setArea] = createSignal<Area | undefined>(undefined);
 	// sent keeps the keys in order: each waits for the one before it.
 	let sent: Promise<unknown> = Promise.resolve();
+	// early holds, while an openTuiPty waits for its reply, the newest
+	// frame and the exit code of each PTY the panel does not know: the
+	// server sends them for the PTY it opens before the reply that names
+	// it can arrive.
+	type Early = { frames: Map<string, PtyFrame>; exits: Map<string, number> };
+	let early: Early | undefined;
+
+	// ended says the PTY's process ended.
+	const ended = (exitCode: number) => {
+		ptyId = "";
+		setNote(`looprail runs status ${runId} ended (exit ${exitCode}). [Enter] Open it again`);
+	};
 
 	const offFrame = api.rpc.events.on("pty.frame", (e: unknown) => {
 		const f = dataOf(e) as unknown as PtyFrame;
-		if (f.ptyId !== ptyId || f.seq <= seq) return;
+		if (f.ptyId !== ptyId) {
+			if (early && f.seq > (early.frames.get(f.ptyId)?.seq ?? 0)) early.frames.set(f.ptyId, f);
+			return;
+		}
+		if (f.seq <= seq) return;
 		seq = f.seq;
 		setScreen(f.rows);
 	});
 	const offClosed = api.rpc.events.on("pty.closed", (e: unknown) => {
 		const d = dataOf(e) as { ptyId: string; exitCode: number };
-		if (d.ptyId !== ptyId) return;
-		ptyId = "";
-		setNote(`looprail runs status ${runId} ended (exit ${d.exitCode}). [Enter] Open it again`);
+		if (d.ptyId !== ptyId) {
+			early?.exits.set(d.ptyId, d.exitCode);
+			return;
+		}
+		ended(d.exitCode);
 	});
 
 	const close = () => {
@@ -66,7 +86,10 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 		const mine = ++opening;
 		const cols = size.cols || 80;
 		const rows = size.rows || 24;
-		const out = await api.call<{ ptyId: string; rows: PtyRow[] }>("openTuiPty", { runId: id, cols, rows });
+		const mineEarly: Early = { frames: new Map(), exits: new Map() };
+		early = mineEarly;
+		const out = await api.call<{ ptyId: string; seq: number; rows: PtyRow[] }>("openTuiPty", { runId: id, cols, rows });
+		if (early === mineEarly) early = undefined;
 		if (!out) return setNote(`Could not open looprail runs status ${id}. [Enter] Try again`);
 		if (mine !== opening || disposed) {
 			void api.call("closeTuiPty", { ptyId: out.ptyId });
@@ -74,7 +97,13 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 		}
 		ptyId = out.ptyId;
 		setNote("");
-		if (seq === 0) setScreen(out.rows);
+		// The reply's screen is newer than its seq's frame, and older than
+		// any later one.
+		const f = mineEarly.frames.get(ptyId);
+		seq = f && f.seq > out.seq ? f.seq : out.seq;
+		setScreen(f && f.seq > out.seq ? f.rows : out.rows);
+		const exit = mineEarly.exits.get(ptyId);
+		if (exit !== undefined) return ended(exit);
 		if (size.cols && (size.cols !== cols || size.rows !== rows)) void api.call("resizeTuiPty", { ptyId, ...size });
 	};
 
@@ -89,8 +118,12 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 			setNote("No looprail runs in this project. /looprail-start starts one.");
 		}
 	});
+	const keeper = setInterval(() => {
+		if (ptyId) void api.call("keepViews", { ids: [ptyId] });
+	}, KEEP_MS);
 	onCleanup(() => {
 		disposed = true;
+		clearInterval(keeper);
 		close();
 		offFrame();
 		offClosed();
