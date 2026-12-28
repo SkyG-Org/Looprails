@@ -16,10 +16,12 @@ p.buildGoModule.override { go = import ./go.nix { pkgs = p; }; } {
   env.CGO_ENABLED = "0";
   doCheck = false;
   # The pages' TypeScript compiles before the Go that embeds it: Git does
-  # not track the compiled scripts, so the source has none. The release and
-  # the site build inherit the step.
+  # not track the compiled scripts, so the source has none. The release
+  # inherits the step. The site generator, sitegen, is not in the binary and
+  # compiles site/ts/, which this source leaves out, so its packages are
+  # left out too: looprail-site.nix builds it.
   postConfigure = ''
-    go generate ./...
+    go generate $(go list ./... | grep -v '/sitegen\(/\|$\)')
   '';
   # tsc for go generate, and the completion scripts, as looprail completion
   # prints them. The nushell script goes in share/nushell/vendor/autoload,

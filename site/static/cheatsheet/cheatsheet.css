@@ -1,9 +1,6 @@
 /* The cheat sheet: cards in columns, each part in a kind's colour. The
    rules it shares with the docs page are copied here, scoped to .sheet, so
    the two pages change apart. */
-:root {
-    --st-running: light-dark(#2f8a3e, #7fd68c);
-}
 .sprite {
     position: absolute;
     width: 0;
@@ -46,27 +43,14 @@ td code wbr {
     display: none;
 }
 
-/* A state icon, render's own, and a kind as a small square picture. */
+/* A state icon, render's own. A kind's small square picture, .mini, is
+   base.css's. */
 .sti {
     width: 1.25rem;
     height: 1.25rem;
     flex: none;
     display: inline-block;
     vertical-align: -0.28em;
-}
-.mini {
-    flex: none;
-    display: block;
-}
-.mini .ic {
-    fill: none;
-    stroke: var(--ink);
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-}
-.mini.k-looprail .ic {
-    stroke: var(--k-looprail);
 }
 
 /* A snippet and its copy button; the button keeps one width, so "Copied" moves nothing. */
@@ -283,15 +267,6 @@ td code wbr {
     content: "copied";
     opacity: 1;
     color: color-mix(in srgb, var(--st-running) 60%, var(--fg));
-}
-@keyframes rail-flash {
-    0%,
-    55% {
-        background: color-mix(in srgb, var(--accent) 24%, transparent);
-    }
-    100% {
-        background: transparent;
-    }
 }
 .hit {
     background: var(--hover);

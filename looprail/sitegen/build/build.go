@@ -9,13 +9,36 @@
 //
 // The site folder holds:
 //
-//	templates/layout.html          the head with the canonical address, the link previews' tags, Home's structured data and the script that applies the saved look, the header and the footer of every page
+//	templates/layout.html          the head with the canonical address, the link previews' tags, Home's structured data and render's theme-head script, which applies the saved look, the header and the footer of every page
 //	templates/<page>/body.html     a page's body, run as an html/template inside the layout
-//	static/site.css, static/site.js the shared look, the Theme button's dialog, the release label and the telemetry, on every page
-//	static/<page>/*.css, *.js      a page's own styles and scripts
+//	static/site.css                the site's own look, on every page, after render's tokens and base styles
+//	static/<page>/*.css            a page's own styles
+//	ts/                            the pages' strict TypeScript, which go generate compiles into this package (below)
 //	mds/                           Markdown the bodies render
 //
 // where <page> is landing, docs, cheatsheet or guide.
+//
+// # The look
+//
+// Every page carries render's look first: render.Tokens, the palettes, the
+// colour visions, the kind shapes and the Theme dialog's styles the run
+// pages draw with, and render.BaseStyle, their resets, status colours and
+// keyframes. Then come site.css and the page's own sheets, which hold only
+// what the site draws and the run pages do not.
+//
+// # The scripts
+//
+// The pages' scripts are site/ts/*.ts, on every page, and
+// site/ts/<page>/*.ts, on that page only, each a namespace under
+// looprail.site. tsc compiles them, with render's shared modules of
+// internal/front/ts/common/, into assets/gen/, which Git does not track: run
+// "go generate ./..." in looprail/ (or looprail-dev gen) once in a fresh
+// clone and after a change to a .ts file. Every page carries render's own
+// copy of common/escape.js, common/markup.js, common/kit.js and
+// common/theme.js (render.SharedScript), then the site's scripts, then its
+// page's, each in name order, at the end of its body. render's theme-head
+// script (render.ThemeHead) runs in the head. No .js may be under static/:
+// a script is TypeScript.
 //
 // # Adding to a page
 //
@@ -25,9 +48,8 @@
 // checkout in sitegen, and templates/guide/body.html places it with
 // {{.Guide}}.
 //
-// Every .css and .js file in static/<page>/ is inlined on that page only,
-// after site.css and site.js, in name order. Neither may hold </style or
-// </script.
+// Every .css file in static/<page>/ is inlined on that page only, after
+// site.css, in name order. None may hold </style.
 //
 // {{markdown "name.md"}} renders site/mds/name.md with lrinfo.MD, keeping
 // its relative links, such as ../guide/#steps.
@@ -52,6 +74,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 	"github.com/SkyG-Org/Looprail/looprail/lrinfo"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/highlight"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/linkcheck"
@@ -103,8 +126,11 @@ type Data struct {
 	Nav []Link
 	// Guide is the spec page's body, from Options.Guide; empty on the others.
 	Guide template.HTML
-	CSS   template.CSS
-	JS    template.JS
+	// ThemeHead is render's script that applies the saved look before the
+	// page paints, which the layout runs in the head.
+	ThemeHead template.JS
+	CSS       template.CSS
+	JS        template.JS
 	// Body is the page's body, for the layout.
 	Body template.HTML
 }
@@ -171,7 +197,7 @@ func Build(o Options) error {
 	}
 	site := linkcheck.Site{Pages: map[string][]byte{}, Files: map[string][]byte{}}
 	for _, p := range pages {
-		out, err := render(o, p, layout, funcs, shared)
+		out, err := renderPage(o, p, layout, funcs, shared)
 		if err != nil {
 			return fmt.Errorf("page %s: %w", p.name, err)
 		}
@@ -218,10 +244,17 @@ func url(p page) string {
 	return Address + strings.TrimSuffix(p.file, "index.html")
 }
 
-func render(o Options, p page, layout *template.Template, funcs template.FuncMap, shared assets) ([]byte, error) {
+func renderPage(o Options, p page, layout *template.Template, funcs template.FuncMap, shared assets) ([]byte, error) {
 	own, err := static(filepath.Join(o.Site, "static", p.name))
 	if err != nil {
 		return nil, err
+	}
+	js, err := pageScripts(p.name)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(strings.ToLower(js), "</script") {
+		return nil, errors.New("a compiled script holds </script")
 	}
 	d := Data{
 		Page:        p.name,
@@ -232,8 +265,9 @@ func render(o Options, p page, layout *template.Template, funcs template.FuncMap
 		Version:     o.Version,
 		Release:     o.Version != "",
 		ReleaseURL:  Repo + "/releases/latest",
-		CSS:         template.CSS(shared.css + own.css),
-		JS:          template.JS(shared.js + own.js),
+		ThemeHead:   template.JS(render.ThemeHead()),
+		CSS:         template.CSS(look() + shared.css + own.css),
+		JS:          template.JS(js),
 	}
 	if !d.Release {
 		d.Version = "dev"
@@ -264,8 +298,15 @@ func render(o Options, p page, layout *template.Template, funcs template.FuncMap
 	return b.Bytes(), nil
 }
 
-// assets are a folder's CSS and JS, each file's joined in name order.
-type assets struct{ css, js string }
+// look is render's look, which every page carries before its own: the
+// palettes, colour visions, kind shapes and Theme dialog of render.Tokens,
+// then the resets, status colours and keyframes of render.BaseStyle.
+func look() string {
+	return string(render.Tokens()) + "\n" + render.BaseStyle() + "\n"
+}
+
+// assets are a folder's CSS, each file's joined in name order.
+type assets struct{ css string }
 
 func static(dir string) (assets, error) {
 	var a assets
@@ -278,7 +319,10 @@ func static(dir string) (assets, error) {
 	}
 	for _, e := range entries {
 		ext := filepath.Ext(e.Name())
-		if e.IsDir() || (ext != ".css" && ext != ".js") {
+		if !e.IsDir() && ext == ".js" {
+			return a, fmt.Errorf("%s is a script under static/: a page's script is TypeScript, under site/ts/", filepath.Join(dir, e.Name()))
+		}
+		if e.IsDir() || ext != ".css" {
 			continue
 		}
 		src, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -287,17 +331,10 @@ func static(dir string) (assets, error) {
 		}
 		text := strings.TrimRight(string(src), "\n") + "\n"
 		lower := strings.ToLower(text)
-		if ext == ".css" {
-			if strings.Contains(lower, "</style") {
-				return a, fmt.Errorf("%s holds </style", e.Name())
-			}
-			a.css += text
-		} else {
-			if strings.Contains(lower, "</script") {
-				return a, fmt.Errorf("%s holds </script", e.Name())
-			}
-			a.js += text
+		if strings.Contains(lower, "</style") {
+			return a, fmt.Errorf("%s holds </style", e.Name())
 		}
+		a.css += text
 	}
 	return a, nil
 }

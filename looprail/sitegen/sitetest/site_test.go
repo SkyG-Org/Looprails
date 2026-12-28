@@ -98,10 +98,6 @@ func TestEveryPageHasTheLayout(t *testing.T) {
 			for _, want := range []string{
 				`id="theme-open"`,
 				`aria-haspopup="dialog"`,
-				`localStorage.getItem("looprail-theme")`,
-				`localStorage.getItem("looprail-theme-style")`,
-				`localStorage.getItem("looprail-color-vision")`,
-				`stores = { mode: "looprail-theme", style: "looprail-theme-style", vision: "looprail-color-vision" }`,
 				`:root[data-palette="letterpress"] {`,
 				`:root[data-vision="tritanopia"] {`,
 				"body::before",

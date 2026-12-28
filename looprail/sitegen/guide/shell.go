@@ -26,7 +26,7 @@ type block struct {
 	sub             []nav
 }
 
-// shell draws the contents and the search, which site/static/guide/guide.js
+// shell draws the contents and the search, which site/ts/guide/guide.ts
 // drives, beside the sections, each ending in a pager.
 func shell(toc []nav, blocks []block) string {
 	subs := map[string][]nav{}
