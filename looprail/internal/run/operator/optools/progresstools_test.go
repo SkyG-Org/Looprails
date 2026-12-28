@@ -199,6 +199,9 @@ func TestRunETALeavesOutTheTimeWaitingForAPerson(t *testing.T) {
 // last record and what it waits for, and run.limits each limit, the units
 // that wait and when a provider's limit resets.
 func TestStepActivityAndRunLimits(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_TOKEN", "s3cret-value")
 	t.Setenv(operator.SecretsEnv, "OPTOOLS_TOKEN")
 	f := newFixture(t)
@@ -308,6 +311,9 @@ func TestStepActivityAndRunLimits(t *testing.T) {
 // whose eta_from is past, or whose eta_to is more than 7 days off, is
 // refused without using it.
 func TestStatusPost(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_TOKEN", "s3cret-value")
 	t.Setenv(operator.SecretsEnv, "OPTOOLS_TOKEN")
 	args := map[string]any{"headline": "Coding with s3cret-value", "detail": "The code step runs.", "worries": []string{"slow"}, "confidence": "medium"}

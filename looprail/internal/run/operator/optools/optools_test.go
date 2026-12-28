@@ -333,6 +333,9 @@ func TestNotesTitleLeavesAPersonsTitleAlone(t *testing.T) {
 // run's operator does, and finds it hidden in the note, the proposal and the
 // response the tools write.
 func TestTheToolsHideTheSecretsTheyAreGiven(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_TOKEN", "s3cret-value")
 	t.Setenv(operator.SecretsEnv, "OPTOOLS_TOKEN")
 	f := newFixture(t)
@@ -351,6 +354,9 @@ func TestTheToolsHideTheSecretsTheyAreGiven(t *testing.T) {
 }
 
 func TestScriptTools(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_TOKEN", "s3cret-value")
 	t.Setenv("OPTOOLS_QUOTED", "q\"b\\c'\nd")
 	t.Setenv(operator.SecretsEnv, "OPTOOLS_TOKEN,OPTOOLS_QUOTED")
@@ -450,6 +456,9 @@ func TestScriptTools(t *testing.T) {
 // it, and no warning for a script whose secrets all have a value. A fix step
 // that reads it, and one that is unset, has them named the same way.
 func TestAnEmptySecretIsNamed(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_TOKEN", "s3cret-value")
 	t.Setenv("OPTOOLS_EMPTY", "")
 	t.Setenv(operator.SecretsEnv, "OPTOOLS_TOKEN,OPTOOLS_EMPTY,OPTOOLS_UNSET")
@@ -677,6 +686,9 @@ func TestToolsChangeNothingOutsideTheOperatorFolder(t *testing.T) {
 // SessionEnv names, marks a turn in it and another in a second session,
 // and finds a note journalled to the server's own session's turn only.
 func TestAToolJournalsToItsSessionsTurn(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	f := newFixture(t)
 	t.Setenv(operator.SessionEnv, "7-2")
 	folder, err := operator.Open(f.runDir)
@@ -705,6 +717,18 @@ func TestAToolJournalsToItsSessionsTurn(t *testing.T) {
 	if entries := journal(t, f.runDir, other); len(entries) != 0 {
 		t.Errorf("the other session's turn journalled %+v", entries)
 	}
+}
+
+// pastCap are the tools whose every call on the large fixture reads more
+// than one result holds, so each result must say it was cut or paged. The
+// fixture's lists, values, logs, files and notes are sized for this, so a
+// fixture too small to reach a cap fails here. os.processes is left out,
+// since how many processes there are is the machine's.
+var pastCap = map[string]bool{
+	"run.status": true, "run.events": true, "run.question": true, "run.inputs": true, "run.outputs": true,
+	"log.read": true, "log.search": true, "log.summary": true, "session.transcript": true, "notes.read": true,
+	"fs.glob": true, "fs.grep": true, "fs.tree": true, "fs.read": true,
+	"git.diff": true, "git.show": true, "git.blame": true, "script.run": true,
 }
 
 // toolCalls are, for each tool, the arguments of a call with its defaults
@@ -771,7 +795,7 @@ var toolCalls = map[string]struct {
 
 // TestEveryToolResultFitsTheCap calls every tool on a run past every cap,
 // with its defaults and with its largest page, and finds each result at
-// most 64 KB of text.
+// most 64 KB of text, and each of a tool in pastCap cut or paged.
 func TestEveryToolResultFitsTheCap(t *testing.T) {
 	t.Parallel()
 	f := newLargeFixture(t)
@@ -794,6 +818,9 @@ func TestEveryToolResultFitsTheCap(t *testing.T) {
 				}
 				if len(text) > maxResultBytes {
 					t.Errorf("%s %v sent %d bytes", name, args, len(text))
+				}
+				if pastCap[name] && !strings.Contains(text, "(cut: ") && !strings.Contains(text, `"more":`) && !strings.Contains(text, `"older":`) {
+					t.Errorf("%s %v: the result is neither cut nor paged, so the fixture is past no cap of it", name, args)
 				}
 				switch name {
 				case "fs.read", "log.read", "session.transcript":

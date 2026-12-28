@@ -269,7 +269,11 @@ func appendNotes(t *testing.T, folder *operator.Folder, n int) {
 // newLargeFixture is the fixture of a run past every cap: long steps,
 // values, events, questions, summaries, logs, files, notes, a script's
 // result and a git diff, many of them full of characters JSON escapes. A
-// turn is marked, so the own tools work.
+// turn is marked, so the own tools work. Each part is a few times the 60 KB
+// a page holds and no more, since every run tool reads the whole of
+// state.json; pastCap fails the test when a part is too small to reach its
+// cap. Its files are one more than maxItems, so a largest page of them is
+// past the item cap too.
 func newLargeFixture(t *testing.T) fixture {
 	t.Helper()
 	f := newFixture(t)
@@ -325,6 +329,8 @@ func newLargeFixture(t *testing.T) fixture {
 	return f
 }
 
+// writeBigScript saves the script bigScript, whose output and result are
+// each past the cap.
 func writeBigScript(t *testing.T, folder *operator.Folder) {
 	t.Helper()
 	src := "def main(input):\n    for i in range(60):\n        print(\"p\" * 1000)\n    return \"y\" * 200000\n"
@@ -333,7 +339,12 @@ func writeBigScript(t *testing.T, folder *operator.Folder) {
 	}
 }
 
-// Each list in the paging fixture takes several pages at the byte cap.
+// newPagingFixture is the fixture of a run whose long lists, its values,
+// steps, notes, files and events, each take a few pages. Paging to the end
+// calls a tool once a page, and each run tool reads the whole of
+// state.json, so each list is only a few pages long: each value, step,
+// note and event is several KB, so a few of them fill a page's 60 KB. A
+// turn is marked, as in the large fixture.
 func newPagingFixture(t *testing.T) fixture {
 	t.Helper()
 	f := newFixture(t)

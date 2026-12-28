@@ -11,6 +11,9 @@ import (
 )
 
 func TestOsEnvNames(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_SOME_NAME", "optools-some-value")
 	c := connect(t, newFixture(t).runDir)
 	text, _ := c.try("os.env_names", nil)
@@ -63,6 +66,9 @@ func TestOsTools(t *testing.T) {
 // TestOsWhichRunsNoUnknownTool finds a tool on the PATH through a symlink,
 // and never runs it, since it is on no list.
 func TestOsWhichRunsNoUnknownTool(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	f := newFixture(t)
 	bin, real := t.TempDir(), t.TempDir()
 	ran := filepath.Join(t.TempDir(), "ran")

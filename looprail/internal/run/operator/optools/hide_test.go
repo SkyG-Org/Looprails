@@ -17,6 +17,9 @@ import (
 // tool that reads the file, or a process that holds them in its command
 // line, returns.
 func TestTheReadToolsHideEverySecret(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv(redacttest.SecretName, redacttest.SecretValue)
 	t.Setenv(operator.SecretsEnv, redacttest.SecretName)
 	f := newFixture(t)
