@@ -64,6 +64,11 @@ remote = {
 lifetime = "step"
 llm = [
   {
+    provider = "claude",
+    model = "claude-sonnet-5-5",
+    config = { effort = "high" }
+  },
+  {
     provider = "codex",
     model = "gpt-6.2-sol",
     config = { reasoning_effort = "high" }
@@ -72,11 +77,6 @@ llm = [
     command = ["agy", "acp"],
     model = "gemini-4-carbon",
     config = { thought_level = "high" }
-  },
-  {
-    provider = "claude",
-    model = "claude-sonnet-5-5",
-    config = { effort = "high" }
   },
   {
     provider = "grok",
