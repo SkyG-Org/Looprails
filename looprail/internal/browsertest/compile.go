@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -143,20 +144,30 @@ func touchSources(t testing.TB, absDir string) {
 // collectSources lists the TypeScript files cfg includes and does not
 // exclude, as tsc does for the forms a check folder's tsconfig.json uses:
 // an include of a file, of a folder's *.ts or of its **/*.ts, and an
-// exclude of a folder's *<suffix> or **/*<suffix>.
+// exclude of a folder's *<suffix> or **/*<suffix>. It fails on an exclude
+// of any other form, which it would read otherwise than tsc does.
 func collectSources(absDir string, cfg tsconfig) ([]string, error) {
+	type exclusion struct {
+		dir, suffix string
+		deep        bool
+	}
+	var exclusions []exclusion
+	for _, pattern := range cfg.Exclude {
+		dir, name := path.Split(pattern)
+		folder, deep := strings.CutSuffix(dir, "**/")
+		suffix, ok := strings.CutPrefix(name, "*")
+		if !ok || suffix == "" || strings.ContainsAny(suffix, "*?[") || strings.ContainsAny(folder, "*?[") {
+			return nil, fmt.Errorf("%s: the exclude %q is not a folder's *<suffix> or **/*<suffix>", filepath.Join(absDir, "tsconfig.json"), pattern)
+		}
+		exclusions = append(exclusions, exclusion{filepath.Join(absDir, filepath.FromSlash(folder)), suffix, deep})
+	}
 	excluded := func(p string) bool {
-		for _, pattern := range cfg.Exclude {
-			deep := strings.Contains(pattern, "**/")
-			dir, suffix, ok := strings.Cut(strings.Replace(pattern, "**/", "", 1), "*")
-			if !ok {
-				continue
-			}
-			rel, err := filepath.Rel(filepath.Join(absDir, filepath.FromSlash(dir)), p)
+		for _, e := range exclusions {
+			rel, err := filepath.Rel(e.dir, p)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				continue
 			}
-			if strings.HasSuffix(rel, suffix) && (deep || !strings.ContainsRune(rel, filepath.Separator)) {
+			if strings.HasSuffix(rel, e.suffix) && (e.deep || !strings.ContainsRune(rel, filepath.Separator)) {
 				return true
 			}
 		}

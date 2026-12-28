@@ -138,7 +138,7 @@ func TestTestkitHelpersInNode(t *testing.T) {
 
 // A check folder's tsconfig.json leaves out what its exclude names, as
 // tsc does: a folder's *<suffix> at its top alone, and its **/*<suffix> at
-// any depth.
+// any depth. An exclude of another form fails, rather than be misread.
 func TestCollectSourcesLeavesOutTheExcludes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -162,6 +162,11 @@ func TestCollectSourcesLeavesOutTheExcludes(t *testing.T) {
 	}
 	if want := "a.ts sub/b.component.ts sub/b.ts"; strings.Join(rel, " ") != want {
 		t.Errorf("the sources are %v, want %s", rel, want)
+	}
+	for _, pattern := range []string{"a.ts", "sub/**", "**/legacy/*.ts", "*", "sub/*.c*.ts"} {
+		if _, err := collectSources(dir, tsconfig{Include: []string{"**/*.ts"}, Exclude: []string{pattern}}); err == nil {
+			t.Errorf("collectSources passed the exclude %q, which it cannot read as tsc does", pattern)
+		}
 	}
 }
 
