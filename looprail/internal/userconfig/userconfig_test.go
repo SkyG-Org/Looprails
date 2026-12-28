@@ -728,6 +728,71 @@ func TestFirstPageIsSimpleOrExpert(t *testing.T) {
 	}
 }
 
+// run.on_provider_error takes ask, switch or fail, defaults to ask, and
+// LOOPRAIL_ON_PROVIDER_ERROR outranks the file; any other value is refused
+// in the file, by config set and in the environment, naming the three.
+func TestOnProviderErrorIsAskSwitchOrFail(t *testing.T) {
+	k, ok := Lookup(KeyOnProviderError)
+	if !ok || k.Type != String || k.Default != ProviderErrorAsk || k.Env != EnvOnProviderError || k.Flag != "" {
+		t.Fatalf("%s is %+v", KeyOnProviderError, k)
+	}
+	for _, v := range ProviderErrorModes {
+		if _, err := k.Parse(v); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	for _, v := range []string{"maybe", "Switch", ""} {
+		if _, err := k.Parse(v); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("run.on_provider_error: takes ask, switch or fail, not %q", v)) {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	home := t.TempDir()
+	env := func(v string) Environment {
+		return Environment{Getenv: func(k string) string {
+			if k == EnvOnProviderError {
+				return v
+			}
+			return ""
+		}}
+	}
+	load := func() *File {
+		t.Helper()
+		f, err := Load(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if got, err := load().OnProviderError(env("")); got != ProviderErrorAsk || err != nil {
+		t.Errorf("unset: %q %v", got, err)
+	}
+	if _, err := Update(home, func(e *Editor) error { return e.Set(KeyOnProviderError, "switch") }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := load().OnProviderError(env("")); got != ProviderErrorSwitch || err != nil {
+		t.Errorf("the file's switch: %q %v", got, err)
+	}
+	f := load()
+	if got, err := f.OnProviderError(env("fail")); got != ProviderErrorFail || err != nil {
+		t.Errorf("the environment over the file: %q %v", got, err)
+	}
+	if s := f.Setting(k, env("fail")); s.Source.Kind != SourceEnv || s.Source.Name != EnvOnProviderError {
+		t.Errorf("the source is %+v", s.Source)
+	}
+	if _, err := f.OnProviderError(env("maybe")); err == nil || !strings.Contains(err.Error(), "LOOPRAIL_ON_PROVIDER_ERROR=maybe") || !strings.Contains(err.Error(), "takes ask, switch or fail") {
+		t.Errorf("maybe in the environment: %v", err)
+	}
+	if _, err := Update(home, func(e *Editor) error { return e.Set(KeyOnProviderError, "maybe") }); err == nil || !strings.Contains(err.Error(), "takes ask, switch or fail") {
+		t.Errorf("config set maybe: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".looprail", "config.toml"), []byte("[run]\non_provider_error = \"maybe\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(home); err == nil || !strings.Contains(err.Error(), "takes ask, switch or fail") {
+		t.Errorf("maybe in the file: %v", err)
+	}
+}
+
 func TestInstallSettingsAndValidation(t *testing.T) {
 	kAuto, ok := Lookup(KeyInstallAutoUpdate)
 	if !ok || kAuto.Type != Bool || kAuto.Default != "false" {

@@ -73,6 +73,7 @@ The runner takes the signal in `replies.jsonl`, as a `signal` reply with an id o
 
 - A failed step with no `on_fail` to go to, which would ask a person, stops the run with its failure. A `human` step stops it, and an agent's `ask_human` question stops it at that step.
 - A step with `failover = "agent"` is still handed to its agent, and the agent's tool, its description and the note in its prompt are the same as in any run.
+- A [provider error](#provider-errors) moves a named agent to its next llm row without asking, as `run.on_provider_error = "switch"` does, and records no question. With `"fail"`, it fails the step instead.
 - Each stopped step's error says it needs a person, and the run ends failed, exit 1. Its record keeps the step that asked, the question whole and the command that continues it: `looprail runs status` shows them, as [What a run folder holds](run-folder.md#what-a-run-folder-holds) says.
 - Inputs it was not given, and a checkpoint with neither `--continue` nor `--fresh`, are exit 2 rather than a question, and no confirmation is shown.
 - An MCP server to sign in to is exit 2 too, before any step, naming each server. Sign in from `looprail list` first, as [Signing in to MCP servers](mcp-sign-in.md#when-a-run-asks) says.
@@ -96,7 +97,7 @@ Examples: `--set code idle_limit=10m`, `--set '*' idle_limit=unlimited`, `--set 
 - `env.NAME` comes last in its `--set`, because the value may contain a comma. Each variable takes its own flag.
 - `PATH`, `PWD` and names starting with `LOOPRAIL_` are refused.
 - `model=` and `command=` on a step, on `*` or on `[operator]` fail: the named agent holds them, so set them with `--set @<agent>`.
-- `llm=<index>` starts only that row of a named agent, which never switches: a usage limit or a 4xx or 5xx API error on it goes to failover.
+- `llm=<index>` starts only that row of a named agent, which never switches: a usage limit or a 4xx or 5xx API error on it goes to failover, and no one is asked about a switch.
 - `--set @<name> llm=<index>` also takes a decision model's name, and then nothing else: each call goes only to that `llm` row, with no failover to the others. A decision model and a named agent never share a name.
 - The operator runs on a named agent, so `--set '[operator]'` takes nothing: pin its agent with `--set @<agent>`.
 - `--set @<agent> model=` takes a versioned Claude id, `claude-opus-5-5` or `opus-5-5`, on a claude-agent-acp row. See [named agents](../../docs/LRPS/agents.md).
@@ -147,20 +148,30 @@ How an agent step is written is in [Agents](../../docs/LRPS/agents.md). This sec
 - Shell steps' output goes to the run's [`output.log`](run-folder.md#what-a-run-folder-holds) and, with `--std` or `--web`, to stderr. It never goes to stdout.
 - A looprail step's steps are named `<looprail step>[<item>]/<step>` on stdout. Answer such a question by that name or by its id.
 
-### Usage limits and API errors
+### Provider errors
 
-A usage or rate limit, or a 4xx or 5xx API error from the provider, is a `limited` turn. For a named agent with remaining llm rows, the live session closes and the next row is started, as [Agents](../../docs/LRPS/agents.md#sessions) says.
+A provider error is a turn whose harness or provider failed, as [Agents](../../docs/LRPS/agents.md#sessions) says. For a named agent with a next available llm row, `run.on_provider_error` decides whether the live session closes and the next row starts: [Setting up agents](agent-setup.md#before-any-backend) says how.
 
-- `on_fail` does not loop, and failover waits until no row remains. A pinned row (`--set @<name> llm=<index>`) and a step with no remaining row go to failover.
+- The question is a `question` event with the choices `switch` and `fail`, and no `failure`. Any other answer is refused, and the question still waits.
+- A switch spends no retry and no loop. A pinned row (`--set @<name> llm=<index>`) and a step with no remaining row are asked nothing.
 - A switch, or a held session moved off a row an earlier step exhausted, sets the step event's `session` and writes a `looprail:` line to the output and the step's log. The step's `model` shows the row the session runs on.
 
-A turn is `limited` when:
+A turn is `limited`, a usage limit or an API error, when:
 
 - the harness's error carries an API status from 400 to 599, whatever its message and `errorKind` say: the `status` in its data, as `{"status":500}`, or the status at the start of its message, as `API Error: 500`,
-- the error has no such status and has the `errorKind` `rate_limit`, `overloaded`, `billing_error` or `account_on_hold`, or
-- its last line starts like a limit notice, such as `You've hit your limit`.
+- the error has no such status and its data has the `codexErrorInfo` `usageLimitExceeded`, as codex-acp sends, or the `errorKind` `rate_limit`, `overloaded`, `billing_error` or `account_on_hold`, or
+- its last line, or the `message` in its data, starts like a limit notice, such as `You've hit your limit` or `⚠ Individual quota reached`.
 
-The last case applies to an error with no status and no `errorKind`, and to a turn with any stop reason except `refusal`, `end_turn` included. claude-agent-acp sends a 529 or a 500 with the kind `server_error`, so the status in its message is what counts. An error with no API status, such as a harness crash, a broken pipe or one that only mentions a 429, a quota or a rate limit further in its message, is still a crash.
+The last case applies to an error with no status and no `errorKind`, and to a turn with any stop reason except `refusal`, `end_turn` included. A curly apostrophe reads as a straight one. claude-agent-acp sends a 529 or a 500 with the kind `server_error`, so the status in its message is what counts.
+
+Any other turn is still a provider error, an ordinary failure, when:
+
+- the harness answers the prompt with an ACP error of no API status, such as `-32603 Internal error`, or one that only mentions a 429 or a quota further in its message,
+- the harness exits or closes its connection during the prompt,
+- the turn stops with `refusal`, or with another stop reason than `end_turn` and `cancelled`, or
+- the reply holds no JSON object after the fix prompts.
+
+The reason a question or a failure shows is the error's message, with the `message` in its data after it when there is one. A step timeout, a cancel and a turn looprail cut off are no provider error.
 
 ### Background tasks
 
@@ -181,7 +192,7 @@ A run whose process died, or that a person cancelled, continues with `runs resum
 - The run folder's `sessions.json` keeps the ACP session id of each `run` and `item` agent's session as it opens. On resume, the first step of such an agent loads that session with `session/load`, so the agent keeps its conversation. It does so only when the harness advertises `loadSession`, as claude-agent-acp does.
 - The step's output and log then say `the <agent> session <id> continues from before the run stopped`.
 - A `run` or `item` agent's step that was running is told, after its prompt, that it was interrupted, when, and that its working directory may hold part of the first attempt.
-- A session that cannot be loaded is replaced by a new one. That happens when the harness does not offer `session/load` or no longer has the session, or when its llm row or cwd changed. It also happens when its llm row hit a usage limit or an API error earlier in this run, when the run folder's record of it names another agent, or when the run folder kept no id of a `run` agent's session.
+- A session that cannot be loaded is replaced by a new one. That happens when the harness does not offer `session/load` or no longer has the session, or when its llm row or cwd changed. It also happens when its llm row failed with a provider error earlier in this run, when the run folder's record of it names another agent, or when the run folder kept no id of a `run` agent's session.
 - The step's `session` then says why, as `a new <agent> session: its session from before the run stopped could not be continued (<why>)`. It shows in the events and under the step in `runs status`. The agent's prompt says it has no context from the steps before.
 
 ### Limiting agents from outside

@@ -468,8 +468,8 @@ func (s *Supervisor) spawn(r *run, mode Mode, inputs string, unattended bool) er
 		Env:  slices.Concat(s.env(), []string{EnvKillAfter + "=" + s.cfg.KillAfter.String(), telemetry.EnvVia + "=" + string(telemetry.ViaMCP)}),
 		Attr: childAttr(), Wait: p.wait, Stderr: errW,
 	}
-	settings, gen, genSettings := s.runSettings(r)
-	rp, err := start.Start(runner.Options{Path: r.file, Inputs: inputs, Dir: r.dir, Mode: flowMode, Kinds: s.cfg.KindLimits, Via: telemetry.ViaMCP, Command: "run", Unattended: unattended, Notify: settings, Gen: gen, GenSettings: &genSettings})
+	settings, gen, genSettings, onProviderError := s.runSettings(r)
+	rp, err := start.Start(runner.Options{Path: r.file, Inputs: inputs, Dir: r.dir, Mode: flowMode, Kinds: s.cfg.KindLimits, Via: telemetry.ViaMCP, Command: "run", Unattended: unattended, Notify: settings, Gen: gen, GenSettings: &genSettings, OnProviderError: onProviderError})
 	if err != nil {
 		errW.Close()
 		rundir.Unhold(lock)
@@ -718,20 +718,22 @@ func (s *Supervisor) Watching() bool {
 
 // runSettings are what r's run takes from the server's settings: Env, and
 // the config file under Env's home, read again for each run and never from
-// a tool call. A config file that cannot be used means no notifications
-// and every feature flag off.
+// a tool call. A config file that cannot be used means no notifications,
+// every feature flag off and run.on_provider_error at its default.
 //
 // The notifications are resolved as run resolves them with no flag: a run
 // the MCP server starts notifies as one a person starts, and says it was
 // started with --std, as the server drives it over the event stream. gen
 // is the flag features.gen, with LOOPRAIL_FEATURE_GEN in Env over it, as
 // run reads it: on, the run's operator writes reports, as the settings
-// gen.* say.
-func (s *Supervisor) runSettings(r *run) (settings notify.Settings, gen bool, genSettings userconfig.Gen) {
+// gen.* say. onProviderError is run.on_provider_error, with
+// LOOPRAIL_ON_PROVIDER_ERROR in Env over it; a value it does not take is
+// logged, and leaves it at its default.
+func (s *Supervisor) runSettings(r *run) (settings notify.Settings, gen bool, genSettings userconfig.Gen, onProviderError string) {
 	f, err := userconfig.Load(lookupEnv(s.cfg.Env, "HOME"))
 	if err != nil {
 		s.logf("run %s: no notifications and no feature flags: %v", r.id, err)
-		return notify.Settings{}, false, userconfig.DefaultGen()
+		return notify.Settings{}, false, userconfig.DefaultGen(), ""
 	}
 	for _, w := range f.Warnings {
 		s.logf("run %s: %s", r.id, w)
@@ -742,16 +744,19 @@ func (s *Supervisor) runSettings(r *run) (settings notify.Settings, gen bool, ge
 	}
 	gen = userconfig.Feature(f, env, feature.Gen)
 	genSettings = f.Gen()
+	if onProviderError, err = f.OnProviderError(env); err != nil {
+		s.logf("run %s: %v", r.id, err)
+	}
 	res, err := notify.Resolve(notify.Flags{}, s.cfg.Env, f.Notify())
 	if err != nil {
 		s.logf("run %s: no notifications: %v", r.id, err)
-		return notify.Settings{}, gen, genSettings
+		return notify.Settings{}, gen, genSettings, onProviderError
 	}
 	res.Started = notify.StartedStd
 	if !res.On() {
 		res.Command = ""
 	}
-	return res.Settings, gen, genSettings
+	return res.Settings, gen, genSettings, onProviderError
 }
 
 // lookupEnv is key's value in env, KEY=value with the last one winning, or

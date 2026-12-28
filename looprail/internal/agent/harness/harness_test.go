@@ -166,14 +166,17 @@ func TestEditAllowedOutsideGate(t *testing.T) {
 
 func TestUsageLimit(t *testing.T) {
 	const (
-		passed  = "passed"
-		limited = "limited"
-		crash   = "crash"
+		passed   = "passed"
+		limited  = "limited"
+		provider = "provider"
 	)
+	const codexLimit = `{"codexErrorInfo":"usageLimitExceeded","message":"You’ve hit your usage limit. Try again at 4:12 PM."}`
 	tests := []struct {
 		name  string
 		flags []string
 		want  string
+		// says is in the error's text, when set.
+		says string
 	}{
 		{name: "usage limit message", flags: []string{"-limit"}, want: limited},
 		{name: "rate limit kind", flags: []string{"-error-kind", "rate_limit", "-error", "API Error"}, want: limited},
@@ -182,21 +185,30 @@ func TestUsageLimit(t *testing.T) {
 		{name: "529 sent as server_error", flags: []string{"-error-kind", "server_error", "-error", "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment."}, want: limited},
 		{name: "end_turn with a limit notice", flags: []string{"-reply", "You've hit your limit · resets 3pm"}, want: limited},
 		{name: "end_turn with JSON then a limit notice", flags: []string{"-reply", "{\"verdict\":\"no blockers\"}\nYou've hit your limit · resets 3pm"}, want: limited},
+		{name: "end_turn with Antigravity's quota banner", flags: []string{"-reply", "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h"}, want: limited, says: "Individual quota reached"},
 		{name: "end_turn mentioning a limit", flags: []string{"-reply", "The tests hit HTTP 429 and a rate limit.\n{}"}, want: passed},
-		{name: "crash mentioning 429", flags: []string{"-error", "upstream answered 429 while replaying the log"}, want: crash},
-		{name: "crash mentioning quota", flags: []string{"-error", "disk quota exceeded writing the transcript"}, want: crash},
-		{name: "crash mentioning a rate limit", flags: []string{"-error", "failed to parse the rate limit header"}, want: crash},
-		{name: "server_error mentioning 529", flags: []string{"-error-kind", "server_error", "-error", "upstream answered 529 while replaying the log"}, want: crash},
+		{name: "Codex usageLimitExceeded in data", flags: []string{"-error-data", codexLimit}, want: limited, says: "Internal error: You’ve hit your usage limit. Try again at 4:12 PM."},
+		{name: "a limit message in data", flags: []string{"-error-data", `{"message":"You've reached your usage limit."}`}, want: limited},
+		{name: "a curly apostrophe", flags: []string{"-error", "You’ve hit your limit"}, want: limited},
+		{name: "another message in data", flags: []string{"-error-data", `{"message":"the sandbox could not start"}`}, want: provider, says: "Internal error: the sandbox could not start"},
+		{name: "error mentioning 429", flags: []string{"-error", "upstream answered 429 while replaying the log"}, want: provider},
+		{name: "error mentioning quota", flags: []string{"-error", "disk quota exceeded writing the transcript"}, want: provider},
+		{name: "error mentioning a rate limit", flags: []string{"-error", "failed to parse the rate limit header"}, want: provider},
+		{name: "server_error mentioning 529", flags: []string{"-error-kind", "server_error", "-error", "upstream answered 529 while replaying the log"}, want: provider},
 		{name: "server_error with a 500 in the message", flags: []string{"-error-kind", "server_error", "-error", "API Error: 500 quota service down"}, want: limited},
-		{name: "kind wins over text", flags: []string{"-error-kind", "server_error", "-error", "You've hit your limit"}, want: crash},
+		{name: "kind wins over text", flags: []string{"-error-kind", "server_error", "-error", "You've hit your limit"}, want: provider},
 		{name: "GLM paused, status 500 in data", flags: []string{"-error-status", "500", "-error", "Failed after 3 attempts. Last error: GLM 5.3 Flash is temporarily paused. Please retry after the interval in the Retry-After header."}, want: limited},
 		{name: "status 503 in data", flags: []string{"-error-status", "503", "-error", "upstream unavailable"}, want: limited},
 		{name: "status 429 in data", flags: []string{"-error-status", "429", "-error", "slow down"}, want: limited},
 		{name: "status 400 in the message", flags: []string{"-error", "API Error: 400 {\"type\":\"invalid_request_error\"}"}, want: limited},
 		{name: "status in data wins over kind", flags: []string{"-error-kind", "server_error", "-error-status", "502", "-error", "bad gateway"}, want: limited},
-		{name: "no status", flags: []string{"-error", "upstream unavailable"}, want: crash},
-		{name: "status 200 in data", flags: []string{"-error-status", "200", "-error", "upstream unavailable"}, want: crash},
-		{name: "status 302 in data", flags: []string{"-error-status", "302", "-error", "moved"}, want: crash},
+		{name: "no status", flags: []string{"-error", "upstream unavailable"}, want: provider, says: "Internal error: upstream unavailable"},
+		{name: "status 200 in data", flags: []string{"-error-status", "200", "-error", "upstream unavailable"}, want: provider},
+		{name: "status 302 in data", flags: []string{"-error-status", "302", "-error", "moved"}, want: provider},
+		{name: "a harness that exits", flags: []string{"-crash"}, want: provider, says: "the harness exited"},
+		{name: "a refusal", flags: []string{"-reply", "{}", "-stop", "refusal"}, want: provider, says: "refused the prompt"},
+		{name: "max_tokens", flags: []string{"-reply", "{}", "-stop", "max_tokens"}, want: provider, says: "max_tokens, not end_turn"},
+		{name: "cancelled", flags: []string{"-reply", "{}", "-stop", "cancelled"}, want: "failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,30 +220,41 @@ func TestUsageLimit(t *testing.T) {
 			if got := outcome(err); got != tt.want {
 				t.Fatalf("%s, want %s: %v", got, tt.want, err)
 			}
+			if tt.says != "" && !strings.Contains(err.Error(), tt.says) {
+				t.Errorf("the error does not say %q: %v", tt.says, err)
+			}
 		})
 	}
 }
 
 func outcome(err error) string {
 	var lerr *LimitedError
+	var perr *ProviderError
 	switch {
 	case err == nil:
 		return "passed"
 	case errors.As(err, &lerr):
 		return "limited"
+	case errors.As(err, &perr):
+		return "provider"
 	}
-	return "crash"
+	return "failed"
 }
 
 func TestLimitText(t *testing.T) {
 	tests := map[string]bool{
 		"You've hit your limit · resets 5pm (UTC)":               true,
+		"You’ve hit your usage limit. Try again at 4:12 PM.":     true,
+		"Internal error: You’ve hit your usage limit.":           true,
+		"⚠ Individual quota reached. Resets in 2h":               true,
+		"⚠️ Individual quota reached.":                           true,
 		"Working on it.\nYou've reached your usage limit.":       true,
 		"Claude AI usage limit reached|1794089495":               true,
 		"API Error: 429 {\"type\":\"error\"}":                    true,
 		"API Error: 529 Overloaded. This is a server-side issue": true,
 		"Done. The tests hit HTTP 429 twice; I added a backoff.": false,
 		"I checked the quota code and it is fine.":               false,
+		"The individual quota reached its cap in the test.":      false,
 		"error: exit status 429":                                 false,
 	}
 	for text, want := range tests {

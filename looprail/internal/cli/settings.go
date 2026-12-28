@@ -68,10 +68,15 @@ func settingsExit(err error) int {
 
 // applySettings resolves the run's notifications over the config file,
 // merges --kind-limit over its global caps, kind by kind, and reads the
-// flag features.gen, with getenv's LOOPRAIL_FEATURE_GEN over it, and the settings
-// gen.*.
+// flag features.gen, with getenv's LOOPRAIL_FEATURE_GEN over it, the settings
+// gen.* and run.on_provider_error, with getenv's LOOPRAIL_ON_PROVIDER_ERROR
+// over it.
 func (o *runOptions) applySettings(f *userconfig.File, getenv func(string) string) error {
 	r, err := notify.Resolve(o.notifyFlags, nil, f.Notify())
+	if err != nil {
+		return err
+	}
+	o.onProviderError, err = f.OnProviderError(userconfig.Environment{Getenv: getenv})
 	if err != nil {
 		return err
 	}

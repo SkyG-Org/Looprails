@@ -1,6 +1,7 @@
 package kinds
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SkyG-Org/Looprail/looprail/bgtask"
+	"github.com/SkyG-Org/Looprail/looprail/internal/agent/acptest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/agent/harness"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/engine"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
@@ -82,26 +85,31 @@ func pinRow(i int) func(*spec.File) error {
 	}
 }
 
+// A usage limit asks a person whether to switch, and a switch moves the
+// agent to its next row, for this step and every later one of any agent.
 func TestAUsageLimitMovesTheAgentToItsNextRow(t *testing.T) {
 	t.Parallel()
 	r := runSessions(t, limitFile(), map[string][]string{
 		"CLAUDE": {"-models", "default,opus", "-limit"},
 		"CODEX":  {"-reply", `{"message":"codex"}`},
-	}, nil)
+	}, nil, "switch|")
 	if r.code != 0 {
 		t.Fatalf("exit %d\n%s", r.code, r.output)
 	}
-	if len(r.asks) != 0 {
-		t.Errorf("a person was asked: %+v", r.asks)
+	// The fake's command stands for each row's harness in its model.
+	const ask = "Step code: the coder agent's model llm[0] (%s claude-opus-5-5 (alias opus)) failed with a provider error: Internal error: You've hit your limit · resets 5pm (UTC). Switch to llm[1] (%s default model)? Answer switch to run the step on it, or fail to fail the step."
+	fake := strings.TrimSuffix(r.st.get("review").Model, " default model")
+	if len(r.asks) != 1 || r.asks[0].Ask != fmt.Sprintf(ask, fake, fake) || !slices.Equal(r.asks[0].Choices, []string{"switch", "fail"}) || r.asks[0].Failure != nil {
+		t.Fatalf("asks %+v", r.asks)
 	}
 	code := r.st.get("code")
 	if code.Status != engine.Passed || code.Outputs["message"] != "codex" || code.Loops != 1 || code.Retry != 0 || code.Returns != 0 {
 		t.Errorf("code %+v", code)
 	}
-	if !strings.Contains(code.Session, "llm[0]") || !strings.Contains(code.Session, "hit a usage limit") || !strings.Contains(code.Session, "llm[1]") {
+	if !strings.Contains(code.Session, "llm[0]") || !strings.Contains(code.Session, "failed with a provider error") || !strings.Contains(code.Session, "llm[1]") {
 		t.Errorf("code's session says %q", code.Session)
 	}
-	if !strings.Contains(r.output, "hit a usage limit or an API error, so it runs on llm[1]") {
+	if !strings.Contains(r.output, "failed with a provider error, so it runs on llm[1]") {
 		t.Errorf("the output does not show the switch:\n%s", r.output)
 	}
 	for _, name := range []string{"code", "again", "review"} {
@@ -118,7 +126,7 @@ func TestAUsageLimitMovesTheAgentToItsNextRow(t *testing.T) {
 	if !slices.Equal(r.calls, want) {
 		t.Errorf("calls %q, want %q", r.calls, want)
 	}
-	if len(r.prompts) != 4 || !strings.Contains(r.prompts[1], "Fix issue 7.") || !strings.Contains(r.prompts[1], "usage limit") {
+	if len(r.prompts) != 4 || !strings.Contains(r.prompts[1], "Fix issue 7.") || !strings.Contains(r.prompts[1], "stopped at a provider error") {
 		t.Errorf("prompts %q", r.prompts)
 	}
 	dir := stepDirWith(t, r.runDir, "code", "reply-limited-1.md")
@@ -325,15 +333,15 @@ func (c *fakeSession) Close() error               { return nil }
 var harnessVar = regexp.MustCompile(`%[A-Z]+`)
 
 // runRows runs text with every %NAME a harness command ["name"] that rows
-// fakes.
-func runRows(t *testing.T, text string, scripts map[string]rowScript, prepare func(*spec.File) error, answers ...string) (agentRun, *fakeRows) {
+// fakes, with run.on_provider_error set to onError.
+func runRows(t *testing.T, text string, scripts map[string]rowScript, prepare func(*spec.File) error, onError string, answers ...string) (agentRun, *fakeRows) {
 	t.Helper()
 	f := &fakeRows{scripts: scripts}
 	runners := Runners()
 	runners[spec.KindAgent] = Agent{spawn: f.spawn}
 	runners[spec.KindAgentGate] = runners[spec.KindAgent]
 	text = harnessVar.ReplaceAllStringFunc(text, func(v string) string { return fmt.Sprintf("[%q]", strings.ToLower(v[1:])) })
-	r := runAgentsOn(t, runners, text, nil, prepare, answers...)
+	r := runEngine(t, runners, text, nil, prepare, func(e *engine.Engine) { e.OnProviderError = onError }, answers...)
 	r.prompts = f.prompts
 	return r, f
 }
@@ -363,6 +371,9 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 		rows    map[string]rowScript
 		prepare func(*spec.File) error
 		answers []string
+		// onError is run.on_provider_error; empty is switch, as these
+		// cases are about the rows a switch tries.
+		onError string
 		// tried is every start, in order; nil leaves it to check.
 		tried []string
 		check func(t *testing.T, r agentRun, f *fakeRows)
@@ -375,7 +386,7 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 			if code.Status != engine.Passed || code.Outputs["message"] != "codex" || code.Loops != 1 || code.Retry != 0 || code.Returns != 0 || len(r.asks) != 0 {
 				t.Errorf("code %+v, asks %+v", code, r.asks)
 			}
-			if !strings.Contains(code.Session, "llm[0]") || !strings.Contains(code.Session, "hit a usage limit") || !strings.Contains(code.Session, "llm[1]") {
+			if !strings.Contains(code.Session, "llm[0]") || !strings.Contains(code.Session, "failed with a provider error") || !strings.Contains(code.Session, "llm[1]") {
 				t.Errorf("code's session says %q", code.Session)
 			}
 			for _, name := range []string{"code", "again", "review"} {
@@ -400,7 +411,8 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 	}, {
 		name: "a retry after a usage limit runs the last row once",
 		text: limitFile(), rows: limited, answers: []string{"retry|"},
-		tried: []string{"claude opus", "codex", "codex"},
+		// The retry goes into the step's session on the last row.
+		tried: []string{"claude opus", "codex"},
 		check: func(t *testing.T, r agentRun, f *fakeRows) {
 			if st := r.st.get("code"); st.Status != engine.Failed || st.Outcome != engine.Limited || st.Retry != 1 || len(r.asks) != 2 {
 				t.Errorf("%+v, asks %+v", st, r.asks)
@@ -431,6 +443,7 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 	}, {
 		name: "a switched failover keeps the original failure",
 		text: failover, rows: map[string]rowScript{"claude": {reply: "not json", limitOn: failedMarker}, "codex": {}},
+		onError: engine.OnProviderErrorAsk, answers: []string{"fail|", "switch|"},
 		tried: []string{"claude opus", "claude opus", "codex", "codex", "codex"},
 		check: func(t *testing.T, r agentRun, f *fakeRows) {
 			code := r.st.get("code")
@@ -442,7 +455,7 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 				t.Errorf("the failover's first row was not told the failure:\n%s", got)
 			}
 			got := readFile(t, filepath.Join(dir, "prompt.md"))
-			for _, want := range []string{failedMarker, "does not end with a JSON object", "usage limit"} {
+			for _, want := range []string{failedMarker, "does not end with a JSON object", "stopped at a provider error"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("the switched row's prompt.md lacks %q:\n%s", want, got)
 				}
@@ -576,7 +589,7 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
-			r, f := runRows(t, c.text, c.rows, c.prepare, c.answers...)
+			r, f := runRows(t, c.text, c.rows, c.prepare, cmp.Or(c.onError, engine.OnProviderErrorSwitch), c.answers...)
 			if c.tried != nil && !slices.Equal(f.tried, c.tried) {
 				t.Errorf("tried %q, want %q", f.tried, c.tried)
 			}
@@ -598,6 +611,214 @@ func checkPin(version, other string) func(*testing.T, agentRun, *fakeRows) {
 		}
 		if !strings.Contains(st.Model, version+" (alias opus)") {
 			t.Errorf("the step shows the model as %q", st.Model)
+		}
+	}
+}
+
+// providerSteps are code and again, on the coder of claudeRows, whose
+// claude row the fake's first flags fail.
+const providerSteps = namedCode + `
+[[step.again]]
+kind = "agent"
+description = "Runs code again."
+agent = { name = "coder" }
+brief = "brief.md"
+needs = ["code"]
+
+[step.again.outputs]
+message = { description = "The message.", schema = { type = "string" } }
+`
+
+// runProviderRows runs providerSteps with the claude row's harness as
+// claude's flags say and the codex row's answering, with
+// run.on_provider_error set to onError.
+func runProviderRows(t *testing.T, claude []string, onError string, answers ...string) sessionRun {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "calls")
+	flags := map[string][]string{
+		"CLAUDE": append([]string{"-log", log, "-models", "default,opus"}, claude...),
+		"CODEX":  {"-log", log, "-reply", `{"message":"codex"}`},
+	}
+	r := runEngine(t, Runners(), fmt.Sprintf(claudeRows, "claude-opus-5-5")+providerSteps, flags, nil, func(e *engine.Engine) { e.OnProviderError = onError }, answers...)
+	return sessionRun{agentRun: r, calls: acptest.Calls(t, log)}
+}
+
+// providerErrors are the provider errors of LRP-0039 as the fake makes them
+// on the first row: whether a failed step's outcome is limited, and what
+// the provider's reason says.
+var providerErrors = []struct {
+	name    string
+	flags   []string
+	limited bool
+	says    string
+}{
+	{"a usage limit", []string{"-error-kind", "rate_limit", "-error", "Rate limited"}, true, "Internal error: Rate limited"},
+	{"an API error", []string{"-error-status", "429", "-error", "slow down"}, true, "Internal error: slow down"},
+	{"an ACP error", []string{"-error", "upstream unavailable"}, false, "session/prompt: Internal error: upstream unavailable"},
+	{"a harness that exits", []string{"-crash"}, false, "session/prompt: the harness exited"},
+	{"a refusal", []string{"-reply", `{"message":"claude"}`, "-stop", "refusal"}, false, "the harness refused the prompt"},
+	{"a reply with no JSON", []string{"-reply", "not json"}, false, "(and still after asking 2 times for it again)"},
+}
+
+// Each provider error asks a person, by default, whether the agent moves to
+// its next row: switch moves it, for the step and the later ones, and fail
+// fails the step with the outcome it has today and leaves the row to the
+// later steps. run.on_provider_error = "switch" moves it unasked, and
+// "fail" never.
+func TestAProviderErrorAsksBeforeTheAgentSwitchesRows(t *testing.T) {
+	t.Parallel()
+	opus := "session/set_config_option model=opus"
+	for _, pe := range providerErrors {
+		for _, c := range []struct {
+			onError  string
+			answers  []string
+			switched bool
+			// asked is how many switch questions there are.
+			asked int
+		}{
+			{"", []string{"switch|"}, true, 1},
+			{"", []string{"fail|", "skip|", "fail|"}, false, 2},
+			{engine.OnProviderErrorAsk, []string{"switch"}, true, 1},
+			{engine.OnProviderErrorSwitch, nil, true, 0},
+			{engine.OnProviderErrorFail, []string{"skip|"}, false, 0},
+		} {
+			t.Run(fmt.Sprintf("%s, %q, %q", pe.name, c.onError, c.answers), func(t *testing.T) {
+				t.Parallel()
+				r := runProviderRows(t, pe.flags, c.onError, c.answers...)
+				var switches []engine.Question
+				for _, q := range r.asks {
+					if slices.Equal(q.Choices, []string{"switch", "fail"}) {
+						switches = append(switches, q)
+					}
+				}
+				if len(switches) != c.asked {
+					t.Fatalf("%d switch questions, want %d: %+v", len(switches), c.asked, r.asks)
+				}
+				for _, q := range switches {
+					// The fake's command stands for each row's harness.
+					ok := strings.HasPrefix(q.Ask, "Step "+q.Step+": the coder agent's model llm[0] (") && strings.Contains(q.Ask, " claude-opus-5-5 (alias opus)) failed with a provider error: ") &&
+						strings.Contains(q.Ask, pe.says) && strings.HasSuffix(q.Ask, " default model)? Answer switch to run the step on it, or fail to fail the step.")
+					if q.Failure != nil || q.Item != nil || !ok || !strings.Contains(q.Ask, ". Switch to llm[1] (") {
+						t.Errorf("the question %+v does not say %q", q, pe.says)
+					}
+					if q.Check(engine.Answer{Action: "switch"}) != nil || q.Check(engine.Answer{Text: "fail"}) != nil || q.Check(engine.Answer{Action: "retry"}) == nil {
+						t.Error("the question takes other answers than switch and fail")
+					}
+				}
+				code, again := r.st.get("code"), r.st.get("again")
+				if c.switched {
+					if r.code != 0 || code.Status != engine.Passed || code.Outputs["message"] != "codex" || code.Retry != 0 || code.Loops != 1 || !strings.Contains(code.Session, "failed with a provider error, so it runs on llm[1]") {
+						t.Fatalf("exit %d, code %+v\n%s", r.code, code, r.output)
+					}
+					if again.Status != engine.Passed || !strings.HasSuffix(again.Model, "default model") || count(r.calls, opus) != 1 {
+						t.Errorf("the row was not exhausted for the run: again %+v, calls %q", again, r.calls)
+					}
+					if !slices.ContainsFunc(r.prompts, func(p string) bool {
+						return strings.HasPrefix(p, "Fix issue 7.") && strings.Contains(p, "stopped at a provider error") && strings.Contains(p, pe.says)
+					}) {
+						t.Errorf("no prompt told the next row why it takes over: %q", r.prompts)
+					}
+					return
+				}
+				// The person skipped code's failure, and again ran on the
+				// same row, which the fail left to it.
+				want := ""
+				if pe.limited {
+					want = engine.Limited
+				}
+				if again.Status != engine.Failed || again.Outcome != want || !strings.Contains(again.Error, pe.says) || count(r.calls, opus) != 2 || count(r.calls, "session/new") != 2 {
+					t.Errorf("again %+v, calls %q", again, r.calls)
+				}
+				if failures := len(r.asks) - len(switches); failures != 2 {
+					t.Errorf("%d failure questions, want 2: %+v", failures, r.asks)
+				}
+			})
+		}
+	}
+}
+
+// With no row to switch to, a pinned agent or one on its last row is asked
+// nothing, and fails as it did: limited for a usage limit, which exhausts
+// the row.
+func TestAProviderErrorWithNoNextRowAsksNothing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		text    string
+		rows    map[string]rowScript
+		prepare func(*spec.File) error
+		outcome string
+		tried   []string
+	}{
+		{"a pinned agent's usage limit", limitFile(), map[string]rowScript{"claude": {limit: true}, "codex": {}}, pinRow(0), engine.Limited, []string{"claude opus"}},
+		{"a pinned agent's reply with no JSON", limitFile(), map[string]rowScript{"claude": {reply: "not json"}, "codex": {}}, pinRow(0), "", []string{"claude opus"}},
+		{"the last row's usage limit", limitFile(), map[string]rowScript{"claude": {limit: true}, "codex": {limit: true}}, nil, engine.Limited, []string{"claude opus", "codex"}},
+		{"the last row's reply with no JSON", limitFile(), map[string]rowScript{"claude": {limit: true}, "codex": {reply: "not json"}}, nil, "", []string{"claude opus", "codex"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			// The first switch, from claude to codex, is answered; the
+			// failure question then stops the run.
+			var answers []string
+			wantAsks := 1
+			if len(c.tried) > 1 {
+				answers, wantAsks = []string{"switch|"}, 2
+			}
+			r, f := runRows(t, strings.Replace(c.text, "on_fail = \"code\"\n", "", 1), c.rows, c.prepare, engine.OnProviderErrorAsk, answers...)
+			if !slices.Equal(f.tried, c.tried) {
+				t.Errorf("tried %q, want %q", f.tried, c.tried)
+			}
+			if len(r.asks) != wantAsks || r.asks[len(r.asks)-1].Failure == nil {
+				t.Errorf("asks %+v", r.asks)
+			}
+			if st := r.st.get("code"); st.Status != engine.Failed || st.Outcome != c.outcome {
+				t.Errorf("code %+v", st)
+			}
+		})
+	}
+}
+
+// Failures that are no provider error never ask about the row or switch
+// it, whatever run.on_provider_error says.
+func TestOtherFailuresDoNotSwitchRows(t *testing.T) {
+	t.Parallel()
+	const gate = `
+[[step.code]]
+kind = "agent-gate"
+description = "Judges."
+agent = { name = "coder" }
+brief = "brief.md"
+accept = "ok"
+`
+	text := fmt.Sprintf(claudeRows, "claude-opus-5-5")
+	for _, c := range []struct {
+		name  string
+		steps string
+		row   rowScript
+	}{
+		{"a rejected verdict", gate, rowScript{reply: `{"verdict":"no"}`}},
+		{"the wrong outputs", namedCode, rowScript{reply: `{"other":"x"}`}},
+		{"a refused permission", namedCode, rowScript{crash: &harness.PermissionError{Tool: "Edit", Why: "read-only"}}},
+		{"a repeated call", namedCode, rowScript{crash: &harness.RepeatError{Tool: "Bash", Message: "no such file", Times: 5}}},
+		{"an idle wait", namedCode, rowScript{crash: &bgtask.IdleError{Limit: time.Minute}}},
+		{"a step timeout", namedCode, rowScript{crash: context.DeadlineExceeded}},
+	} {
+		for _, onError := range []string{engine.OnProviderErrorAsk, engine.OnProviderErrorSwitch, engine.OnProviderErrorFail} {
+			t.Run(c.name+", "+onError, func(t *testing.T) {
+				t.Parallel()
+				r, f := runRows(t, text+c.steps, map[string]rowScript{"claude": c.row, "codex": {}}, nil, onError)
+				if !slices.Equal(f.tried, []string{"claude opus"}) {
+					t.Errorf("tried %q", f.tried)
+				}
+				for _, q := range r.asks {
+					if q.Failure == nil {
+						t.Errorf("asked %+v", q)
+					}
+				}
+				if st := r.st.get("code"); st.Status != engine.Failed {
+					t.Errorf("code %+v", st)
+				}
+			})
 		}
 	}
 }
