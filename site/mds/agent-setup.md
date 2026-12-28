@@ -9,10 +9,12 @@ This page covers what looprail needs of each agent backend it can prompt: the pr
 - Login, keys and accounts are each tool's own, and the file never holds a key. A run asks you to sign in to a harness that needs it, through the form, and [`looprail login`](harness-sign-in.md#looprail-login) signs in with no step run, as [Signing in to agent harnesses](harness-sign-in.md) says.
 - `looprail doctor <looprail>` starts each harness and model the file names, as [Checking with doctor](#checking-with-doctor) says. It opens a session and sets the model and `config`, but sends no prompt, so an account with no usage left still passes. `looprail doctor` with no file lists the models each harness offers.
 - To check every backend below at once, run the [`hello-providers`](examples.md#hello-providers) example. It has each one write a file and read it back, and reports which passed, failed or were skipped. A backend added to this page needs a row and a step in it, or its test fails.
-- **When a provider fails.** A usage limit, or an API error with a 4xx or 5xx status, moves a named agent to its next llm row in the same step, and no one is asked. That covers a paused model or a server error, whatever the message says, as [Sessions](../../docs/LRPS/agents.md#sessions) says.
-  - The step's output and session say `llm[0] (<model>) hit a usage limit or an API error, so it runs on llm[1] (<model>)`. The next row gets the brief, the error and a note that another model stopped.
-  - The failed row is skipped for the rest of the run. After the last row, the step fails as `limited`.
-  - An error with no API status, such as a harness that exits, fails the step as before.
+- **When a provider fails.** A provider error may move a named agent to its next llm row in the same step, as [Sessions](../../docs/LRPS/agents.md#sessions) says. It is a usage limit, an API error with a 4xx or 5xx status, an ACP error with no status, or another failure of the harness during the prompt. That covers a paused model, a server error, a harness that exits, a refusal and a reply with no JSON after the fix prompts.
+  - By default looprail asks you first: `Step <step>: the <agent> agent's model llm[0] (<model>) failed with a provider error: <reason>. Switch to llm[1] (<model>)?`. Answer `switch` or `fail`.
+  - `run.on_provider_error` in your [config file](configuration.md#every-setting) decides: `ask`, the default, `switch` to switch without asking, or `fail` never to switch. An unattended run, which has nobody to ask, switches.
+  - A switch writes `llm[0] (<model>) failed with a provider error, so it runs on llm[1] (<model>)` to the step's output and session. The next row gets the brief, the error and a note that another model stopped. The failed row is skipped for the rest of the run.
+  - A `fail` fails the step as it would with one row: `limited` for a usage limit or an API error, an ordinary failure for the others. The row stays in use, and a `retry` runs it again.
+  - A pinned agent, or one on its last row, is asked nothing and fails the same way.
 
 ## claude
 

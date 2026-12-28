@@ -165,7 +165,7 @@ func init() {
 			"tools":                    {Type: "integer", What: "How many tool calls the step's agents started over every loop so far, each sending no event of its own; on an item's event, the item's. Absent before the first."},
 			"note":                     {Type: "string", What: "The run's operator's latest note on the step, cut to 300 characters as its operator event's text is. Absent before it wrote one."},
 			"failover":                 {Type: "string", What: "How a failure of the step was handled when on_fail did not apply and the step passed on: what its agent did once it took the failure over, or a person skipped the failure. Absent when nothing did."},
-			"session":                  {Type: "string", What: "Why the named agent got a new session: the harness exited, the row hit a usage limit or an API error, or its cwd, env, MCP servers or temp folder differ. Absent on reuse or a first session."},
+			"session":                  {Type: "string", What: "Why the named agent got a new session: the harness exited, the row failed with a provider error, or its cwd, env, MCP servers or temp folder differ. Absent on reuse or a first session."},
 		},
 	})
 }

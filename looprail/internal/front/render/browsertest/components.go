@@ -23,7 +23,14 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 		t.Skip("enter nix develop for node and jsdom")
 	}
 	dir := filepath.Join(root, suite)
+	// A suite is JavaScript, or strict TypeScript that node runs by
+	// stripping its types, as it runs load.ts.
 	tests, err := filepath.Glob(filepath.Join(dir, "*.component.js"))
+	if err == nil {
+		var typed []string
+		typed, err = filepath.Glob(filepath.Join(dir, "*.component.ts"))
+		tests = append(tests, typed...)
+	}
 	if err != nil || len(tests) == 0 {
 		t.Fatalf("component tests in %s: %v, %v", dir, tests, err)
 	}

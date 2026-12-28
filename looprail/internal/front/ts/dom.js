@@ -46,7 +46,7 @@ async function page(html, run, width = 1440, definition) {
   w.matchMedia = media => ({ media, matches: media.includes('max-width') && width < 900, addEventListener() {} });
   w.scrollTo = w.HTMLElement.prototype.scrollBy = w.HTMLElement.prototype.scrollIntoView = () => {};
   w.EventSource = class {
-    constructor(url) { if (url.startsWith('view')) w.viewFeed = this; }
+    constructor(url) { this.url = url; if (url.startsWith('view')) w.viewFeed = this; }
     close() {}
   };
   const tick = async ms => {

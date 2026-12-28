@@ -219,6 +219,60 @@ func TestTheViewStreamSendsOnlyThePartsNamed(t *testing.T) {
 	t.Fatalf("the stream sent nothing: %v", sc.Err())
 }
 
+// The view stream follows the address the Simple page subscribes with,
+// relative to the page and with its query, view?pin=<stop>: its first
+// change draws the Steps panel of the stop pinned, which the stream of the
+// page with no pin leaves empty. The page's script names that address,
+// with simple.viewURL, and a jsdom test swaps the change in.
+func TestTheViewStreamDrawsThePinnedStop(t *testing.T) {
+	a := attachTo(t, t.TempDir())
+	feedQuestion(t, a)
+	if err := a.w.Begin(Page{}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.w.Handler())
+	t.Cleanup(srv.Close)
+	first := func(query string) simple.Update {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/test/view"+query, nil)
+		req.Host = "127.0.0.1:1"
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+			t.Fatalf("view%s is served as %q", query, ct)
+		}
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 64<<10), 4<<20)
+		for sc.Scan() {
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				var u simple.Update
+				if err := json.Unmarshal([]byte(data), &u); err != nil {
+					t.Fatal(err)
+				}
+				return u
+			}
+		}
+		t.Fatalf("view%s sent nothing: %v", query, sc.Err())
+		return simple.Update{}
+	}
+	pinned := first("?pin=ask")
+	if detail := pinned.Parts["detail"]; !strings.Contains(detail, `id="steps"`) || !strings.Contains(detail, `<span class="ttl">ask</span>`) {
+		t.Errorf("view?pin=ask draws the Steps panel %.400s", detail)
+	}
+	if pinned.Title != "Needs you · demo" || pinned.Needs != 1 {
+		t.Errorf("view?pin=ask is titled %q, needs %d", pinned.Title, pinned.Needs)
+	}
+	if detail := first("").Parts["detail"]; detail != "" {
+		t.Errorf("view with no pin draws the Steps panel %.200s", detail)
+	}
+}
+
 // The Gen view, simple?view=gen, is offered and served only for a run
 // with an operator while the flag features.gen is on, live and once it
 // ended, as runs status --web opens it. With the flag off, or for a run

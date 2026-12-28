@@ -105,17 +105,51 @@ func (a Agent) run(ctx context.Context, t *engine.Task, failure error) engine.Re
 	if harness.IsAuthRequired(res.Err) && s.agent != nil && turnCtx.Err() == nil {
 		s, own, res = a.refusedPrompt(ctx, turnCtx, u, s, own, prompt, res)
 	}
-	for switches := 1; res.Limited && s != nil && s.agent != nil && turnCtx.Err() == nil; switches++ {
-		u.exhausted.Exhaust(engine.AgentScope(s.agent.Name, t.Within), s.row, s.agent.Row(s.row))
-		if s.agent.Pinned() {
+	for switches := 1; (res.Limited || res.Provider) && s != nil && s.agent != nil && turnCtx.Err() == nil; switches++ {
+		named, from := s.agent, s.row
+		scope := engine.AgentScope(named.Name, t.Within)
+		to, ok := nextRow(u, named, from)
+		if !ok {
+			// With no row to switch to, a usage limit or an API error
+			// still exhausts the row, and failover is next. Off a pinned
+			// row, its session closes, as before, so a person's retry
+			// starts the row afresh.
+			if res.Limited {
+				u.exhausted.Exhaust(scope, from, named.Row(from))
+				if !named.Pinned() {
+					closeSession(ctx, u, s, own)
+					s = nil
+				}
+			}
 			break
 		}
+		move, err := mayMove(turnCtx, u, named, from, to, res.Err)
+		if err != nil {
+			res.Err = fmt.Errorf("%w; and no answer came on whether to switch llm rows: %v", res.Err, err)
+			break
+		}
+		if !move {
+			// A limited failure fails as on a single row: its session
+			// closes, and a person's retry starts this row afresh. The row
+			// is not exhausted.
+			if res.Limited {
+				u.exhausted.Limited(scope, from)
+				closeSession(ctx, u, s, own)
+				s = nil
+			}
+			break
+		}
+		u.exhausted.Exhaust(scope, from, named.Row(from))
 		var next *live
 		next, own, err = a.switchRow(ctx, u, s, own)
 		s = next
 		if err != nil {
 			res.Err = fmt.Errorf("%w; and no other llm row ran: %v", res.Err, err)
 			break
+		}
+		if s.row != to {
+			warn(u, fmt.Errorf("llm[%d] (%s) of agent %s did not start, so the step runs on llm[%d] (%s)",
+				to, t.File.RowModelAt(named.Name, to, t.Step.Env), named.Name, s.row, t.File.RowModelAt(named.Name, s.row, t.Step.Env)))
 		}
 		switched := prompt + limitPrompt(res.Err)
 		keepTurn(u, switches, switched)
@@ -134,22 +168,131 @@ func (a Agent) run(ctx context.Context, t *engine.Task, failure error) engine.Re
 	return res
 }
 
-// switchRow closes s, whose llm row hit a usage limit, and starts the next
-// of its agent's rows that is not exhausted, in its place under the lease
-// when the engine keeps one. The step's session and model say so.
+// nextRow is the llm row of named that startNamed would start once row
+// from failed with a provider error and is exhausted: the first row, in
+// order, that is another row than from, is not exhausted and that rowStart
+// finds no reason not to start. Whether its harness then starts is known
+// only once it runs. A pinned agent has none.
+func nextRow(u unit, named *spec.NamedAgent, from int) (int, bool) {
+	if named.Pinned() {
+		return 0, false
+	}
+	failed := named.Row(from)
+	for _, i := range named.Rows() {
+		if i == from || i < 0 || i >= len(named.LLM) {
+			continue
+		}
+		row := named.Row(i)
+		if u.exhausted.Has(row) || sameRow(row, failed) {
+			continue
+		}
+		if _, _, _, err := rowStart(u, row); err != nil {
+			continue
+		}
+		return i, true
+	}
+	return 0, false
+}
+
+// sameRow says whether a and b run the same harness and model, which one
+// exhaustion holds both of.
+func sameRow(a, b spec.LLM) bool {
+	return a.Provider == b.Provider && a.Model == b.Model && slices.Equal(a.Command, b.Command)
+}
+
+// The answers to the question mayMove asks.
+const (
+	answerSwitch = "switch"
+	answerFail   = "fail"
+)
+
+// mayMove decides whether named moves from llm row from, whose prompt
+// failed with the provider error failure, to row to, as the run's
+// OnProviderError says: unasked for switch, never for fail, and for ask
+// as a person answers. With nobody to ask, ask switches. An error is a
+// question that got no answer.
+func mayMove(ctx context.Context, u unit, named *spec.NamedAgent, from, to int, failure error) (bool, error) {
+	t := u.t
+	decide := func(move bool, why string) (bool, error) {
+		verb := "the step fails"
+		if move {
+			verb = "it switches to its next llm row"
+		}
+		u.log.Write([]byte(fmt.Sprintf("looprail: llm[%d] of agent %s failed with a provider error: %s; %s, so %s\n", from, named.Name, providerReason(failure), why, verb)))
+		return move, nil
+	}
+	switch t.OnProviderError {
+	case engine.OnProviderErrorSwitch:
+		return decide(true, "run.on_provider_error is switch")
+	case engine.OnProviderErrorFail:
+		return decide(false, "run.on_provider_error is fail")
+	}
+	if t.Attention == nil {
+		return decide(true, "nobody can be asked")
+	}
+	q := engine.Question{Step: t.Step.Name, Ask: switchQuestion(t, named, from, to, failure), Choices: []string{answerSwitch, answerFail}, Check: checkSwitchAnswer}
+	if t.HasItem {
+		i := t.Index
+		q.Item = &i
+	}
+	if t.Waiting != nil {
+		t.Waiting("a person's answer")
+		defer t.Waiting("")
+	}
+	answer, err := t.Attention.Ask(ctx, q)
+	var nobody *engine.NobodyError
+	switch {
+	case errors.As(err, &nobody):
+		return decide(true, "nobody can be asked")
+	case err != nil:
+		return false, err
+	}
+	return decide(answer.Value() == answerSwitch, "a person answered "+answer.Value())
+}
+
+// switchQuestion asks a person whether named moves from llm row from,
+// which failed with the provider error failure, to row to.
+func switchQuestion(t *engine.Task, named *spec.NamedAgent, from, to int, failure error) string {
+	return fmt.Sprintf("Step %s: the %s agent's model llm[%d] (%s) failed with a provider error: %s. Switch to llm[%d] (%s)? Answer %s to run the step on it, or %s to fail the step.",
+		t.Step.Name, named.Name, from, t.File.RowModelAt(named.Name, from, t.Step.Env), strings.TrimRight(providerReason(failure), ". "),
+		to, t.File.RowModelAt(named.Name, to, t.Step.Env), answerSwitch, answerFail)
+}
+
+// checkSwitchAnswer refuses an answer to switchQuestion that is neither
+// switch nor fail.
+func checkSwitchAnswer(a engine.Answer) error {
+	switch a.Value() {
+	case answerSwitch, answerFail:
+		return nil
+	}
+	return &engine.BadAnswer{Field: "action", Msg: "answer switch to run the step on the next llm row, or fail to fail the step"}
+}
+
+// providerReason is what a provider error says, without what looprail adds.
+func providerReason(err error) string {
+	var limited *harness.LimitedError
+	var provider *harness.ProviderError
+	switch {
+	case errors.As(err, &limited):
+		return limited.Msg
+	case errors.As(err, &provider):
+		return provider.Msg
+	}
+	return err.Error()
+}
+
+// switchRow closes s, whose llm row failed with a provider error, and
+// starts the next of its agent's rows that is not exhausted, in its place
+// under the lease when the engine keeps one. The step's session and model
+// say so.
 func (a Agent) switchRow(ctx context.Context, u unit, s *live, own bool) (*live, bool, error) {
 	t, named, from := u.t, s.agent, s.row
-	if own {
-		s.end(ctx)
-	} else {
-		s.b.bind(nil)
-		t.Session.Drop()
-	}
+	closeSession(ctx, u, s, own)
 	next, err := a.startNamed(ctx, u, named, -1)
 	if err != nil {
 		return nil, own, err
 	}
-	why := switchWhy(t, named, from, next.row, "hit a usage limit or an API error")
+	why := switchWhy(t, named, from, next.row, "failed with a provider error")
 	u.log.Write([]byte("looprail: " + why + "\n"))
 	if own {
 		fmt.Fprintf(t.Output, "looprail: step %s: %s\n", t.Step.Name, why)
@@ -160,6 +303,17 @@ func (a Agent) switchRow(ctx context.Context, u unit, s *live, own bool) (*live,
 	return next, false, nil
 }
 
+// closeSession closes s, the unit's session, which it owns when own is set,
+// and is otherwise the lease's, which drops it.
+func closeSession(ctx context.Context, u unit, s *live, own bool) {
+	if own {
+		s.end(ctx)
+		return
+	}
+	s.b.bind(nil)
+	u.t.Session.Drop()
+}
+
 // switchWhy says why the step's session of named moved from llm row from to
 // row to.
 func switchWhy(t *engine.Task, named *spec.NamedAgent, from, to int, what string) string {
@@ -168,13 +322,13 @@ func switchWhy(t *engine.Task, named *spec.NamedAgent, from, to int, what string
 }
 
 // limitPrompt tells the row a step switched to why it takes over.
-func limitPrompt(limit error) string {
-	return fmt.Sprintf("\nThis step ran on another model first, which stopped at a usage limit or an API error of its provider (%v), so you take it over. It may have left some of the work done: check, then carry on from the brief above.\n", limit)
+func limitPrompt(failure error) string {
+	return fmt.Sprintf("\nThis step ran on another model first, which stopped at a provider error (%v), so you take it over. It may have left some of the work done: check, then carry on from the brief above.\n", failure)
 }
 
-// keepTurn keeps the prompt and reply of turn n, which hit a usage limit,
-// beside the ones the next row gets, then writes prompt, the next row's.
-// A failure to keep them is logged: the step goes on.
+// keepTurn keeps the prompt and reply of turn n, which failed with a
+// provider error, beside the ones the next row gets, then writes prompt,
+// the next row's. A failure to keep them is logged: the step goes on.
 func keepTurn(u unit, n int, prompt string) {
 	t := u.t
 	for _, name := range []string{"prompt", "reply"} {
@@ -243,7 +397,7 @@ type unit struct {
 	// no asker, such as a summary's, asks nobody.
 	askTools bool
 	asker    *asker
-	// exhausted holds the llm rows a usage limit exhausted, which a named
+	// exhausted holds the llm rows a provider error exhausted, which a named
 	// agent's session skips.
 	exhausted *engine.Exhaustion
 }
@@ -370,7 +524,8 @@ func (a Agent) session(ctx context.Context, u unit, failure error) (*live, bool,
 		return held, false, carried{}, nil
 	}
 	if ok {
-		// Another step hit a usage limit on the row the held session runs on.
+		// Another step's provider error exhausted the row the held session
+		// runs on.
 		lease.Drop()
 	}
 	var s *live
@@ -386,7 +541,7 @@ func (a Agent) session(ctx context.Context, u unit, failure error) (*live, bool,
 	}
 	lease.Keep(sessSpec, s)
 	if ok {
-		why := switchWhy(t, named, held.row, s.row, "hit a usage limit or an API error earlier in this run")
+		why := switchWhy(t, named, held.row, s.row, "failed with a provider error earlier in this run")
 		u.log.Write([]byte("looprail: " + why + "\n"))
 		lease.Renewed(why)
 	}
@@ -452,7 +607,7 @@ func reloadable(u unit, named *spec.NamedAgent, rec engine.SessionRecord, again 
 	case row.Provider != rec.Provider || row.Model != rec.Model:
 		return fmt.Sprintf("its llm row, llm[%d], changed", rec.Row)
 	case rec.Row != again && u.exhausted.Has(row):
-		return fmt.Sprintf("its llm row, llm[%d], hit a usage limit or an API error earlier in this run", rec.Row)
+		return fmt.Sprintf("its llm row, llm[%d], failed with a provider error earlier in this run", rec.Row)
 	case rec.Cwd != u.t.Cwd:
 		return fmt.Sprintf("it ran in %s, and the step runs in %s", rec.Cwd, u.t.Cwd)
 	}
@@ -486,7 +641,7 @@ func sessionSpec(u unit) engine.SessionSpec {
 
 // startNamed starts the named agent on the first of its llm rows that
 // starts, or on the row --set @<agent> llm=<index> pins. It skips a row a
-// usage limit exhausted, but for row again, which a person's retry runs
+// provider error exhausted, but for row again, which a person's retry runs
 // once more; -1 is none. When every row it would try is exhausted, it
 // starts none and its error is a harness.LimitedError.
 func (a Agent) startNamed(ctx context.Context, u unit, named *spec.NamedAgent, again int) (*live, error) {
@@ -500,7 +655,7 @@ func (a Agent) startNamed(ctx context.Context, u unit, named *spec.NamedAgent, a
 		}
 		row := named.Row(i)
 		if i != again && u.exhausted.Has(row) {
-			errs = append(errs, fmt.Sprintf("llm[%d]: hit a usage limit or an API error earlier in this run", i))
+			errs = append(errs, fmt.Sprintf("llm[%d]: failed with a provider error earlier in this run", i))
 			continue
 		}
 		tried = true
@@ -623,21 +778,9 @@ func liveModel(t *engine.Task, s *live) {
 // startRow starts a session of row, continuing the session load names when
 // it is not "".
 func (a Agent) startRow(ctx context.Context, u unit, row spec.LLM, load string) (*live, error) {
-	command, err := harness.ResolveCommand(row.Provider, row.Command, harnessauth.Commands(u.t.File))
+	command, model, env, err := rowStart(u, row)
 	if err != nil {
 		return nil, err
-	}
-	model, err := AllowedModel(row.Model)
-	if err != nil {
-		return nil, err
-	}
-	var env map[string]string
-	if harness.IsClaude(row.Provider, row.Command) {
-		m, err := harness.ParseClaudeModel(model)
-		if err != nil {
-			return nil, err
-		}
-		model, env = m.Alias, m.Env()
 	}
 	config := map[string]string{}
 	for k, v := range row.Config {
@@ -648,6 +791,31 @@ func (a Agent) startRow(ctx context.Context, u unit, row spec.LLM, load string) 
 		return nil, fmt.Errorf("%s: %w", command[0], err)
 	}
 	return s, nil
+}
+
+// rowStart is what starting row takes, as far as looprail knows it before
+// the harness runs: its harness's command, the model it selects and the
+// variables a pinned Claude model adds. An error is a row that cannot start:
+// its harness does not resolve, LOOPRAIL_MODELS forbids its model, or its
+// Claude model has no alias.
+func rowStart(u unit, row spec.LLM) ([]string, string, map[string]string, error) {
+	command, err := harness.ResolveCommand(row.Provider, row.Command, harnessauth.Commands(u.t.File))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	model, err := AllowedModel(row.Model)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	var env map[string]string
+	if harness.IsClaude(row.Provider, row.Command) {
+		m, err := harness.ParseClaudeModel(model)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		model, env = m.Alias, m.Env()
+	}
+	return command, model, env, nil
 }
 
 // turns sends the prompt and reads the step's outputs from the reply,
@@ -673,7 +841,8 @@ func turns(ctx context.Context, t *engine.Task, s conversation, prompt string, a
 		}
 		if err != nil {
 			var limited *harness.LimitedError
-			res.Err, res.Limited = err, errors.As(err, &limited)
+			var provider *harness.ProviderError
+			res.Err, res.Limited, res.Provider = err, errors.As(err, &limited), errors.As(err, &provider)
 			return res
 		}
 		if later, ok := ask.awaitLater(ctx); ok {
@@ -688,6 +857,9 @@ func turns(ctx context.Context, t *engine.Task, s conversation, prompt string, a
 				err = fmt.Errorf("%w; the harness reported no background tasks, so looprail could not wait for any", err)
 			}
 			res.Err = fmt.Errorf("%w (and still after asking %d times for it again)", err, fix)
+			// A reply with no JSON after the fix prompts is a provider
+			// error: the row gave no turn the step can use.
+			res.Provider = errors.Is(err, errNoJSON)
 			return res
 		}
 		os.Rename(filepath.Join(t.Dir, "reply.md"), filepath.Join(t.Dir, fmt.Sprintf("reply-%d.md", fix+1)))

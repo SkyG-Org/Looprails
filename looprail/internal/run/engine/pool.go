@@ -254,6 +254,18 @@ func (x *Exhaustion) Exhaust(scope string, i int, row spec.LLM) {
 	x.last[scope] = i
 }
 
+// Limited records that the agent scope names was limited on its llm row i,
+// which a person chose not to leave: Last names it, and the row is not
+// exhausted.
+func (x *Exhaustion) Limited(scope string, i int) {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.last[scope] = i
+}
+
 // Has reports whether a row with row's provider, model and command is
 // exhausted.
 func (x *Exhaustion) Has(row spec.LLM) bool {

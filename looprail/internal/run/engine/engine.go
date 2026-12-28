@@ -637,6 +637,8 @@ type Task struct {
 	// and a failover of the loop write there too. The engine closes it when
 	// the unit ends.
 	Log *logs.Writer
+	// OnProviderError is the run's OnProviderError.
+	OnProviderError string
 }
 
 type Result struct {
@@ -645,6 +647,11 @@ type Result struct {
 	Err      error
 	// Limited marks Err as a usage limit refusal rather than a crash.
 	Limited bool
+	// Provider marks Err as another provider error, as LRP-0039 says: a
+	// failure of the harness or its provider during a prompt that a named
+	// agent may move to its next llm row on. It is an ordinary failure, and
+	// no outcome of its own.
+	Provider bool
 	// Rejected marks Err as a gate's verdict or exit that was not accepted,
 	// rather than a crash.
 	Rejected bool
@@ -730,7 +737,20 @@ type Engine struct {
 	// Resolved hears how each failure question was resolved, operator or
 	// not, so runs with it off and on compare. It may be nil.
 	Resolved func(Resolution)
+	// OnProviderError is what a named agent does on a provider error when
+	// it has a next llm row: OnProviderErrorAsk, the default, which "" is
+	// too, asks a person whether to switch, OnProviderErrorSwitch switches
+	// unasked and OnProviderErrorFail fails the step.
+	OnProviderError string
 }
+
+// The values of Engine.OnProviderError, as run.on_provider_error names
+// them.
+const (
+	OnProviderErrorAsk    = "ask"
+	OnProviderErrorSwitch = "switch"
+	OnProviderErrorFail   = "fail"
+)
 
 type lockedWriter struct {
 	mu sync.Mutex

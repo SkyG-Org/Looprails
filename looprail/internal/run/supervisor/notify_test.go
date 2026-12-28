@@ -20,16 +20,17 @@ func TestARunTheServerStartsNotifiesAsStd(t *testing.T) {
 	env := func(notifyList string) []string {
 		return []string{"HOME=" + home, notify.EnvNotify + "=" + notifyList, notify.EnvNotifyCommand + "=notify-me", notify.EnvTestSink + "=" + sink}
 	}
-	got, _, _ := New(Config{Env: env("done")}).runSettings(&run{id: "r1"})
+	c, _ := New(Config{Env: env("done")}).runSettings(&run{id: "r1"})
+	got := c.notify
 	want, _ := notify.ParseList("done")
 	if got.Started != notify.StartedStd || !slices.Equal(got.Events, want) || got.TestSink != sink || got.WebURL != "" || got.Command != "notify-me" {
 		t.Errorf("got %+v", got)
 	}
-	if got, _, _ := New(Config{Env: env("off")}).runSettings(&run{id: "r2"}); got.On() || got.Command != "" {
-		t.Errorf("%s=off still runs the command: %+v", notify.EnvNotify, got)
+	if c, _ := New(Config{Env: env("off")}).runSettings(&run{id: "r2"}); c.notify.On() || c.notify.Command != "" {
+		t.Errorf("%s=off still runs the command: %+v", notify.EnvNotify, c.notify)
 	}
-	if got, _, _ := New(Config{Env: env("nope")}).runSettings(&run{id: "r3"}); got.On() {
-		t.Errorf("a wrong %s still notifies: %+v", notify.EnvNotify, got)
+	if c, _ := New(Config{Env: env("nope")}).runSettings(&run{id: "r3"}); c.notify.On() {
+		t.Errorf("a wrong %s still notifies: %+v", notify.EnvNotify, c.notify)
 	}
 }
 
@@ -41,7 +42,7 @@ func TestARunTheServerStartsFollowsTheGenFlag(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	env := []string{"HOME=" + home}
-	if _, gen, _ := New(Config{Env: env}).runSettings(&run{id: "r1"}); gen {
+	if c, _ := New(Config{Env: env}).runSettings(&run{id: "r1"}); c.gen {
 		t.Error("gen is on with no config file and no variable")
 	}
 	dir := filepath.Join(home, ".looprail")
@@ -52,13 +53,13 @@ func TestARunTheServerStartsFollowsTheGenFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Config{Env: env})
-	if _, gen, _ := s.runSettings(&run{id: "r2"}); !gen {
+	if c, _ := s.runSettings(&run{id: "r2"}); !c.gen {
 		t.Error("gen is off with features.gen = true in the file")
 	}
-	if _, gen, _ := New(Config{Env: append(env, feature.Env(feature.Gen)+"=off")}).runSettings(&run{id: "r3"}); gen {
+	if c, _ := New(Config{Env: append(env, feature.Env(feature.Gen)+"=off")}).runSettings(&run{id: "r3"}); c.gen {
 		t.Errorf("gen is on under %s=off", feature.Env(feature.Gen))
 	}
-	if _, gen, _ := New(Config{Env: []string{"HOME=" + t.TempDir(), feature.Env(feature.Gen) + "=on"}}).runSettings(&run{id: "r4"}); !gen {
+	if c, _ := New(Config{Env: []string{"HOME=" + t.TempDir(), feature.Env(feature.Gen) + "=on"}}).runSettings(&run{id: "r4"}); !c.gen {
 		t.Errorf("gen is off under %s=on", feature.Env(feature.Gen))
 	}
 }

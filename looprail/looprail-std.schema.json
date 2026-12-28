@@ -3113,7 +3113,7 @@
         },
         "session": {
           "type": "string",
-          "description": "Why the named agent got a new session: the harness exited, the row hit a usage limit or an API error, or its cwd, env, MCP servers or temp folder differ. Absent on reuse or a first session."
+          "description": "Why the named agent got a new session: the harness exited, the row failed with a provider error, or its cwd, env, MCP servers or temp folder differ. Absent on reuse or a first session."
         },
         "log": {
           "type": "string",
