@@ -17,7 +17,9 @@ import (
 )
 
 // statusTUI shows the run in dir on the terminal until a person leaves,
-// and says the run goes on when they leave it running.
+// and says the run goes on when they leave it running. It exits 130 when
+// Ctrl-C, a signal or a hang-up, which cancels ctx, stopped it while the
+// run went on, and 0 otherwise.
 func statusTUI(ctx context.Context, dir string, in, out *os.File, stderr io.Writer, wrap frontWrap) int {
 	followed, err := tui.Follow(ctx, dir, in, out, screenVersion(), func(ctx context.Context, dir string, front attach.Front) error {
 		return attachFront(ctx, followStatus, dir, front, wrap)
@@ -29,6 +31,9 @@ func statusTUI(ctx context.Context, dir string, in, out *os.File, stderr io.Writ
 	}
 	if followed.Left {
 		fmt.Fprintf(out, "looprail: left the run; it goes on. To follow it again, run:\n  looprail runs status %s\n", dir)
+	}
+	if followed.Left && followed.Stopped {
+		return 130
 	}
 	return 0
 }

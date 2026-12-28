@@ -7,17 +7,21 @@
 // pill, the titlebar item and the notifications of src/desktop.ts keep the
 // runs' state while the panel is closed. Closing the panel or picking
 // another run closes the page's process or the terminal, and the run goes
-// on.
+// on. The panel keeps the page's process with keepViews every KEEP_MS, so
+// the server closes it once this Desktop is gone.
 
 import { Desktop, type DesktopCtx, el } from "../src/desktop.ts";
 import type { RunDetail } from "../src/state.ts";
+import { keep } from "../src/views.ts";
 
 declare const ui: Record<string, unknown>;
 
 // A terminal surface hands its handle to onReady; dispose ends its process.
 type TerminalHandle = { dispose(): void };
 
-export function init(ctx: DesktopCtx): void {
+// init makes the panel. keepMs is how often it keeps its page, KEEP_MS
+// when the host calls it with none, as it does.
+export function init(ctx: DesktopCtx, keepMs?: number): void {
 	let mode: "Web" | "TUI" = "Web";
 	// web is the page open for a run; terminal the terminal surface's.
 	type Web = { runId: string; viewId?: string; url?: string; failed?: boolean };
@@ -28,10 +32,16 @@ export function init(ctx: DesktopCtx): void {
 
 	const d = new Desktop(ctx, { id: "looprail-embedded", render: () => renderPanel(), onClose: () => detach(), selected: () => detach() });
 
+	// stopKeeping stops keeping the page, which runs only while one is
+	// open.
+	let stopKeeping: (() => void) | undefined;
+
 	// detach closes the page's process and the terminal: the run goes on.
 	function detach(): void {
 		if (web?.viewId) void d.call("closeWebView", { viewId: web.viewId });
 		web = undefined;
+		stopKeeping?.();
+		stopKeeping = undefined;
 		terminal?.handle?.dispose();
 		terminal = undefined;
 	}
@@ -51,6 +61,17 @@ export function init(ctx: DesktopCtx): void {
 		}
 		mine.viewId = out.viewId;
 		mine.url = out.url;
+		// A page the server closed, as when this Desktop lost it for a
+		// lease, offers to open it again.
+		stopKeeping ??= keep(
+			<T>(method: string, input: unknown) => d.call<T>(method, input),
+			() => (web?.viewId && !web.failed ? [web.viewId] : []),
+			() => {
+				if (web) web.failed = true;
+				d.refresh();
+			},
+			keepMs,
+		);
 		d.refresh();
 	}
 

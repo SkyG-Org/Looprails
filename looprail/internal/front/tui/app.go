@@ -70,8 +70,8 @@ type app struct {
 	width, height int
 	err           error
 	// left says a person left, and keep that they chose to leave the run
-	// going.
-	left, keep bool
+	// going; interrupted that the last key was Ctrl-C.
+	left, keep, interrupted bool
 	// untilOver ends the program once the run is over, as looprail run
 	// does, where status stays until a person leaves.
 	untilOver bool
@@ -155,8 +155,9 @@ func (a *app) all(msg tea.Msg) tea.Cmd {
 func (a *app) key(k tea.KeyMsg) tea.Cmd {
 	was := a.st.Opened
 	var cmd tea.Cmd
+	a.interrupted = k.String() == "ctrl+c"
 	switch {
-	case k.String() == "ctrl+c":
+	case a.interrupted:
 		cmd = a.leave()
 	case a.overlay == overlayKeys:
 		a.sheetKey(k)
