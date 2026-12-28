@@ -61,6 +61,7 @@ func writeChild(t *testing.T, dir, text string) string {
 }
 
 func TestLooprailStepForEachWithOverride(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	child := writeChild(t, t.TempDir(), fmt.Sprintf(`
 [metadata]
@@ -141,6 +142,7 @@ run = ["true"]
 }
 
 func TestLooprailStepSharesLimitsAcrossTheRun(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	child := writeChild(t, t.TempDir(), fmt.Sprintf(`
 [metadata]
@@ -188,6 +190,7 @@ needs = ["list"]
 }
 
 func TestLooprailStepContinuesOnItsOwnRecord(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	child := writeChild(t, t.TempDir(), fmt.Sprintf(`
 [metadata]
@@ -235,6 +238,7 @@ needs = ["first"]
 }
 
 func TestLooprailStepChildIsValidatedFirst(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	child := writeChild(t, t.TempDir(), `
 [metadata]

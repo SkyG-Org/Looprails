@@ -48,6 +48,7 @@ func helpOverBudget(commands []CommandDoc) []string {
 }
 
 func TestHelpStringsKeepTheirBudget(t *testing.T) {
+	t.Parallel()
 	doc, err := HelpDocument(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestHelpStringsKeepTheirBudget(t *testing.T) {
 }
 
 func TestHelpOverBudgetNamesTheCommandAndTheString(t *testing.T) {
+	t.Parallel()
 	long := func(n int) string { return strings.Repeat("x", n+1) }
 	commands := []CommandDoc{{
 		Name:      "some command",
@@ -132,6 +134,7 @@ func shellWords(line string) ([]string, error) {
 // TestHelpExamplesParse checks each command's example with the command's
 // own flag set and the arguments help --json gives it.
 func TestHelpExamplesParse(t *testing.T) {
+	t.Parallel()
 	doc, err := HelpDocument(context.Background())
 	if err != nil {
 		t.Fatal(err)

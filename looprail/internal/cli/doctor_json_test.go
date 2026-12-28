@@ -411,6 +411,7 @@ agent = { name = "ov" }
 }
 
 func TestDoctorUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"a.toml", "b.toml"}, {"--set", "code", "model=x"}, {"--set", "code"}} {
 		var errOut bytes.Buffer
 		if code := Run(context.Background(), append([]string{"doctor"}, args...), nil, &bytes.Buffer{}, &errOut); code != 2 || errOut.Len() == 0 {

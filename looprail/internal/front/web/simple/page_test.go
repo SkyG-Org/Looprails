@@ -13,10 +13,11 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
-func TestMain(m *testing.M) { os.Exit(browsertest.Run(m)) }
+func TestMain(m *testing.M) { os.Exit(hometest.Run(func() int { return browsertest.Run(m) })) }
 
 // viewOf is the page of a run that went through evs, with the stop pin
 // pinned.

@@ -66,6 +66,7 @@ func texts(sums []Summary) []string {
 }
 
 func TestFailureSummariesFindAChildRunsStep(t *testing.T) {
+	t.Parallel()
 	runDir := childRun(t)
 	for _, tc := range []struct {
 		step, path, text string
@@ -84,6 +85,7 @@ func TestFailureSummariesFindAChildRunsStep(t *testing.T) {
 }
 
 func TestFailureSummariesOfALooprailStepLeaveOutItsRun(t *testing.T) {
+	t.Parallel()
 	runDir := childRun(t)
 	sums, err := FailureSummaries(runDir, "child", 10)
 	if err != nil {
@@ -103,6 +105,7 @@ func TestFailureSummariesOfALooprailStepLeaveOutItsRun(t *testing.T) {
 }
 
 func TestFailureSummariesOfAStepTheRunDoesNotHave(t *testing.T) {
+	t.Parallel()
 	runDir := childRun(t)
 	for _, step := range []string{"", "missing", "child/missing", "code/inner"} {
 		if _, err := FailureSummaries(runDir, step, 10); err == nil {
@@ -116,6 +119,7 @@ func TestFailureSummariesOfAStepTheRunDoesNotHave(t *testing.T) {
 }
 
 func TestFailureSummariesOfAStepWithNoFolder(t *testing.T) {
+	t.Parallel()
 	sums, err := FailureSummaries(childRun(t), "code", 10)
 	if err != nil || len(sums) != 0 {
 		t.Errorf("code: %+v, %v; want no summary and no error", sums, err)

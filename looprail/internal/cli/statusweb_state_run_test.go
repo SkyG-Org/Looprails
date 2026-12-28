@@ -97,6 +97,7 @@ func startStateOf(t *testing.T, page, path string) (int, map[string]any) {
 }
 
 func TestStatusWebShowsEachRunsStateOfTheRecordedRun(t *testing.T) {
+	t.Parallel()
 	r := serveStateRun(t)
 	snap := snapshotOf(t, r.url)
 	states := statesOf(t, snap)
@@ -200,6 +201,7 @@ func stateEvents(t *testing.T, out []byte) []map[string]any {
 }
 
 func TestStatusWebShowsAContinuedRunsStateAsTheLiveRunDid(t *testing.T) {
+	t.Parallel()
 	ok := filepath.Join(t.TempDir(), "ok")
 	wf := writeLooprail(t, fmt.Sprintf(continuedState, ok))
 	dir := filepath.Join(t.TempDir(), "run")
@@ -240,6 +242,7 @@ func TestStatusWebShowsAContinuedRunsStateAsTheLiveRunDid(t *testing.T) {
 }
 
 func TestContentGivesTheStateAnAgentStepStartedWith(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, fmt.Sprintf(`[metadata]
 spec_version = "1.0.0"
 name = "agent-state"

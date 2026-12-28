@@ -19,7 +19,7 @@ type checkFixture struct {
 func newCheckFixture(t *testing.T) checkFixture {
 	t.Helper()
 	f := checkFixture{project: t.TempDir(), home: t.TempDir(), path: t.TempDir()}
-	for _, name := range []string{"grok", "pi"} {
+	for _, name := range []string{"grok", "pi", "opencode"} {
 		if err := os.WriteFile(filepath.Join(f.path, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func TestCheckCommandChanges(t *testing.T) {
 	if !*r.Outdated {
 		t.Fatal("b finds a's install current")
 	}
-	for _, rel := range []string{".claude.json", ".codex/config.toml", ".config/goose/config.yaml", ".claude/settings.json"} {
+	for _, rel := range []string{".claude.json", ".codex/config.toml", ".config/goose/config.yaml", ".config/opencode/opencode.jsonc", ".claude/settings.json"} {
 		if got := files[filepath.Join(f.home, rel)]; got != "outdated "+ReasonOlder {
 			t.Errorf("%s: %q", rel, got)
 		}
@@ -242,7 +242,7 @@ func TestCheckProjectCopied(t *testing.T) {
 		t.Fatalf("installed %v, outdated %v", *r.Installed, *r.Outdated)
 	}
 	for path, got := range files {
-		if filepath.Ext(path) != ".json" || got != "outdated "+ReasonNoMarker {
+		if ext := filepath.Ext(path); (ext != ".json" && ext != ".jsonc") || got != "outdated "+ReasonNoMarker {
 			t.Errorf("%s: %q", path, got)
 		}
 	}
@@ -431,7 +431,7 @@ func TestSelectionModesAndCleanup(t *testing.T) {
 	if !slices.Equal(r.Selected, wantSelected) {
 		t.Errorf("selected = %+v, want %+v", r.Selected, wantSelected)
 	}
-	if wantDeselected := []string{"Grok", "goose", "pi"}; !slices.Equal(r.Deselected, wantDeselected) {
+	if wantDeselected := []string{"Grok", "goose", "pi", "OpenCode"}; !slices.Equal(r.Deselected, wantDeselected) {
 		t.Errorf("deselected = %v, want %v", r.Deselected, wantDeselected)
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".claude/settings.json")); !os.IsNotExist(err) {
@@ -665,5 +665,35 @@ func TestSettingsBackedByUserconfig(t *testing.T) {
 	s := LoadSettings(home)
 	if !s.AutoUpdate || s.Harnesses != "claude:mcp,codex" {
 		t.Errorf("settings = %+v, want AutoUpdate=true and Harnesses=claude:mcp,codex", s)
+	}
+}
+
+func TestCheckOpenCodeEditAndRestore(t *testing.T) {
+	f := newCheckFixture(t)
+	sel, err := ParseSelection("opencode:mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := f.options(false)
+	o.Selection = sel
+	cfg := filepath.Join(f.project, "opencode.jsonc")
+	put(t, cfg, "{\n  // keep comment\n  \"mcp\": {\n    \"servers\": {\n      \"looprail\": {\n        \"type\": \"local\",\n        \"command\": [\"looprail\", \"mcp\"],\n        \"codemode\": false,\n      },\n    },\n  },\n}\n")
+	f.install(t, o)
+	wantCurrent(t, "after opencode install", o)
+
+	edited := strings.Replace(read(t, cfg), `"looprail", "mcp"`, `"/custom/looprail", "mcp"`, 1)
+	put(t, cfg, edited)
+	files, r := outdated(t, o)
+	if !*r.Outdated || files[cfg] != "outdated "+ReasonEdited {
+		t.Fatalf("after edit: outdated=%v files=%v", *r.Outdated, files)
+	}
+
+	f.install(t, o)
+	wantCurrent(t, "after opencode restore", o)
+	got := read(t, cfg)
+	for _, want := range []string{"// keep comment", `"codemode": false,`, `"command": ["looprail", "mcp"],`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("restored opencode.jsonc missing %q:\n%s", want, got)
+		}
 	}
 }

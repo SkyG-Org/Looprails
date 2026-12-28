@@ -1,7 +1,8 @@
 // Package browsertest runs page tests in one headless Chromium per test
 // binary and component tests in Node with jsdom: a browser page passes when
 // its checks mark the body data-test="passed", and fails with its
-// data-failure text. Only tests import it. Headless Chromium and jsdom
+// data-failure text. A load ends as soon as the page sets either, so its
+// virtual time budget only caps a page that never does. Only tests import it. Headless Chromium and jsdom
 // component runs for every page's tests go through it.
 //
 // A test binary starts its Chromium on the first page a test opens and
@@ -457,8 +458,26 @@ func (o *openTab) close() { o.cancel() }
 // No page writes storage as it unloads, so the next page finds none.
 const clearStorage = `try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}`
 
-// load does what --virtual-time-budget did: virtual time stays paused until
-// the page starts to load, then runs for budget, never past a pending fetch.
+// The binding and script persist across navigations. Only the top-level
+// document can finish a load. Save the DOM in the same microtask as the
+// signal, before another timer can change it while the pause is in flight.
+const watchVerdict = `if (window === top) {
+  const check = () => {
+    const body = document.body;
+    if (body && (body.dataset.test === "passed" || body.hasAttribute("data-failure"))) {
+      observer.disconnect();
+      document.removeEventListener("DOMContentLoaded", check);
+      window.looprailTestDone("");
+      window.looprailTestDOM = document.documentElement.outerHTML;
+    }
+  };
+  document.addEventListener("DOMContentLoaded", check);
+  const observer = new MutationObserver(check);
+  observer.observe(document, {subtree: true, attributeFilter: ["data-test", "data-failure"]});
+}`
+
+// Virtual time runs from navigation until the page reports a verdict or
+// spends its budget, never past a pending fetch.
 // again is a load after the first in the tab, which sets its window size
 // and media and clears what the page before it stored.
 func (o *openTab) load(width, height int64, budget time.Duration, url string, c tab, again bool) (string, error) {
@@ -496,6 +515,16 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 				return "", err
 			}
 		}
+		if !again {
+			if _, err := cdp.Call(ctx, s, cdpruntime.AddBinding, cdpruntime.AddBindingParams{Name: "looprailTestDone"}); err != nil {
+				return "", err
+			}
+			if _, err := cdp.Call(ctx, s, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: watchVerdict}); err != nil {
+				return "", err
+			}
+		}
+		finished, stopFinished := s.Subscribe(cdpruntime.BindingCalled.Method)
+		defer stopFinished()
 		expired, stop := s.Subscribe(emulation.VirtualTimeBudgetExpired.Method)
 		defer stop()
 		loading, stopLoading := s.Subscribe(page.FrameStartedLoading.Method)
@@ -520,11 +549,15 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 			return "", err
 		}
 		select {
+		case <-finished:
+			if _, err := cdp.Call(ctx, s, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPause}); err != nil {
+				return "", err
+			}
 		case <-expired:
 		case <-ctx.Done():
-			return "", fmt.Errorf("the virtual time budget was not spent within the time limit: %w", ctx.Err())
+			return "", fmt.Errorf("the page did not finish within the time limit: %w", ctx.Err())
 		}
-		res, err := cdp.Call(ctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: "document.documentElement.outerHTML", ReturnByValue: new(true)})
+		res, err := cdp.Call(ctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: "window.looprailTestDOM ?? document.documentElement.outerHTML", ReturnByValue: new(true)})
 		if err != nil {
 			return "", err
 		}

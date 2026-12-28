@@ -92,6 +92,7 @@ func wantContinued(t *testing.T, s *session, work string) {
 }
 
 func TestContinueRefusedWhenABriefChanged(t *testing.T) {
+	t.Parallel()
 	wf, brief := briefLooprail(t)
 	sp := stopFileMidway(t, wf)
 	writeBrief(t, brief, "Change it differently.\n")
@@ -118,6 +119,7 @@ func TestContinueRefusedWhenABriefChanged(t *testing.T) {
 // differently on the continue, which must not change how its briefs are
 // named.
 func TestContinueWithAnUnchangedBrief(t *testing.T) {
+	t.Parallel()
 	wf, _ := briefLooprail(t)
 	sp := stopFileMidway(t, relative(t, wf))
 
@@ -126,6 +128,7 @@ func TestContinueWithAnUnchangedBrief(t *testing.T) {
 }
 
 func TestForceContinuesPastAChangedBrief(t *testing.T) {
+	t.Parallel()
 	wf, brief := briefLooprail(t)
 	sp := stopFileMidway(t, wf)
 	writeBrief(t, brief, "Change it differently.\n")
@@ -138,6 +141,7 @@ func TestForceContinuesPastAChangedBrief(t *testing.T) {
 }
 
 func TestForceNeedsContinue(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	if _, err := parseRunArgs([]string{"--force", "wf.toml"}, &stderr); err == nil || !strings.Contains(err.Error(), "--force goes with --continue") {
 		t.Errorf("err %v", err)
@@ -174,6 +178,7 @@ message = { description = "The message.", schema = { type = "string" } }
 // A run whose steps give their briefs both ways continues when neither
 // changed, its checkpoint naming only the brief file.
 func TestContinueWithFileAndInlineBriefs(t *testing.T) {
+	t.Parallel()
 	wf, brief := mixedBriefLooprail(t)
 	sp := stopFileMidway(t, wf)
 	c, err := rundir.ReadCheckpoint(sp.dir)
@@ -195,6 +200,7 @@ func TestContinueWithFileAndInlineBriefs(t *testing.T) {
 // refused as one whose file changed; editing the brief file of the other
 // step is refused naming that brief.
 func TestContinueRefusedWhenEitherBriefChanged(t *testing.T) {
+	t.Parallel()
 	wf, brief := mixedBriefLooprail(t)
 	sp := stopFileMidway(t, wf)
 	b, err := os.ReadFile(wf)

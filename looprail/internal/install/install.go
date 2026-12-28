@@ -50,12 +50,17 @@ type Harness struct {
 	Modes         []Mode
 	ProjectConfig string
 	// GlobalDir is the harness's folder, relative to the home directory.
-	// HomeEnv, when it is set, is the variable that names it instead.
-	GlobalDir    string
-	HomeEnv      string
-	GlobalConfig string
-	Format       ConfigFormat
-	Skills       string
+	// HomeEnv, when it is set, is the variable that names it instead;
+	// HomeEnvSubdir, when set, is joined under that variable's folder.
+	GlobalDir     string
+	HomeEnv       string
+	HomeEnvSubdir string
+	GlobalConfig  string
+	// AltConfigs lists fallback config filenames tried in order when the
+	// primary ProjectConfig or GlobalConfig does not exist yet.
+	AltConfigs []string
+	Format     ConfigFormat
+	Skills     string
 	// GlobalSkills, when set, is the skills folder of a global install,
 	// relative to the harness's own folder, in place of Skills in the
 	// home directory: it moves with HomeEnv.
@@ -73,6 +78,8 @@ type Harness struct {
 	// Found says whether the harness is on this machine. Install writes
 	// nothing for a harness it does not find; nil means always.
 	Found func(o Options, h Harness) bool
+	// ReloadsLive says the harness picks up config changes without a restart.
+	ReloadsLive bool
 }
 
 // DefaultModeIndex is the index of the harness's default integration mode.
@@ -159,6 +166,14 @@ var Harnesses = []Harness{
 		},
 		ProjectConfig: ".pi/mcp.json", GlobalDir: ".pi/agent", HomeEnv: "PI_CODING_AGENT_DIR", GlobalConfig: "mcp.json", Format: piMCPFormat, Skills: ".agents/skills",
 		Extension: pi.Files, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi"),
+	},
+	{
+		ID: "opencode", Name: "OpenCode",
+		Modes: []Mode{
+			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill", Default: true},
+		},
+		ProjectConfig: "opencode.jsonc", GlobalDir: ".config/opencode", HomeEnv: "XDG_CONFIG_HOME", HomeEnvSubdir: "opencode", GlobalConfig: "opencode.jsonc", AltConfigs: []string{"opencode.json"},
+		Format: openCodeFormat, Skills: ".agents/skills", Found: foundAs("opencode"), ReloadsLive: true,
 	},
 }
 
@@ -253,12 +268,33 @@ func (o Options) globalDir(h Harness) string {
 	case dir == "":
 		return filepath.Join(o.Home, h.GlobalDir)
 	case dir == "~" || strings.HasPrefix(dir, "~/"):
-		return filepath.Join(o.Home, dir[1:])
+		dir = filepath.Join(o.Home, dir[1:])
+	default:
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
 	}
-	if abs, err := filepath.Abs(dir); err == nil {
-		return abs
+	if h.HomeEnvSubdir != "" {
+		return filepath.Join(dir, h.HomeEnvSubdir)
 	}
 	return dir
+}
+
+func pickConfig(dir, primary string, alts []string) string {
+	p := filepath.Join(dir, primary)
+	if len(alts) == 0 {
+		return p
+	}
+	if _, err := os.Lstat(p); err == nil {
+		return p
+	}
+	for _, alt := range alts {
+		cand := filepath.Join(dir, alt)
+		if _, err := os.Lstat(cand); err == nil {
+			return cand
+		}
+	}
+	return p
 }
 
 // SamePath says whether a and b are the same place once the symlinks in
@@ -555,6 +591,10 @@ type plan struct {
 	dirs              []string
 	keptLine          []string
 	noProject, shared []string
+	// liveReload is the chosen harnesses that load config changes live;
+	// restart says a chosen harness needs its sessions restarted.
+	liveReload []string
+	restart    bool
 }
 
 func newPlan(o Options) *plan {
@@ -608,14 +648,19 @@ func newPlan(o Options) *plan {
 	}
 	for _, c := range chosen {
 		h := c.harness
-		global := filepath.Join(o.globalDir(h), h.GlobalConfig)
+		if h.ReloadsLive {
+			p.liveReload = append(p.liveReload, h.Name)
+		} else {
+			p.restart = true
+		}
+		global := pickConfig(o.globalDir(h), h.GlobalConfig, h.AltConfigs)
 		path := global
 		if !o.Global {
 			if h.ProjectConfig == "" {
 				p.noProject = append(p.noProject, h.Name)
 				continue
 			}
-			path = filepath.Join(o.Dir, h.ProjectConfig)
+			path = pickConfig(o.Dir, h.ProjectConfig, h.AltConfigs)
 			if SamePath(path, global) {
 				p.shared = append(p.shared, h.Name+"'s "+global)
 				continue
@@ -739,7 +784,16 @@ func (p *plan) notes() []string {
 		notes = append(notes, "The project registration runs looprail from PATH, so it needs to be on PATH wherever the harness starts it.")
 		notes = append(notes, "A harness may ask you to trust the project before it starts a server from a project config file.")
 	}
-	return append(notes, "Restart the harness sessions to load the tools and the skill.")
+	if len(p.liveReload) > 0 {
+		names := joinNames(p.liveReload)
+		notes = append(notes, fmt.Sprintf("%s reloads config changes live; no restart is required for %s sessions.", names, names))
+	}
+	// The restart note goes unless every chosen harness reloads live, so
+	// a run that chose none keeps it, as before.
+	if p.restart || len(p.liveReload) == 0 {
+		notes = append(notes, "Restart the harness sessions to load the tools and the skill.")
+	}
+	return notes
 }
 
 // Install writes the registration, the skill and the extension for every

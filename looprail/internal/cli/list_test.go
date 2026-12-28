@@ -232,6 +232,7 @@ func TestListPipedIsPlainAndFitsTheWidth(t *testing.T) {
 }
 
 func TestListTakesNoArguments(t *testing.T) {
+	t.Parallel()
 	code, _, errOut := runCLI(t, "list", "extra")
 	if code != 2 || errOut != "looprail: list takes no arguments\nlooprail: usage: looprail list [flags]\n" {
 		t.Errorf("exit %d: %q", code, errOut)

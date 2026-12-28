@@ -43,6 +43,7 @@ func drawHelp(n *node, color bool) string {
 // node that is not hidden, plain and coloured, so a change to it shows in the
 // diff. Run it with -update to rewrite the goldens.
 func TestHelpMatchesTheGoldens(t *testing.T) {
+	t.Parallel()
 	want := map[string]string{}
 	for _, n := range append([]*node{nil}, allNodes()...) {
 		if n != nil && n.hidden {

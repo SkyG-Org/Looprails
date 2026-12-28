@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/telemetry"
 )
 
@@ -88,7 +89,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv(telemetry.EnvTelemetry, "off")
 	if dir := os.Getenv(RunDirEnv); dir != "" && os.Getenv(runDirOwnedEnv) == dir {
-		os.Exit(m.Run())
+		os.Exit(hometest.Run(m.Run))
 	}
 	dir, err := os.MkdirTemp("", "looprail-runs-")
 	if err != nil {
@@ -97,7 +98,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv(RunDirEnv, dir)
 	os.Setenv(runDirOwnedEnv, dir)
-	code := m.Run()
+	code := hometest.Run(m.Run)
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

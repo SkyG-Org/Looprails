@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/linkcheck"
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(browsertest.Run(m))
+	os.Exit(hometest.Run(func() int { return browsertest.Run(m) }))
 }
 
 // latest is the one request a page makes to another site.

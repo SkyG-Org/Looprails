@@ -67,6 +67,7 @@ func fakeAskSocket(t *testing.T) string {
 }
 
 func TestAskToolsPassesEachQuestionToTheRun(t *testing.T) {
+	t.Parallel()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	stderr := &lockedBuffer{}
@@ -125,6 +126,7 @@ func TestAskToolsPassesEachQuestionToTheRun(t *testing.T) {
 }
 
 func TestAskToolsNeedsASocketAndIsHidden(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"a", "b"}, {"-x"}, {filepath.Join(t.TempDir(), "missing")}} {
 		code, out, errOut := runCLI(t, append([]string{kinds.AskToolsCommand}, args...)...)
 		if code != 2 || out != "" || errOut == "" {

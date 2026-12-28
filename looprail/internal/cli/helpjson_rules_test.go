@@ -232,6 +232,7 @@ func flagRuleAllowed(t *testing.T, base flagRuleBase, args []string) {
 // conflicts_with and requires, against the command, which must refuse it
 // and take each side of it alone.
 func TestHelpJSONFlagRulesMatchTheCommands(t *testing.T) {
+	t.Parallel()
 	bases := flagRuleBases(t)
 	for _, d := range allNodes() {
 		name := d.path
@@ -277,6 +278,7 @@ func TestHelpJSONFlagRulesMatchTheCommands(t *testing.T) {
 // registered with fs.Func, whose value is not a flag.Getter: those, and
 // only those, say (repeatable) in their usage and repeatable in help --json.
 func TestHelpJSONRepeatableFlagsAreTheFuncFlags(t *testing.T) {
+	t.Parallel()
 	doc := helpJSONDoc(t, "--json")
 	printed := map[string]map[string]bool{}
 	for _, c := range doc.Commands {
@@ -314,6 +316,7 @@ func TestHelpJSONRepeatableFlagsAreTheFuncFlags(t *testing.T) {
 // TestRunRepeatableFlagsKeepEveryValue proves run's repeatable flags by
 // what parseRunArgs keeps: every value given, not the last.
 func TestRunRepeatableFlagsKeepEveryValue(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	first, second := filepath.Join(dir, "first.json"), filepath.Join(dir, "second.json")
 	writeFile(t, first, `{"c": ["idle_limit=3m"]}`)

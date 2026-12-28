@@ -46,6 +46,7 @@ func failureQuestion(t *testing.T) (*session, map[string]any, string) {
 }
 
 func TestStdFailureQuestionCarriesTheFailure(t *testing.T) {
+	t.Parallel()
 	s, ev, dir := failureQuestion(t)
 	f, _ := ev["failure"].(map[string]any)
 	log := filepath.Join(dir, "logs", "0001", "ci~1")
@@ -110,6 +111,7 @@ func TestStdFailureQuestionCarriesTheFailure(t *testing.T) {
 }
 
 func TestStdHumanChoices(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -160,6 +162,7 @@ func TestMCPAnswersAFailureByAction(t *testing.T) {
 }
 
 func TestWebFailureRequestTakesAnAction(t *testing.T) {
+	t.Parallel()
 	r := startWeb(t, context.Background(), "--dir", filepath.Join(t.TempDir(), "run"), writeLooprail(t, failingLooprail))
 	q := follow(t, r.url).findRequest(t, "question")
 	f, _ := q["failure"].(map[string]any)
@@ -181,6 +184,7 @@ func TestWebFailureRequestTakesAnAction(t *testing.T) {
 var retryOnce = strings.Replace(failingLooprail, "exit 1\"]\n", "exit 1\"]\nmax_retries = 1\n", 1)
 
 func TestStdFailureRetry(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	s := start(t, nil, "run", "--std", "--dir", dir, writeLooprail(t, retryOnce))
 	s.want(s.until(), map[string]any{"event": "question", "id": "q1", "choices": []any{"retry", "skip", "stop"}})
@@ -234,6 +238,7 @@ func TestMCPRetriesAFailure(t *testing.T) {
 }
 
 func TestWebFailureRetry(t *testing.T) {
+	t.Parallel()
 	r := startWeb(t, context.Background(), "--dir", filepath.Join(t.TempDir(), "run"), writeLooprail(t, retryOnce))
 	page := follow(t, r.url)
 	q := page.findRequest(t, "question")
@@ -265,6 +270,7 @@ func TestWebFailureRetry(t *testing.T) {
 // question with the command that continues the run, which leaves the flag
 // out, and continuing it so asks a person.
 func TestStdUnattendedStopsAtTheFailure(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	wf := writeLooprail(t, failingLooprail)
 	s := start(t, nil, "run", "--std", "--unattended", "--dir", dir, wf)

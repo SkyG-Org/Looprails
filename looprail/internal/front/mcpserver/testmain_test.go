@@ -80,6 +80,13 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	home, err := os.MkdirTemp(dir, "home-")
+	if err != nil {
+		os.RemoveAll(dir)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("HOME", home)
 	os.Setenv(rundir.RunDirEnv, dir)
 	os.Setenv(runDirOwnedEnv, dir)
 	code := m.Run()

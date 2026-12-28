@@ -118,6 +118,7 @@ run = ["test -f ok"]
 }
 
 func TestPickRun(t *testing.T) {
+	t.Parallel()
 	runs := []runInfo{{Run: "x-aa"}, {Run: "x-bb"}}
 	var out bytes.Buffer
 	if r, err := pickRun(environ{}, runs, ".", "x-b", false, strings.NewReader(""), &out); err != nil || r.Run != "x-bb" {
@@ -135,6 +136,7 @@ func TestPickRun(t *testing.T) {
 }
 
 func TestRunsTableColorKeepsColumnsAligned(t *testing.T) {
+	t.Parallel()
 	runs := []runInfo{{Run: "x-1", Looprail: "x", State: "passed", Steps: "1/1", Inputs: map[string]any{"a": 1, "b": "two"}}}
 	var plain, colored bytes.Buffer
 	co := &ui.Out{W: &colored, Color: true, Width: 200}
@@ -153,6 +155,7 @@ func TestRunsTableColorKeepsColumnsAligned(t *testing.T) {
 }
 
 func TestRunsTableColumnOrder(t *testing.T) {
+	t.Parallel()
 	started := time.Date(2025, 3, 4, 5, 6, 0, 0, time.Local)
 	runs := []runInfo{{Run: "x-1", Looprail: "x", File: "x.toml", Started: started, State: "passed", Steps: "1/1",
 		Resumable: true, Inputs: map[string]any{"a": 1, "b": "two"}}}
@@ -213,6 +216,7 @@ func TestRunsTableFitsSixtyColumnsInAPipe(t *testing.T) {
 
 // --dir is the deprecated name of --project on runs and runs resume.
 func TestRunsDirIsTheDeprecatedProject(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"runs", "runs resume"} {
 		doc, err := helpDocument(name)
 		if err != nil || len(doc.Commands) != 1 {

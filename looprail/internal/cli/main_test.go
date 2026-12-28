@@ -271,6 +271,7 @@ func writeLooprail(t *testing.T, text string) string {
 }
 
 func TestStdRun(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, e2eLooprail)
 	work, dir := t.TempDir(), filepath.Join(t.TempDir(), "run")
 	inputs, _ := json.Marshal(map[string]any{"title": "", "work": work})
@@ -348,6 +349,7 @@ func TestStdRun(t *testing.T) {
 }
 
 func TestStdStop(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, e2eLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	inputs, _ := json.Marshal(map[string]any{"title": "x", "work": t.TempDir()})
@@ -371,6 +373,7 @@ func TestStdStop(t *testing.T) {
 }
 
 func TestStdLooprailFromStdin(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := start(t, strings.NewReader(`{"metadata":{"spec_version":"1.0.0","name":"j"},"step":{"hi":{"kind":"shell","description":"Runs a.","run":["echo hi from json >&2"]}}}`), "run", "--std", "--dir", dir)
 	if code := s.exit(); code != 0 {
@@ -382,6 +385,7 @@ func TestStdLooprailFromStdin(t *testing.T) {
 }
 
 func TestStdInvalidFile(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, "[metadata]\nspec_version = \"1.0.0\"\nname = \"bad\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"echo {{ steps.nope.status }}\"]\n")
 	s := start(t, nil, "run", "--std", "--dir", t.TempDir(), wf)
 	if code := s.exit(); code != 2 {
@@ -396,6 +400,7 @@ func TestStdInvalidFile(t *testing.T) {
 }
 
 func TestCLIErrors(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		args []string
 		code int
@@ -422,6 +427,7 @@ func TestCLIErrors(t *testing.T) {
 }
 
 func TestParseRunArgs(t *testing.T) {
+	t.Parallel()
 	opts, err := parseRunArgs([]string{"--limit", "shell=4", "wf.toml", "--std", "--limit", "agent.claude-agent-acp=3", "--kind-limit", "agent=5", `{"a":1}`, "--dir", "d"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -441,6 +447,7 @@ func TestParseRunArgs(t *testing.T) {
 // default grace and leaves the looprail as the next argument, that a grace
 // goes after =, and that no grace turns it off unseen.
 func TestStopWithParentGrace(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args []string
 		want time.Duration

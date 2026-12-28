@@ -112,6 +112,7 @@ func cli(args ...string) (code int, stdout, stderr string) {
 }
 
 func TestAnswerRetriesAStepOfAStdRun(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir, stdout, wait := runInAnother(t, fmt.Sprintf(`
 [metadata]
@@ -178,6 +179,7 @@ run = ["if [ -f %[1]s/tried ]; then touch %[1]s/passed; else touch %[1]s/tried; 
 }
 
 func TestAnswerAQuestionOfANestedLooprail(t *testing.T) {
+	t.Parallel()
 	files, work := t.TempDir(), t.TempDir()
 	inner := filepath.Join(files, "inner.toml")
 	writeFile(t, inner, fmt.Sprintf(`
@@ -257,6 +259,7 @@ needs = ["list"]
 }
 
 func TestAnswerNeedsAnIDWhenTwoWait(t *testing.T) {
+	t.Parallel()
 	dir, _, wait := runInAnother(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -295,6 +298,7 @@ run = ["exit 1"]
 // answer with no answer, by its name or its old one, prints a usage line
 // that names every way to give one: an action, --text, --value and --file.
 func TestAnswerUsageNamesTextAndFile(t *testing.T) {
+	t.Parallel()
 	want := "looprail: usage: looprail runs answer [flags] <run folder | run id> (<action> [text] | --text <text> | --value <json>) [--file <path>]...\n"
 	for _, args := range [][]string{{"runs", "answer"}, {"runs", "answer", "1-1"}, {"answer"}} {
 		if code, out, errOut := cli(args...); code != 2 || out != "" || errOut != want {
@@ -304,6 +308,7 @@ func TestAnswerUsageNamesTextAndFile(t *testing.T) {
 }
 
 func TestHelpDescribesAnswer(t *testing.T) {
+	t.Parallel()
 	code, out, _ := cli("help", "runs", "answer")
 	for _, want := range []string{"looprail runs answer", "--id", "--text", "--project", "--value", "--file", "decline", "multi_choice or form"} {
 		if code != 0 || !strings.Contains(out, want) {
@@ -342,6 +347,7 @@ func TestHelpDescribesAnswer(t *testing.T) {
 // An agent's question takes decline, its kind's action and a value or
 // files, and a refusal names its kind; any other question takes no value.
 func TestAnswerChecksAnAgentsQuestion(t *testing.T) {
+	t.Parallel()
 	agent := func(kind string, choices ...string) rundir.Question {
 		return rundir.Question{ID: "q2", Step: "code", Source: engine.SourceAgent, Kind: kind, Choices: choices}
 	}
@@ -378,6 +384,7 @@ func TestAnswerChecksAnAgentsQuestion(t *testing.T) {
 // The reply carries the value, a note and the stored files, and the files
 // go to the question's folder in the run folder.
 func TestAnswerSendsAValueAndFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(t.TempDir(), "scope.md")
 	os.WriteFile(src, []byte("scope"), 0o644)
@@ -433,6 +440,7 @@ func repliesOf(t *testing.T, dir, mode string) []map[string]any {
 // own, and the run sent the closed event that names it. A SIGUSR1 sent to
 // the runner first does not end it.
 func TestAnswerGoesToTheRepliesOfARunner(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir, stdout, wait := runInAnother(t, fmt.Sprintf(`
 [metadata]
@@ -492,6 +500,7 @@ run = ["if [ -f %[1]s/tried ]; then touch %[1]s/passed; else touch %[1]s/tried; 
 // the text stop; it takes no files, no decline and no text beside its
 // answer.
 func TestAnswerChecksAStepsTypedQuestion(t *testing.T) {
+	t.Parallel()
 	step := func(kind string, choices ...string) rundir.Question {
 		return rundir.Question{ID: "q3", Step: "pick", Kind: kind, Choices: choices}
 	}
