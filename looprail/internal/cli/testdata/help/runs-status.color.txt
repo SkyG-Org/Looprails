@@ -54,4 +54,5 @@ passed, 1 when it failed or died.
   0    Printed the run, or with --watch or --web, the run passed.
   1    With --watch, --web or --std, the run failed or its process died.
   2    The invocation was wrong, or the run folder could not be read.
-  130  Ctrl-C stopped watching, or with --std stdin ended. The run goes on.
+  130  Ctrl-C or a hang-up stopped watching, or with --std stdin ended. The run
+       goes on.

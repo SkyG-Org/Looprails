@@ -18,4 +18,6 @@ export const LooprailRpc = Rpc.define({
 	},
 });
 
+export type { PtyFrame } from "./embedded.ts";
 export type { PendingRequest, RunDetail, RunSummary, StepSummary } from "./state.ts";
+export type { Cursor, PtyRow, Span } from "./terminal.ts";
