@@ -21,6 +21,7 @@ import (
 // after a -- that ends the flags as an argument, but a flag's value that is
 // -- ends nothing.
 func TestScanFlagsEndsAtDashes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ args, want []string }{
 		{[]string{"a", "-b", "c"}, []string{"a", "c"}},
 		{[]string{"a", "--", "-b", "c"}, []string{"a", "-b", "c"}},
@@ -90,6 +91,7 @@ func validateJSON(t *testing.T, path string) (int, validation) {
 }
 
 func TestValidateGoodFile(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, goodLooprail)
 	if code, out, _ := runCLI(t, "validate", wf); code != 0 || out != wf+" is valid\n" {
 		t.Errorf("exit %d, out %q", code, out)
@@ -101,6 +103,7 @@ func TestValidateGoodFile(t *testing.T) {
 }
 
 func TestValidateNamesTheBadField(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, strings.Replace(goodLooprail, "{{ inputs.who }}", "{{ inputs.tag }}", 1))
 	code, out, errOut := runCLI(t, "validate", wf)
 	want := `step.hello.run[0]: {{ inputs.tag }}: no input is named "tag"`
@@ -115,6 +118,7 @@ func TestValidateNamesTheBadField(t *testing.T) {
 }
 
 func TestValidateNamesAMissingDescription(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, strings.Replace(goodLooprail, `description = "Greets them."`, "", 1))
 	code, out, errOut := runCLI(t, "validate", wf)
 	if code != 2 || out != "" || !strings.Contains(errOut, "looprail: "+wf+" is not valid:\nstep.hello.description: is required\n") {
@@ -128,6 +132,7 @@ func TestValidateNamesAMissingDescription(t *testing.T) {
 }
 
 func TestValidateReportsAChildsError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	child := filepath.Join(dir, "child.toml")
 	writeFile(t, child, "[metadata]\nspec_version = \"1.0.0\"\ndescription = \"no name\"\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n")
@@ -151,6 +156,7 @@ func TestValidateReportsAChildsError(t *testing.T) {
 }
 
 func TestValidateUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"validate"}, {"validate", "a", "b"}, {"validate", "--nope", "a"}} {
 		if code, _, _ := runCLI(t, args...); code != 2 {
 			t.Errorf("%v: exit %d", args, code)

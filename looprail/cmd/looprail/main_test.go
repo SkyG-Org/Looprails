@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 )
 
 // asLooprailEnv makes the test binary run main, as the looprail binary,
@@ -13,5 +15,5 @@ func TestMain(m *testing.M) {
 	if os.Getenv(asLooprailEnv) != "" {
 		main()
 	}
-	os.Exit(m.Run())
+	os.Exit(hometest.Run(m.Run))
 }

@@ -12,6 +12,7 @@ import (
 )
 
 func TestHelpCoversEveryCommand(t *testing.T) {
+	t.Parallel()
 	code, overview, _ := runCLI(t, "help")
 	if code != 0 {
 		t.Fatalf("help: exit %d", code)
@@ -39,6 +40,7 @@ func TestHelpCoversEveryCommand(t *testing.T) {
 }
 
 func TestHelpPrintsTheDetailsAndTheExample(t *testing.T) {
+	t.Parallel()
 	c := commandNode("run")
 	code, out, _ := runCLI(t, "help", "run")
 	if code != 0 {
@@ -56,6 +58,7 @@ func TestHelpPrintsTheDetailsAndTheExample(t *testing.T) {
 }
 
 func TestFlagErrorPointsAtHelp(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := runCLI(t, "list", "--nope")
 	if code != 2 || out != "" || errOut != "looprail: flag provided but not defined: -nope\nRun looprail help list for its flags.\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
@@ -64,6 +67,7 @@ func TestFlagErrorPointsAtHelp(t *testing.T) {
 
 // A usage error prints the command's usage line from its node.
 func TestUsageErrorIsTheNodesUsage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -99,6 +103,7 @@ func hasRun(out []string, want string) bool {
 // included, lists what help --json gives in its sections, and draws the
 // same lines plain as in colour.
 func TestCommandHelpFitsTheWidth(t *testing.T) {
+	t.Parallel()
 	doc, err := helpDocument("run")
 	if err != nil {
 		t.Fatal(err)
@@ -154,6 +159,8 @@ func TestCommandHelpFitsTheWidth(t *testing.T) {
 // with no FORCE_COLOR or with NO_COLOR, help holds the same lines and no
 // escape.
 func TestHelpColourFollowsTheEnvironment(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "")
 	_, piped, _ := runCLI(t, "help", "run")
 	t.Setenv("FORCE_COLOR", "1")
 	_, forced, _ := runCLI(t, "help", "run")

@@ -433,6 +433,7 @@ func TestRunWithNixOffNeverLooksForNix(t *testing.T) {
 // TestEveryStepKindRunsInsideTheEnteredShell, which starts this test binary
 // again.
 func TestNixMCPServer(t *testing.T) {
+	t.Parallel()
 	file := os.Getenv(nixMCPEnvFile)
 	if file == "" {
 		t.Skip("run by TestEveryStepKindRunsInsideTheEnteredShell")
@@ -563,6 +564,7 @@ func TestRunReadsAPipedLooprailOnce(t *testing.T) {
 }
 
 func TestWithPickedReplacesOnlyTheLooprailArgument(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(".agents", "looprails", "checks.toml")
 	args := []string{"--dir", "checks", "--web", "checks", `{"a":1}`}
 	got := withPicked(args, runOptions{picked: "checks", path: file})
@@ -576,6 +578,7 @@ func TestWithPickedReplacesOnlyTheLooprailArgument(t *testing.T) {
 }
 
 func TestDocsQuoteTheNixErrors(t *testing.T) {
+	t.Parallel()
 	const dir = "<dir>"
 	messages := []string{
 		(&nixshell.MissingNixError{Tool: "nix"}).Error(),

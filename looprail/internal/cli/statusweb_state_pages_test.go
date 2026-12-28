@@ -52,6 +52,7 @@ func startStates(snap map[string]any) []string {
 //     opened with Go inside, the pips of the item rows, and the trace of
 //     errors of single-ticket, which Clear, the same chip and Esc end.
 func TestStatusWebPageDrawsTheRecordedStateRun(t *testing.T) {
+	t.Parallel()
 	r := serveStateRun(t)
 	t.Run("pages", func(t *testing.T) {
 		snap := snapshotNow(t, r.url)

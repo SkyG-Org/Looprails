@@ -123,12 +123,14 @@ func (r *statusWebRun) exit(t *testing.T) int {
 }
 
 func TestStatusWebFollowsAFinishedRun(t *testing.T) {
+	t.Parallel()
 
 	for _, tc := range []struct {
 		name       string
 		code, want int
 	}{{"passed", 0, 0}, {"failed", 3, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			wf := writeStatusLooprail(t, tc.code)
 			dir := filepath.Join(t.TempDir(), "run")
 			var stderr bytes.Buffer
@@ -291,6 +293,7 @@ func liveIs(name, text string) func(map[string]any) bool {
 }
 
 func TestStatusWebCtrlCLeavesTheRun(t *testing.T) {
+	t.Parallel()
 	_, _, dir := openStatusRun(t)
 	r := startStatusWeb(t, nil, dir)
 	page := follow(t, r.url)
@@ -403,6 +406,7 @@ func searchRecords(t *testing.T, page string) []any {
 }
 
 func TestStatusWebServesAFinishedRunsWholeTrail(t *testing.T) {
+	t.Parallel()
 	parent, child, dir := openStatusRun(t)
 	build := parent.rec.Log().Step("build", 1, nil, nil)
 	probe := child.rec.Log().Step("probe", 1, nil, nil)
@@ -454,6 +458,7 @@ func recordIs(text string) func(map[string]any) bool {
 }
 
 func TestStatusWebShowsRecordsAsTheyAreWritten(t *testing.T) {
+	t.Parallel()
 	parent, child, dir := openStatusRun(t)
 	r := startStatusWeb(t, nil, dir)
 	page := follow(t, r.url)
@@ -484,6 +489,7 @@ func TestStatusWebShowsRecordsAsTheyAreWritten(t *testing.T) {
 }
 
 func TestStatusWebFollowsAContinuedRun(t *testing.T) {
+	t.Parallel()
 	parent, _, dir := openStatusRun(t)
 	first := parent.rec.Log().Step("build", 1, nil, nil)
 	for _, text := range commands(0, 3) {

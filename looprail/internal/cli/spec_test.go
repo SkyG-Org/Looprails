@@ -18,6 +18,7 @@ import (
 // looprail-std.schema.json is stale or missing: run the generator from
 // looprail/. The spec's pages are no files; looprail spec serves them.
 func TestSpecMatchesTheCommittedFiles(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		file string
 		args []string
@@ -44,6 +45,7 @@ func TestSpecMatchesTheCommittedFiles(t *testing.T) {
 // The MCP spec resources and get_looprail_file_spec serve lrinfo, so it must
 // be what `looprail spec` prints.
 func TestSpecMatchesLrinfo(t *testing.T) {
+	t.Parallel()
 	for args, gen := range map[string]func() ([]byte, error){
 		"spec":           lrinfo.Spec,
 		"spec index":     func() ([]byte, error) { return lrinfo.SpecPageText("index") },
@@ -65,6 +67,7 @@ func TestSpecMatchesLrinfo(t *testing.T) {
 }
 
 func TestSpecPages(t *testing.T) {
+	t.Parallel()
 	index, err := lrinfo.Spec()
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +93,7 @@ func TestSpecPages(t *testing.T) {
 }
 
 func TestSpecUsage(t *testing.T) {
+	t.Parallel()
 	for args, want := range map[string]string{
 		"--yaml":        "looprail help spec",
 		"--json x":      "looprail: spec takes one page, --all, --json or --std\nlooprail: usage: looprail spec [flags] [page]\n",

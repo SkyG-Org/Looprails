@@ -118,6 +118,7 @@ func TestOperatorToolsServesTheOperatorsTools(t *testing.T) {
 }
 
 func TestOperatorToolsNeedsARunFolder(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil, {"a", "b"}, {"-x"}, {t.TempDir() + "/missing"}, {t.TempDir()}} {
 		code, out, errOut := runCLI(t, append([]string{operator.ToolsCommand}, args...)...)
 		if code != 2 || out != "" || errOut == "" {
@@ -127,6 +128,7 @@ func TestOperatorToolsNeedsARunFolder(t *testing.T) {
 }
 
 func TestOperatorToolsIsHidden(t *testing.T) {
+	t.Parallel()
 	if !quiet(operator.ToolsCommand) {
 		t.Error("operator-tools is not quiet")
 	}

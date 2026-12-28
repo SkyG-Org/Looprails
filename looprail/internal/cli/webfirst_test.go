@@ -126,6 +126,7 @@ func TestWebFirstPageIsSimpleOrExpert(t *testing.T) {
 
 // --web is a mode flag: it goes with --addr, never with another mode.
 func TestWebIsAModeFlag(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	for _, c := range []struct {
 		args []string

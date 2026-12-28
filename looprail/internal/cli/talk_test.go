@@ -100,6 +100,7 @@ func heardOne(t *testing.T, path, want string) {
 var talkChoices = []any{"retry", "skip", "stop", "feedback", "ask"}
 
 func TestStdAskAndFeedbackTalkToTheAgent(t *testing.T) {
+	t.Parallel()
 	text, prompts := talkLooprail(t)
 	wf := filepath.Join(t.TempDir(), "wf.toml")
 	writeTalk(t, wf, text)
@@ -160,6 +161,7 @@ func heardNoEmptyFeedback(t *testing.T, path string) {
 }
 
 func TestStdAnAskTheSessionDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	text, _ := talkLooprail(t, "-error", "boom", "-error-on", "asks: why?")
 	wf := filepath.Join(t.TempDir(), "wf.toml")
 	writeTalk(t, wf, text)
@@ -237,6 +239,7 @@ func (p *pageEvents) nextQuestion(t *testing.T, what string, asked []any, ok fun
 }
 
 func TestWebAskAndFeedback(t *testing.T) {
+	t.Parallel()
 	text, prompts := talkLooprail(t)
 	wf := filepath.Join(t.TempDir(), "wf.toml")
 	writeTalk(t, wf, text)

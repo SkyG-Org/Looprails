@@ -77,6 +77,7 @@ func init() {
 }
 
 func TestMigrateShowsAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	child := filepath.Join(dir, "local.toml")
 	main := filepath.Join(dir, "main.toml")
@@ -114,6 +115,7 @@ func TestMigrateShowsAndChangesNothing(t *testing.T) {
 }
 
 func TestMigrateWriteFolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a.toml"), filepath.Join(dir, "sub", "b.toml")
 	old := map[string]string{a: oldHello, b: strings.Replace(oldHello, `name = "hello"`, `name = "b"`, 1)}
@@ -144,6 +146,7 @@ func TestMigrateWriteFolder(t *testing.T) {
 }
 
 func TestMigrateJSONSaysWhatWasWritten(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "hello.toml")
 	writeFile(t, path, oldHello)
 	code, out, _ := runCLI(t, "migrate", "--write", "--json", path)
@@ -165,6 +168,7 @@ func TestMigrateJSONSaysWhatWasWritten(t *testing.T) {
 }
 
 func TestMigrateWrongInvocation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"migrate"},

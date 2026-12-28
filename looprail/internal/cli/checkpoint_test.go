@@ -80,6 +80,7 @@ func stopFileMidway(t *testing.T, wf string) stopped {
 }
 
 func TestRunRecordsHowItEnded(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, checkpointLooprail)
 	work, dir := t.TempDir(), filepath.Join(t.TempDir(), "run")
 	b, _ := json.Marshal(map[string]any{"work": work})
@@ -147,6 +148,7 @@ func countRecords(recs []logs.Record, kind, step string, item int, text string) 
 }
 
 func TestContinueSkipsFinishedCommands(t *testing.T) {
+	t.Parallel()
 	sp := stopMidway(t, checkpointLooprail)
 	cp, err := rundir.ReadCheckpoint(sp.dir)
 	if err != nil {
@@ -183,6 +185,7 @@ func TestContinueSkipsFinishedCommands(t *testing.T) {
 }
 
 func TestContinueForEachAtFirstUnfinishedItem(t *testing.T) {
+	t.Parallel()
 	sp := stopMidway(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -220,6 +223,7 @@ run = ["echo {{ each }} >> items; if [ {{ each }} = 2 ] && [ ! -f flag ]; then t
 }
 
 func TestFreshKeepsTheOldCheckpoint(t *testing.T) {
+	t.Parallel()
 	sp := stopMidway(t, checkpointLooprail)
 	s := start(t, nil, "run", "--std", "--fresh", "--dir", sp.dir, sp.wf, sp.inputs)
 	if code := s.exit(); code != 0 {
@@ -235,6 +239,7 @@ func TestFreshKeepsTheOldCheckpoint(t *testing.T) {
 }
 
 func TestContinueRefusedWhenTheRunDiffers(t *testing.T) {
+	t.Parallel()
 	sp := stopMidway(t, checkpointLooprail)
 	refused := func(inputs, why string) {
 		t.Helper()
@@ -280,6 +285,7 @@ func TestContinueRefusedWhenTheRunDiffers(t *testing.T) {
 // checkpoint no longer matches, it exits 2 at once, says why and leaves the
 // folder free, and --continue with no checkpoint exits 2 too.
 func TestDetachAtACheckpoint(t *testing.T) {
+	t.Parallel()
 	sp := stopMidway(t, checkpointLooprail)
 	t.Cleanup(func() {
 		waitfor.WaitFor(t, "the detached run to end", func() bool { return !rundir.Running(sp.dir) })
@@ -345,6 +351,7 @@ func TestDetachAtACheckpoint(t *testing.T) {
 }
 
 func TestStdContinueWithNoCheckpoint(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, checkpointLooprail)
 	work, dir := t.TempDir(), filepath.Join(t.TempDir(), "run")
 	b, _ := json.Marshal(map[string]any{"work": work})
@@ -363,6 +370,7 @@ func TestStdContinueWithNoCheckpoint(t *testing.T) {
 }
 
 func TestStdAsksWhetherToContinue(t *testing.T) {
+	t.Parallel()
 	for _, cont := range []bool{true, false} {
 		sp := stopMidway(t, checkpointLooprail)
 		s := start(t, nil, "run", "--std", "--dir", sp.dir, sp.wf, sp.inputs)
@@ -389,6 +397,7 @@ func TestStdAsksWhetherToContinue(t *testing.T) {
 }
 
 func TestStatusJSONHasTheRecordAndTheCheckpoint(t *testing.T) {
+	t.Parallel()
 	sp := stopMidway(t, checkpointLooprail)
 	var out, errOut strings.Builder
 	if code := Run(context.Background(), []string{"status", "--json", "--dir", sp.dir}, nil, &out, &errOut); code != 0 {

@@ -189,6 +189,7 @@ run = ["if [ -f %[2]s/tried ]; then touch %[2]s/passed; else touch %[2]s/tried; 
 }
 
 func TestAskAndReflectNeedAnOperator(t *testing.T) {
+	t.Parallel()
 	dir, _, wait := runInAnother(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -218,6 +219,7 @@ run = ["true"]
 }
 
 func TestHelpDescribesAskAndReflect(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string][]string{
 		"ask":     {"looprail runs ask", "<question>", "--project", "operator/answers/<n>.md"},
 		"reflect": {"looprail runs reflect", "--project", "operator/reflection.md", "resume is refused"},
@@ -326,6 +328,7 @@ ask = "Ship it?"
 // a runner runs, and checks the question went to its replies.jsonl as an
 // operator reply, and the answer came from the runner's own operator.
 func TestAskGoesToTheRepliesOfARunner(t *testing.T) {
+	t.Parallel()
 	project, work := t.TempDir(), t.TempDir()
 	dir := filepath.Join(t.TempDir(), "run")
 	plays, log := filepath.Join(work, "plays.json"), filepath.Join(work, "agent.log")
@@ -378,6 +381,7 @@ run = ["exit 1"]
 // still call them, with the same output and exit code. Only the old status
 // takes --dir.
 func TestRunsCommandsKeepTheirOldNames(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "state-run")
 	if err := os.CopyFS(dir, os.DirFS(stateRunDir)); err != nil {
 		t.Fatal(err)

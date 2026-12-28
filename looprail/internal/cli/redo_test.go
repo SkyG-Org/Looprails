@@ -9,6 +9,7 @@ import (
 )
 
 func TestRedoRunsAStepAndWhatFollowsAgain(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "log")
 	wf := filepath.Join(dir, "wf.toml")

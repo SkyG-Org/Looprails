@@ -10,6 +10,7 @@ import (
 // The output package reads tui.emoji from the config file in the home of
 // its environment, and names the variable the file's key does.
 func TestTheOutputPackageReadsTuiEmoji(t *testing.T) {
+	t.Parallel()
 	if ui.EnvEmoji != userconfig.EnvEmoji {
 		t.Errorf("ui reads %s, the config file's key %s", ui.EnvEmoji, userconfig.EnvEmoji)
 	}

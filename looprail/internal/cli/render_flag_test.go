@@ -46,6 +46,7 @@ func oldPage(t *testing.T, target string, folder bool) []byte {
 // over the file. On, the page is the line map's, with its one definition
 // block.
 func TestRenderSwitchesOnTheNewRenderFlag(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if code, out, errOut := runConfig(t, home, nil, "config", "get", "features.enable_new_render"); code != 0 || out != "false\n" {
 		t.Errorf("the flag's default: exit %d, %q, %q", code, out, errOut)

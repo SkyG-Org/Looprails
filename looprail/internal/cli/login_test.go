@@ -173,6 +173,7 @@ func TestLoginSignsInToAHarnessThatTellsOnlyAtAPrompt(t *testing.T) {
 // terminal sign-in otherwise, an address is pasted, and a word the form
 // does not take now is refused.
 func TestLoginLineAnswers(t *testing.T) {
+	t.Parallel()
 	methods := []events.AuthorizeMethod{{ID: "device", Name: "device", Type: events.MethodAgent}, {ID: "terminal", Name: "terminal", Type: events.MethodTerminal}}
 	form := func(h events.AuthorizeHarness) events.Authorize {
 		h.Name, h.Methods = "claude", methods
@@ -198,6 +199,7 @@ func TestLoginLineAnswers(t *testing.T) {
 		{"cancel", typing, "cancel", events.AuthorizeChoice{Form: "f1", Action: events.AuthorizeCancel}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := lineChoice(c.f, c.line)
 			if c.err != "" {
 				if err == nil || !strings.Contains(err.Error(), c.err) {
