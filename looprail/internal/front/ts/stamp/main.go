@@ -14,7 +14,8 @@
 //     carries no prose, so the name says the command.
 //   - builtDir, the outDir from the package's folder, where the package
 //     reads its scripts.
-//   - builtSources, the page's tsconfig folder from the module's root.
+//   - builtSources, the page's tsconfig folder from the root of the module
+//     of the package, as ../site/ts when it lies outside it.
 //   - builtFrom, the hash of the sources the scripts were compiled from,
 //     which the package recomputes from builtSources as it loads its
 //     scripts in a test binary (tsbuild.Fresh), so no test runs on stale
@@ -90,7 +91,7 @@ func stamp() error {
 	if err != nil {
 		return err
 	}
-	sources, err := fromModule(dir)
+	sources, err := fromPackagesModule(dir)
 	if err != nil {
 		return err
 	}
@@ -183,6 +184,22 @@ func packedOf(out string, leave []string) ([]string, error) {
 // fromModule is the folder dir from the root of the module that holds it.
 func fromModule(dir string) (string, error) {
 	root, err := packfs.ModuleRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, abs)
+	return filepath.ToSlash(rel), err
+}
+
+// fromPackagesModule is the folder dir from the root of the module that
+// holds the package go generate runs in, which may lie outside it, as the
+// site's TypeScript, ../site/ts, does.
+func fromPackagesModule(dir string) (string, error) {
+	root, err := packfs.ModuleRoot(".")
 	if err != nil {
 		return "", err
 	}

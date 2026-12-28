@@ -23,6 +23,8 @@ def watch-site [steps: list] {
     [$event.path $event.new_path] | compact | any {|path|
       if $path == "" { return false }
       let rel = $path | path relative-to $top
+      # What go generate writes, which the build itself rewrites, is no source.
+      if ($rel | str contains "/assets/gen/") or ($rel | path basename) in [ts_gen.go tmpl_gen.go] { return false }
       $sources | any {|src| $rel == $src or ($rel | str starts-with $"($src)/") }
     }
   }

@@ -212,7 +212,7 @@ func knownEvent(name string) bool {
 }
 
 // SiteEvent is one event the pages of the site send, from
-// site/static/site.js. A page view has no name. Key is its one data field,
+// site/ts/telemetry.ts. A page view has no name. Key is its one data field,
 // with the only values it may take, or "" for none.
 type SiteEvent struct {
 	Name   string

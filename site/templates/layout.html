@@ -36,27 +36,13 @@
             rel="icon"
             href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjIgMiAyOCAyOCI+PHJlY3QgeD0iMyIgeT0iMyIgd2lkdGg9IjI2IiBoZWlnaHQ9IjI2IiByeD0iNCIgZmlsbD0iI2YyNzQyYiIvPjxwYXRoIGQ9Ik01IDNIMjdRMjkgMyAyOSA1VjEwTDMgN1Y1UTMgMyA1IDN6IiBmaWxsPSIjYTlhN2FiIi8+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iNSIgZmlsbD0iI2ZmZmRmNyIvPjxjaXJjbGUgY3g9IjE5LjIiIGN5PSIyMC44IiByPSIyLjEiIGZpbGw9IiMxNDEwMGMiLz48L3N2Zz4K"
         />
-        {{- /* The theme script runs in the head, before the page paints, so a
-        saved look never flashes the default first. It applies the three
-        choices the Theme dialog keeps in localStorage, as the run pages'
-        head script does: the mode under looprail-theme, the key the old sun
-        and moon button kept it under, the style and the colour vision. With
-        no storage, the page shows autumn and follows the device. */}}
+        {{- /* render's theme-head script runs in the head, before the page
+        paints, so a saved look never flashes the default first: it applies
+        the three choices the Theme dialog keeps in localStorage, as on the
+        run pages. With no storage, the page shows autumn and follows the
+        device. */}}
         <script>
-            (function () {
-                var root = document.documentElement;
-                try {
-                    var mode = localStorage.getItem("looprail-theme"),
-                        style = localStorage.getItem("looprail-theme-style"),
-                        vision = localStorage.getItem("looprail-color-vision");
-                    if (mode === "light" || mode === "dark")
-                        root.dataset.theme = mode;
-                    if (style && /^[a-z-]+$/.test(style) && style !== "autumn")
-                        root.dataset.palette = style;
-                    if (vision === "protanopia" || vision === "deuteranopia" || vision === "tritanopia")
-                        root.dataset.vision = vision;
-                } catch (e) {}
-            })();
+{{.ThemeHead}}
         </script>
         <style>
 {{.CSS}}
@@ -66,7 +52,8 @@
         <header class="top">
             {{- /* The release label sits under the wordmark, beside the logo,
             out of the brand's link. It shows the version the site was built
-            with, and site.js swaps in the latest release once it has it. */}}
+            with, and site/ts/release.ts swaps in the latest release once it
+            has it. */}}
             <div class="mark">
                 <a class="brand" href="{{(index .Nav 0).Href}}"
                     ><svg viewBox="2 2 28 28" aria-hidden="true">

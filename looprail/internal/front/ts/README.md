@@ -14,6 +14,7 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `stamp/` | The Go command `go generate` runs after `tsc`, below. |
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
 | `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled on demand into temp folders by `internal/browsertest` rather than stamped into page packs. |
+| [`site/ts/`](../../../../site/ts/) | Not here: the website's TypeScript, which compiles these `common/` modules with its own for their types and carries render's copy of them (`render.SharedScript`), as `sitegen/build`'s package doc says. |
 | `load.ts` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
 | `dom.js` | The jsdom window harness (`page`, `live`, `ship`) for component tests, `*.component.js` and `*.component.ts` alike: fresh window, fake clock, blocked network and generated fixtures. |
 | `dom.d.ts` | What `dom.js` gives a strict `*.component.ts` suite: `page`, `live`, `ship`, `fixtures`, and the types `Case`, `Ship` and `ComponentWindow`. |

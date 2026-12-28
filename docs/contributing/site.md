@@ -8,9 +8,9 @@ One Go program, `looprail/sitegen`, builds the four pages of the site and its `s
 
 | Path | Is | Built from |
 | ---- | -- | ---------- |
-| `index.html` | Home, the landing page | `site/templates/landing/body.html`, with `site/static/landing/` |
-| `docs/index.html` | Docs: Quick start, Install and the cookbook of recipes | `site/templates/docs/body.html`, with `site/static/docs/`, `site/mds/quickstart.md` and `site/mds/install.md` |
-| `cheatsheet/index.html` | The cheat sheet | `site/templates/cheatsheet/body.html`, with `site/static/cheatsheet/` |
+| `index.html` | Home, the landing page | `site/templates/landing/body.html`, with `site/static/landing/` and `site/ts/landing/` |
+| `docs/index.html` | Docs: Quick start, Install and the cookbook of recipes | `site/templates/docs/body.html`, with `site/static/docs/`, `site/ts/docs/`, `site/mds/quickstart.md` and `site/mds/install.md` |
+| `cheatsheet/index.html` | The cheat sheet | `site/templates/cheatsheet/body.html`, with `site/static/cheatsheet/` and `site/ts/cheatsheet/` |
 | `guide/index.html` | Spec: the guides, the file format, its proposals and the reference | The code and `site/mds/`, through `sitegen/guide` ([The spec page](#the-spec-page)) |
 | `sitemap.xml` | The sitemap for search engines: one `<loc>` per page, its address on `https://looprails.io/` | `pages` in `sitegen/build/build.go`, so a page added or removed there is added to it or removed from it |
 | `install.sh` | The install script | `nix/packages/install.sh`, copied as it is |
@@ -30,14 +30,16 @@ One Go program, `looprail/sitegen`, builds the four pages of the site and its `s
 
 | Path | Holds |
 | ---- | ----- |
-| `site/templates/layout.html` | The head, with the canonical address, the link previews' tags, Home's structured data and the script that applies the saved look, the header and the footer of every page |
+| `site/templates/layout.html` | The head, with the canonical address, the link previews' tags, Home's structured data and render's theme-head script, which applies the saved look, the header and the footer of every page |
 | `site/templates/<page>/body.html` | A page's body, where `<page>` is `landing`, `docs`, `cheatsheet` or `guide` |
-| `site/static/site.css`, `site/static/site.js` | The shared look, the Theme button's dialog, the version label and the pages' telemetry, on every page |
-| `site/static/<page>/` | A page's own CSS and JS |
+| `site/static/site.css` | The site's own look on every page, after render's: the rails, the code's colours, the header and the footer |
+| `site/static/<page>/` | A page's own CSS |
+| `site/ts/` | The pages' strict TypeScript, each script a namespace under `looprail.site`: `release.ts`, `telemetry.ts` and `snippets.ts` on every page, and `site/ts/<page>/` on that page alone |
+| `looprail/sitegen/build/assets/gen/` | What `go generate` compiles of `site/ts/`. Git ignores it |
 | `site/mds/` | The hand-written guides, in Markdown. [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says which page shows each |
 | `site/out/` | The built site. Git ignores it |
 | `looprail/sitegen/main.go` | The command: its flags, and the files it declares served beside the pages |
-| `looprail/sitegen/build` | Builds the pages from the site folder: the layout, the bodies, the static files and the template functions. Its package doc says how to add to a page |
+| `looprail/sitegen/build` | Builds the pages from the site folder: the layout, the bodies, the static files, the compiled scripts and the template functions. Its package doc says how to add to a page |
 | `looprail/sitegen/guide` | Builds the spec page's body from the code and the checkout |
 | `looprail/sitegen/guide/pages/` | The templates of the reference: the command line, a command, the MCP server, the stdio protocol and telemetry |
 | `looprail/sitegen/highlight` | Colours code blocks into `tk-*` spans at build time |
@@ -46,7 +48,7 @@ One Go program, `looprail/sitegen`, builds the four pages of the site and its `s
 
 The build reads, beside `site/`, the examples of `docs/examples/` and the diagrams of `assets/diagrams/`, so the Nix package gets the whole of `site/`, `docs/` and `assets/`.
 
-The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates/` and `site/static/`, and edited in place. The cookbook's first text came from the page at <https://gist.github.com/hermenix/77b448c0aabe25f7ad0bb78135e11ca1>, revision `7cd13e88`.
+The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates/`, `site/static/` and `site/ts/`, and edited in place. Run `go generate ./...` in `looprail/` (or `looprail-dev gen site`, which runs it) after a change to a `.ts` file. The cookbook's first text came from the page at <https://gist.github.com/hermenix/77b448c0aabe25f7ad0bb78135e11ca1>, revision `7cd13e88`.
 
 ## Building and previewing it
 
@@ -66,25 +68,25 @@ The bodies of Home, Docs and the cheat sheet are hand-written in `site/templates
 - Every page is `templates/layout.html` around its body. Both are `html/template`s given a `Data` of `sitegen/build`: the page, its title, the version, the nav and `Root`, the path back to the site's root, so a body links Docs as `{{.Root}}docs/`.
 - The header holds the wordmark, the version label under it, the nav (Home, Docs, Cheatsheet, Spec) with the current page marked, the Theme button and a GitHub link after it. The footer repeats the nav.
 - At 640px wide or less the header takes two rows: the wordmark with the Theme button and the GitHub link, then the nav across the whole width.
-- Each page is self-contained: `site.css` and `site.js`, then each `.css` and `.js` of `static/<page>/` in name order, are inlined into it.
+- Each page is self-contained. Its style is render's `render.Tokens()` and `render.BaseStyle()`, then `site.css`, then each `.css` of `static/<page>/` in name order. Its scripts, at the end of its body, are render's own compiled `common/escape.js`, `common/markup.js`, `common/dom.js`, `common/kit.js` and `common/theme.js` (`render.SharedScript`), then the compiled `site/ts/*.ts`, then `site/ts/<page>/*.ts`, each in name order. A `.js` under `static/` fails the build.
 - `{{markdown "name.md"}}` renders `site/mds/name.md` with `lrinfo`'s renderer, keeping its relative links, such as `../guide/#steps`. `{{example "tidy/tidy.toml"}}` shows that file of `docs/examples/` as a code block.
 - The build highlights every code block whose content is text into `tk-*` spans, which `site.css` colours, so no page needs a tokeniser script. A block that already holds markup is left as it is.
-- The Theme button opens the run pages' Theme dialog, with three choices: Mode, Style and Colour vision. A change shows at once and is saved at once in `localStorage`, under the keys render's pages use: `looprail-theme`, `looprail-theme-style` and `looprail-color-vision`. The head script applies them before the page paints.
+- The Theme button opens the run pages' Theme dialog, render's `common/theme.ts`, with three choices: Mode, Style and Colour vision. A change shows at once and is saved at once in `localStorage`, under the keys render's pages use: `looprail-theme`, `looprail-theme-style` and `looprail-color-vision`. render's theme-head script (`render.ThemeHead`), in the head, applies them before the page paints.
 
 ## The version label
 
 The header shows the built version under the wordmark: `dev` on a dev build, and on a release build the `YYYY.M.D`. It links the latest release's GitHub page, `build.Repo` with `/releases/latest`, never a tag's: `nix build .#looprail-site` labels a commit with its day, which has no release of its own unless one was cut that day.
 
-- It is the one request a page makes to another site. `site/static/site.js` asks GitHub's API for the latest release, `build.Latest`, once a visit, and swaps its tag and page into the label. The only other request a page makes is its [telemetry](#the-pages-telemetry), to its own origin.
+- It is the one request a page makes to another site. `site/ts/release.ts` asks GitHub's API for the latest release, `build.Latest`, once a visit, and swaps its tag and page into the label. The only other request a page makes is its [telemetry](#the-pages-telemetry), to its own origin.
 - It keeps the answer in `sessionStorage` under `looprail-release`, so the other pages of the visit ask nothing.
 - When GitHub does not answer, or refuses, as with a 403, the label keeps the built version, and nothing is logged.
 
 ## The pages' telemetry
 
-`site/static/site.js` posts a page view, and on Home a few clicks, to `/t/site` on the page's own origin, one JSON object per event in the form of Umami's `/api/send`. The [Telemetry](https://looprails.io/guide/#telemetry) page lists what it sends and when it sends nothing.
+`site/ts/telemetry.ts` posts a page view, and on Home a few clicks, to `/t/site` on the page's own origin, one JSON object per event in the form of Umami's `/api/send`. The [Telemetry](https://looprails.io/guide/#telemetry) page lists what it sends and when it sends nothing.
 
 - It sends only from `looprails.io`, `telemetry.SiteHostname`, and never under Do Not Track, Global Privacy Control or `navigator.webdriver`. So Pages, a preview, a page opened from disk and the tests send nothing.
-- Its website ID is the pages' own, `telemetry.SiteWebsite`, not the binaries'. The events it may send, and each value of their data, are the `events` of the script, which `TestThePagesSendTheEventsTheTelemetryPageLists` holds to `telemetry.SiteEvents`, from which the Telemetry page lists them.
+- Its website ID is the pages' own, `telemetry.SiteWebsite`, not the binaries'. The events it may send, and each value of their data, are the `events` of the script, which `testdata/node/telemetry.test.ts` holds to `telemetry.SiteEvents`, from which the Telemetry page lists them.
 - It keeps no cookie and no storage key, sends no ID, never throws or logs, and never waits for an answer, so a collector that is down changes nothing on the page. Until the collector routes `/t/site`, the post gets a 404 and is dropped.
 - `install.sh` reports `install_script` to the binaries' collector, as the Telemetry page says. Its endpoint, key and website ID are the constants of `internal/telemetry`, which `install_test.go` holds it to.
 
@@ -164,18 +166,18 @@ One rail runs down the page, and the one-eyed robot rides it. In the hero it rid
 
 ## Render's look
 
-Every page shares the look of the pages `looprail render` writes, and tests hold it there rather than a copied file:
+Every page carries the look and the scripts of the pages `looprail render` writes, rather than copies of them, and tests hold it so:
 
-- A custom property a page sets that render sets too has render's value. The keyframes it shares with render, which `reusedKeyframes` in `sitetest/look_test.go` names per page, are render's by name and value. Each icon it draws, and its favicon, are render's.
-- Home draws the step kinds with its own copy of render's kit, in `site/static/landing/landing.js`. `testdata/kit.js`, run by node, holds it to render's compiled `escape.js` and `kit.js`, which `go generate` writes under `looprail/internal/front/render/assets/gen/`.
+- Every page's style starts with `render.Tokens()` and `render.BaseStyle()`, its head runs `render.ThemeHead()` before its style, and its body carries render's escape, markup, dom, kit and theme modules. Each icon it draws, and its favicon, are render's (`TestEveryPageCarriesRendersLook` in `sitetest/look_test.go`).
+- `site.css` and the pages' sheets copy none of render's: no style or colour-vision block, no Theme dialog style, no rule of a state's or a kind's class, no state's or kind's token, and none of render's keyframes (`TestTheSiteCopiesNoneOfRendersLook` in `sitetest/tokens_test.go`). Where render's base sheet would change the site, `site.css` says so and sets it back, as for the margins of headings and paragraphs.
+- The site compiles render's shared modules with its own scripts for their types, and the compiled modules must be render's code (`TestThePagesCarryTheSharedModulesTheSiteCompiles` in `sitegen/build`).
 - Home's mock tags its Trail's records as the run page's Trail does.
-- `site.css` keeps a copy of the ten styles and the three colour-vision blocks of render's `tokens.css`, which the Theme dialog picks. `TestTheSiteKeepsTheRunPagesStyles`, in `sitetest/tokens_test.go`, holds each block, and every token in it, to `tokens.css`, and the site's `:root` to the tokens it shares with `tokens.css`'s `:root`.
 
 ## How it is checked
 
 The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` check builds `looprail-site` when what it is built from changes ([Repository checks](checks.md)). The tests in `looprail/sitegen/sitetest` build the four pages and test the built site:
 
-- Every page shares render's look, as [Render's look](#renders-look) says (`look_test.go`).
+- Every page shares render's look, as [Render's look](#renders-look) says.
 - Every page's header shows the built version's label under the wordmark, linking the latest release's page, and a GitHub link after the Theme button.
 - Every page names its address on `https://looprails.io/` as canonical and gives its title and description, Home alone gives the structured data, and `sitemap.xml` lists every page's address (`site_test.go`). `TestTheSitemapFollowsThePages` in `sitegen/build` adds and removes a page of `pages` and holds `sitemap.xml` to it.
 - A page asks another site for nothing but the latest release's address, which linkcheck holds to the built pages, and its own origin for nothing but its telemetry, `/t/site`. What a page may link on another site, `mayLink` limits to this repository, its `CONTRIBUTING.md`, its releases page, its latest release's page and the files of its latest release, on every page but the spec, whose guides link the agents' and tools' own docs.
@@ -184,25 +186,25 @@ The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` ch
 - Home loads nothing from another site.
 - Home and the docs page link every file of the latest release and no other download. `install.sh` and the docs page's [Install](../../site/mds/install.md) download from the same address. Home's install command names the site's address, and the schema's `$id` is a plain `https` address at `/looprail-<major>.schema.json` (`release_test.go`).
 - The docs page opens on Quick start, then Install, then the recipes, each with its section and a link in the list, holds no tokeniser script, cheat sheet or version marker, loads nothing from another site, and highlights its TOML and shell blocks at build time.
-- With GitHub's answer stubbed, the label swaps to the answer's; on a failure or a 403 it keeps the built version, with nothing logged.
-- The header's height and the label's place and look hold in light and dark, wide and narrow, and a second page of the visit asks GitHub nothing.
-- Headless Chromium drives Home at 1200 and 375 px, light and dark, with reduced motion, and in a window 2057 px tall that shows several sections at the top, served over HTTP. `testdata/guard.js` fails on an error the page throws or logs, a rejection, or a request to another site but the latest release, which it answers. `testdata/home.js`, renamed from render's `testdata/site.js`, then checks:
-  - The hero's tour plays, also in the tall window, and with reduced motion it plays in hops, with the robot never seen between stops.
-  - The robot goes to each chip and stops clear of the heading's text. Its body stays inside the page's width all along the track.
-  - A rebuild during a ride does not make the robot jump, and the ride ends at the chip where it is now.
-  - The page keeps its height while the mock plays a whole loop.
-  - Each kind of TOML token has its own colour and reads at 4.5:1 or more on the `pre`.
-  - The Theme button opens its dialog with focus on Mode, under the button or, on a phone, as a sheet across the bottom with 44 px controls. Dark, Moss and Deuteranopia show at once and are saved in `localStorage`. Escape and a click on the backdrop close it and give the focus back, and Reset forgets the choices.
-  - Home loaded again has the chosen look before its body's first script runs, and Docs has it once loaded.
-  - These checks take longer than render's, so they get a virtual time budget of 36 s.
-- Home's own scripts, `site/static/landing/*.js`, and the scripts the browser tests serve type-check with what the tests put on `window` (`landing_test.go`).
 - The spec page holds its sections (the format, its load rules, each interface's reference and the hand-written guides), holds none of the docs page's sections, names goose and not pi, loads nothing from another site, and its TOML blocks are coloured.
-- In `sitegen/guide/browser_test.go`, headless Chromium draws the spec page in light and dark, and fails on an error, a search that finds nothing, a missing entry of the contents, a background of the wrong theme or uncoloured code.
-- `sitetest/telemetry_test.go` serves every page as `looprails.io`, which the test browser resolves to the machine (`browsertest.SiteHost`), with a collector at `/t/site` that answers 200, 404 or 500, or hangs. `testdata/visit.js` sets what the page reads of the visitor and, on Home, does what each event is sent for and what none is.
-  - The test holds the body of every post. No cookie or storage key is set, and nothing is thrown or logged.
-  - Home posts nothing under Do Not Track, Global Privacy Control or `navigator.webdriver`, on another host or from disk.
 - `sitetest/install_test.go` runs `install.sh` with `uname` and the release's downloads faked, against a local collector: an install, an unsupported platform, a failed download and checksum, each switch, and a collector that hangs or is not there. It also holds that a raw binary's checksum does not stand in for its `.gz`'s, and that a `.gz` that passes its checksum but does not decompress sends no event.
-- `TestEveryPageInTheBrowser` in `sitetest/browser_test.go` opens every page of the build in headless Chromium, served over HTTP, at 1280 and 375 px, light, dark and with reduced motion. A Content-Security-Policy on each served page blocks every request to another site, and `testdata/guard.js` answers the one request left, GitHub's latest release. It fails on anything the page throws, logs or fetches off it, or posts to `/t/site` off `looprails.io`. `testdata/pages.js` checks the nav in header and footer, the brand, the GitHub link, the version label, the rails and the highlighting.
+- No file under `site/` or `looprail/sitegen/` is JavaScript but what `go generate` writes (`TestTheSiteHoldsNoJavaScript`). `site/ts/`, `testdata/browser/` and `testdata/node/` type-check in strict mode and pass biome's lint (`scripts_test.go`), and each `looprail.markup` call of `site/ts/` is a row of render's [`lint/README.md`](../../looprail/internal/front/lint/README.md).
+
+What a page's scripts decide with no layout under it runs in Node, in jsdom: `TestThePagesInNode` runs each `testdata/node/*.test.ts` with `node --test` against a release build. `testdata/node/site.ts` opens a page as a visitor's browser would, its inline scripts in order and its clock fake, and stubs what the visitor's browser says and answers: `fetch`, `navigator`, the screen, the storage, `matchMedia` and the clipboard.
+
+- `telemetry.test.ts` serves every page as `looprails.io` and holds the body of every post. Each page posts its view and its GitHub link, and Home what each event is sent for and nothing for what none is. Each post keeps the `utm_` parameters alone and the referrer's origin, and is a keepalive JSON POST without credentials. No cookie or storage key is set, and nothing is thrown or logged. Home posts nothing under Do Not Track, Global Privacy Control or `navigator.webdriver`, on another host or from disk. The script's `events` are `telemetry.SiteEvents`.
+- `release.test.ts`: the label shows the built version until GitHub answers, then the answer's; on a failure, a 403 or a page off `github.com` it keeps the built version, with nothing logged, and a second page of the visit asks GitHub nothing.
+- `pages.test.ts`: every page runs with nothing thrown, logged or fetched off the site, and holds the nav in header and footer, the brand, the GitHub link, the version label and its highlighted code, with no tokeniser script.
+- `theme.test.ts`: the Theme dialog opens with focus on Mode, and Dark, Moss and Deuteranopia show at once and are saved in `localStorage`. Escape, Done and a click on the backdrop close it and give the focus back, and Reset forgets the choices. Every page opened with a saved look has it on `<html>`.
+- `landing.test.ts`: Home's rail and its stops, the chip tour, the callouts and what each highlights, the mock's loop with Pause, Resume and Kill, the mock holding still with reduced motion, and the install command naming its host.
+- `guide.test.ts` and `cheatsheet.test.ts`: the spec page's search, contents, drawer, copy buttons, heading links and scrollable regions, and the cheat sheet's box, chips, copy and print.
+
+`TestThePagesInTheBrowser` in `sitetest/browser_test.go` keeps headless Chromium for what needs a layout, in three loads in the binary's shared profile: Home at 1280 px, light, Home at 375 px, dark and with reduced motion, and the spec page at 1280 px, light. A Content-Security-Policy on each served page blocks every request to another site.
+
+- `testdata/browser/guard.ts` answers the one request left, GitHub's latest release, and fails on anything the page throws, logs or fetches off it.
+- `testdata/browser/look.ts`, compiled with the shared testkit, checks the background the scheme gives, the rails behind the page and their mask, and the highlighted tokens' colours.
+- It checks the version label's place, font and contrast, the header's rows and its sticky place, that the page does not scroll sideways, and that nothing animates with reduced motion.
+- On Home it also checks the sticky figure, and on a phone its own scrolling box and swipe hint. It checks the TOML's contrast and colours, and where the Theme dialog opens: under the button, or on a phone a sheet across the bottom with 44 px controls.
 
 The `site` workflow, `.github/workflows/site.yml`, runs on a pull request that touches `site/`, `looprail/sitegen/`, render's `assets/` folder, `docs/`, `assets/`, `flake.nix`, `nix/packages/**` or the workflow, on main, and by hand. It builds `.#looprail-site` and checks the pages the build writes:
 

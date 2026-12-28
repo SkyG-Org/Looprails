@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
 )
 
 func write(t *testing.T, dir string, files map[string]string) {
@@ -23,24 +25,25 @@ func write(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
+// github is the header's GitHub link, which the pages' telemetry names.
+const github = `<a href="` + Repo + `">GitHub</a>`
+
 // site writes a site folder whose landing body is landing, and returns its
 // options.
 func site(t *testing.T, landing string, extra map[string]string) Options {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"site/templates/layout.html":           "<style>{{.CSS}}</style>{{.Body}}<script>{{.JS}}</script>",
+		"site/templates/layout.html":           "<style>{{.CSS}}</style>{{.Body}}" + github + "<script>{{.JS}}</script>",
 		"site/templates/landing/body.html":     landing,
 		"site/templates/docs/body.html":        "docs",
 		"site/templates/cheatsheet/body.html":  "cheatsheet",
 		"site/templates/guide/body.html":       "{{.Guide}}",
 		"site/static/site.css":                 "/* shared */",
-		"site/static/site.js":                  "// shared",
 		"examples/tidy/tidy.toml":              "name = \"tidy\"\n",
 		"site/mds/intro.md":                    "# Intro\n\nSee [the spec](guide/#steps).\n\n```toml\nx = 1\n```\n",
 		"site/static/landing/b.css":            "/* b */",
 		"site/static/landing/a.css":            "/* a */",
-		"site/static/landing/a.js":             "// a",
 		"site/static/docs/only-on-docs.css":    "/* docs */",
 		"site/static/landing/notes.txt":        "not inlined",
 		"site/static/landing/nested/inner.css": "/* nested */",
@@ -69,11 +72,58 @@ func landing(t *testing.T, o Options) string {
 	return string(b)
 }
 
+// landingStyle and landingScript are what the test site's Home carries:
+// render's look, then site.css and Home's sheets in name order, and
+// render's shared modules, then the site's scripts and Home's.
+func landingStyle() string { return look() + "/* shared */\n/* a */\n/* b */\n" }
+
+func landingScript(t *testing.T) string {
+	t.Helper()
+	js, err := pageScripts("landing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return js
+}
+
 func TestAPageInlinesTheSharedThenItsOwnFilesInNameOrder(t *testing.T) {
 	page := landing(t, site(t, "", nil))
-	want := "<style>/* shared */\n/* a */\n/* b */\n</style><script>// shared\n// a\n</script>"
+	want := "<style>" + landingStyle() + "</style>" + github + "<script>" + landingScript(t) + "</script>"
 	if page != want {
-		t.Errorf("got %q, want %q", page, want)
+		t.Errorf("got %.300q, want %.300q", page, want)
+	}
+}
+
+// A page carries render's escape, markup, dom, kit and theme first, then the
+// site's own scripts, then its page's, each folder's in name order.
+func TestAPageCarriesRendersModulesThenTheSitesThenItsOwn(t *testing.T) {
+	s, err := loadScripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s[""]) == 0 || len(s["landing"]) == 0 {
+		t.Fatalf("the site compiled no shared or no Home script: %d, %d", len(s[""]), len(s["landing"]))
+	}
+	js := landingScript(t)
+	at := 0
+	for _, part := range []string{
+		render.SharedScript("common/escape.js"), render.SharedScript("common/markup.js"),
+		render.SharedScript("common/dom.js"), render.SharedScript("common/kit.js"), render.SharedScript("common/theme.js"),
+		s[""][0], s["landing"][0],
+	} {
+		i := strings.Index(js[at:], part)
+		if i < 0 {
+			t.Fatalf("Home does not carry %.80q after what comes before it", part)
+		}
+		at += i + len(part)
+	}
+	if docs, _ := pageScripts("docs"); strings.Contains(docs, s["landing"][0]) {
+		t.Error("Docs carries Home's script")
+	}
+	for dir := range s {
+		if dir != "" && !slices.ContainsFunc(pages, func(p page) bool { return p.name == dir }) {
+			t.Errorf("site/ts/%s holds scripts, and no page is named %s to carry them", dir, dir)
+		}
 	}
 }
 
@@ -99,11 +149,12 @@ func TestABuildRefuses(t *testing.T) {
 		version string
 		noGuide bool
 	}{
-		"a version that is not a release's":   {version: "2026.12.07"},
-		"a Markdown file outside mds/":        {body: `{{markdown "../templates/layout.html"}}`},
-		"an example outside docs/examples/":   {body: `{{example "../site/mds/intro.md"}}`},
-		"a script that closes its own script": {extra: map[string]string{"site/static/site.js": "x = '</script>'"}},
-		"no Guide for the spec page":          {noGuide: true},
+		"a version that is not a release's": {version: "2026.12.07"},
+		"a Markdown file outside mds/":      {body: `{{markdown "../templates/layout.html"}}`},
+		"an example outside docs/examples/": {body: `{{example "../site/mds/intro.md"}}`},
+		"a script under static/":            {extra: map[string]string{"site/static/landing/a.js": "// a"}},
+		"a sheet that closes its own style": {extra: map[string]string{"site/static/landing/c.css": "/* </style> */"}},
+		"no Guide for the spec page":        {noGuide: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := site(t, c.body, c.extra)
@@ -200,8 +251,23 @@ func TestTheVersionLinksTheLatestRelease(t *testing.T) {
 	for _, version := range []string{"", "2026.12.7"} {
 		o := site(t, "{{.ReleaseURL}}", nil)
 		o.Version = version
-		if got, want := landing(t, o), "<style>/* shared */\n/* a */\n/* b */\n</style>"+Repo+"/releases/latest<script>// shared\n// a\n</script>"; got != want {
-			t.Errorf("the build %q gives %q, want %q", version, got, want)
+		if got, want := landing(t, o), "<style>"+landingStyle()+"</style>"+Repo+"/releases/latest"+github+"<script>"+landingScript(t)+"</script>"; got != want {
+			t.Errorf("the build %q gives %.300q, want %.300q", version, got, want)
+		}
+	}
+}
+
+// The site compiles render's shared modules with its own scripts, for their
+// types, and carries render's copy of them: the two must be the same code,
+// as they are while both tsconfigs compile them alike.
+func TestThePagesCarryTheSharedModulesTheSiteCompiles(t *testing.T) {
+	for _, name := range sharedScripts {
+		b, err := os.ReadFile(filepath.Join(builtDir, "looprail", "internal", "front", "ts", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != render.SharedScript(name) {
+			t.Errorf("site/ts compiles %s to other code than render's", name)
 		}
 	}
 }
