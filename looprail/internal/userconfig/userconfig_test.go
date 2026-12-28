@@ -757,7 +757,7 @@ func TestInstallSettingsAndValidation(t *testing.T) {
 			t.Errorf("%q: err = %v, want %q", tc.spec, err, tc.want)
 		}
 		if err != nil && tc.spec != "claude:full,claude:mcp" {
-			for _, id := range []string{"claude", "codex", "grok", "goose", "pi"} {
+			for _, id := range []string{"claude", "codex", "grok", "goose", "pi", "opencode"} {
 				if !strings.Contains(err.Error(), id) {
 					t.Errorf("%q: err %q does not list harness %q", tc.spec, err.Error(), id)
 				}

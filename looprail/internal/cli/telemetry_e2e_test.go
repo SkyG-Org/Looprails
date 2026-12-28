@@ -657,14 +657,14 @@ func telemetrySession(t *testing.T, project string, home bool) {
 func hermeticHarnesses(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
-	for _, name := range []string{"grok", "pi"} {
+	for _, name := range []string{"grok", "pi", "opencode"} {
 		writeFile(t, filepath.Join(bin, name), "#!/bin/sh\n")
 		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", bin)
-	for _, name := range []string{"CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR"} {
+	for _, name := range []string{"CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME"} {
 		t.Setenv(name, "")
 	}
 }
@@ -683,7 +683,7 @@ func TestASessionQueuesNoContent(t *testing.T) {
 	}
 	leaks := []string{
 		project, home, "zebraproject", "zebraloop", "zebrawrite", "zebracheck", "zebrarundir",
-		"inputvalue42", "zebrapagename42", "nosuchcommand", "nosuchflag", "Claude Code", "Codex", "Grok",
+		"inputvalue42", "zebrapagename42", "nosuchcommand", "nosuchflag", "Claude Code", "Codex", "Grok", "OpenCode",
 	}
 	if u, err := osuser.Current(); err == nil {
 		leaks = append(leaks, u.Username)
