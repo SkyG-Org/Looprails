@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
+	nethtml "golang.org/x/net/html"
 )
 
 func TestTheBuildWritesTheFourPagesTheSitemapAndNothingElse(t *testing.T) {
@@ -264,6 +265,35 @@ func TestTwoBuildsGiveTheSameBytes(t *testing.T) {
 		}
 		if !bytes.Equal(x, y) {
 			t.Errorf("%s differs between two builds", name)
+		}
+	}
+}
+
+// No two elements of a page share an id, as the HTML validator the site's
+// workflow runs requires: a heading of a file in site/mds lands on the page
+// beside the template's own ids.
+func TestNoPageRepeatsAnID(t *testing.T) {
+	t.Parallel()
+	out := Build(t, "")
+	for _, name := range Pages {
+		doc, err := nethtml.Parse(strings.NewReader(Page(t, out, name)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		seen := map[string]bool{}
+		for n := range doc.Descendants() {
+			if n.Type != nethtml.ElementNode {
+				continue
+			}
+			for _, a := range n.Attr {
+				if a.Namespace != "" || a.Key != "id" {
+					continue
+				}
+				if seen[a.Val] {
+					t.Errorf("%s has more than one id %q", name, a.Val)
+				}
+				seen[a.Val] = true
+			}
 		}
 	}
 }
