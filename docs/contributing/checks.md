@@ -75,7 +75,7 @@ It compares the checkout with its merge-base with origin/main, and passes on mai
 
 - It type-checks and lints the pages' TypeScript, with the rules in `looprail/internal/front/lint/README.md`.
 - It drives the Expert page, the Simple page and the live page in headless Chromium, against faked and recorded runs.
-- `TestPageModulesInNode` runs the pure modules. `TestLiveComponents`, `TestSimpleComponents`, `TestLineComponents` and `TestRowComponents` run the [component tests](../../looprail/internal/front/ts/README.md#component-tests) in Node with jsdom.
+- `TestPageModulesInNode` runs the pure modules. `TestLiveComponents`, `TestSimpleComponents`, `TestLineComponents`, `TestRowComponents` and `TestShellComponents` run the [component tests](../../looprail/internal/front/ts/README.md#component-tests) in Node with jsdom.
 - The dev shell sets `LOOPRAIL_PAGE_MODULES` and `LOOPRAIL_NODE_TYPES` from `nix/dev/page-tests/package-lock.json`. An unset path skips component tests, the unit tests that run in jsdom (the `*.test.ts` that call `loadWindow`) or the `tsconfig.test.json` unit-test type check locally, and fails them in CI. A path with missing modules or declarations fails in either case.
 - It builds the site and checks every page, as [The website](site.md#how-it-is-checked) says.
 - A missing `tsc`, `biome` or `node` skips its tests, or fails them when `CI` is set.

@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "types": [],
+    "rootDir": "../../..",
+    "noEmit": true,
+    "newLine": "lf",
+    "removeComments": true,
+    "noEmitOnError": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": [
+    "**/*.ts",
+    "../../../ts/testkit/**/*.ts",
+    "../../assets/gen/common/escape.d.ts",
+    "../../assets/gen/common/markup.d.ts",
+    "../../assets/gen/common/kit.d.ts",
+    "../../assets/gen/common/theme.d.ts",
+    "../../assets/gen/linemap/**/*.ts"
+  ]
+}

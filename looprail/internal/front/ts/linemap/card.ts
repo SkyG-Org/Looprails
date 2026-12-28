@@ -117,7 +117,7 @@ namespace looprail.linemap.card {
     '<button type="button" class="sk" data-state="' + esc(k) + '" data-role="state" title="Open the State page at state.' + esc(k) + '"><code>state.' + esc(k) + '</code></button>';
 
   // K1: close is the sheet's sticky Close bar, which the panel hides.
-  const close = '<button class="lm-btn sheet-x" type="button" data-close aria-label="Close"><span aria-hidden="true">Close</span><span aria-hidden="true">✕</span></button>';
+  const close = '<button class="lmap-btn sheet-x" type="button" data-close aria-label="Close"><span aria-hidden="true">Close</span><span aria-hidden="true">✕</span></button>';
 
   // K2: crumbs are the looprails the stop sits in: the root's name, each
   // step dived through, then the stop, which is the current place.
@@ -545,7 +545,7 @@ namespace looprail.linemap.card {
     const sel = app().current().sel;
     if (!sel) return;
     app().select(sel, { still: true });
-    document.querySelector<HTMLElement>('#lm-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('#lmap-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
   }
 
   let listening = false;
@@ -560,11 +560,11 @@ namespace looprail.linemap.card {
     document.addEventListener('click', (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || !(e.target instanceof Element)) return;
       const t = e.target;
-      if (t.closest('#lm-scrim') || t.closest('#lm-insp [data-close]')) {
+      if (t.closest('#lmap-scrim') || t.closest('#lmap-insp [data-close]')) {
         shut();
         return;
       }
-      if (!t.closest('#lm-insp')) return;
+      if (!t.closest('#lmap-insp')) return;
       let el: HTMLElement | null;
       if ((el = t.closest<HTMLElement>('[data-role="view"][data-view]'))) {
         app().setView(el.dataset.view === 'toml' ? 'toml' : 'card');

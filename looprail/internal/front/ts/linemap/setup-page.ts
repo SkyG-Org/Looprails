@@ -54,7 +54,7 @@ namespace looprail.linemap.setupPage {
   // U1: head is the page's heading and what it is about.
   function head(f: FileDef): string {
     return (
-      '<div class="lm-phead" data-head="setup"><h2>Setup</h2><p>What <b>' +
+      '<div class="lmap-phead" data-head="setup"><h2>Setup</h2><p>What <b>' +
       esc(f.name) +
       '</b>, <code>' +
       esc(words.base(f.path)) +
@@ -411,13 +411,9 @@ namespace looprail.linemap.setupPage {
     return group('Environment and secrets', '<p class="from">' + intro + '</p>' + groups + below, 'env', true);
   }
 
-  // U1: draw writes the Setup page of the looprail shown into host: the
+  // U1: page is the Setup page of f, the looprail of d at place: the
   // folder's chooser, the heading, and the blocks.
-  export function draw(host: HTMLElement): void {
-    listen();
-    const d = data.doc();
-    const place = app().current();
-    const f = app().shown();
+  export function page(d: Definition, place: Place, f: FileDef | null): string {
     const body = f
       ? head(f) +
         '<div class="groups">' +
@@ -433,7 +429,13 @@ namespace looprail.linemap.setupPage {
         otherTables(f) +
         '</div>'
       : '';
-    looprail.markup.put(host, '<div class="lm-pg lm-setup">' + chooser(d, place) + body + '</div>');
+    return '<div class="lmap-pg lmap-setup">' + chooser(d, place) + body + '</div>';
+  }
+
+  // draw writes the Setup page of the looprail shown into host.
+  export function draw(host: HTMLElement): void {
+    listen();
+    looprail.markup.put(host, page(data.doc(), app().current(), app().shown()));
   }
 
   let listening = false;
@@ -447,7 +449,7 @@ namespace looprail.linemap.setupPage {
     document.addEventListener('click', (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !(e.target instanceof Element)) return;
       const t = e.target;
-      if (!t.closest('#lm-page-setup')) return;
+      if (!t.closest('#lmap-page-setup')) return;
       let el: HTMLElement | null;
       if (marks.followStep(e, t)) return;
       if ((el = t.closest<HTMLElement>('a.bl[data-block]'))) {
