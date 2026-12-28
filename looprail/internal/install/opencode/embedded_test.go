@@ -308,10 +308,12 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
 	if (method === "getRun") throw new Error("no such run");
 	return { ok: true };
 };
-const { call, quiet } = calls(invoke, (m) => toasts.push(m));
+// The panel takes the calls whole, as src/tui-embedded.tsx hands it the
+// PanelApi that src/tui.tsx makes of them.
+const rpc = calls(invoke, (m) => toasts.push(m));
 let rows = 0;
 let note = "";
-const panel = new PtyPanel(call, quiet, { rows: (r) => (rows = r.length), note: (n) => (note = n) });
+const panel = new PtyPanel(rpc, { rows: (r) => (rows = r.length), note: (n) => (note = n) });
 const fail = () => Promise.reject(new Error("server down"));
 const sent = async (data: string) => {
 	await new Promise((r) => setTimeout(r, 0));
@@ -325,7 +327,8 @@ for (let i = 0; i < 3; i++) await panel.renew();
 out.failedKeeps = [toasts.length, panel.ptyId, note];
 await panel.renew();
 out.renewed = [log.at(-1), panel.ptyId];
-await call("getRun", { runId: "wf-1" });
+await rpc.call("getRun", { runId: "wf-1" });
+await rpc.quiet("getRun", { runId: "wf-1" });
 out.personToasts = [...toasts];
 panel.key({ name: "a" });
 out.sentBefore = await sent("a");

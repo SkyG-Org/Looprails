@@ -33,7 +33,7 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 	// area is the box the screen draws in, once the host made it: the key
 	// layer is made then, so it holds only while that box has the focus.
 	const [area, setArea] = createSignal<Area | undefined>(undefined);
-	const panel = new PtyPanel(api.call, api.quiet, { rows: setScreen, note: setNote });
+	const panel = new PtyPanel(api, { rows: setScreen, note: setNote });
 
 	const offFrame = api.rpc.events.on("pty.frame", (e: unknown) => panel.frame(dataOf(e) as unknown as PtyFrame));
 	const offClosed = api.rpc.events.on("pty.closed", (e: unknown) => {

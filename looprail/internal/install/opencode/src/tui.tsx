@@ -17,7 +17,7 @@ import { createSignal, For, Show } from "solid-js";
 import { type FormField, formFields, formId, formTitle, payloadOf } from "./forms.ts";
 import { LooprailRpc } from "./rpc.ts";
 import { duration, footerText, isLive, type PendingRequest, type RunDetail, type RunSummary, tokensOf, tokenText } from "./state.ts";
-import { type Call, calls } from "./views.ts";
+import { type Calls, calls } from "./views.ts";
 
 export const PANEL = "looprail.panel";
 
@@ -74,13 +74,11 @@ export type TuiContext = {
 };
 
 // PanelApi is what setupLooprail gives the panel that takes its own place.
-export type PanelApi = {
+// Its call is for what the person does, and shows a failure; its quiet is
+// for what the panel does on its own, and shows none.
+export type PanelApi = Calls & {
 	ctx: TuiContext;
 	rpc: ReturnType<TuiContext["client"]["rpc"]>;
-	// call is for what the person does, and shows a failure; quiet is for
-	// what the panel does on its own, and shows none.
-	call: Call;
-	quiet: Call;
 	runs(): RunDetail[];
 	current(): RunDetail | undefined;
 	// next selects the run after the current one.

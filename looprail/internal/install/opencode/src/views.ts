@@ -19,10 +19,19 @@ export type Call = <T>(method: string, input: unknown) => Promise<T | undefined>
 // call failed.
 export type Invoke = (method: string, input: unknown) => Promise<unknown>;
 
+// Quiet is a Call that shows no failure. Only calls makes one, so a panel
+// cannot keep its views with a call that shows failures, nor show a
+// person's failures with one that hides them: either swap fails to
+// type-check.
+export type Quiet = Call & { readonly quiet: true };
+
+// Calls is a panel's two calls of the server part's RPC.
+export type Calls = { call: Call; quiet: Quiet };
+
 // calls gives two calls of invoke: call shows each failure with fail, for
 // what a person asked for, and quiet shows none, for what a panel does on
 // its own, as keeping its views: a failed keepViews says nothing of them.
-export function calls(invoke: Invoke, fail: (message: string) => void): { call: Call; quiet: Call } {
+export function calls(invoke: Invoke, fail: (message: string) => void): Calls {
 	const make =
 		(show: boolean): Call =>
 		async <T>(method: string, input: unknown): Promise<T | undefined> => {
@@ -33,7 +42,7 @@ export function calls(invoke: Invoke, fail: (message: string) => void): { call: 
 				return undefined;
 			}
 		};
-	return { call: make(true), quiet: make(false) };
+	return { call: make(true), quiet: Object.assign(make(false), { quiet: true as const }) };
 }
 
 // PtyScreen is what a PtyFollower draws on: the screen's rows, and the end
@@ -140,8 +149,8 @@ export type PanelText = { rows(rows: PtyRow[]): void; note(text: string): void }
 
 // PtyPanel is the TUI panel's terminal of the selected run: it opens it,
 // sends it the panel's keys and size, and, once it ended or the server no
-// longer holds it, says so and opens a new one on Enter. call is for what
-// the person does, quiet for keeping the terminal.
+// longer holds it, says so and opens a new one on Enter. rpc's call is for
+// what the person does, its quiet for keeping the terminal.
 export class PtyPanel {
 	// runId is the run it shows, "" for none.
 	runId = "";
@@ -150,14 +159,14 @@ export class PtyPanel {
 	private sent: Promise<unknown> = Promise.resolve();
 	private readonly pty: PtyFollower;
 	private readonly call: Call;
-	private readonly quiet: Call;
+	private readonly quiet: Quiet;
 	private readonly text: PanelText;
 
-	constructor(call: Call, quiet: Call, text: PanelText) {
-		this.call = call;
-		this.quiet = quiet;
+	constructor(rpc: Calls, text: PanelText) {
+		this.call = rpc.call;
+		this.quiet = rpc.quiet;
 		this.text = text;
-		this.pty = new PtyFollower(call, {
+		this.pty = new PtyFollower(rpc.call, {
 			rows: (rows) => text.rows(rows),
 			ended: (exitCode) => text.note(`looprail runs status ${this.runId} ended (exit ${exitCode}). [Enter] Open it again`),
 		});
