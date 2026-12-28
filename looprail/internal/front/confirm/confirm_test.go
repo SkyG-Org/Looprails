@@ -190,7 +190,7 @@ func TestAnArrayAndAnObjectAreShownAndEnteredAsJSON(t *testing.T) {
 }
 
 // limitCase is a case of testdata/limits.json, which the page's
-// live-confirm.test.ts runs through limitProblem too.
+// live-confirm-model.test.ts runs through limitProblem too.
 type limitCase struct {
 	Text   string `json:"text"`
 	Capped bool   `json:"capped"`
