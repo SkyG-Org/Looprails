@@ -68,9 +68,9 @@ type Followed = {
 	started?: string;
 };
 
-// ranAgain says the run old saw end was resumed since: the start of its
+// resumedSince says the run old saw end was resumed since: the start of its
 // latest session, current, is not the one old saw end.
-function ranAgain(old: Followed, current: string | undefined): boolean {
+function resumedSince(old: Followed, current: string | undefined): boolean {
 	return old.run.exit !== undefined && old.started !== undefined && current !== undefined && current !== old.started;
 }
 
@@ -160,7 +160,7 @@ export class Runs {
 			// The process that follows the run is its latest session's, and
 			// the list's start is that session's.
 			if (f && (!f.exited || f.started === undefined)) f.started = row.started;
-			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || ranAgain(f, row.started)) && Date.now() >= f.recheckAt) {
+			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || resumedSince(f, row.started)) && Date.now() >= f.recheckAt) {
 				// It died, or it ended and is live again or ran again since,
 				// and the list may know better: what the check finds reaches
 				// the panels.
@@ -370,7 +370,7 @@ export class Runs {
 				...probe.run.pending.filter((p) => !was.has(p.id)).map((p): Change => ({ type: "opened", request: p })),
 			];
 			const last = held.filter((c) => c.type === "ended").pop();
-			const ended = last && probe.run.exit !== undefined && (old.run.exit === undefined || ranAgain(old, probe.started)) ? [last] : [];
+			const ended = last && probe.run.exit !== undefined && (old.run.exit === undefined || resumedSince(old, probe.started)) ? [last] : [];
 			if (!probe.exited || requests.length > 0 || ended.length > 0 || JSON.stringify(summarize(old.run)) !== JSON.stringify(summarize(probe.run))) {
 				this.dispatch(probe, [{ type: "updated" }, ...requests, ...ended]);
 			}
