@@ -25,7 +25,9 @@ The pages build their HTML as strings, and a lint cannot tell an escaped string 
 
 It catches the sink by its name, `el.innerHTML`, by its name quoted in brackets, `el['innerHTML']` or ``el[`innerHTML`]``, and after optional chaining, `el?.insertAdjacentHTML(…)`. A key in brackets that is not a quoted name, `el[k]`, is not caught: the lint cannot know what `k` holds. `document.write` and `document.writeln` are errors whatever they write.
 
-A script that builds its elements with `looprail.dom`, `ts/common/dom.ts`, writes no markup: `el` and `frag` make nodes, and set text and attributes as they are, so they need no row here. A string a script built crosses into the page through one place, `ts/common/markup.ts`: `looprail.markup.put(el, html)` sets an element's content, and `looprail.markup.add(el, where, html)` inserts at `where`, as `insertAdjacentHTML` does. It is the one file `biome.json` leaves out of the plugin's `includes`, and it escapes nothing: each caller escapes what it passes, or passes HTML a server or markdown-it rendered.
+A script that builds its elements with `looprail.dom`, `ts/common/dom.ts`, writes no markup: `el` and `frag` make nodes, and set text and attributes as they are, so they need no row here.
+
+A string a script built crosses into the page through one place, `ts/common/markup.ts`: `looprail.markup.put(el, html)` sets an element's content, and `looprail.markup.add(el, where, html)` inserts at `where`, as `insertAdjacentHTML` does. It is the one file `biome.json` leaves out of the plugin's `includes`, and it escapes nothing: each caller escapes what it passes, or passes HTML a server or markdown-it rendered.
 
 Each script that calls it is a row below, with the number of its calls and why its HTML is safe. `TestEveryMarkupCallIsARowOfTheLintReadme` in `render/tslint_test.go` holds the rows to `markupCalls` there and to the calls in the sources, so a new call fails until someone has read it and added it to both. A script calls the helpers by name, `looprail.markup.put(`, never through an alias, so that each call is counted.
 
