@@ -84,3 +84,30 @@ func TestThePageCarriesTheSharedModulesItCompiles(t *testing.T) {
 		}
 	}
 }
+
+// topLevel is a declaration at the top of a compiled script, which the
+// browser puts on window.
+var topLevel = regexp.MustCompile(`(?m)^(?:var|let|const|function|class)\s+([\w$]+)`)
+
+// The page's own scripts, model.js and page.js, define no global but the
+// root, looprail: each puts what it shares under looprail.simple, so no
+// name of theirs is on window. The check finds a script that declares one.
+func TestTheSimpleScriptsDefineNoGlobalButTheRoot(t *testing.T) {
+	for _, name := range scripts {
+		js := built(name)
+		for _, m := range topLevel.FindAllStringSubmatch(js, -1) {
+			if m[1] != "looprail" {
+				t.Errorf("%s declares the global %s", name, m[1])
+			}
+		}
+		if !strings.Contains(js, "var looprail;") || !strings.Contains(js, "(simple = looprail.simple || (looprail.simple = {}))") {
+			t.Errorf("%s adds nothing to looprail.simple", name)
+		}
+	}
+	if m := topLevel.FindStringSubmatch("var looprail;\nfunction start() {}\n"); m == nil || m[1] != "looprail" {
+		t.Error("the check finds no declaration")
+	}
+	if got := topLevel.FindAllStringSubmatch("var looprail;\nconst shown = {};\n", -1); len(got) != 2 || got[1][1] != "shown" {
+		t.Errorf("the check passes a script that declares shown: %v", got)
+	}
+}

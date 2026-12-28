@@ -7,8 +7,10 @@
 <link rel="icon" href="{{ .Favicon }}" data-favicon>
 <script>{{ .ThemeHead }}</script>
 <style>{{ .Tokens }}</style>
+<style>{{ .BaseCSS }}</style>
 <style>{{ .JSONCSS }}</style>
 <style>{{ .HeaderCSS }}</style>
+<style>{{ .DetailCSS }}</style>
 <style>{{ .LiveCSS }}</style>
 <style>{{ .CSS }}</style>
 </head>
@@ -132,7 +134,7 @@
 {{- end }}
 {{- define "tiles" }}
 {{ if .Cells }}<div class="cellstrip">{{ range .Cells }}{{ if .Href }}<a class="c {{ .Class }}{{ if .Current }} sel{{ end }}" href="{{ .Href }}" data-pin title="{{ .Title }}" aria-label="{{ .Name }}, {{ .Words }}: pin and open its steps"{{ if .Current }} aria-current="true"{{ end }}></a>{{ else }}<span class="c {{ .Class }}" title="{{ .Title }}"><span class="sr">{{ .Title }}</span></span>{{ end }}{{ end }}</div>{{ end }}
-{{ if .Tiles }}<div class="tiles">{{ range .Tiles }}{{ if .Href }}<a class="tile {{ .Class }}{{ if .Selected }} sel{{ end }}" href="{{ .Href }}" data-pin data-loop="{{ .Loop }}" aria-label="{{ .Name }}, {{ .Words }}: pin and open its steps"{{ if .Current }} aria-current="true"{{ end }} title="{{ .Title }}">{{ else }}<span class="tile {{ .Class }}{{ if .Selected }} sel{{ end }}" title="{{ .Title }}">{{ end }}<span class="tl1">{{ .Label }}{{ with .Back }}<span class="lp" title="sent back">{{ . }}</span>{{ end }}</span>{{ if .Dots }}<span class="pd">{{ range .Dots }}<i class="{{ .Class }}"></i>{{ end }}</span>{{ end }}<span class="mut">{{ .Sub }}</span>{{ if .Href }}</a>{{ else }}</span>{{ end }}{{ end }}</div>{{ end }}
+{{ if .Tiles }}<div class="tiles">{{ range .Tiles }}{{ if .Href }}<a class="tile {{ .Class }}{{ if .Selected }} sel{{ end }}" href="{{ .Href }}" data-pin data-loop="{{ .Loop }}" aria-label="{{ .Name }}, {{ .Words }}: pin and open its steps"{{ if .Current }} aria-current="true"{{ end }} title="{{ .Title }}">{{ else }}<span class="tile {{ .Class }}{{ if .Selected }} sel{{ end }}" title="{{ .Title }}">{{ end }}<span class="tl1">{{ .Label }}{{ with .Back }}<span class="tlback" title="sent back">{{ . }}</span>{{ end }}</span>{{ if .Dots }}<span class="pd">{{ range .Dots }}<i class="{{ .Class }}"></i>{{ end }}</span>{{ end }}<span class="mut">{{ .Sub }}</span>{{ if .Href }}</a>{{ else }}</span>{{ end }}{{ end }}</div>{{ end }}
 {{- end }}
 {{- define "details" }}{{ with .Details }}
 <details class="layer rundetails" id="run-details" data-keep="details">
