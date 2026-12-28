@@ -185,9 +185,9 @@ export class PtyPanel {
 		this.pty.closed(ptyId, exitCode);
 	}
 
-	// show shows runId, or none.
+	// show shows runId, or, with none, says the project has no runs.
 	async show(runId: string | undefined): Promise<void> {
-		if ((runId ?? "") === this.runId) return;
+		if (runId === this.runId) return;
 		if (runId) return this.open(runId);
 		this.pty.close();
 		this.runId = "";

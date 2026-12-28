@@ -284,15 +284,16 @@ console.log(JSON.stringify(out));
 }
 
 // TestTerminalPanelRecoversItsTerminal drives src/views.ts's PtyPanel
-// under node against a stand-in RPC: three failed keeps show no toast and
+// under node against a stand-in RPC: with no run it says the project has
+// none; three failed keeps show no toast and
 // keep the terminal, and the next keep renews it; a person's failed call
 // shows one; a keep that no longer names the terminal clears the screen,
 // says it is disconnected and sends it no more keys; Enter opens a new
 // terminal of the run, which takes the keys; and a late keep of an earlier
 // terminal, or a late failed open of an earlier run, leaves the terminal
-// selected since alone.
+// selected since alone, and renew hands gone no view held no more.
 func TestTerminalPanelRecoversItsTerminal(t *testing.T) {
-	got := drive(t, `import { calls, PtyPanel } from `+module(t, "src/views.ts")+`;
+	got := drive(t, `import { calls, PtyPanel, renew } from `+module(t, "src/views.ts")+`;
 const log: string[] = [];
 const toasts: string[] = [];
 // plans holds, for a method, how its next calls answer, before the
@@ -311,6 +312,7 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
 // The panel takes the calls whole, as src/tui-embedded.tsx hands it the
 // PanelApi that src/tui.tsx makes of them.
 const rpc = calls(invoke, (m) => toasts.push(m));
+const { quiet } = rpc;
 let rows = 0;
 let note = "";
 const panel = new PtyPanel(rpc, { rows: (r) => (rows = r.length), note: (n) => (note = n) });
@@ -320,6 +322,8 @@ const sent = async (data: string) => {
 	return log.filter((l) => l.startsWith("sendTuiPtyInput") && l.includes(JSON.stringify(data))).map((l) => JSON.parse(l.slice(l.indexOf(" ") + 1)).ptyId);
 };
 const out: Record<string, unknown> = {};
+await panel.show(undefined);
+out.none = note;
 await panel.show("wf-1");
 out.first = [panel.ptyId, rows, note];
 plans.keepViews = [fail, fail, fail];
@@ -350,8 +354,19 @@ const late = panel.renew();
 await panel.show("wf-2");
 release();
 await late;
-panel.lost("pty-2");
 out.lateKeep = [panel.ptyId, note];
+// renew itself drops a late answer for a view held no more, whatever gone
+// does with it.
+let releaseKeep = () => {};
+const keepGate = new Promise<void>((r) => (releaseKeep = r));
+plans.keepViews = [() => keepGate.then(() => ({ open: [] }))];
+let held = ["view-1"];
+const gone: string[] = [];
+const lateRenew = renew(quiet, () => held, (id) => gone.push(id));
+held = ["view-2"];
+releaseKeep();
+await lateRenew;
+out.lateGone = gone;
 let releaseOpen = () => {};
 const openGate = new Promise<void>((r) => (releaseOpen = r));
 plans.openTuiPty = [() => openGate.then(fail)];
@@ -363,6 +378,7 @@ out.lateOpen = [panel.runId, panel.ptyId, note];
 console.log(JSON.stringify(out));
 `)
 	want := map[string]any{
+		"none":         "No looprail runs in this project. /looprail-start starts one.",
 		"first":        []any{"pty-1", 1.0, ""},
 		"failedKeeps":  []any{0.0, "pty-1", ""},
 		"renewed":      []any{`keepViews {"ids":["pty-1"]}`, "pty-1"},
@@ -375,6 +391,7 @@ console.log(JSON.stringify(out));
 		"reopened":     []any{`openTuiPty {"runId":"wf-1","cols":80,"rows":24}`, "pty-2", ""},
 		"sentAgain":    []any{"pty-2"},
 		"lateKeep":     []any{"pty-3", ""},
+		"lateGone":     []any{},
 		"lateOpen":     []any{"wf-4", "pty-4", ""},
 	}
 	for k, w := range want {
