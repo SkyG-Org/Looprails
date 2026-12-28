@@ -39,10 +39,10 @@ func init() {
 		conflicts: [][]string{{"json", "watch", "web", "std"}},
 		requires:  map[string][]string{"addr": {"web"}},
 		exits: []exitCode{
-			{0, "Printed the run, or with --watch or --web, the run passed."},
+			{0, "Printed the run, or with --watch or --web, the run passed, or a person left the terminal UI with q."},
 			{1, "With --watch, --web or --std, the run failed or its process died."},
 			{2, "The invocation was wrong, or the run folder could not be read."},
-			{130, "Ctrl-C or a hang-up stopped watching, or with --std stdin ended. The run goes on."},
+			{130, "Ctrl-C or SIGINT, SIGTERM or a hang-up stopped the terminal UI, --watch or --web, or with --std stdin ended. The run goes on."},
 		},
 		output:  outputOf[statusReport],
 		aliases: []alias{{path: "status", until: "2027-06-04"}},
@@ -99,9 +99,10 @@ func statusRun(c *call, h webHooks) int {
 	if !ok {
 		return 2
 	}
-	if o.web || !o.std && !o.watch && !o.asJSON {
+	if !o.std && !o.asJSON {
 		// The terminal or the page's opener going, as when a PTY closes,
-		// detaches as Ctrl-C does: the run goes on.
+		// detaches the terminal UI, --watch or --web as Ctrl-C does: the
+		// run goes on.
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, syscall.SIGHUP)
 		defer stop()

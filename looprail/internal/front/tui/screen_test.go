@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
@@ -132,25 +131,19 @@ func TestStepRowsNestAStepUnderTheLooprailStepThatRunsIt(t *testing.T) {
 	}
 }
 
-// TestFollowShowsALiveRunAndLeavingLeavesItRunning leaves with q, and with
-// the SIGINT a process that closes the screen's PTY sends, which the
-// program catches as an interrupt: "!" stands in for it here.
+// TestFollowShowsALiveRunAndLeavingLeavesItRunning leaves with q, with
+// Ctrl-C, and with the end of ctx, which a signal or the hang-up of the
+// screen's PTY gives: "cancel" ends it. Only q leaves unstopped.
 func TestFollowShowsALiveRunAndLeavingLeavesItRunning(t *testing.T) {
-	interrupt := tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-		if k, ok := msg.(tea.KeyMsg); ok && k.String() == "!" {
-			return tea.InterruptMsg{}
-		}
-		return msg
-	})
-	for _, leave := range []string{"q", "!"} {
+	for _, leave := range []string{"q", "\x03", "cancel"} {
 		t.Run(leave, func(t *testing.T) {
 			t.Parallel()
-			followAndLeave(t, leave, interrupt)
+			followAndLeave(t, leave)
 		})
 	}
 }
 
-func followAndLeave(t *testing.T, leave string, opt tea.ProgramOption) {
+func followAndLeave(t *testing.T, leave string) {
 	dir := t.TempDir()
 	claim, err := rundir.ClaimRun(dir)
 	if err != nil {
@@ -179,10 +172,12 @@ func followAndLeave(t *testing.T, leave string, opt tea.ProgramOption) {
 		err error
 	}
 	done := make(chan result, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	go func() {
-		f, err := follow(t.Context(), dir, panes, "test", func(ctx context.Context, dir string, front attach.Front) error {
+		f, err := follow(ctx, dir, panes, "test", func(ctx context.Context, dir string, front attach.Front) error {
 			return attach.Attach(ctx, dir, front)
-		}, append(teaIO(in, out), opt)...)
+		}, teaIO(in, out)...)
 		done <- result{f, err}
 	}()
 	waitfor.WaitFor(t, "the running plan step", func() bool { return out.shows("running     plan") })
@@ -190,13 +185,15 @@ func followAndLeave(t *testing.T, leave string, opt tea.ProgramOption) {
 		t.Fatal(err)
 	}
 	waitfor.WaitFor(t, "the passed plan step", func() bool { return out.shows("passed      plan") })
-	if _, err := typed.Write([]byte(leave)); err != nil {
+	if leave == "cancel" {
+		cancel()
+	} else if _, err := typed.Write([]byte(leave)); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case r := <-done:
-		if r.err != nil || !r.f.Left || r.f.Exit != nil {
-			t.Errorf("follow gave %+v, %v; want a person who left a run that goes on", r.f, r.err)
+		if r.err != nil || !r.f.Left || r.f.Exit != nil || r.f.Stopped != (leave != "q") {
+			t.Errorf("follow gave %+v, %v; want a person who left a run that goes on, stopped unless by q", r.f, r.err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("%s did not leave the screen", leave)
