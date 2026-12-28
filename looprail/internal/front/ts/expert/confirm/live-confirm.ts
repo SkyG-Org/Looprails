@@ -49,13 +49,16 @@
 //                  such as Copy's, which is never kept.
 //   submit(c)      Presses Start.
 //   command(c)     The command line of the choices.
-//   limitProblem(text, capped)
-//                  What is wrong with a limit's text, or ''.
 //   first(c)       Where focus goes when the modal opens: Start, when it
 //                  answers, else null.
 //   key(c, e)      Hears a key pressed in the modal while it shows c, before
 //                  the shell: Enter in a line, or Ctrl or Cmd with Enter in
 //                  a box, presses Start. Answers true when it took the key.
+//
+// What it decides with no page under it, the text of each field, what is
+// wrong with it, what the summary says, the command line and what Start and
+// Cancel post, is live-confirm-model.js's, which loads before it. It builds
+// its elements with looprail.dom, through looprail.answer.el.
 namespace looprail.confirm {
   // Asked is the request c live-requests.js gives, with what this script
   // keeps on it: view, the parts it draws, and cf, what they hold.
@@ -108,24 +111,11 @@ namespace looprail.confirm {
     change: HTMLButtonElement | null;
   }
 
-  // Conf is the rest of the review, which an inputs request has none of.
-  type Conf = Partial<Omit<LooprailConfirmView, 'inputs'>>;
-
-  // ConfirmPost is what Start or Cancel posts to answer a confirm request,
-  // as confirmPost in web/confirm.go reads it. A model is its row, or null
-  // for the agent's models in order; Cancel sends start alone.
-  interface ConfirmPost {
-    start: boolean;
-    inputs?: Record<string, string>;
-    models?: Record<string, number | null>;
-    limits?: Record<string, string>;
-    kinds?: Record<string, string>;
-  }
-
-  // InputsPost is what Start or Cancel posts to answer an inputs request.
-  type InputsPost = { values: Record<string, string> } | { cancel: true };
-
-  type Answer = { confirm: ConfirmPost } | InputsPost;
+  type Conf = looprail.confirmModel.Conf;
+  type Answer = looprail.confirmModel.Answer;
+  type SectionKey = looprail.confirmModel.SectionKey;
+  const M = looprail.confirmModel;
+  const { modelsOf, limitOf, kindOf, sectionOf, limitSource, capped, inputsOf, confOf, initial } = M;
 
   // Kept is what a request keeps across redraws: the text of each edited
   // field and the errors that show, those beside a field and those in the
@@ -135,8 +125,6 @@ namespace looprail.confirm {
     errors: LooprailFieldError[] | null;
   }
 
-  type SectionKey = 'inputs' | 'models' | 'limits';
-
   const page: { live?: typeof looprail.live } = looprail;
   const live = page.live;
   let seq = 0;
@@ -144,11 +132,6 @@ namespace looprail.confirm {
   // kept holds, by request id, the text of each edited field and the
   // errors that show.
   const kept: Record<string, Kept> = {};
-  const SECTIONS: { key: SectionKey; title: string }[] = [
-    { key: 'inputs', title: 'Inputs' },
-    { key: 'models', title: 'Models' },
-    { key: 'limits', title: 'Limits' },
-  ];
 
   const req = looprail.answer;
   const el = req.el;
@@ -157,135 +140,6 @@ namespace looprail.confirm {
   function keptOf(id: string): Kept {
     if (!kept[id]) kept[id] = { values: {}, errors: null };
     return kept[id];
-  }
-
-  // The names of the fields, as the run's bad input errors give them.
-  function modelsOf(agent: string): string {
-    return 'models.' + agent;
-  }
-  function limitOf(key: string): string {
-    return 'limits.' + key;
-  }
-  function kindOf(key: string): string {
-    return 'kinds.' + key;
-  }
-  function isLimit(name: string): boolean {
-    return name.indexOf('limits.') === 0 || name.indexOf('kinds.') === 0;
-  }
-
-  function sectionOf(field: string): SectionKey {
-    if (field.indexOf('models.') === 0) return 'models';
-    if (isLimit(field)) return 'limits';
-    return 'inputs';
-  }
-
-  function limitSource(l: LooprailConfirmLimit): string {
-    return l.source === 'default' ? 'built in' : sourceWords(l.source);
-  }
-
-  function limitWords(n: number | undefined): string {
-    return n ? String(n) : '';
-  }
-
-  function capped(l: LooprailConfirmLimit): boolean {
-    return (l.max ?? 0) > 0;
-  }
-
-  function str(v: unknown): string {
-    return v === undefined || v === null ? '' : String(v);
-  }
-
-  // inputsOf is the inputs of a request, each as the review gives it: an
-  // inputs request's fields carry what was given, which is the value.
-  function inputsOf(r: LooprailRequestView): LooprailConfirmInput[] {
-    if (r.kind !== 'inputs') return r.confirm?.inputs || [];
-    return (r.fields || []).map((f) => {
-      const given = str(f.given);
-      const def = str(f.default);
-      return {
-        name: f.name,
-        schema: f.schema,
-        describe: f.describe,
-        description: f.description,
-        required: !!f.required,
-        default: def,
-        value: given,
-        source: given ? 'given' : def ? 'default' : f.required ? 'required' : '',
-      };
-    });
-  }
-
-  // confOf is the rest of the review: an inputs request has no models and
-  // no limits.
-  function confOf(r: LooprailRequestView): Conf {
-    return r.kind === 'inputs' ? {} : r.confirm || {};
-  }
-
-  // initial is the text of every field as the run showed it, by field.
-  function initial(r: LooprailRequestView, inputs: LooprailConfirmInput[]): Record<string, string> {
-    const v: Record<string, string> = {};
-    const cf = confOf(r);
-    for (const i of inputs) v[i.name] = i.value || '';
-    for (const a of cf.agents || []) v[modelsOf(a.name)] = a.pinned === undefined || a.pinned === null ? '' : String(a.pinned);
-    for (const l of cf.limits || []) v[limitOf(l.key)] = limitWords(l.max);
-    for (const l of cf.kinds || []) v[kindOf(l.key)] = limitWords(l.max);
-    return v;
-  }
-
-  // sourceWords says where an input's value, or a limit's cap, comes from.
-  function sourceWords(source: string): string {
-    switch (source) {
-      case 'given':
-        return 'given';
-      case 'default':
-        return 'default';
-      case 'required':
-        return 'required';
-      case 'file':
-        return 'from the looprail';
-      case 'nested':
-        return 'from a looprail it runs';
-      case 'flag':
-        return 'from the command line';
-      case 'none':
-        return 'not capped';
-    }
-    return '';
-  }
-
-  // problem is what is wrong with a field's text, or ''. Only an empty text of
-  // a required input is the page's to say: what the schema makes of the rest,
-  // minimum, maximum, minLength, maxLength and every other rule, is the
-  // server's, which answers it beside the field before the run starts.
-  function problem(f: LooprailConfirmInput, text: string): string {
-    const t = looprail.kit.schema.only(f.schema, 'string') ? text : text.trim();
-    return !t.trim() && f.required ? 'is required' : '';
-  }
-
-  // MAX_INT is the largest int of the run, Go's int on a 64-bit machine.
-  const MAX_INT = BigInt('9223372036854775807');
-
-  // limitProblem is what is wrong with a limit's text, or '', as the
-  // confirmation's Draft.Check says it: front/confirm/testdata/limits.json
-  // holds both to the same cases. A limit is digits only, with no sign, of at
-  // least 1 and at most the run's largest int, compared as a BigInt.
-  export function limitProblem(text: string, isCapped: boolean): string {
-    const t = text.trim();
-    if (!t) return isCapped ? 'needs a whole number of at least 1' : '';
-    if (!/^\d+$/.test(t) || BigInt(t) < BigInt(1) || BigInt(t) > MAX_INT) return JSON.stringify(t) + ' is not a whole number of at least 1';
-    return '';
-  }
-
-  // quote makes s one word of a POSIX shell, as quoted as it needs.
-  function quote(s: string): string {
-    if (s !== '' && /^[A-Za-z0-9_\-./=:@]+$/.test(s)) return s;
-    return "'" + s.replace(/'/g, "'\\''") + "'";
-  }
-
-  // typed is the JSON of a field's text, as the run reads it, with a
-  // number's digits as typed.
-  function typed(f: LooprailConfirmInput, text: string): string {
-    return looprail.kit.schema.json(f.schema, text);
   }
 
   // form is the parts' state of c, which fill made before anything reads it.
@@ -297,35 +151,7 @@ namespace looprail.confirm {
   // command is the command line that starts the run with the choices of c.
   export function command(c: Asked): string {
     const s = form(c);
-    const cf = confOf(c.r);
-    const v = s.values;
-    const want: string[] = [];
-    // Each input is written as JSON by hand, not through JSON.stringify of
-    // the values, which would rewrite a number past 2^53 or a 1.0.
-    const inputs: string[] = [];
-    for (const f of s.inputs) {
-      const text = v[f.name] || '';
-      if (text.trim() || (looprail.kit.schema.only(f.schema, 'string') && text)) inputs.push(JSON.stringify(f.name) + ':' + typed(f, text));
-    }
-    want.push('looprail', 'run');
-    // An inputs request names no file, and a looprail read from stdin has
-    // none to name: '-' would read stdin again, which the copied command
-    // has nothing on. A placeholder path says what to put there.
-    want.push(c.r.kind === 'inputs' || !cf.file || cf.file === '-' ? 'path/to/looprail.toml' : quote(cf.file));
-    if (inputs.length) want.push(quote('{' + inputs.join(',') + '}'));
-    for (const l of cf.limits || []) {
-      const now = (v[limitOf(l.key)] || '').trim();
-      if (now && (now !== limitWords(l.max) || l.source === 'flag')) want.push('--limit', quote(l.key + '=' + now));
-    }
-    for (const l of cf.kinds || []) {
-      const now = (v[kindOf(l.key)] || '').trim();
-      if (now && (now !== limitWords(l.max) || l.source === 'flag')) want.push('--kind-limit', quote(l.key + '=' + now));
-    }
-    for (const a of cf.agents || []) {
-      const row = v[modelsOf(a.name)];
-      if (a.models.length > 1 && row !== '' && row !== undefined) want.push('--set', quote('@' + a.name), quote('llm=' + row));
-    }
-    return want.join(' ');
+    return M.command(c.r, s.inputs, s.values);
   }
 
   // inputEditor draws the editor of an input from its schema: a menu for a
@@ -603,7 +429,7 @@ namespace looprail.confirm {
     };
     c.cf = s;
     drawHead(c, s, view.head);
-    for (const sec of r.kind === 'inputs' ? SECTIONS.slice(0, 1) : SECTIONS) {
+    for (const sec of M.sections(r)) {
       const node = el('section', 'lrc-sec');
       node.dataset.sec = sec.key;
       const part = section(s, sec.key, sec.title, node);
@@ -638,35 +464,6 @@ namespace looprail.confirm {
     }
   }
 
-  function inputNamed(s: Form, name: string): LooprailConfirmInput | null {
-    return s.inputs.find((f) => f.name === name) || null;
-  }
-
-  // wordsOf is how the summary says what the field name now holds: an input
-  // with no text says its default, which the run uses.
-  function wordsOf(c: Asked, s: Form, name: string): string {
-    const cf = confOf(c.r);
-    const text = s.values[name] || '';
-    if (name.indexOf('models.') === 0) {
-      const a = (cf.agents || []).find((x) => modelsOf(x.name) === name);
-      if (!a) return '';
-      if (a.models.length < 2) return a.models[0] + ' (one model)';
-      return text === '' ? 'Failover: ' + a.models.join(' → ') : 'Pin model: ' + a.models[Number(text)];
-    }
-    if (isLimit(name)) return text.trim() || 'no cap';
-    const f = inputNamed(s, name);
-    if (text === '') return f?.default ? f.default : '—';
-    return text;
-  }
-
-  // tagOf says where an input's text comes from: the default when it has
-  // none, else what the run said.
-  function tagOf(s: Form, name: string): string {
-    const f = inputNamed(s, name);
-    if (!f) return '';
-    return (s.values[name] || '') === '' && f.default ? 'default' : sourceWords(f.source);
-  }
-
   // refresh makes the summary, the marks and Start say what the fields hold.
   function refresh(c: Asked): void {
     const s = form(c);
@@ -676,9 +473,9 @@ namespace looprail.confirm {
       const f = s.fields[name];
       const now = s.values[name] || '';
       const was = s.initial[name] || '';
-      const edited = isLimit(name) ? now.trim() !== was : now !== was;
-      row.val.textContent = wordsOf(c, s, name);
-      if (row.tag && sectionOf(name) === 'inputs') row.tag.textContent = tagOf(s, name);
+      const edited = M.edited(name, now, was);
+      row.val.textContent = M.words(c.r, s.inputs, s.values, name);
+      if (row.tag && sectionOf(name) === 'inputs') row.tag.textContent = M.tag(s.inputs, s.values, name);
       row.mark.hidden = !edited;
       if (f) {
         f.edited.hidden = !edited;
@@ -701,21 +498,7 @@ namespace looprail.confirm {
   // problems is what is wrong with each field now, by field.
   function problems(c: Asked): Record<string, string> {
     const s = form(c);
-    const cf = confOf(c.r);
-    const out: Record<string, string> = {};
-    for (const f of s.inputs) {
-      const p = problem(f, s.values[f.name] || '');
-      if (p) out[f.name] = p;
-    }
-    for (const l of cf.limits || []) {
-      const p = limitProblem(s.values[limitOf(l.key)] || '', capped(l));
-      if (p) out[limitOf(l.key)] = p;
-    }
-    for (const l of cf.kinds || []) {
-      const p = limitProblem(s.values[kindOf(l.key)] || '', capped(l));
-      if (p) out[kindOf(l.key)] = p;
-    }
-    return out;
+    return M.problems(c.r, s.inputs, s.values);
   }
 
   // say shows words in the foot's message. It keeps nothing for the
@@ -742,7 +525,7 @@ namespace looprail.confirm {
   // told is the words of the errors that name no field, as the foot's
   // message says them.
   function told(s: Form): string {
-    return s.general.map((e) => (e.field ? e.field + ': ' : '') + e.msg).join('\n');
+    return M.told(s.general);
   }
 
   // keep saves the errors that show now for the request: those beside a
@@ -816,28 +599,11 @@ namespace looprail.confirm {
   export function submit(c: Asked): void {
     if (!c.cf?.answers || !check(c, true)) return;
     const s = form(c);
-    const cf = confOf(c.r);
-    const v = s.values;
-    if (c.r.kind === 'inputs') {
-      const values: Record<string, string> = {};
-      for (const f of s.inputs) values[f.name] = v[f.name] || '';
-      send(c, { values }, 'Start the run');
-      return;
-    }
-    const body: Required<ConfirmPost> = { start: true, inputs: {}, models: {}, limits: {}, kinds: {} };
-    for (const f of s.inputs) body.inputs[f.name] = v[f.name] || '';
-    for (const a of cf.agents || []) {
-      if (a.models.length < 2) continue;
-      const row = v[modelsOf(a.name)];
-      body.models[a.name] = row === '' || row === undefined ? null : Number(row);
-    }
-    for (const l of cf.limits || []) body.limits[l.key] = v[limitOf(l.key)] || '';
-    for (const l of cf.kinds || []) body.kinds[l.key] = v[kindOf(l.key)] || '';
-    send(c, { confirm: body }, 'Start the run');
+    send(c, M.start(c.r, s.inputs, s.values), 'Start the run');
   }
 
   function cancel(c: Asked): void {
-    send(c, c.r.kind === 'inputs' ? { cancel: true } : { confirm: { start: false } }, 'Cancel the run');
+    send(c, M.cancel(c.r), 'Cancel the run');
   }
 
   function copy(c: Asked, from: HTMLElement): void {

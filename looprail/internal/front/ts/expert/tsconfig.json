@@ -16,5 +16,5 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["**/*.ts", "../common/**/*.ts"],
-  "exclude": ["**/*.test.ts", "../common/**/*.test.ts"]
+  "exclude": ["**/*.test.ts", "**/*.component.ts", "../common/**/*.test.ts"]
 }

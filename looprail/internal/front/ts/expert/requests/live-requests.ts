@@ -78,6 +78,11 @@
 // and give for it fill(c), update(c, r), first(c), where focus lands, and
 // key(c, e), which hears a key pressed in the modal first: a Drawer. One may
 // also give opened(c), which hears that the modal shows c's parts again.
+//
+// What it decides with no page under it, which request is which, what a row
+// says, which request comes next and what a button posts, is
+// live-requests-model.js's, which loads before it. It builds its elements
+// with looprail.dom, through looprail.answer.el.
 namespace looprail.requests {
   // What every drawer shares, from live-answer.js, which loads first.
   type Answering = looprail.answer.Answering;
@@ -132,10 +137,10 @@ namespace looprail.requests {
     cf?: looprail.confirm.Form;
   }
 
-  // Answer is what this script posts: a continue for a checkpoint or a
-  // mismatch, the text of a question with no choices, or a choice with a
-  // note.
-  type Answer = { continue: boolean } | { text: string } | { action: string; text?: string } | { authorize: { action: string; url?: string; method?: string; text?: string } };
+  // Answer is what this script posts, as live-requests-model.js makes it.
+  type Answer = looprail.requestsModel.Answer;
+  const M = looprail.requestsModel;
+  const { isFailure, isOperatorQueue, isOperatorCommand, isMigrate, answerable, queueKey, failureKey, choicesOf, firstLine, harnessForm, sigOf } = M;
 
   const live = looprail.live;
   // reqs holds each open request that is no failure, by id; rows the
@@ -160,49 +165,9 @@ namespace looprail.requests {
   // modal is the request modal, and openId the request it shows.
   let modal: LooprailModalPart | null = null;
   let openId: string | null = null;
-  const TITLED = /^\(\d+\) failed · /;
   const WHERE = 'Answer it where the run was started: this page only follows the run.';
 
   const button = buttons('lrq', 'btn');
-
-  // A failure is a question that carries its failure, as the TUI has it;
-  // its choices and the wording of ask never decide it. A question about no
-  // step, such as the operator's once the run ended with turns queued, is
-  // none.
-  function isFailure(r: LooprailRequestView): boolean {
-    return r.kind === 'question' && !r.about && !!r.failure;
-  }
-  function isOperatorQueue(r: LooprailRequestView): boolean {
-    return r.kind === 'question' && r.about === 'operator_queue';
-  }
-  function isOperatorCommand(r: LooprailRequestView): boolean {
-    return r.kind === 'question' && r.about === 'operator_command';
-  }
-  // The offer to update the files is live-migrate.js's to draw.
-  function isMigrate(r: LooprailRequestView): boolean {
-    return r.kind === 'migrate';
-  }
-  function answerable(r: LooprailRequestView): boolean {
-    return !r.elsewhere;
-  }
-  function queueKey(id: string): string {
-    return 'request:' + id;
-  }
-  // choicesOf are a question's usable choices.
-  function choicesOf(r: LooprailRequestView): string[] {
-    return (Array.isArray(r.choices) ? r.choices : []).filter((c) => typeof c === 'string' && c !== '');
-  }
-  function capital(s: string): string {
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  }
-  function firstLine(s: unknown): string {
-    return (
-      (typeof s === 'string' ? s : '')
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)[0] || ''
-    );
-  }
 
   // drawerOf is what draws the parts of r: live-confirm.js, live-ask.js, or
   // this script.
@@ -270,22 +235,13 @@ namespace looprail.requests {
       }
     });
     if (order.length !== rowList.children.length || order.some((e, i) => rowList.children[i] !== e)) rowList.replaceChildren(...order);
-    const elsewhere = fs.length > 0 && fs.every((r) => r.elsewhere);
-    lead.textContent = elsewhere
-      ? fs.length === 1
-        ? 'A step failed: it is answered where the run was started'
-        : fs.length + ' steps failed: they are answered where the run was started'
-      : fs.length === 1
-        ? 'A step failed and the run waits for you'
-        : fs.length + ' steps failed and the run waits for you';
+    lead.textContent = M.lead(fs);
     bar.hidden = !fs.length;
   }
 
   // title starts the tab's title with how many failures are open.
   function title(): void {
-    const n = box ? rows.size : 0;
-    const plain = document.title.replace(TITLED, '');
-    const want = n ? '(' + n + ') failed · ' + plain : plain;
+    const want = M.titled(document.title, box ? rows.size : 0);
     if (document.title !== want) document.title = want;
   }
 
@@ -293,24 +249,8 @@ namespace looprail.requests {
 
   // asking says who or what asks in r, as nodes, and one line of the ask.
   function asking(r: LooprailRequestView): { who: Part[]; ask: string | undefined } {
-    const ro = !answerable(r);
-    if (isOperatorQueue(r)) return { who: ['The operator asks'], ask: r.ask };
-    if (isOperatorCommand(r)) return { who: ['The operator asks you to run'], ask: r.command ? r.command.run : r.ask };
-    if (r.kind === 'question') return { who: [el('code', 'lrq-rowstep', nameOf(r)), ' asks'], ask: r.prompt || r.ask };
-    if (r.kind === 'confirm') return { who: [ro ? 'The run waits to be started' : 'The run waits for you to start it'], ask: r.confirm?.file };
-    if (r.kind === 'inputs') return { who: ['The run needs its inputs'], ask: (r.fields || []).map((f) => f.name).join(', ') };
-    if (r.kind === 'checkpoint') return { who: ['A checkpoint to continue from'], ask: r.dir };
-    if (r.kind === 'proceed') return { who: ['The checkpoint does not match the looprail'], ask: r.why };
-    if (r.kind === 'authorize' && harnessForm(r.authorize)) {
-      const h = signInHarness(r.authorize).harness;
-      const word = h && h.command && h.command.length ? h.command[0] : '';
-      return { who: ['The run waits for a sign-in'], ask: h ? h.name + (word && word !== h.name ? ' (' + word + ')' : '') : '' };
-    }
-    if (r.kind === 'authorize') {
-      const s = signIn(r.authorize).server;
-      return { who: ['The run waits for a sign-in'], ask: s ? s.name + ' (' + s.url + ')' : '' };
-    }
-    return { who: ['The run asks'], ask: '' };
+    const a = M.asks(r);
+    return { who: a.who.map((w) => (typeof w === 'string' ? w : el('code', 'lrq-rowstep', w.code))), ask: a.ask };
   }
 
   // drawReq fills the row of c, again only when what it shows changed.
@@ -379,16 +319,6 @@ namespace looprail.requests {
     lab.htmlFor = id;
     holder.append(lab, f);
     return f;
-  }
-
-  // harnessForm says form signs in to agent harnesses, not MCP servers.
-  function harnessForm(form: LooprailAuthorize | undefined): form is LooprailAuthorize & { harnesses: LooprailAuthorizeHarness[] } {
-    return !!form && !!form.harnesses && form.harnesses.length > 0;
-  }
-
-  // sigOf is what the parts of a request this script draws show.
-  function sigOf(r: LooprailRequestView): string {
-    return JSON.stringify([r.kind, r.about, r.command, nameOf(r), r.ask, r.prompt, r.choices, r.dir, r.saved, r.finished, r.why, r.authorize, !!r.elsewhere]);
   }
 
   // signInParts draws the sign-in form (LRP-0046) in body and acts: one
@@ -543,7 +473,7 @@ namespace looprail.requests {
       sub = ['The run ended, and its operator still has turns queued.'];
       v.body.append(el('pre', 'lrq-ask', r.ask || ''));
       choicesOf(r).forEach((x, i) => {
-        const b = button(x === 'finish' ? 'Finish the turns' : x === 'close' ? 'Close the run' : capital(x), i === 0 ? 'primary' : '', 'action', x);
+        const b = button(M.choiceWords(x), i === 0 ? 'primary' : '', 'action', x);
         if (i === 0) c.lead = b;
         acts.append(b);
       });
@@ -567,16 +497,13 @@ namespace looprail.requests {
       if (!ro) {
         c.box = textBox(picks.length ? 'A note with your choice (optional)' : 'Your answer', v.body);
         c.box.value = drafts[r.id] || '';
-        if (picks.length) picks.forEach((p, i) => acts.append(button(capital(p), i === 0 ? 'primary' : '', 'action', p)));
+        if (picks.length) picks.forEach((p, i) => acts.append(button(M.capital(p), i === 0 ? 'primary' : '', 'action', p)));
         else acts.append(button('Send the answer', 'primary', 'send'));
       }
     } else if (r.kind === 'checkpoint') {
       title = ['Continue from the checkpoint?'];
       sub = ['A checkpoint is in ', el('code', '', r.dir || '')];
-      const saved = r.saved ? new Date(r.saved) : null;
-      const when = saved && !isNaN(saved.getTime()) ? saved.toLocaleString() : r.saved || 'at an unknown time';
-      const done = r.finished && r.finished.length ? 'Finished: ' + r.finished.join(', ') + '.' : 'No step had finished.';
-      v.body.append(el('p', 'lrq-text', 'It was saved ' + when + '. ' + done));
+      v.body.append(el('p', 'lrq-text', M.checkpointWords(r)));
       c.lead = button('Continue', 'primary', 'continue', true);
       acts.append(c.lead, button('Start over', '', 'continue', false));
     } else if (r.kind === 'proceed') {
@@ -641,7 +568,13 @@ namespace looprail.requests {
   function sendInput(c: Asked): void {
     const text = c.secret ? c.secret.value : '';
     if (c.secret) c.secret.value = '';
-    post(c, { authorize: { action: 'input', text } }, 'your input');
+    press(c, { r: c.r, how: 'authorize', value: 'input', words: '', secret: text });
+  }
+
+  // press posts what the button p names, as live-requests-model.js reads it.
+  function press(c: Asked, p: looprail.requestsModel.Press): void {
+    const a = M.answer(p);
+    if (a) post(c, a.body, a.what);
   }
 
   // key sends a step's question with no choices on Ctrl or Cmd with Enter
@@ -655,12 +588,12 @@ namespace looprail.requests {
     if (e.key !== 'Enter' || e.isComposing || !(e.ctrlKey || e.metaKey) || !c.box || e.target !== c.box) return false;
     if (c.r.kind === 'authorize') {
       e.preventDefault();
-      post(c, { authorize: { action: 'paste', url: c.box.value.trim() } }, 'the address the browser ended on');
+      press(c, { r: c.r, how: 'authorize', value: 'paste', words: '', box: c.box.value });
       return true;
     }
     if (choicesOf(c.r).length) return false;
     e.preventDefault();
-    post(c, { text: c.box.value }, 'your answer');
+    press(c, { r: c.r, how: 'send', words: '', box: c.box.value });
     return true;
   }
 
@@ -726,14 +659,12 @@ namespace looprail.requests {
   // taken: the first in arrival order that the person has not closed and
   // that waits for no answer already sent.
   function nextAfter(id: string): LooprailRequestView | null {
-    return (
-      live.requests().filter((r) => {
-        if (r.id === id || r.elsewhere || shut.has(r.id)) return false;
-        if (isFailure(r)) return !looprail.failure.sending(r.id);
-        const c = reqs.get(r.id);
-        return !!c && !c.busy && !!c.view;
-      })[0] || null
-    );
+    return M.next(live.requests(), id, (r) => {
+      if (shut.has(r.id)) return false;
+      if (isFailure(r)) return !looprail.failure.sending(r.id);
+      const c = reqs.get(r.id);
+      return !!c && !c.busy && !!c.view;
+    });
   }
 
   export function moveOn(id: string): void {
@@ -822,7 +753,7 @@ namespace looprail.requests {
     auto.add(id);
     waiting.add(id);
     if (isFailure(r)) {
-      m.queue.add('failure:' + id, () => {
+      m.queue.add(failureKey(id), () => {
         const f = looprail.failure;
         if (!f.sending(id) && !shut.has(id)) f.open(id, document.activeElement);
       });
@@ -887,9 +818,9 @@ namespace looprail.requests {
     }
     const all = new Set(open.map((r) => r.id));
     waiting.forEach((id) => {
-      if (all.has(id) && (m.queue.has(queueKey(id)) || m.queue.has('failure:' + id))) return;
+      if (all.has(id) && (m.queue.has(queueKey(id)) || m.queue.has(failureKey(id)))) return;
       m.queue.remove(queueKey(id));
-      m.queue.remove('failure:' + id);
+      m.queue.remove(failureKey(id));
       waiting.delete(id);
     });
     open.forEach(queue);
@@ -921,21 +852,11 @@ namespace looprail.requests {
     const c = holderOf(b);
     if (!c || b.disabled) return;
     e.preventDefault();
-    const how = b.dataset.lrq;
+    const how = b.dataset.lrq ?? '';
     const v = b.dataset.value;
     if (how === 'dismiss') c.close();
-    else if (how === 'continue') post(c, { continue: v === 'true' }, b.textContent || '');
-    else if (how === 'authorize') {
-      if (v === 'paste') post(c, { authorize: { action: 'paste', url: c.box ? c.box.value.trim() : '' } }, 'the address the browser ended on');
-      else if (v === 'input') sendInput(c);
-      else if (v === 'method') post(c, { authorize: { action: 'method', method: b.dataset.method ?? '' } }, b.textContent || '');
-      else post(c, { authorize: { action: v ?? '' } }, b.textContent || '');
-    }
-    else if (how === 'send') post(c, { text: c.box ? c.box.value : '' }, 'your answer');
-    else if (how === 'action') {
-      const note = c.box && (!isOperatorCommand(c.r) || v === 'run_edited') ? c.box.value.trim() : '';
-      post(c, note ? { action: v ?? '', text: note } : { action: v ?? '' }, b.textContent || '');
-    }
+    else if (how === 'authorize' && v === 'input') sendInput(c);
+    else press(c, { r: c.r, how, value: v, words: b.textContent || '', method: b.dataset.method, box: c.box ? c.box.value : null });
   }
 
   // What is typed in a step question's box stays, by request id, while
@@ -950,12 +871,7 @@ namespace looprail.requests {
   // requestAt is the open request at a path that which holds, the one for
   // item first.
   function requestAt(path: unknown, item: unknown, which: (r: LooprailRequestView) => boolean): LooprailRequestView | null {
-    const found = live.requests().filter((r) => r.path === path && which(r));
-    if (item !== undefined && item !== null) {
-      const same = found.filter((r) => r.item === item);
-      if (same.length) return same[0];
-    }
-    return found[0] || null;
+    return M.at(live.requests(), path, item, which);
   }
 
   // looprail-answer for a path opens the modal of the request there, a
@@ -971,7 +887,7 @@ namespace looprail.requests {
     if (isFailure(r)) {
       e.preventDefault();
       if (f.openId() === id) return;
-      if (m.busy()) m.queue.add('failure:' + id, () => f.open(id, document.activeElement));
+      if (m.busy()) m.queue.add(failureKey(id), () => f.open(id, document.activeElement));
       else f.open(id, document.activeElement);
       return;
     }
