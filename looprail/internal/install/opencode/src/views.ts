@@ -1,18 +1,40 @@
 // The embedded panels' side of the views the server part holds for them:
-// PtyFollower follows one terminal view at a time for the TUI panel, and
-// keep keeps the views a panel holds, so the server closes them once the
-// panel is gone, as src/embedded.ts says.
+// PtyFollower follows one terminal view at a time, PtyPanel is the TUI
+// panel's terminal of the selected run, and keep keeps the views a panel
+// holds, so the server closes them once the panel is gone, as
+// src/embedded.ts says.
 //
-// It imports only types and ./schemas.ts, and takes the RPC call as an
-// argument, so the tests run it under node.
+// It imports only types, ./schemas.ts and ./terminal.ts, and takes the RPC
+// call as an argument, so the tests run it under node.
 
 import type { PtyFrame } from "./embedded.ts";
 import { KEEP_MS } from "./schemas.ts";
-import type { PtyRow } from "./terminal.ts";
+import { type Key, keyBytes, type PtyRow } from "./terminal.ts";
 
 // Call is a panel's call of the server part's RPC: undefined when it
 // failed.
 export type Call = <T>(method: string, input: unknown) => Promise<T | undefined>;
+
+// Invoke calls one method of the server part's RPC, and throws when the
+// call failed.
+export type Invoke = (method: string, input: unknown) => Promise<unknown>;
+
+// calls gives two calls of invoke: call shows each failure with fail, for
+// what a person asked for, and quiet shows none, for what a panel does on
+// its own, as keeping its views: a failed keepViews says nothing of them.
+export function calls(invoke: Invoke, fail: (message: string) => void): { call: Call; quiet: Call } {
+	const make =
+		(show: boolean): Call =>
+		async <T>(method: string, input: unknown): Promise<T | undefined> => {
+			try {
+				return (await invoke(method, input)) as T;
+			} catch (e) {
+				if (show) fail((e as { message?: string } | undefined)?.message ?? String(e));
+				return undefined;
+			}
+		};
+	return { call: make(true), quiet: make(false) };
+}
 
 // PtyScreen is what a PtyFollower draws on: the screen's rows, and the end
 // of its process.
@@ -63,6 +85,14 @@ export class PtyFollower {
 		this.screen.ended(exitCode);
 	}
 
+	// lost lets go of ptyId, which the server no longer holds, when it is
+	// the view it holds, and says whether it was.
+	lost(ptyId: string): boolean {
+		if (!ptyId || ptyId !== this.ptyId) return false;
+		this.ptyId = "";
+		return true;
+	}
+
 	// close closes the view it holds, and drops any open on the way.
 	close(): void {
 		this.opening++;
@@ -73,7 +103,7 @@ export class PtyFollower {
 	// open closes the view it holds and opens one of runId, of cols by
 	// rows. It gives "open" once it holds it, "failed" when the call
 	// failed, and "dropped" when a close or another open came first, which
-	// closes the new view.
+	// closes the new view, if any.
 	async open(runId: string, cols: number, rows: number): Promise<"open" | "failed" | "dropped"> {
 		this.close();
 		this.seq = 0;
@@ -82,11 +112,11 @@ export class PtyFollower {
 		this.early = early;
 		const out = await this.call<{ ptyId: string; seq: number; rows: PtyRow[] }>("openTuiPty", { runId, cols, rows });
 		if (this.early === early) this.early = undefined;
-		if (!out) return "failed";
 		if (mine !== this.opening) {
-			void this.call("closeTuiPty", { ptyId: out.ptyId });
+			if (out) void this.call("closeTuiPty", { ptyId: out.ptyId });
 			return "dropped";
 		}
+		if (!out) return "failed";
 		this.ptyId = out.ptyId;
 		// The reply's screen is newer than its seq's frame, and older than
 		// any later one.
@@ -100,16 +130,145 @@ export class PtyFollower {
 	}
 }
 
-// keep calls keepViews with the ids held gives, every ms while it gives
-// any, and hands gone each id the server no longer holds. It gives the
-// function that stops it.
+// DISCONNECTED is the panel's note once the server no longer holds its
+// terminal.
+export const DISCONNECTED = "Terminal disconnected. [Enter] Open it again";
+
+// PanelText is what a PtyPanel draws: the terminal's rows, and the note
+// under them, "" for none.
+export type PanelText = { rows(rows: PtyRow[]): void; note(text: string): void };
+
+// PtyPanel is the TUI panel's terminal of the selected run: it opens it,
+// sends it the panel's keys and size, and, once it ended or the server no
+// longer holds it, says so and opens a new one on Enter. call is for what
+// the person does, quiet for keeping the terminal.
+export class PtyPanel {
+	// runId is the run it shows, "" for none.
+	runId = "";
+	private size = { cols: 0, rows: 0 };
+	// sent keeps the keys in order: each waits for the one before it.
+	private sent: Promise<unknown> = Promise.resolve();
+	private readonly pty: PtyFollower;
+	private readonly call: Call;
+	private readonly quiet: Call;
+	private readonly text: PanelText;
+
+	constructor(call: Call, quiet: Call, text: PanelText) {
+		this.call = call;
+		this.quiet = quiet;
+		this.text = text;
+		this.pty = new PtyFollower(call, {
+			rows: (rows) => text.rows(rows),
+			ended: (exitCode) => text.note(`looprail runs status ${this.runId} ended (exit ${exitCode}). [Enter] Open it again`),
+		});
+	}
+
+	// ptyId is the terminal it holds, "" for none.
+	get ptyId(): string {
+		return this.pty.ptyId;
+	}
+
+	frame(f: PtyFrame): void {
+		this.pty.frame(f);
+	}
+
+	closed(ptyId: string, exitCode: number): void {
+		this.pty.closed(ptyId, exitCode);
+	}
+
+	// show shows runId, or none.
+	async show(runId: string | undefined): Promise<void> {
+		if ((runId ?? "") === this.runId) return;
+		if (runId) return this.open(runId);
+		this.pty.close();
+		this.runId = "";
+		this.text.rows([]);
+		this.text.note("No looprail runs in this project. /looprail-start starts one.");
+	}
+
+	// open opens a new terminal of runId.
+	async open(runId: string): Promise<void> {
+		this.runId = runId;
+		this.text.rows([]);
+		this.text.note(`Opening looprail runs status ${runId}…`);
+		const cols = this.size.cols || 80;
+		const rows = this.size.rows || 24;
+		const got = await this.pty.open(runId, cols, rows);
+		if (got === "dropped") return;
+		if (got === "failed") return this.text.note(`Could not open looprail runs status ${runId}. [Enter] Try again`);
+		const ptyId = this.pty.ptyId;
+		if (!ptyId) return;
+		this.text.note("");
+		if (this.size.cols && (this.size.cols !== cols || this.size.rows !== rows)) void this.call("resizeTuiPty", { ptyId, ...this.size });
+	}
+
+	// resize sizes the terminal to the panel's cols by rows.
+	resize(cols: number, rows: number): void {
+		if (cols < 1 || rows < 1 || (cols === this.size.cols && rows === this.size.rows)) return;
+		this.size = { cols, rows };
+		if (this.pty.ptyId) void this.call("resizeTuiPty", { ptyId: this.pty.ptyId, cols, rows });
+	}
+
+	// key sends key to the terminal, or, with none, opens a new one on
+	// Enter. It says whether it took the key.
+	key(key: Key): boolean {
+		const to = this.pty.ptyId;
+		if (!to) {
+			if ((key.name === "return" || key.name === "enter") && this.runId) {
+				void this.open(this.runId);
+				return true;
+			}
+			return false;
+		}
+		const data = keyBytes(key);
+		if (!data) return false;
+		this.sent = this.sent.then(() => this.call("sendTuiPtyInput", { ptyId: to, data }));
+		return true;
+	}
+
+	// lost takes a terminal the server no longer holds: when it is the one
+	// it holds, it clears the screen and offers to open a new one.
+	lost(ptyId: string): void {
+		if (!this.pty.lost(ptyId)) return;
+		this.text.rows([]);
+		this.text.note(DISCONNECTED);
+	}
+
+	// renew keeps the terminal once, as keep does each time.
+	renew(): Promise<void> {
+		return renew(this.quiet, () => this.held(), (id) => this.lost(id));
+	}
+
+	// keep keeps the terminal every ms; it gives the function that stops
+	// it.
+	keep(ms = KEEP_MS): () => void {
+		return keep(this.quiet, () => this.held(), (id) => this.lost(id), ms);
+	}
+
+	// close closes the terminal.
+	close(): void {
+		this.pty.close();
+	}
+
+	private held(): string[] {
+		return this.pty.ptyId ? [this.pty.ptyId] : [];
+	}
+}
+
+// renew calls keepViews once with the ids held gives, if any, and hands
+// gone each id the server no longer holds that held still gives. A failed
+// call says nothing of them.
+export async function renew(call: Call, held: () => string[], gone: (id: string) => void): Promise<void> {
+	const ids = held();
+	if (ids.length === 0) return;
+	const out = await call<{ open: string[] }>("keepViews", { ids });
+	if (!out) return;
+	for (const id of ids) if (!out.open.includes(id) && held().includes(id)) gone(id);
+}
+
+// keep renews the ids held gives every ms. It gives the function that
+// stops it.
 export function keep(call: Call, held: () => string[], gone: (id: string) => void, ms = KEEP_MS): () => void {
-	const timer = setInterval(async () => {
-		const ids = held();
-		if (ids.length === 0) return;
-		const out = await call<{ open: string[] }>("keepViews", { ids });
-		if (!out) return;
-		for (const id of ids) if (!out.open.includes(id) && held().includes(id)) gone(id);
-	}, ms);
+	const timer = setInterval(() => void renew(call, held, gone), ms);
 	return () => clearInterval(timer);
 }

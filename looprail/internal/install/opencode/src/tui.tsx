@@ -17,6 +17,7 @@ import { createSignal, For, Show } from "solid-js";
 import { type FormField, formFields, formId, formTitle, payloadOf } from "./forms.ts";
 import { LooprailRpc } from "./rpc.ts";
 import { duration, footerText, isLive, type PendingRequest, type RunDetail, type RunSummary, tokensOf, tokenText } from "./state.ts";
+import { type Call, calls } from "./views.ts";
 
 export const PANEL = "looprail.panel";
 
@@ -76,7 +77,10 @@ export type TuiContext = {
 export type PanelApi = {
 	ctx: TuiContext;
 	rpc: ReturnType<TuiContext["client"]["rpc"]>;
-	call<T>(method: string, input: unknown): Promise<T | undefined>;
+	// call is for what the person does, and shows a failure; quiet is for
+	// what the panel does on its own, and shows none.
+	call: Call;
+	quiet: Call;
 	runs(): RunDetail[];
 	current(): RunDetail | undefined;
 	// next selects the run after the current one.
@@ -93,15 +97,12 @@ export default Plugin.define({
 export function setupLooprail(ctx: TuiContext, View?: PanelView): void {
 	const at = typeof ctx.location?.directory === "string" ? { location: { directory: ctx.location.directory } } : undefined;
 	const rpc = ctx.client.rpc(LooprailRpc);
-	const call = async <T,>(method: string, input: unknown): Promise<T | undefined> => {
-		try {
-			return (await rpc[method](input, at)) as T;
-		} catch (e) {
-			const err = e as { message?: string };
-			ctx.ui.toast.show({ title: "Looprail", message: err?.message ?? String(e), variant: "error" });
-			return undefined;
-		}
-	};
+	// call shows each failure in a toast; quiet, for what a panel does on
+	// its own, shows none.
+	const { call, quiet } = calls(
+		(method, input) => rpc[method](input, at),
+		(message) => ctx.ui.toast.show({ title: "Looprail", message, variant: "error" }),
+	);
 
 	const [runs, setRuns] = createSignal<RunDetail[]>([]);
 	const [selected, setSelected] = createSignal("");
@@ -291,7 +292,7 @@ export function setupLooprail(ctx: TuiContext, View?: PanelView): void {
 		if (n) setSelected(n.id);
 		setLogs([]);
 	};
-	const api: PanelApi = { ctx, rpc, call, runs, current, next };
+	const api: PanelApi = { ctx, rpc, call, quiet, runs, current, next };
 
 	const toggle = () => {
 		const open = ctx.ui.panel.current();

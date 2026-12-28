@@ -282,3 +282,101 @@ console.log(JSON.stringify(out));
 		}
 	}
 }
+
+// TestTerminalPanelRecoversItsTerminal drives src/views.ts's PtyPanel
+// under node against a stand-in RPC: three failed keeps show no toast and
+// keep the terminal, and the next keep renews it; a person's failed call
+// shows one; a keep that no longer names the terminal clears the screen,
+// says it is disconnected and sends it no more keys; Enter opens a new
+// terminal of the run, which takes the keys; and a late keep of an earlier
+// terminal, or a late failed open of an earlier run, leaves the terminal
+// selected since alone.
+func TestTerminalPanelRecoversItsTerminal(t *testing.T) {
+	got := drive(t, `import { calls, PtyPanel } from `+module(t, "src/views.ts")+`;
+const log: string[] = [];
+const toasts: string[] = [];
+// plans holds, for a method, how its next calls answer, before the
+// stand-in's own answer.
+const plans: Record<string, (() => Promise<unknown>)[]> = {};
+let opened = 0;
+const invoke = async (method: string, input: unknown): Promise<unknown> => {
+	log.push(method + " " + JSON.stringify(input));
+	const plan = plans[method]?.shift();
+	if (plan) return plan();
+	if (method === "openTuiPty") return { ptyId: "pty-" + ++opened, seq: 1, rows: [{ spans: [{ text: "screen " + opened }] }] };
+	if (method === "keepViews") return { open: (input as { ids: string[] }).ids };
+	if (method === "getRun") throw new Error("no such run");
+	return { ok: true };
+};
+const { call, quiet } = calls(invoke, (m) => toasts.push(m));
+let rows = 0;
+let note = "";
+const panel = new PtyPanel(call, quiet, { rows: (r) => (rows = r.length), note: (n) => (note = n) });
+const fail = () => Promise.reject(new Error("server down"));
+const sent = async (data: string) => {
+	await new Promise((r) => setTimeout(r, 0));
+	return log.filter((l) => l.startsWith("sendTuiPtyInput") && l.includes(JSON.stringify(data))).map((l) => JSON.parse(l.slice(l.indexOf(" ") + 1)).ptyId);
+};
+const out: Record<string, unknown> = {};
+await panel.show("wf-1");
+out.first = [panel.ptyId, rows, note];
+plans.keepViews = [fail, fail, fail];
+for (let i = 0; i < 3; i++) await panel.renew();
+out.failedKeeps = [toasts.length, panel.ptyId, note];
+await panel.renew();
+out.renewed = [log.at(-1), panel.ptyId];
+await call("getRun", { runId: "wf-1" });
+out.personToasts = [...toasts];
+panel.key({ name: "a" });
+out.sentBefore = await sent("a");
+plans.keepViews = [async () => ({ open: [] })];
+await panel.renew();
+out.lost = [panel.ptyId, rows, note];
+out.tookKey = panel.key({ name: "b" });
+out.sentLost = await sent("b");
+const reopen = log.length;
+out.tookEnter = panel.key({ name: "return" });
+await new Promise((r) => setTimeout(r, 0));
+out.reopened = [log.slice(reopen).find((l) => l.startsWith("openTuiPty")), panel.ptyId, note];
+panel.key({ name: "c" });
+out.sentAgain = await sent("c");
+let release = () => {};
+const gate = new Promise<void>((r) => (release = r));
+plans.keepViews = [() => gate.then(() => ({ open: [] }))];
+const late = panel.renew();
+await panel.show("wf-2");
+release();
+await late;
+panel.lost("pty-2");
+out.lateKeep = [panel.ptyId, note];
+let releaseOpen = () => {};
+const openGate = new Promise<void>((r) => (releaseOpen = r));
+plans.openTuiPty = [() => openGate.then(fail)];
+const lateOpen = panel.show("wf-3");
+await panel.show("wf-4");
+releaseOpen();
+await lateOpen;
+out.lateOpen = [panel.runId, panel.ptyId, note];
+console.log(JSON.stringify(out));
+`)
+	want := map[string]any{
+		"first":        []any{"pty-1", 1.0, ""},
+		"failedKeeps":  []any{0.0, "pty-1", ""},
+		"renewed":      []any{`keepViews {"ids":["pty-1"]}`, "pty-1"},
+		"personToasts": []any{"no such run"},
+		"sentBefore":   []any{"pty-1"},
+		"lost":         []any{"", 0.0, "Terminal disconnected. [Enter] Open it again"},
+		"tookKey":      false,
+		"sentLost":     []any{},
+		"tookEnter":    true,
+		"reopened":     []any{`openTuiPty {"runId":"wf-1","cols":80,"rows":24}`, "pty-2", ""},
+		"sentAgain":    []any{"pty-2"},
+		"lateKeep":     []any{"pty-3", ""},
+		"lateOpen":     []any{"wf-4", "pty-4", ""},
+	}
+	for k, w := range want {
+		if !reflect.DeepEqual(got[k], w) {
+			t.Errorf("%s = %#v, want %#v", k, got[k], w)
+		}
+	}
+}
