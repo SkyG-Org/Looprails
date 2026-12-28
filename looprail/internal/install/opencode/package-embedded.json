@@ -1,0 +1,16 @@
+{
+  "name": "looprail-opencode",
+  "private": true,
+  "description": "Looprail's own web page and terminal UI for a run, inside OpenCode's TUI and Desktop, with the runs' status, requests and controls kept live over looprail --std.",
+  "type": "module",
+  "exports": {
+    "./server": "./src/index.ts",
+    "./tui": "./src/tui-embedded.tsx",
+    "./rpc": "./src/rpc.ts"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "*",
+    "@opentui/solid": "*",
+    "solid-js": "*"
+  }
+}

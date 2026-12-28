@@ -90,12 +90,13 @@ looprail install --global   # your home folder
 #### OpenCode
 
 - `install` writes for OpenCode only when it finds `opencode` on `PATH`, or its global config folder. Otherwise it says `OpenCode not found, skipped`.
-- Modes: `mcp` (default: MCP and skill) and `native` (MCP, skill and plugin).
+- Modes: `mcp` (default: MCP and skill), `native` (MCP, skill and plugin) and `embedded` (MCP, skill and the plugin with looprail's own web page and terminal UI).
 - The server goes in `mcp.servers.looprail` of `opencode.jsonc` or `opencode.json`, whichever exists, `opencode.jsonc` first. With neither, `install` creates `opencode.jsonc`. The skill goes in `.agents/skills/`.
 - With `--global` those files are in `$XDG_CONFIG_HOME/opencode/`, which is `~/.config/opencode/` when `$XDG_CONFIG_HOME` is unset.
 - `install` owns only the entry's `type` and `command`. Keys you add to it, such as `disabled` or `environment`, stay.
-- In `native` mode, the plugin goes in `.opencode/plugins/looprail/`, or `$XDG_CONFIG_HOME/opencode/plugins/looprail/` with `--global`. Switching to `mcp` mode removes those managed files on the next install, and keeps the server entry.
+- In `native` and `embedded` mode, the plugin goes in `.opencode/plugins/looprail/`, or `$XDG_CONFIG_HOME/opencode/plugins/looprail/` with `--global`. Switching mode removes the managed files the new mode does not write on the next install, and `mcp` mode keeps the server entry.
 - The plugin follows the project's runs through [`looprail runs status --std`](../guide/#command-runs-status-details), and `looprail run --std` and `looprail runs resume --std` for the runs it starts. It shows them in a Looprail panel that `/looprail` or `ctrl+l` opens in the TUI, and in the prompt's footer and the sidebar. There `p`, `r`, `k`, `a` and `s` pause, resume, kill, answer and start a run with no LLM turn. A request of a run a session started is also asked as a session form.
+- In `embedded` mode, the footers, sidebar, banner, commands and notifications stay, but the panel shows looprail's own front end of the run instead. In the TUI it is [`looprail runs status <run>`](../guide/#command-runs-status-details), drawn from a terminal the plugin runs it in: the panel's keys go to it, except `ctrl+tab` for the next run, `ctrl+f` for fullscreen and `ctrl+q` to close the panel. In OpenCode Desktop it is the run's page from `looprail runs status --web`, or the terminal UI with the TUI toggle, under a header that picks the run and pauses, resumes, kills and starts runs. Closing the panel or picking another run detaches, and the run goes on.
 - It runs `looprail` from `PATH`, or the command in `$LOOPRAIL_COMMAND`.
 - OpenCode reloads its config live, so its sessions need no restart.
 

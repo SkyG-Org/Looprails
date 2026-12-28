@@ -76,7 +76,7 @@ const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 // checkId refuses a run id that is not one, before it reaches looprail's
 // command line.
-function checkId(runId: string): void {
+export function checkId(runId: string): void {
 	if (!RUN_ID.test(runId)) throw new RpcError("not_found", `${JSON.stringify(runId)} is not a run id`);
 }
 

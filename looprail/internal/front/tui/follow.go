@@ -76,7 +76,10 @@ func followIn(ctx context.Context, dir string, a *app, through Attacher, opts ..
 	final, err := p.Run()
 	cancel()
 	<-attached
-	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
+	// A SIGINT the program caught itself, as from a process that closes
+	// the terminal it runs in, leaves as q does.
+	interrupted := errors.Is(err, tea.ErrInterrupted)
+	if interrupted || errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		err = nil
 	}
 	if err != nil {
@@ -85,7 +88,7 @@ func followIn(ctx context.Context, dir string, a *app, through Attacher, opts ..
 	if a, _ = final.(*app); a == nil {
 		return Followed{}, nil
 	}
-	left := a.left && a.st.Run.Exit == nil && !a.st.Over
+	left := (a.left || interrupted) && a.st.Run.Exit == nil && !a.st.Over
 	return Followed{Left: left, Keep: left && a.keep, Exit: a.st.Run.Exit}, a.err
 }
 

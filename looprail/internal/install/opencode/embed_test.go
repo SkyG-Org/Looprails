@@ -32,16 +32,74 @@ func files(t *testing.T, fsys fs.FS) map[string]string {
 	return out
 }
 
-// TestFilesMatchFolder checks that the embedded plugin is every file in
-// this folder, so a file added here is not left out of the binary, and
-// that each path package.json and gui/plugin.toml name is embedded.
+// TestFilesMatchFolder checks that the native and the embedded plugins
+// together are every file in this folder, so a file added here is not left
+// out of the binary; that each mode has only its own TUI and Desktop
+// parts; and that its package.json and Desktop plugin.toml name only files
+// it has.
 func TestFilesMatchFolder(t *testing.T) {
-	got, want := files(t, Files), files(t, os.DirFS("."))
+	native, embedded, want := files(t, Files), files(t, Embedded), files(t, os.DirFS("."))
+	got := map[string]bool{}
+	for p := range native {
+		got[p] = true
+	}
+	for p := range embedded {
+		if p == "package.json" {
+			p = "package-embedded.json"
+		}
+		got[p] = true
+	}
 	if !reflect.DeepEqual(slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want))) {
 		t.Errorf("embedded %v, folder %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
+	for _, m := range []struct {
+		files      map[string]string
+		gui, tui   string
+		caps       string
+		notHere    []string
+		manifestOf string
+	}{
+		{native, "gui", "src/tui.tsx", `capabilities = ["server-rpc"]`, []string{"src/tui-embedded.tsx", "gui-embedded/init.ts", "package-embedded.json"}, "package.json"},
+		{embedded, "gui-embedded", "src/tui-embedded.tsx", `capabilities = ["server-rpc", "embeds", "terminal"]`, []string{"gui/init.ts", "package-embedded.json"}, "package-embedded.json"},
+	} {
+		if m.files["package.json"] != want[m.manifestOf] {
+			t.Errorf("%s: package.json is not %s", m.gui, m.manifestOf)
+		}
+		for _, p := range m.notHere {
+			if _, ok := m.files[p]; ok {
+				t.Errorf("%s: has %s", m.gui, p)
+			}
+		}
+		named := manifestPaths(t, m.files["package.json"])
+		toml := m.files[m.gui+"/plugin.toml"]
+		if e := regexp.MustCompile(`(?m)^entry = "(.+)"$`).FindStringSubmatch(toml); e != nil {
+			named = append(named, path.Join(m.gui, e[1]))
+		} else {
+			t.Errorf("%s/plugin.toml names no entry", m.gui)
+		}
+		for _, p := range []string{"src/index.ts", m.tui} {
+			if !slices.Contains(named, p) {
+				t.Errorf("%s: package.json does not name %s", m.gui, p)
+			}
+		}
+		for _, p := range named {
+			if _, ok := m.files[p]; !ok {
+				t.Errorf("%s: %s is named, and not embedded", m.gui, p)
+			}
+		}
+		for _, w := range []string{`contract = "1.22"`, m.caps} {
+			if !strings.Contains(toml, w) {
+				t.Errorf("%s/plugin.toml has no %s", m.gui, w)
+			}
+		}
+	}
+}
+
+// manifestPaths is every file path a package.json names.
+func manifestPaths(t *testing.T, data string) []string {
+	t.Helper()
 	var manifest any
-	if err := json.Unmarshal([]byte(got["package.json"]), &manifest); err != nil {
+	if err := json.Unmarshal([]byte(data), &manifest); err != nil {
 		t.Fatal(err)
 	}
 	var named []string
@@ -63,33 +121,14 @@ func TestFilesMatchFolder(t *testing.T) {
 		}
 	}
 	walk(manifest)
-	if m := regexp.MustCompile(`(?m)^entry = "(.+)"$`).FindStringSubmatch(got["gui/plugin.toml"]); m != nil {
-		named = append(named, path.Join("gui", m[1]))
-	} else {
-		t.Error("gui/plugin.toml names no entry")
-	}
-	for _, p := range []string{"src/index.ts", "src/tui.tsx"} {
-		if !slices.Contains(named, p) {
-			t.Errorf("package.json does not name %s", p)
-		}
-	}
-	for _, p := range named {
-		if _, ok := got[p]; !ok {
-			t.Errorf("%s is named, and not embedded", p)
-		}
-	}
-	for _, want := range []string{`contract = "1.22"`, `capabilities = ["server-rpc"]`} {
-		if !strings.Contains(got["gui/plugin.toml"], want) {
-			t.Errorf("gui/plugin.toml has no %s", want)
-		}
-	}
+	return named
 }
 
 // sources is the plugin's TypeScript files, by their path in this folder.
 func sources(t *testing.T) []string {
 	t.Helper()
 	var out []string
-	for p := range files(t, Files) {
+	for p := range files(t, os.DirFS(".")) {
 		if strings.HasSuffix(p, ".ts") || strings.HasSuffix(p, ".tsx") {
 			out = append(out, p)
 		}
@@ -143,6 +182,8 @@ func TestPluginTypeChecks(t *testing.T) {
 	}
 	decls.WriteString(`declare module "solid-js" {
 	export function createSignal<T>(value: T): [() => T, (next: T | ((prev: T) => T)) => void];
+	export function createEffect(fn: () => void): void;
+	export function onCleanup(fn: () => void): void;
 	export const For: (props: { each: readonly unknown[]; fallback?: unknown; children: (item: any) => unknown }) => unknown;
 	export const Show: (props: { when: unknown; fallback?: unknown; children: unknown }) => unknown;
 }
@@ -267,7 +308,10 @@ console.log(JSON.stringify({ methods: s.METHODS, errors: Object.keys(s.ERRORS), 
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	want := []string{"answerRequest", "askOperator", "controlRun", "getRun", "getStepLogs", "listLooprails", "listRuns", "resumeRun", "signalStep", "startRun"}
+	want := []string{
+		"answerRequest", "askOperator", "closeTuiPty", "closeWebView", "controlRun", "getRun", "getStepLogs", "listLooprails", "listRuns",
+		"openTuiPty", "openWebView", "resizeTuiPty", "resumeRun", "sendTuiPtyInput", "signalStep", "startRun",
+	}
 	if names := slices.Sorted(maps.Keys(got.Methods)); !slices.Equal(names, want) {
 		t.Errorf("methods = %v, want %v", names, want)
 	}
@@ -279,7 +323,7 @@ console.log(JSON.stringify({ methods: s.METHODS, errors: Object.keys(s.ERRORS), 
 	if !slices.Equal(got.Errors, []string{"not_found", "refused", "process_error"}) {
 		t.Errorf("errors = %v", got.Errors)
 	}
-	if !slices.Equal(got.Events, []string{"run.updated", "request.opened", "request.closed", "run.ended"}) {
+	if !slices.Equal(got.Events, []string{"run.updated", "request.opened", "request.closed", "run.ended", "pty.frame", "pty.closed"}) {
 		t.Errorf("events = %v", got.Events)
 	}
 }

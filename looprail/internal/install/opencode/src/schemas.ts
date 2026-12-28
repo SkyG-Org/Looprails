@@ -74,7 +74,15 @@ export const RunSummarySchema = obj(
 	["id", "looprail", "state", "steps", "passed", "running", "pending", "tokens"],
 );
 
+// A PTY row is the screen's line as spans of one style each, colors as
+// #rrggbb.
+export const PtyRowSchema = obj(
+	{ spans: { type: "array", items: obj({ text: str, fg: str, bg: str, bold: bool, dim: bool, underline: bool }, ["text"]) } },
+	["spans"],
+);
+
 const run = obj({ run: RunDetailSchema }, ["run"]);
+const rows = { type: "array", items: PtyRowSchema } as const;
 const input = obj({ name: str, description: str, default: {}, schema: open }, ["name"]);
 
 export const METHODS = {
@@ -91,6 +99,12 @@ export const METHODS = {
 	signalStep: { input: obj({ runId: str, step: str, fail: bool, message: str }, ["runId", "step"]), output: obj({ outcome: str, text: str }, ["outcome", "text"]) },
 	askOperator: { input: obj({ runId: str, question: str }, ["runId", "question"]), output: obj({ answer: str }, ["answer"]) },
 	getStepLogs: { input: obj({ runId: str, step: str, tail: num }, ["runId", "step"]), output: obj({ lines: { type: "array", items: str } }, ["lines"]) },
+	openWebView: { input: obj({ runId: str }, ["runId"]), output: obj({ url: str, viewId: str }, ["url", "viewId"]) },
+	closeWebView: { input: obj({ viewId: str }, ["viewId"]), output: obj({ closed: bool }, ["closed"]) },
+	openTuiPty: { input: obj({ runId: str, cols: num, rows: num }, ["runId", "cols", "rows"]), output: obj({ ptyId: str, rows }, ["ptyId", "rows"]) },
+	resizeTuiPty: { input: obj({ ptyId: str, cols: num, rows: num }, ["ptyId", "cols", "rows"]), output: obj({ ok: bool }, ["ok"]) },
+	sendTuiPtyInput: { input: obj({ ptyId: str, data: str }, ["ptyId", "data"]), output: obj({ ok: bool }, ["ok"]) },
+	closeTuiPty: { input: obj({ ptyId: str }, ["ptyId"]), output: obj({ closed: bool }, ["closed"]) },
 } as const;
 
 export const ERRORS = {
@@ -104,6 +118,8 @@ export const EVENTS = {
 	"request.opened": obj({ runId: str, request: PendingRequestSchema }, ["runId", "request"]),
 	"request.closed": obj({ runId: str, requestId: str }, ["runId", "requestId"]),
 	"run.ended": obj({ runId: str, state: str, exit: num, summary: str }, ["runId", "state", "exit", "summary"]),
+	"pty.frame": obj({ ptyId: str, seq: num, rows, cursor: obj({ row: num, col: num, visible: bool }, ["row", "col", "visible"]) }, ["ptyId", "seq", "rows", "cursor"]),
+	"pty.closed": obj({ ptyId: str, exitCode: num }, ["ptyId", "exitCode"]),
 } as const;
 
 export type MethodName = keyof typeof METHODS;

@@ -28,7 +28,7 @@ var InstallHarnessSpecs = []InstallHarnessSpec{
 	{ID: "grok", Modes: []string{"mcp"}},
 	{ID: "goose", Modes: []string{"mcp"}},
 	{ID: "pi", Modes: []string{"full", "mcp"}},
-	{ID: "opencode", Modes: []string{"mcp", "native"}},
+	{ID: "opencode", Modes: []string{"mcp", "native", "embedded"}},
 }
 
 // ParseInstallHarnesses validates spec (either "all" or a comma-separated
