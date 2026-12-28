@@ -33,7 +33,9 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 	let opening = 0;
 	let disposed = false;
 	let size = { cols: 0, rows: 0 };
-	let area: Area | undefined;
+	// area is the box the screen draws in, once the host made it: the key
+	// layer is made then, so it holds only while that box has the focus.
+	const [area, setArea] = createSignal<Area | undefined>(undefined);
 	// sent keeps the keys in order: each waits for the one before it.
 	let sent: Promise<unknown> = Promise.resolve();
 
@@ -96,8 +98,8 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 
 	// The border takes a column on each side and a row above and below.
 	const measure = () => {
-		const cols = Math.floor((area?.width ?? 0) - 2);
-		const rows = Math.floor((area?.height ?? 0) - 2);
+		const cols = Math.floor((area()?.width ?? 0) - 2);
+		const rows = Math.floor((area()?.height ?? 0) - 2);
 		if (cols < 1 || rows < 1 || (cols === size.cols && rows === size.rows)) return;
 		size = { cols, rows };
 		if (ptyId) void api.call("resizeTuiPty", { ptyId, cols, rows });
@@ -118,15 +120,19 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 		return true;
 	};
 
-	api.ctx.keymap.layer(() => ({
-		target: area,
-		commands: [
-			{ bind: "ctrl+tab", title: "Next run", group: "Looprail", run: api.next },
-			{ bind: "ctrl+f", title: "Fullscreen", group: "Looprail", run: () => props.toggleFullscreen?.() },
-			{ bind: "ctrl+q", title: "Close the panel", group: "Looprail", run: () => api.ctx.ui.panel.close() },
-		],
-		unhandled: forward,
-	}));
+	createEffect(() => {
+		const target = area();
+		if (!target) return;
+		api.ctx.keymap.layer(() => ({
+			target,
+			commands: [
+				{ bind: "ctrl+tab", title: "Next run", group: "Looprail", run: api.next },
+				{ bind: "ctrl+f", title: "Fullscreen", group: "Looprail", run: () => props.toggleFullscreen?.() },
+				{ bind: "ctrl+q", title: "Close the panel", group: "Looprail", run: () => api.ctx.ui.panel.close() },
+			],
+			unhandled: forward,
+		}));
+	});
 
 	const header = () => {
 		const run = api.current();
@@ -139,9 +145,7 @@ function EmbeddedPanel(props: { api: PanelApi; toggleFullscreen?: () => void }) 
 		<box flexDirection="column" flexGrow={1}>
 			<text>{header()}</text>
 			<box
-				ref={(r: Area) => {
-					area = r;
-				}}
+				ref={(r: Area) => setArea(r)}
 				border
 				flexGrow={1}
 				flexDirection="column"
