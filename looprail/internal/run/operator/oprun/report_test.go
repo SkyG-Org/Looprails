@@ -163,8 +163,13 @@ func TestAReportTurnRevisesFromTheNotesSinceTheLast(t *testing.T) {
 	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
+	// A new session's first prompt holds the brief, whose "Progress
+	// reports" holds headReport: the status turn and w/inner's note turn,
+	// whichever opens the second session, post no report of their own.
 	r.play(
 		acptest.Play{When: headRunStarted, Wait: r.gate, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
+		acptest.Play{When: headStatus},
+		acptest.Play{When: headStepEnded},
 		acptest.Play{When: headReport, Calls: r.report("Working")},
 	)
 	gen := userconfig.Gen{ReportAfterUpdates: 2, MaxReports: 24}
