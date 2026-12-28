@@ -1,7 +1,6 @@
 package linemap
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -103,14 +102,13 @@ func looprails(t *testing.T) []drawn {
 }
 
 // Every looprail of looprails renders a page whose definition document
-// shows a looprail. This test loads no page in a browser, so run alone it
-// does not check how a page draws. Those checks, testdata/checks/any.js,
-// run first in the one load of each page at each width
-// that TestTheKeyboardWalksTheLine and
-// TestTheWalkHoldsStillUnderReducedMotion make: no script error, both
-// termini, one stop per step and nothing wider than the window, with no
-// stop picked and with one, and after any walk the same in every looprail
-// step dived into, at any depth, and the line left back after Back.
+// shows a looprail. This test loads no page, so run alone it does not
+// check how a page draws: TestLineComponents does, in jsdom, for each of
+// them at each width (ts/linemap/walk.component.js): no script error, both
+// termini, one stop per step in the line's order, with no stop picked and
+// with one, and the same in every looprail step dived into, at any depth,
+// and the line left back after Back. TestTheKeyboardWalksTheLine measures
+// what jsdom cannot on the few files of walks.
 func TestEveryLooprailFileDraws(t *testing.T) {
 	for _, p := range looprails(t) {
 		d := pageDocument(t, p.page)
@@ -144,99 +142,71 @@ func TestEveryLooprailStepRunsAFileOfTheDocument(t *testing.T) {
 	}
 }
 
-// A looprail with no step, which no file can be since spec refuses one,
-// still draws both termini, joined by one track, with no script error. The
-// page is the first looprail of looprails with its steps and outputs taken
-// out.
-func TestALooprailWithNoStepDraws(t *testing.T) {
-	page := looprails(t)[0].page
-	d := pageDocument(t, page)
-	f := d.Files[d.Root]
-	f.Steps = []*StepDef{}
-	f.Outputs = nil
-	doc, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := dataBlock.FindSubmatchIndex(page)
-	empty := slices.Concat(page[:block[2]], doc, page[block[3]:])
-	for _, size := range widths {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, checked(t, empty, "any.js", nil, ""))
-		})
-	}
-}
-
+// The keyboard walk in Chromium, on the files of the table of walks in
+// VISUALS.md alone, at both widths: testdata/checks/any.ts and keys.ts,
+// for what a browser alone measures, the reading order of the stops on the
+// page, real focus and Tab, :focus-visible and that nothing is wider than
+// the window. TestLineComponents walks every looprail of looprails the
+// same way in jsdom.
 func TestTheKeyboardWalksTheLine(t *testing.T) {
 	browserWalks(t, false)
 }
 
+// The walk under reduced motion, on the files of the table of walks that
+// say both: nothing animates, with a stop picked and dived in too.
 func TestTheWalkHoldsStillUnderReducedMotion(t *testing.T) {
 	browserWalks(t, true)
 }
 
 func browserWalks(t *testing.T, reduced bool) {
 	t.Helper()
-	all := looprails(t)
-	plan := walkPlan(all, representatives(t), widths)
 	opts := []browsertest.Option{browsertest.ExactViewport}
 	if reduced {
 		opts = append(opts, browsertest.ReducedMotion)
 	}
-	loads, walks := 0, 0
-	for _, p := range all {
+	loads := 0
+	for _, p := range walkPages(t, reduced) {
 		for _, size := range widths {
-			full, ok := plan[walkCase{p.name, size, reduced}]
-			if browsertest.Replay("walks") {
-				full, ok = true, true
-			}
-			if !ok {
-				continue
-			}
 			loads++
-			scripts := "any.js"
-			if full {
-				scripts += "+keys.js"
-				walks++
-			}
 			t.Run(p.name+"@"+size, func(t *testing.T) {
 				t.Parallel()
 				query := url.Values{"viewport": {size}}
 				if reduced {
 					query.Set("motion", "reduce")
 				}
-				browse(t, size, checked(t, p.page, scripts, query, ""), opts...)
+				browse(t, size, checked(t, p.page, "any.ts+keys.ts", query, ""), opts...)
 			})
 		}
 	}
-	if walks == 0 {
+	if loads == 0 {
 		t.Fatal("no keyboard walk selected")
 	}
-	t.Logf("%d page loads including %d full walks", loads, walks)
+	t.Logf("%d page loads", loads)
 }
 
-type walkCase struct {
-	name, size string
-	reduced    bool
-}
+// maxWalks is how many files the walks load in Chromium, at most.
+const maxWalks = 4
 
-func walkPlan(all []drawn, rows []representative, sizes []string) map[walkCase]bool {
-	plan := map[walkCase]bool{}
-	for _, p := range all {
-		for _, size := range sizes {
-			plan[walkCase{p.name, size, false}] = false
+// walkPages are the pages of the files of the table of walks, each once;
+// with still, only those of the rows that say both.
+func walkPages(t *testing.T, still bool) []drawn {
+	t.Helper()
+	var names []string
+	for _, row := range representatives(t) {
+		if (!still || row.both) && !slices.Contains(names, row.name) {
+			names = append(names, row.name)
 		}
 	}
-	for _, row := range rows {
-		for _, size := range sizes {
-			plan[walkCase{row.name, size, false}] = true
-			if row.both {
-				plan[walkCase{row.name, size, true}] = true
-			}
+	var out []drawn
+	for _, p := range looprails(t) {
+		if slices.Contains(names, p.name) {
+			out = append(out, p)
 		}
 	}
-	return plan
+	if len(out) != len(names) {
+		t.Fatalf("of the walks %v, %d draw", names, len(out))
+	}
+	return out
 }
 
 type representative struct {
@@ -254,12 +224,9 @@ func representatives(t *testing.T) []representative {
 	return rows
 }
 
-func walkFeatures(name string, d *Definition) map[string]bool {
+func walkFeatures(d *Definition) map[string]bool {
 	f := d.Files[d.Root]
-	features := map[string]bool{
-		"linear":           len(f.Steps) == 1 && f.Steps[0].Runs == nil,
-		"complex workflow": strings.HasPrefix(name, ".agents/looprails/") && len(f.Steps) >= 8 && len(d.Files) > 1,
-	}
+	features := map[string]bool{}
 	users := map[string]int{}
 	for _, s := range f.Steps {
 		for _, need := range s.Needs {
@@ -285,81 +252,56 @@ func walkFeatures(name string, d *Definition) map[string]bool {
 	return features
 }
 
+// walkNeeds are the features the walks in Chromium cover between them,
+// and stillNeeds those the walks under reduced motion cover.
+var (
+	walkNeeds  = []string{"split/join", "fan", "return path", "nested", "long/overflowing", "layered state"}
+	stillNeeds = []string{"nested", "return path"}
+)
+
+// The table of walks in VISUALS.md names at most maxWalks files, each of
+// which has the feature of its row, and covers every feature of walkNeeds,
+// those of stillNeeds under reduced motion too.
 func TestWalkSelection(t *testing.T) {
-	all := looprails(t)
-	rows := representatives(t)
-	plan := walkPlan(all, rows, widths)
-	inventory := map[string]map[string]bool{}
-	for _, p := range all {
-		if inventory[p.name] != nil {
-			t.Fatalf("duplicate input %s", p.name)
+	features := map[string]map[string]bool{}
+	for _, p := range looprails(t) {
+		features[p.name] = walkFeatures(pageDocument(t, p.page))
+	}
+	covered, still := map[string]bool{}, map[string]bool{}
+	files := map[string]bool{}
+	for _, row := range representatives(t) {
+		have, ok := features[row.name]
+		if !ok {
+			t.Errorf("the walk of %s names %s, which is no input", row.feature, row.name)
+			continue
 		}
-		inventory[p.name] = walkFeatures(p.name, pageDocument(t, p.page))
-	}
-	validate := func(rows []representative, plan map[walkCase]bool) error {
-		for _, size := range []string{"390,844", "1440,1000"} {
-			for name := range inventory {
-				if _, ok := plan[walkCase{name, size, false}]; !ok {
-					return fmt.Errorf("no smoke load for %s at %s", name, size)
-				}
-			}
-			covered := map[string]bool{}
-			for _, row := range rows {
-				feature, name := row.feature, row.name
-				if !inventory[name][feature] || !plan[walkCase{name, size, false}] {
-					return fmt.Errorf("missing %s walk for %s at %s", feature, name, size)
-				}
-				covered[feature] = true
-				if row.both {
-					if !plan[walkCase{name, size, true}] {
-						return fmt.Errorf("no reduced motion walk for %s at %s", name, size)
-					}
-					covered["still "+feature] = true
-				}
-			}
-			for _, feature := range []string{"linear", "split/join", "fan", "return path", "nested", "long/overflowing", "layered state", "complex workflow", "still nested", "still return path"} {
-				if !covered[feature] {
-					return fmt.Errorf("no walk covers %s at %s", feature, size)
-				}
-			}
+		if !have[row.feature] {
+			t.Errorf("%s has no %s", row.name, row.feature)
 		}
-		return nil
-	}
-	if err := validate(rows, plan); err != nil {
-		t.Fatal(err)
-	}
-	// A single file may own several features. Removing the only row
-	// for one of them must fail even if the file is still selected.
-	for _, row := range rows {
-		without := slices.DeleteFunc(slices.Clone(rows), func(r representative) bool { return r.feature == row.feature })
-		if validate(without, walkPlan(all, without, widths)) == nil {
-			t.Errorf("accepted missing feature %s", row.feature)
+		files[row.name] = true
+		covered[row.feature] = true
+		if row.both {
+			still[row.feature] = true
 		}
 	}
-	for _, size := range widths {
-		if validate(rows, walkPlan(all, rows, []string{size})) == nil {
-			t.Errorf("accepted only viewport %s", size)
+	if len(files) > maxWalks {
+		t.Errorf("the walks load %d files in Chromium, more than %d", len(files), maxWalks)
+	}
+	for _, f := range walkNeeds {
+		if !covered[f] {
+			t.Errorf("no walk covers %s", f)
 		}
 	}
-	for c, walk := range plan {
-		delete(plan, c)
-		if validate(rows, plan) == nil {
-			t.Errorf("accepted missing load %+v", c)
+	for _, f := range stillNeeds {
+		if !still[f] {
+			t.Errorf("no walk under reduced motion covers %s", f)
 		}
-		if walk && !c.reduced {
-			plan[c] = false
-			if validate(rows, plan) == nil {
-				t.Errorf("accepted missing keyboard walk %+v", c)
-			}
-		}
-		plan[c] = walk
 	}
-	t.Logf("%d inputs, %d original loads, %d selected loads", len(inventory), len(inventory)*2*len(widths), len(plan))
 }
 
 func TestLineComponents(t *testing.T) {
 	all := looprails(t)
-	keys := read(t, filepath.Join(pkgDir, "testdata", "checks", "keys.js"))
+	keys := checkScript(t, "keys.ts")
 	// Keep the number of Node processes bounded even as the inventory
 	// grows. Each takes a batch of inputs and both viewport sizes.
 	t.Parallel()

@@ -45,6 +45,8 @@ func document(t *testing.T, path string) ([]byte, *Definition) {
 // to wherever a test has moved to.
 var pkgDir, _ = os.Getwd()
 
+// fixtures are the looprail files of the folders of testdata/, all but
+// testdata/checks/, which holds the browser checks and their tsconfig.json.
 func fixtures(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -53,7 +55,11 @@ func fixtures(t *testing.T) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, found...)
+		for _, p := range found {
+			if filepath.Dir(p) != checksDir {
+				out = append(out, p)
+			}
+		}
 	}
 	if len(out) == 0 {
 		t.Fatal("no fixture found")

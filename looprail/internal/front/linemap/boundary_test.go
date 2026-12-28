@@ -23,8 +23,8 @@ const (
 )
 
 // fromRender is all the page may use of the old render's package: its
-// theming, and its version.
-var fromRender = []string{"Tokens", "Sprite", "ThemeHead", "Favicon", "SharedScript", "Version"}
+// theming, its shared base sheet, and its version.
+var fromRender = []string{"Tokens", "BaseStyle", "Sprite", "ThemeHead", "Favicon", "SharedScript", "Version"}
 
 // crossings are what a Go source uses of internal/front/render beyond
 // fromRender, and the run's design it imports, each as a problem.
@@ -124,6 +124,43 @@ func rules(css string) []string {
 		}
 	}
 	return out
+}
+
+// oldPrefix matches a class or id of the old prefix lm-, which render's
+// live modal uses (.lm-head, .lm-foot, .lm-scrim); the page's own are
+// lmap-.
+var oldPrefix = regexp.MustCompile(`[.#]lm-`)
+
+// The page carries render.BaseStyle, the resets, the focus ring and what
+// stops moving under reduced motion, after the tokens and before its own
+// sheet, which repeats no rule of it, holds no media query of reduced
+// motion, and names its classes and ids lmap-, never lm-.
+func TestTheSheetLeavesTheBaseToRender(t *testing.T) {
+	own := read(t, filepath.Join(pkgDir, "assets", "linemap.css"))
+	page := string(filePage(t, filepath.Join(pkgDir, "testdata", "lines", "lines.toml")))
+	base, mine := strings.Index(page, render.BaseStyle()), strings.Index(page, own)
+	if base < 0 || mine < 0 || base > mine || base < strings.Index(page, string(render.Tokens())) {
+		t.Errorf("the page carries the tokens, the base at %d and its sheet at %d, not in that order", base, mine)
+	}
+	shared := map[string]bool{}
+	for _, r := range rules(render.BaseStyle()) {
+		shared[r] = true
+	}
+	for _, r := range rules(own) {
+		if shared[r] {
+			t.Errorf("linemap.css repeats %s of base.css", r)
+		}
+	}
+	css := cssComment.ReplaceAllString(own, "")
+	if strings.Contains(css, "prefers-reduced-motion") {
+		t.Error("linemap.css holds its own reduced motion, which base.css holds")
+	}
+	if m := oldPrefix.FindAllString(css, -1); len(m) > 0 {
+		t.Errorf("linemap.css has %d selectors of the prefix lm-", len(m))
+	}
+	if !oldPrefix.MatchString(".lm-head{}") || oldPrefix.MatchString(".lmap-head{}") {
+		t.Error("the check of the prefix is wrong")
+	}
 }
 
 // oldSheets are the old render's page sheets, which the page writes its

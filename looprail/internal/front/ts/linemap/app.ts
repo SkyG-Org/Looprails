@@ -23,7 +23,7 @@ namespace looprail.linemap.app {
   // attributes it finds the control that had it by, with its tag, inside
   // the same one. data-step and data-role tell a stop from the strip's
   // ← → and from a card's link, which carry the same data-key.
-  const zones = ['.lm-head', '#lm-trail', '#lm-page-map', '#lm-page-state', '#lm-page-setup', '.lm-foot'];
+  const zones = ['.lmap-head', '#lmap-trail', '#lmap-page-map', '#lmap-page-state', '#lmap-page-setup', '.lmap-foot'];
   const marks = ['data-page', 'data-key', 'data-step', 'data-role', 'data-nest', 'data-layer', 'data-at', 'data-view', 'data-card', 'data-state', 'data-touch', 'data-block', 'data-below', 'data-file'];
 
   let place: Place;
@@ -54,22 +54,22 @@ namespace looprail.linemap.app {
     const f = shown();
     const none = d.folder ? d.folder.path : '';
     document.title = (f ? f.name : none) + ': ' + address.pages[place.page] + ' - looprail';
-    say('lm-name', root ? root.name : none);
-    const path = say('lm-path', root ? root.path : '');
+    say('lmap-name', root ? root.name : none);
+    const path = say('lmap-path', root ? root.path : '');
     if (path) path.hidden = !root;
-    const lead = say('lm-lead', root?.description || '');
+    const lead = say('lmap-lead', root?.description || '');
     if (lead) {
       lead.hidden = !root?.description;
       lead.title = root?.description || '';
     }
-    say('lm-foot-file', f ? f.path : none);
-    say('lm-version', d.version);
+    say('lmap-foot-file', f ? f.path : none);
+    say('lmap-version', d.version);
   }
 
   // H3: the menu marks the page shown, and the page regions show it alone.
   function pages(): void {
     for (const el of document.querySelectorAll<HTMLElement>('[data-page-of]')) el.hidden = el.dataset.pageOf !== place.page;
-    for (const el of document.querySelectorAll('.lm-menu a[data-page]')) {
+    for (const el of document.querySelectorAll('.lmap-menu a[data-page]')) {
       if (el.getAttribute('data-page') === place.page) el.setAttribute('aria-current', 'page');
       else el.removeAttribute('aria-current');
     }
@@ -93,10 +93,10 @@ namespace looprail.linemap.app {
     }
     head();
     pages();
-    looprail.linemap.trail.drawBar(document.getElementById('lm-trail')!, data.doc(), place);
-    if (place.page === 'map') looprail.linemap.map.draw(document.getElementById('lm-page-map')!);
-    else if (place.page === 'state') looprail.linemap.statePage.draw(document.getElementById('lm-page-state')!);
-    else looprail.linemap.setupPage.draw(document.getElementById('lm-page-setup')!);
+    looprail.linemap.trail.drawBar(document.getElementById('lmap-trail')!, data.doc(), place);
+    if (place.page === 'map') looprail.linemap.map.draw(document.getElementById('lmap-page-map')!);
+    else if (place.page === 'state') looprail.linemap.statePage.draw(document.getElementById('lmap-page-state')!);
+    else looprail.linemap.setupPage.draw(document.getElementById('lmap-page-setup')!);
     stick();
     if (again && zone && !zone.contains(document.activeElement)) zone.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
     if (!keep) write(false);
@@ -105,8 +105,8 @@ namespace looprail.linemap.app {
   // B1: stick keeps the bar over the map under the header where the header
   // sticks, and at the top of the window where it does not.
   function stick(): void {
-    const top = document.querySelector<HTMLElement>('.lm-head');
-    const bar = document.getElementById('lm-bar');
+    const top = document.querySelector<HTMLElement>('.lmap-head');
+    const bar = document.getElementById('lmap-bar');
     if (top && bar) bar.style.setProperty('--stick', (getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0) + 'px');
   }
 
@@ -185,9 +185,9 @@ namespace looprail.linemap.app {
     }
     const out = from.length > place.at.length && same(from.slice(0, place.at.length), place.at) ? looprail.linemap.marks.key(place.at, from[place.at.length]) : null;
     const to =
-      document.querySelector<HTMLElement>('#lm-trail .lm-back') ||
-      (out ? [...document.querySelectorAll<HTMLElement>('#lm-page-map .nest[data-nest]')].find((el) => el.dataset.nest === out) : null) ||
-      document.querySelector<HTMLElement>('#lm-page-map .st.stop');
+      document.querySelector<HTMLElement>('#lmap-trail .lmap-back') ||
+      (out ? [...document.querySelectorAll<HTMLElement>('#lmap-page-map .nest[data-nest]')].find((el) => el.dataset.nest === out) : null) ||
+      document.querySelector<HTMLElement>('#lmap-page-map .st.stop');
     to?.focus({ preventScroll: true });
   }
 
@@ -206,9 +206,9 @@ namespace looprail.linemap.app {
     const esc = looprail.escape.esc;
     looprail.markup.put(
       el,
-      '<span class="cap" id="lm-layers-cap">Show</span>' +
+      '<span class="cap" id="lmap-layers-cap">Show</span>' +
         address.shows
-          .map((l) => '<button class="lm-btn chip" type="button" data-layer="' + esc(l.id) + '" aria-pressed="' + place.layers.includes(l.id) + '" title="' + esc(l.says) + '">' + esc(l.name) + '</button>')
+          .map((l) => '<button class="lmap-btn chip" type="button" data-layer="' + esc(l.id) + '" aria-pressed="' + place.layers.includes(l.id) + '" title="' + esc(l.says) + '">' + esc(l.name) + '</button>')
           .join(''),
     );
   }
@@ -279,7 +279,7 @@ namespace looprail.linemap.app {
   // once, and with focus set puts the focus on its heading.
   function toBlock(focus: boolean): void {
     if (place.page !== 'setup' || !place.block) return;
-    const el = [...document.querySelectorAll<HTMLElement>('#lm-page-setup [data-block]')].find((x) => x.dataset.block === place.block && x.matches('.group'));
+    const el = [...document.querySelectorAll<HTMLElement>('#lmap-page-setup [data-block]')].find((x) => x.dataset.block === place.block && x.matches('.group'));
     if (!el) return;
     el.scrollIntoView({ block: 'start' });
     if (focus) el.querySelector<HTMLElement>(':scope > h3')?.focus({ preventScroll: true });
@@ -294,8 +294,8 @@ namespace looprail.linemap.app {
   // inView brings the stop in the spotlight and its card into view.
   function inView(): void {
     if (place.page !== 'map' || !place.sel) return;
-    document.querySelector('#lm-page-map .spot')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    document.querySelector('#lm-page-map .st.stop.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.querySelector('#lmap-page-map .spot')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.querySelector('#lmap-page-map .st.stop.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // write puts place in the address: as a new entry of the history when
@@ -316,7 +316,7 @@ namespace looprail.linemap.app {
     inView();
     if (place.page === 'state' && place.state) {
       const k = place.state;
-      [...document.querySelectorAll<HTMLElement>('#lm-page-state li.skey[data-state]')].find((x) => x.dataset.state === k)?.scrollIntoView({ block: 'center' });
+      [...document.querySelectorAll<HTMLElement>('#lmap-page-state li.skey[data-state]')].find((x) => x.dataset.state === k)?.scrollIntoView({ block: 'center' });
     }
     toBlock(false);
   }
@@ -353,18 +353,18 @@ namespace looprail.linemap.app {
   function picker(): void {
     const d = data.doc();
     const files = data.keys(d);
-    const dialog = document.querySelector<HTMLDialogElement>('#lm-picker')!;
+    const dialog = document.querySelector<HTMLDialogElement>('#lmap-picker')!;
     if (files.length < 2) {
       dialog.remove();
       return;
     }
     const trigger = document.createElement('button');
     trigger.type = 'button';
-    trigger.id = 'lm-name';
-    document.getElementById('lm-name')!.replaceWith(trigger);
+    trigger.id = 'lmap-name';
+    document.getElementById('lmap-name')!.replaceWith(trigger);
 
     const search = dialog.querySelector('input')!;
-    const results = document.getElementById('lm-results')!;
+    const results = document.getElementById('lmap-results')!;
     const status = results.querySelector('[role=status]')!;
     const { open, close } = looprail.kit.headerDialog(trigger, dialog);
     const names = new Set<string>();
@@ -468,15 +468,15 @@ namespace looprail.linemap.app {
     document.addEventListener('click', (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !(e.target instanceof Element)) return;
       const t = e.target;
-      const nest = t.closest<HTMLElement>('#lm-page-map .lm-map button.nest[data-nest]');
-      const up = t.closest<HTMLElement>('#lm-trail [data-at]');
+      const nest = t.closest<HTMLElement>('#lmap-page-map .lmap-map button.nest[data-nest]');
+      const up = t.closest<HTMLElement>('#lmap-trail [data-at]');
       if (nest || up) {
         e.preventDefault();
         const at = (nest ? nest.dataset.nest : up!.dataset.at) || '';
         dive(at ? at.split('/') : []);
         return;
       }
-      const to = t.closest<HTMLElement>('.lm-head a[data-page]');
+      const to = t.closest<HTMLElement>('.lmap-head a[data-page]');
       const page = to?.dataset.page;
       if (page === 'map' || page === 'state' || page === 'setup') {
         e.preventDefault();
