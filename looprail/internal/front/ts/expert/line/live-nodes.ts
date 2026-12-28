@@ -116,7 +116,7 @@ namespace looprail.nodes {
   }
 
   function hider(k: string, loop: number | null | undefined): HTMLElement | null {
-    return marked('.rl-fold[data-hides]').filter((e) => (e.dataset.hides as string).split(' ').indexOf(k) >= 0 && runs(e, loop))[0] || null;
+    return marked('.rl-fold[data-hides]').filter((e) => looprail.dom.data(e, 'hides').split(' ').indexOf(k) >= 0 && runs(e, loop))[0] || null;
   }
 
   export function find(k: string, loop?: number | null): HTMLElement | null {
@@ -127,7 +127,7 @@ namespace looprail.nodes {
 
   export function of(el: EventTarget | null | undefined): Node | null {
     const r = host();
-    const n = el as globalThis.Node | null | undefined;
+    const n = el instanceof globalThis.Node ? el : null;
     // An element of the Line is an HTML element or an SVG one, which have
     // the dataset, matches and parentElement this reads alike.
     for (let e = (n && n.nodeType !== 1 ? n.parentElement : n) as HTMLElement | null | undefined; e && e !== r && e.dataset; e = e.parentElement) {
@@ -226,7 +226,7 @@ namespace looprail.nodes {
 
   // line is the Line, which open makes sure is there before it routes.
   function line(): LooprailLine {
-    return looprail.line as LooprailLine;
+    return looprail.pageLine.line!;
   }
 
   // stopOf is the drawn stop nearest the node k, and the key of the step
@@ -249,11 +249,12 @@ namespace looprail.nodes {
     if (!at0) return null;
     const it = at0.it;
     const v = L.step(at0.name);
-    const s = line().step(it.dataset.id as string);
+    const s = line().step(looprail.dom.data(it, 'id'));
     const rest = k.slice(at0.name.length);
     if (!v || !s) return null;
     // Only a stop with one execution has a switch of its runs.
-    const sels: (number | null)[] = [null as number | null].concat(it.dataset.node === at0.name ? (v.attempts || []).map((_a, i) => i) : []);
+    const sels: (number | null)[] = [null];
+    if (it.dataset.node === at0.name) sels.push(...(v.attempts || []).map((_a, i) => i));
     let way: Way | null = null;
     let sel: number | null = null;
     for (let j = 0; !way && j < sels.length; j++) {
@@ -320,7 +321,7 @@ namespace looprail.nodes {
   export function open(k: string, loop?: number | null, what?: What, file?: string | null, quiet?: boolean): HTMLElement | null {
     const M = looprail.items;
     const L = looprail.live;
-    const ln = looprail.line;
+    const ln = looprail.pageLine.line;
     if (!M || !ln || !L || !host()) return null;
     const v = L.step(k.replace(/\[\d+\]$/, ''));
     if (!kept(v, loop)) return null;
@@ -358,23 +359,22 @@ namespace looprail.nodes {
     ln.reveal(el, reduced);
     if (quiet) return el;
     const b = el.matches('[data-io]') ? el : el.querySelector<HTMLElement>(el.classList.contains('rl-item') ? ':scope > .rl-row .rl-iob' : '.rl-iob');
-    const body = b && looprail.io.open(b.dataset.io as string);
+    const body = b && looprail.io.open(looprail.dom.data(b, 'io'));
     const to = body && shownIn(body, k, r.attempt, what, file);
     if (to) to.scrollIntoView({ block: 'nearest' });
     return el;
   }
 
   function reopened(): void {
-    if (!opened || Date.now() > opened.until || !opened.to.isConnected || !looprail.line) return;
-    looprail.line.reveal(opened.to, true);
+    if (!opened || Date.now() > opened.until || !opened.to.isConnected || !looprail.pageLine.line) return;
+    looprail.pageLine.line.reveal(opened.to, true);
   }
 
   // ---- drawn again
 
   function touches(n: globalThis.Node): boolean {
-    if (n.nodeType !== 1) return false;
-    const e = n as Element;
-    return e.matches(MARKED + ', [data-hides]') || !!e.querySelector(MARKED + ', [data-hides]');
+    if (!(n instanceof Element)) return false;
+    return n.matches(MARKED + ', [data-hides]') || !!n.querySelector(MARKED + ', [data-hides]');
   }
 
   document.addEventListener('looprail-notes', reopened);

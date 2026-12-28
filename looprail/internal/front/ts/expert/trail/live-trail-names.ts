@@ -46,8 +46,7 @@ namespace looprail.trailNames {
       if (!looprail.loopback.cutShort(s)) return { text: s, raw: '' };
     }
     if (v && typeof v === 'object') {
-      const o = v as Record<string, unknown>;
-      const vals: unknown[] = Array.isArray(v) ? v : [o.step, o.branch].concat(Object.keys(o).map((k) => o[k]));
+      const vals: unknown[] = Array.isArray(v) ? v : [Reflect.get(v, 'step'), Reflect.get(v, 'branch')].concat(Object.values(v));
       text = vals.filter((x) => (typeof x === 'string' && x !== '') || typeof x === 'number').map(String)[0] || '';
     } else {
       const field = (k: string): string => {

@@ -15,7 +15,7 @@
 // close every diff and Cancel when no text box has focus; Esc or Answer
 // later shuts the dialog and leaves a card in #requests that opens it
 // again. A run that ends at the offer, with no design, leaves a note there
-// that says why, from the run's view on a page opened after it ended. Every answer goes through looprail.requests.post. It is
+// that says why, from the run's view on a page opened after it ended. Every answer goes through looprail.answer.post. It is
 // looprail.migrate:
 //
 //   shows()   Whether the offer, or the note of a run that ended at it,
@@ -58,7 +58,7 @@ namespace looprail.migrate {
   let offered: Offer | null = null;
   let seq = 0;
 
-  const req = looprail.requests;
+  const req = looprail.answer;
   const el = req.el;
   const button = req.buttons('lrm');
 

@@ -36,6 +36,10 @@ namespace looprail.opView {
   interface PageTurn extends LooprailOpTurn {
     page?: boolean;
   }
+  // A turn this page posted, which has its own id.
+  interface PostedTurn extends PageTurn {
+    id: string;
+  }
 
   // The kinds of turn a person asks for.
   type Asked = 'answer' | 'reflection';
@@ -73,7 +77,7 @@ namespace looprail.opView {
   let reflectSig = '';
   // posted are the turns this page asked for whose reply has not come,
   // shown as waiting once the run's events ended, by kind.
-  const posted: Record<Asked, PageTurn | null> = { answer: null, reflection: null };
+  const posted: Record<Asked, PostedTurn | null> = { answer: null, reflection: null };
   let seq = 0;
   const STATES: Record<string, string> = { running: 'watches the run', stopped: 'stopped with the run', failed: 'failed', reflected: 'reflected on the run' };
   // ASKED are the turns a person asked for, shown under the ask box and
@@ -126,9 +130,9 @@ namespace looprail.opView {
   function post(kind: Asked, q: string): AbortSignal {
     const now = new Date().toISOString();
     const halt = new AbortController();
-    const t: PageTurn = { id: 'page-' + ++seq, kind: kind, ask: q, queued: now, started: now, lines: [], page: true };
+    const t: PostedTurn = { id: 'page-' + ++seq, kind: kind, ask: q, queued: now, started: now, lines: [], page: true };
     posted[kind] = t;
-    looprail.op.onStop(t.id as string, () => {
+    looprail.op.onStop(t.id, () => {
       halt.abort();
     });
     return halt.signal;
@@ -141,7 +145,7 @@ namespace looprail.opView {
     const asked = posted[kind];
     const b = res.body || {};
     posted[kind] = null;
-    if (asked) looprail.op.onStop(asked.id as string, null);
+    if (asked) looprail.op.onStop(asked.id, null);
     let t = b.turn;
     if (!t && live.over() && asked && (res.status === 200 || b.aborted)) {
       t = {
@@ -565,7 +569,7 @@ namespace looprail.opView {
     let all: PageTurn[] = [...running, ...(w.queue || [])];
     // With the run's events ended, the page's own posts are all it knows
     // of what waits.
-    if (live.over()) all = all.concat([posted.answer, posted.reflection].filter((t): t is PageTurn => !!t));
+    if (live.over()) all = all.concat([posted.answer, posted.reflection].filter((t): t is PostedTurn => !!t));
     paintQueue(
       o,
       (w.queue || []).filter((t) => !ASKED[t.kind]),
@@ -644,7 +648,8 @@ namespace looprail.opView {
   // viewId is the id of the view shown, as looprail.state.here says, on a
   // page that carries it.
   function viewId(): string {
-    const st = (looprail as { state?: { here(): string } }).state;
+    const page: looprail.Hooks = looprail;
+    const st = page.state;
     return (st && st.here()) || 'overview';
   }
 

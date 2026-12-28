@@ -128,7 +128,7 @@ var assets = packfs.Open(builtPack)
 // shares under looprail.simple, so the page defines no global of its own
 // but the root.
 var (
-	common  = []string{"common/escape.js", "common/markup.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
+	common  = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
 	scripts = []string{"simple/model.js", "simple/page.js"}
 )
 

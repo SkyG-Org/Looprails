@@ -47,7 +47,7 @@ var appHTML string
 var appAssets = packfs.Open(builtPack)
 
 var (
-	appShared  = []string{"common/escape.js", "common/markup.js", "common/values.js", "common/json.js", "common/authorize.js"}
+	appShared  = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/values.js", "common/json.js", "common/authorize.js"}
 	appScripts = []string{"mcpapp/model.js", "mcpapp/app.js"}
 )
 
