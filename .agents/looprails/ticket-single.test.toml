@@ -1,0 +1,222 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: existing: looprail-dev ticket pr asks GitHub
+# not tested: decide (answer new): looprail-dev pr scrap closes the pull request on GitHub
+# not tested: ticket: looprail-dev ticket read asks GitHub
+# not tested: setup: fetches origin and adds a worktree to the main checkout
+# not tested: pr: pushes and opens a pull request
+# not tested: commit: pushes the branch
+# not tested: docs-commit: pushes the branch
+# not tested: land: merges the pull request on GitHub
+# not tested: cleanup: fetches origin and removes a worktree of the main checkout
+
+# decide
+
+[[test]]
+name = "decide keeps the pull request's branch when the person answered reuse"
+run = ["decide"]
+
+[test.given]
+inputs.issue = 412
+state.reuse = "reuse"
+steps.existing.outputs = {
+  found = true,
+  url = "https://github.com/SkyG-Org/LoopRail/pull/420",
+  branch = "issue-412/retry-failed-steps",
+  base = "main"
+}
+
+[test.expect]
+steps.decide.outputs.reuse = "issue-412/retry-failed-steps"
+
+[[test]]
+name = "decide starts afresh when the issue has no pull request"
+run = ["decide"]
+
+[test.given]
+inputs.issue = 412
+state.reuse = ""
+steps.existing.outputs = { found = false, url = "", branch = "", base = "" }
+
+[test.expect]
+steps.decide.outputs.reuse = ""
+
+# merge-round, resolve-round, merged
+
+[[test]]
+name = "merge-round empties the feedback"
+run = ["merge-round"]
+given.state.feedback = [
+  {
+    title = "Conflict in run.go",
+    body = "Both sides changed the retry loop."
+  }
+]
+expect.state.feedback = []
+
+[[test]]
+name = "resolve-round hands the coder the merge's feedback"
+run = ["resolve-round"]
+
+[test.given]
+state.feedback = [
+  {
+    title = "Conflict in run.go",
+    body = "Both sides changed the retry loop."
+  }
+]
+steps.ticket.outputs.task = "Issue #412: Retry failed steps"
+steps.ticket.outputs.worktree = ".worktrees/issue-412-retry-failed-steps"
+
+[test.expect]
+steps.resolve-round.outputs.items = [
+  {
+    task = "Issue #412: Retry failed steps",
+    worktree = ".worktrees/issue-412-retry-failed-steps",
+    feedback = [
+      {
+        title = "Conflict in run.go",
+        body = "Both sides changed the retry loop."
+      }
+    ]
+  },
+]
+
+[[test]]
+name = "resolve-round hands over nothing when the merge left no feedback"
+run = ["resolve-round"]
+
+[test.given]
+state.feedback = []
+steps.ticket.outputs.task = "Issue #412: Retry failed steps"
+steps.ticket.outputs.worktree = ".worktrees/issue-412-retry-failed-steps"
+
+[test.expect]
+steps.resolve-round.outputs.items = []
+
+[[test]]
+name = "merged passes when the merge left no feedback"
+run = ["merged"]
+given.state.feedback = []
+expect.steps.merged.accepted = true
+
+[[test]]
+name = "merged rejects while the merge's feedback is left"
+run = ["merged"]
+given.state.feedback = [
+  {
+    title = "Conflict in run.go",
+    body = "Both sides changed the retry loop."
+  }
+]
+expect.steps.merged.accepted = false
+
+# findings
+
+[[test]]
+name = "findings lists nothing when the last review left no must_fix finding"
+run = ["findings"]
+
+[test.given]
+inputs.issue = 412
+state.must_fix = []
+steps.ticket.outputs.title = "Retry failed steps"
+steps.pr.outputs.url = "https://github.com/SkyG-Org/LoopRail/pull/431"
+steps.commit.outputs.sha = "a1b2c3d"
+
+[test.expect]
+steps.findings.outputs.items = []
+
+# The first two findings share a title, so they become one, with the files and
+# the evidence of both; the third has no category, so no prefix and no label.
+[[test]]
+name = "findings lists one urgent follow-up, each finding once by its title"
+run = ["findings"]
+
+[test.given]
+inputs.issue = 412
+steps.ticket.outputs.title = "Retry failed steps"
+steps.pr.outputs.url = "https://github.com/SkyG-Org/LoopRail/pull/431"
+steps.commit.outputs.sha = "a1b2c3d"
+state.must_fix = [
+  {
+    title = "Retry loses the last error",
+    body = "The error of the last attempt is dropped.",
+    category = "correctness",
+    files = ["run/retry.go"],
+    evidence = [{ quote = "return nil", source = "run/retry.go:41" }]
+  },
+  {
+    title = "Retry loses the last error",
+    body = "Seen again in the second round.",
+    category = "correctness",
+    files = ["run/retry.go", "run/retry_test.go"],
+    evidence = [
+      { quote = "return nil", source = "run/retry.go:41" },
+      { quote = "t.Skip()", source = "run/retry_test.go:12" },
+    ]
+  },
+  { title = "No test for a zero limit", body = "max_loops = 0 is untested." },
+]
+
+[test.expect]
+steps.findings.outputs.items = [
+  {
+    title = "🚨 Follow-ups for #412: Retry failed steps",
+    body = """
+## Summary
+
+The review of #412 left these must-fix findings. The change merged in https://github.com/SkyG-Org/LoopRail/pull/431.
+
+## Must-fix
+
+### correctness: Retry loses the last error
+
+The error of the last attempt is dropped.
+
+### No test for a zero limit
+
+max_loops = 0 is untested.
+
+## Acceptance criteria
+
+Each finding is fixed, or closed with a reason.""",
+    type = "follow-up",
+    urgent = true,
+    evidence = [
+      {
+        heading = "correctness: Retry loses the last error",
+        category = "correctness",
+        evidence = [
+          { quote = "return nil", source = "run/retry.go:41" },
+          { quote = "t.Skip()", source = "run/retry_test.go:12" },
+        ],
+        commit = "a1b2c3d",
+        review = 431
+      },
+      {
+        heading = "No test for a zero limit",
+        category = "",
+        evidence = [],
+        commit = "a1b2c3d",
+        review = 431
+      },
+    ],
+    labels = ["review-finding", "review:correctness"]
+  },
+]
+
+# follow-up
+
+[[test]]
+name = "follow-up keeps the filed issue's URL"
+run = ["follow-up"]
+given.state.follow_up_urls = ["https://github.com/SkyG-Org/LoopRail/issues/440"]
+expect.state.follow_up_issue = "https://github.com/SkyG-Org/LoopRail/issues/440"
+
+[[test]]
+name = "follow-up keeps nothing when no issue was filed"
+run = ["follow-up"]
+given.state.follow_up_urls = []
+expect.state.follow_up_issue = ""

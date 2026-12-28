@@ -1,0 +1,239 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: pending-ci: asks GitHub for the active run
+# not tested: watch-ci: watches a GitHub run
+# not tested: main-green: asks GitHub for the run's result
+# not tested: list: reads the GitHub project and fetches origin/main
+# not tested: cleanup: fetches origin and removes a real git worktree
+
+[[test]]
+name = "triage brief names the ticket and the commit"
+run = ["triage"]
+given.item = { issue = 412, title = "Add --json to looprail list" }
+given.steps.list.outputs.main_sha = "3f2a9c1"
+expect.steps.triage.brief_contains = [
+  "origin/main at 3f2a9c1",
+  "issue #412, \"Add --json to looprail list\"",
+  "gh issue view 412 --comments",
+]
+
+[[test]]
+name = "checklist selects the recommended category on the first pass"
+run = ["checklist"]
+
+[test.given]
+state.tickets = [{ issue = 412, title = "Add --json to looprail list" }]
+state.verdicts = [
+  {
+    issue = 412,
+    verdict = "ready",
+    reason = "Names the file and the check."
+  },
+]
+state.selections = []
+state.review_error = ""
+
+[test.expect]
+steps.checklist.outputs.options = [
+  {
+    id = "412-ready",
+    group = "#412 Add --json to looprail list",
+    label = "Ready",
+    description = "Recommended — Names the file and the check.",
+    selected = true,
+    issue = 412,
+    verdict = "ready",
+    reason = "Names the file and the check."
+  },
+  {
+    id = "412-needs-scoping",
+    group = "#412 Add --json to looprail list",
+    label = "Needs Scoping",
+    description = "",
+    selected = false,
+    issue = 412,
+    verdict = "needs-scoping",
+    reason = "The reviewer overrode the triage recommendation and chose Needs Scoping."
+  },
+  {
+    id = "412-too-complex",
+    group = "#412 Add --json to looprail list",
+    label = "Complex",
+    description = "",
+    selected = false,
+    issue = 412,
+    verdict = "too-complex",
+    reason = "The reviewer overrode the triage recommendation and chose Complex."
+  },
+]
+
+[[test]]
+name = "checklist keeps the reviewer's selections on retry"
+run = ["checklist"]
+
+[test.given]
+state.tickets = [{ issue = 412, title = "Add --json to looprail list" }]
+state.verdicts = [
+  {
+    issue = 412,
+    verdict = "ready",
+    reason = "Names the file and the check."
+  },
+]
+state.selections = [
+  { id = "412-ready", issue = 412, verdict = "ready" },
+  { id = "412-too-complex", issue = 412, verdict = "too-complex" },
+]
+state.review_error = "#412 has multiple categories."
+
+# Only `selected` differs from the first pass, but a list must match whole.
+[test.expect]
+steps.checklist.outputs.options = [
+  {
+    id = "412-ready",
+    group = "#412 Add --json to looprail list",
+    label = "Ready",
+    description = "Recommended — Names the file and the check.",
+    selected = true,
+    issue = 412,
+    verdict = "ready",
+    reason = "Names the file and the check."
+  },
+  {
+    id = "412-needs-scoping",
+    group = "#412 Add --json to looprail list",
+    label = "Needs Scoping",
+    description = "",
+    selected = false,
+    issue = 412,
+    verdict = "needs-scoping",
+    reason = "The reviewer overrode the triage recommendation and chose Needs Scoping."
+  },
+  {
+    id = "412-too-complex",
+    group = "#412 Add --json to looprail list",
+    label = "Complex",
+    description = "",
+    selected = true,
+    issue = 412,
+    verdict = "too-complex",
+    reason = "The reviewer overrode the triage recommendation and chose Complex."
+  },
+]
+
+[[test]]
+name = "check-review accepts one category per ticket"
+run = ["check-review"]
+
+[test.given]
+state.tickets = [
+  { issue = 412, title = "Add --json to looprail list" },
+  { issue = 415, title = "Trim run titles" },
+]
+state.selections = [
+  { id = "412-ready", issue = 412, verdict = "ready" },
+  { id = "415-needs-scoping", issue = 415, verdict = "needs-scoping" },
+]
+
+[test.expect]
+steps.check-review.accepted = true
+steps.check-review.outputs.problem = ""
+state.review_error = ""
+
+[[test]]
+name = "check-review rejects a ticket with two categories and one with none"
+run = ["check-review"]
+
+[test.given]
+state.tickets = [
+  { issue = 412, title = "Add --json to looprail list" },
+  { issue = 415, title = "Trim run titles" },
+]
+state.selections = [
+  { id = "412-ready", issue = 412, verdict = "ready" },
+  { id = "412-too-complex", issue = 412, verdict = "too-complex" },
+]
+
+[test.expect]
+steps.check-review.accepted = false
+steps.check-review.outputs.problem = "#412 has multiple categories. #415 has no category."
+state.review_error = "#412 has multiple categories. #415 has no category."
+
+# apply-triage calls gh only for a needs-scoping or too-complex ticket, so
+# only the paths with none of those are tested.
+# not tested: apply-triage with a needs-scoping or too-complex ticket: edits GitHub issues
+
+[[test]]
+name = "apply-triage hands every ready ticket to ticket-batch as one item"
+run = ["apply-triage"]
+
+[test.given]
+inputs.worktrees_root = ".worktrees"
+steps.list.outputs.worktree = ".worktrees/planned-main"
+steps.list.outputs.main_sha = "3f2a9c1"
+state.tickets = [
+  { issue = 412, title = "Add --json to looprail list" },
+  { issue = 415, title = "Trim run titles" },
+]
+state.selections = [
+  {
+    id = "412-ready",
+    issue = 412,
+    verdict = "ready",
+    reason = "Names the file and the check."
+  },
+  {
+    id = "415-ready",
+    issue = 415,
+    verdict = "ready",
+    reason = "One function, one test."
+  },
+]
+
+[test.expect]
+steps.apply-triage.outputs.ready = 2
+steps.apply-triage.outputs.scoping = 0
+steps.apply-triage.outputs.complex = 0
+steps.apply-triage.outputs.summary = """
+# Planned Next (Simple) triage
+
+Triaged 2 ticket(s) against origin/main at 3f2a9c1: 2 ready, 0 need scoping, 0 too complex.
+
+## Ready
+
+- #412 Add --json to looprail list: Names the file and the check.
+- #415 Trim run titles: One function, one test.
+
+## Needs scoping: retitled [Needs Scoping], kept in the column
+
+None.
+
+## Too complex: moved to Planned Next (Complex)
+
+None."""
+# The item's triage is the same summary again.
+steps.apply-triage.outputs.items = [
+  {
+    tickets = [412, 415],
+    triage = "# Planned Next (Simple) triage\n\nTriaged 2 ticket(s) against origin/main at 3f2a9c1: 2 ready, 0 need scoping, 0 too complex.\n\n## Ready\n\n- #412 Add --json to looprail list: Names the file and the check.\n- #415 Trim run titles: One function, one test.\n\n## Needs scoping: retitled [Needs Scoping], kept in the column\n\nNone.\n\n## Too complex: moved to Planned Next (Complex)\n\nNone.",
+    worktrees_root = ".worktrees",
+    checkout = ".worktrees/planned-main",
+    check_main = false
+  },
+]
+
+[[test]]
+name = "apply-triage gives ticket-batch nothing when the column is empty"
+run = ["apply-triage"]
+
+[test.given]
+inputs.worktrees_root = ".worktrees"
+steps.list.outputs.worktree = ".worktrees/planned-main"
+steps.list.outputs.main_sha = "3f2a9c1"
+state.tickets = []
+state.selections = []
+
+[test.expect]
+steps.apply-triage.outputs.items = []
+steps.apply-triage.outputs.ready = 0

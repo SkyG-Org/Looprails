@@ -1,0 +1,65 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: claude: starts an agent run, needs a login
+# not tested: codex: starts an agent run, needs a login
+# not tested: grok: starts an agent run, needs a login
+# not tested: goose: starts an agent run, needs a login
+# not tested: cmd: starts an agent run, needs a login
+
+[[test]]
+name = "passed and skipped backends give a table and pass"
+run = ["report"]
+
+[test.given]
+inputs.dir = "docs/examples/hello-providers"
+steps.claude.outputs = {
+  status = "passed",
+  reason = "wrote and read back a file"
+}
+steps.codex.outputs = {
+  status = "skipped",
+  reason = "codex-acp not found on PATH"
+}
+steps.grok.outputs = { status = "skipped", reason = "not signed in" }
+steps.goose.outputs = {
+  status = "passed",
+  reason = "wrote and read back a file"
+}
+steps.cmd.outputs = { status = "passed", reason = "wrote and read back a file" }
+
+[test.expect]
+steps.report.exit = 0
+steps.report.log_contains = [
+  "BACKEND  STATUS   REASON",
+  "codex    skipped  codex-acp not found on PATH",
+]
+
+[[test]]
+name = "one failed backend fails the report"
+run = ["report"]
+
+[test.given]
+inputs.dir = "docs/examples/hello-providers"
+steps.claude.outputs = {
+  status = "passed",
+  reason = "wrote and read back a file"
+}
+steps.codex.outputs = {
+  status = "skipped",
+  reason = "codex-acp not found on PATH"
+}
+steps.grok.outputs = { status = "failed", reason = "the run failed" }
+steps.goose.outputs = {
+  status = "passed",
+  reason = "wrote and read back a file"
+}
+steps.cmd.outputs = { status = "passed", reason = "wrote and read back a file" }
+
+[test.expect]
+steps.report.status = "failed"
+steps.report.exit = 1
+steps.report.log_contains = [
+  "grok     failed   the run failed",
+  "1 backend(s) failed",
+]

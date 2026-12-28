@@ -1,0 +1,156 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: start: needs a git repo with known commits, which a fixture cannot hold
+
+# ===============
+# round
+# ===============
+#
+[[test]]
+name = "the first round hands implement the task with no feedback"
+run = ["round"]
+
+[test.given]
+inputs.task = "Add a --json flag to runs list"
+inputs.worktree = ".worktrees/issue-412"
+state.feedback = []
+state.decisions = []
+steps.start.outputs.base = "4f2a9c1"
+
+[test.expect]
+state.feedback = []
+steps.round.outputs.items = [
+  {
+    task = "Add a --json flag to runs list",
+    worktree = ".worktrees/issue-412",
+    feedback = [],
+    decisions = []
+  },
+]
+
+[[test]]
+name = "a later round hands over the feedback and the decisions, and empties the feedback"
+run = ["round"]
+
+[test.given]
+inputs.task = "Add a --json flag to runs list"
+inputs.worktree = ".worktrees/issue-412"
+state.feedback = [
+  {
+    title = "The flag is not in the help text",
+    body = "runs list --help does not name --json.",
+    category = "docs",
+    files = ["looprail/internal/cli/runs.go"],
+    evidence = [
+      {
+        quote = "Flags: --all",
+        source = "looprail/internal/cli/runs.go:31"
+      },
+    ]
+  },
+]
+state.decisions = [
+  { question = "Print times as UTC?", answer = "Yes, RFC 3339." },
+]
+steps.start.outputs.base = "4f2a9c1"
+
+[test.expect]
+state.feedback = []
+state.decisions = [
+  { question = "Print times as UTC?", answer = "Yes, RFC 3339." },
+]
+steps.round.outputs.items = [
+  {
+    task = "Add a --json flag to runs list",
+    worktree = ".worktrees/issue-412",
+    feedback = [
+      {
+        title = "The flag is not in the help text",
+        body = "runs list --help does not name --json.",
+        category = "docs",
+        files = ["looprail/internal/cli/runs.go"],
+        evidence = [
+          {
+            quote = "Flags: --all",
+            source = "looprail/internal/cli/runs.go:31"
+          },
+        ]
+      },
+    ],
+    decisions = [
+      { question = "Print times as UTC?", answer = "Yes, RFC 3339." },
+    ]
+  },
+]
+
+# ===============
+# merged
+# ===============
+#
+[[test]]
+name = "merged passes when the merge left no feedback"
+run = ["merged"]
+given.state.feedback = []
+expect.steps.merged.accepted = true
+
+[[test]]
+name = "merged sends the merge's feedback back to round"
+run = ["merged"]
+given.state.feedback = [
+  {
+    title = "Resolve the conflicts of the merge of origin/main",
+    body = "A merge of origin/main is open and stopped on conflicts in: go.mod."
+  },
+]
+expect.steps.merged.accepted = false
+
+# ===============
+# review-round
+# ===============
+#
+[[test]]
+name = "review-round adds the base, the remote and the decisions to an entry"
+run = ["review-round"]
+
+[test.given]
+inputs.remote = "origin/main"
+state.decisions = [
+  { question = "Print times as UTC?", answer = "Yes, RFC 3339." },
+]
+steps.start.outputs.base = "4f2a9c1"
+# One of implement's entries.
+item = {
+  task = "Add a --json flag to runs list",
+  worktree = ".worktrees/issue-412",
+  summary = "Added --json to runs list."
+}
+
+[test.expect.steps.review-round.outputs]
+base = "4f2a9c1"
+remote = "origin/main"
+decisions = [{ question = "Print times as UTC?", answer = "Yes, RFC 3339." }]
+
+# ===============
+# reviewed
+# ===============
+#
+# The format cannot give steps.review.loops, which the gate reads. These two
+# hold for the first and second review, so they assume it renders as 1.
+# not tested: reviewed passing on the third review with findings left: needs steps.review.loops = 3
+[[test]]
+name = "reviewed passes when the review left no must_fix finding"
+run = ["reviewed"]
+given.state.feedback = []
+expect.steps.reviewed.accepted = true
+
+[[test]]
+name = "reviewed sends an early review's findings back to round"
+run = ["reviewed"]
+given.state.feedback = [
+  {
+    title = "The flag is not in the help text",
+    body = "runs list --help does not name --json."
+  },
+]
+expect.steps.reviewed.accepted = false

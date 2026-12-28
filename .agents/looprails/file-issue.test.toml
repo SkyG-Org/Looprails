@@ -1,0 +1,326 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: submitter: reads the login with gh
+# not tested: file: creates labels and the issue with gh
+# not tested: fields: sets issue fields with gh
+# not tested: status: puts the issue on the project with gh
+# not tested: comment: posts comments with gh
+
+[[test]]
+name = "the duplicates brief holds the title and body"
+run = ["duplicates"]
+
+[test.given.inputs]
+title = "runs list hangs on an empty folder"
+body = "## Summary\n\nlooprail runs list never returns when the folder is empty."
+
+[test.expect]
+steps.duplicates.brief_contains = [
+  "runs list hangs on an empty folder",
+  "looprail runs list never returns when the folder is empty.",
+]
+
+# ready reads only the state that rate set.
+[[test]]
+name = "ready at 0.9 stays ready"
+run = ["ready"]
+given.state.readiness = "ready"
+given.state.readiness_confidence = 0.9
+expect.state.readiness = "ready"
+
+[[test]]
+name = "ready below the 0.8 cutoff counts as needs-scoping"
+run = ["ready"]
+given.state.readiness = "ready"
+given.state.readiness_confidence = 0.79
+expect.state.readiness = "needs-scoping"
+
+[[test]]
+name = "needs-scoping stays, however sure the model is"
+run = ["ready"]
+given.state.readiness = "needs-scoping"
+given.state.readiness_confidence = 0.95
+expect.state.readiness = "needs-scoping"
+
+[[test]]
+name = "a ready issue with no category tagged needs no scoping"
+run = ["categories"]
+
+[test.given]
+inputs.type = "bug"
+state.readiness = "ready"
+steps.tag.outputs = {
+  missing_ux_design = 0.1,
+  needs_lrp = 0.1,
+  missing_data_contract = 0.1,
+  open_questions = 0.1,
+  ambiguous_language = 0.1,
+  missing_sections = 0.1,
+  untestable_acceptance = 0.1,
+  vague_where = 0.1,
+  unresolved_dependency = 0.1,
+  parity_unstated = 0.1,
+  missing_repro = 0.1
+}
+
+[test.expect]
+state.scoping = []
+state.category_evidence = []
+state.readiness = "ready"
+
+# missing_ux_design is kept from 0.3; needs_lrp at 0.4 is under its 0.5.
+[[test]]
+name = "categories at or above their cutoff are kept, in the table's order"
+run = ["categories"]
+
+[test.given]
+inputs.type = "feature"
+state.readiness = "ready"
+steps.tag.outputs = {
+  missing_ux_design = 0.35,
+  needs_lrp = 0.4,
+  missing_data_contract = 0.1,
+  open_questions = 0.7,
+  ambiguous_language = 0.1,
+  missing_sections = 0.1,
+  untestable_acceptance = 0.1,
+  vague_where = 0.1,
+  unresolved_dependency = 0.1,
+  parity_unstated = 0.1,
+  missing_repro = 0.1
+}
+
+[test.expect]
+state.readiness = "needs-scoping"
+state.scoping = [
+  {
+    key = "missing_ux_design",
+    label = "Missing UX Designs",
+    confidence = 0.35
+  },
+  { key = "open_questions", label = "Has Open Questions", confidence = 0.7 },
+]
+
+[[test]]
+name = "a needs-scoping issue with no category tagged is unclassified"
+run = ["categories"]
+
+[test.given]
+inputs.type = "needs-scoping"
+state.readiness = "ready"
+steps.tag.outputs = {
+  missing_ux_design = 0.1,
+  needs_lrp = 0.1,
+  missing_data_contract = 0.1,
+  open_questions = 0.1,
+  ambiguous_language = 0.1,
+  missing_sections = 0.1,
+  untestable_acceptance = 0.1,
+  vague_where = 0.1,
+  unresolved_dependency = 0.1,
+  parity_unstated = 0.1,
+  missing_repro = 0.1
+}
+
+[test.expect]
+state.readiness = "needs-scoping"
+state.scoping = [{ key = "unclassified", label = "Unclassified" }]
+
+# ready lowers the rating, and categories then finds nothing tagged.
+[[test]]
+name = "an unsure ready rating ends as unclassified"
+run = ["ready", "categories"]
+
+[test.given]
+inputs.type = "bug"
+state.readiness = "ready"
+state.readiness_confidence = 0.6
+steps.tag.outputs = {
+  missing_ux_design = 0.1,
+  needs_lrp = 0.1,
+  missing_data_contract = 0.1,
+  open_questions = 0.1,
+  ambiguous_language = 0.1,
+  missing_sections = 0.1,
+  untestable_acceptance = 0.1,
+  vague_where = 0.1,
+  unresolved_dependency = 0.1,
+  parity_unstated = 0.1,
+  missing_repro = 0.1
+}
+
+[test.expect]
+state.readiness = "needs-scoping"
+state.scoping = [{ key = "unclassified", label = "Unclassified" }]
+
+[[test]]
+name = "the evidence brief names the one category to judge"
+run = ["evidence"]
+
+[test.given]
+inputs.title = "runs list hangs on an empty folder"
+inputs.body = "## Summary\n\nlooprail runs list never returns when the folder is empty."
+state.approved = true
+item = {
+  key = "open_questions",
+  label = "Has Open Questions",
+  confidence = 0.7
+}
+
+[test.expect]
+steps.evidence.brief_contains = [
+  "runs list hangs on an empty folder",
+  "the category `open_questions`, Has Open Questions,",
+  "`true` when you quote evidence for `open_questions`",
+]
+
+# The body breaks the first quote over two lines; cite still finds it. The
+# second quote is nowhere in the body.
+[[test]]
+name = "a quote found in the body is kept, a made-up one is dropped"
+run = ["cite"]
+
+[test.given]
+inputs.title = "Cache the runs list"
+inputs.body = "## Proposal\n\nWe could either cache it\nor recompute it."
+state.scoping = [
+  { key = "open_questions", label = "Has Open Questions", confidence = 0.7 },
+  {
+    key = "ambiguous_language",
+    label = "Ambiguous Language",
+    confidence = 0.6
+  },
+]
+state.category_evidence = [
+  {
+    found = true,
+    evidence = [
+      { quote = "could either cache it or recompute it", source = "body" }
+    ],
+    missing = "Pick one of the two."
+  },
+  {
+    found = true,
+    evidence = [{ quote = "handle errors properly", source = "body" }],
+    missing = "Say what handling means."
+  },
+]
+# The same findings again, as the entries of the stood-in step.
+steps.evidence.entries = [
+  {
+    finding = {
+      found = true,
+      evidence = [
+        {
+          quote = "could either cache it or recompute it",
+          source = "body"
+        }
+      ],
+      missing = "Pick one of the two."
+    }
+  },
+  {
+    finding = {
+      found = true,
+      evidence = [{ quote = "handle errors properly", source = "body" }],
+      missing = "Say what handling means."
+    }
+  },
+]
+
+[test.expect]
+state.scoping = [
+  {
+    key = "open_questions",
+    label = "Has Open Questions",
+    confidence = 0.7,
+    found = true,
+    evidence = [
+      { quote = "could either cache it or recompute it", source = "body" }
+    ],
+    missing = "Pick one of the two."
+  },
+  {
+    key = "ambiguous_language",
+    label = "Ambiguous Language",
+    confidence = 0.6,
+    found = false,
+    evidence = [],
+    missing = ""
+  },
+]
+
+# The fixture is a checkout that holds docs/notes.md. A source outside the
+# checkout is never read, so its quote is dropped.
+[[test]]
+name = "a quote from a file of the checkout is kept, one from outside it is dropped"
+run = ["cite"]
+cwd = "fixtures/file-issue-checkout"
+
+[test.given]
+inputs.title = "Retry failed steps"
+inputs.body = "## Where\n\ndocs/notes.md"
+state.scoping = [
+  { key = "open_questions", label = "Has Open Questions", confidence = 0.7 },
+]
+state.category_evidence = [
+  {
+    found = true,
+    evidence = [
+      {
+        quote = "The retry count is to be decided.",
+        source = "docs/notes.md:3"
+      },
+      { quote = "root", source = "../outside.md:1" },
+    ],
+    missing = "Decide the retry count."
+  },
+]
+steps.evidence.entries = [
+  {
+    finding = {
+      found = true,
+      evidence = [
+        {
+          quote = "The retry count is to be decided.",
+          source = "docs/notes.md:3"
+        },
+        { quote = "root", source = "../outside.md:1" },
+      ],
+      missing = "Decide the retry count."
+    }
+  },
+]
+
+[test.expect]
+state.scoping = [
+  {
+    key = "open_questions",
+    label = "Has Open Questions",
+    confidence = 0.7,
+    found = true,
+    evidence = [
+      {
+        quote = "The retry count is to be decided.",
+        source = "docs/notes.md:3"
+      },
+    ],
+    missing = "Decide the retry count."
+  },
+]
+
+[[test]]
+name = "an urgent issue gets the priority Urgent"
+run = ["urgent"]
+given.inputs.urgent = true
+given.state.priority = "Low"
+expect.state.priority = "Urgent"
+
+[[test]]
+name = "an issue that is not urgent keeps its rated priority"
+run = ["urgent"]
+given.inputs.urgent = false
+given.state.priority = "Low"
+expect.steps.urgent.status = "skipped"
+expect.state.priority = "Low"

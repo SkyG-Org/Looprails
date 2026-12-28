@@ -1,0 +1,142 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: diff: fetches the remote branch and reads a git checkout
+
+# ===============
+# investigate-gate
+# ===============
+#
+[[test]]
+name = "an answer below the docs cutoff skips the investigator"
+run = ["investigate-gate"]
+given.state.stale = 0.05
+expect.steps.investigate-gate.outputs.investigate = false
+
+[[test]]
+name = "an answer at the docs cutoff investigates"
+run = ["investigate-gate"]
+given.state.stale = 0.1
+expect.steps.investigate-gate.outputs.investigate = true
+
+# No stale is given: the decision model was not asked, so the default, 1, holds.
+[[test]]
+name = "a diff over the size limit is investigated"
+run = ["investigate-gate"]
+given.steps.diff.outputs.fits = false
+expect.steps.investigate-gate.outputs.investigate = true
+
+# ===============
+# investigate
+# ===============
+#
+[[test]]
+name = "the investigate brief shows the diff"
+run = ["investigate"]
+
+[test.given]
+steps.investigate-gate.outputs.investigate = true
+steps.diff.outputs.diff = """
+diff --git a/looprail/internal/cli/run.go b/looprail/internal/cli/run.go
++	cmd.Flags().Duration("timeout", 0, "stop a shell step after this long")
+"""
+
+[test.expect]
+steps.investigate.brief_contains = [
+  "diff --git a/looprail/internal/cli/run.go",
+  'cmd.Flags().Duration("timeout", 0, "stop a shell step after this long")'
+]
+
+# ===============
+# implement-round
+# ===============
+#
+# outputs match whole values, so each test spells out the whole task.
+[[test]]
+name = "implement-round hands implement one item with the doc changes as feedback"
+run = ["implement-round"]
+
+[test.given]
+inputs.worktree = ".worktrees/timeout-flag"
+state.changes = [
+  {
+    title = "Document --timeout",
+    body = "site/mds/running.md lacks the flag."
+  }
+]
+
+[test.expect]
+steps.implement-round.outputs.items = [
+  {
+    worktree = ".worktrees/timeout-flag",
+    feedback = [
+      {
+        title = "Document --timeout",
+        body = "site/mds/running.md lacks the flag."
+      }
+    ],
+    task = """
+You are the docs task for this checkout. Bring its docs up to date with its change since the checkout left origin/main. The feedback lists the doc changes that change needs, one per item: make each of them.
+
+Load `.agents/skills/looprail-docs/SKILL.md` and follow it.
+
+Edit the source of a generated file, never the generated file: it is regenerated after you. Keep the docs minimal, with tables and short bullets.
+
+Do not touch code. A looprail file under `.agents/looprails/` or `docs/examples/` counts as code, except for its descriptions.
+
+`looprail-dev diff origin/main` prints the change the docs must match."""
+  }
+]
+
+[[test]]
+name = "implement-round names the commit the change starts from when since is given"
+run = ["implement-round"]
+
+[test.given]
+inputs.since = "v1.4.0"
+state.changes = [
+  {
+    title = "Document --timeout",
+    body = "site/mds/running.md lacks the flag."
+  }
+]
+
+[test.expect]
+steps.implement-round.outputs.items = [
+  {
+    worktree = ".",
+    feedback = [
+      {
+        title = "Document --timeout",
+        body = "site/mds/running.md lacks the flag."
+      }
+    ],
+    task = """
+You are the docs task for this checkout. Bring its docs up to date with its change since v1.4.0. The feedback lists the doc changes that change needs, one per item: make each of them.
+
+Load `.agents/skills/looprail-docs/SKILL.md` and follow it.
+
+Edit the source of a generated file, never the generated file: it is regenerated after you. Keep the docs minimal, with tables and short bullets.
+
+Do not touch code. A looprail file under `.agents/looprails/` or `docs/examples/` counts as code, except for its descriptions.
+
+`looprail-dev diff origin/main --base v1.4.0` prints the change the docs must match."""
+  }
+]
+
+# ===============
+# chain
+# ===============
+#
+[[test]]
+name = "a low answer skips the investigator, and implement is handed nothing"
+run = ["investigate-gate", "investigate", "implement-round"]
+
+[test.given]
+state.stale = 0.05
+steps.diff.outputs.diff = "diff --git a/looprail/internal/run/shell_test.go b/looprail/internal/run/shell_test.go\n"
+
+[test.expect]
+steps.investigate-gate.outputs.investigate = false
+steps.investigate.status = "skipped"
+steps.implement-round.outputs.items = []

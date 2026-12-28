@@ -1,0 +1,300 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: list: reads the GitHub project and fetches origin/main
+# not tested: apply: comments on and edits a GitHub issue
+# not tested: cleanup: removes a git worktree of the main checkout
+
+# ===============
+# scope
+# ===============
+#
+[[test]]
+name = "the scope brief names the ticket, its column and the commit"
+run = ["scope"]
+
+[test.given]
+steps.list.outputs.main_sha = "9f3c2ab"
+steps.list.outputs.worktree = ".worktrees/scope-main"
+item = { issue = 412, title = "Retry flag ignores zero", column = "backlog" }
+
+[test.expect]
+steps.scope.brief_contains = [
+  "The checkout is origin/main at 9f3c2ab.",
+  'issue #412, "Retry flag ignores zero", taken from the backlog column',
+  "gh issue view 412 --comments"
+]
+
+# ===============
+# pick
+# ===============
+#
+[[test]]
+name = "pick takes the first ticket and selects the recommended route"
+run = ["pick"]
+
+[test.given]
+state.answered = []
+state.scopes = [
+  {
+    issue = 412,
+    title = "Retry flag ignores zero",
+    column = "backlog",
+    need = "decision",
+    summary = "The ticket asks whether --retry 0 means never.",
+    options = [
+      {
+        id = "a-restore-it",
+        label = "Restore it",
+        description = "0 means never again."
+      },
+      {
+        id = "b-keep-the-break",
+        label = "Keep the break",
+        description = "0 stays the default."
+      }
+    ],
+    recommendation = "a-restore-it",
+    plan = "- run.go: treat 0 as never"
+  },
+  {
+    issue = 431,
+    title = "Drop the legacy alias",
+    column = "backlog",
+    need = "nothing",
+    summary = "The alias is already gone.",
+    options = [
+      {
+        id = "a-record-it",
+        label = "Record it",
+        description = "Nothing changes."
+      }
+    ],
+    recommendation = "",
+    plan = "- nothing to change"
+  }
+]
+
+[test.expect]
+steps.pick.outputs.left = 2
+steps.pick.outputs.ask = """
+The ticket asks whether --retry 0 means never.
+
+- run.go: treat 0 as never
+
+My pick is Restore it.
+
+Which route?"""
+steps.pick.outputs.options = [
+  {
+    id = "a-restore-it",
+    label = "Restore it",
+    description = "0 means never again.",
+    selected = true,
+    issue = 412,
+    title = "Retry flag ignores zero",
+    column = "backlog",
+    need = "decision",
+    summary = "The ticket asks whether --retry 0 means never.",
+    plan = "- run.go: treat 0 as never"
+  },
+  {
+    id = "b-keep-the-break",
+    label = "Keep the break",
+    description = "0 stays the default.",
+    selected = false,
+    issue = 412,
+    title = "Retry flag ignores zero",
+    column = "backlog",
+    need = "decision",
+    summary = "The ticket asks whether --retry 0 means never.",
+    plan = "- run.go: treat 0 as never"
+  }
+]
+
+[[test]]
+name = "pick passes over an answered ticket, and names no pick for a single route"
+run = ["pick"]
+
+[test.given]
+state.answered = [412]
+state.scopes = [
+  {
+    issue = 412,
+    title = "Retry flag ignores zero",
+    column = "backlog",
+    need = "decision",
+    summary = "The ticket asks whether --retry 0 means never.",
+    options = [
+      {
+        id = "a-restore-it",
+        label = "Restore it",
+        description = "0 means never again."
+      }
+    ],
+    recommendation = "a-restore-it",
+    plan = "- run.go: treat 0 as never"
+  },
+  {
+    issue = 431,
+    title = "Drop the legacy alias",
+    column = "backlog",
+    need = "nothing",
+    summary = "The alias is already gone.",
+    options = [
+      {
+        id = "a-record-it",
+        label = "Record it",
+        description = "Nothing changes."
+      }
+    ],
+    recommendation = "",
+    plan = "- nothing to change"
+  }
+]
+
+[test.expect]
+steps.pick.outputs.left = 1
+# The empty recommendation line leaves two blank lines more.
+steps.pick.outputs.ask = "The alias is already gone.\n\n- nothing to change\n\n\n\nWhich route?"
+steps.pick.outputs.options = [
+  {
+    id = "a-record-it",
+    label = "Record it",
+    description = "Nothing changes.",
+    selected = false,
+    issue = 431,
+    title = "Drop the legacy alias",
+    column = "backlog",
+    need = "nothing",
+    summary = "The alias is already gone.",
+    plan = "- nothing to change"
+  }
+]
+
+[[test]]
+name = "pick gives no question when every ticket is settled"
+run = ["pick"]
+
+[test.given]
+state.answered = [431]
+state.scopes = [
+  {
+    issue = 431,
+    title = "Drop the legacy alias",
+    column = "backlog",
+    need = "nothing",
+    summary = "The alias is already gone.",
+    options = [
+      {
+        id = "a-record-it",
+        label = "Record it",
+        description = "Nothing changes."
+      }
+    ],
+    recommendation = "",
+    plan = "- nothing to change"
+  }
+]
+
+[test.expect]
+steps.pick.outputs = { left = 0, ask = "", options = [] }
+
+# ===============
+# record
+# ===============
+#
+[[test]]
+name = "the record brief shows the commit and the route the person picked"
+run = ["record"]
+
+[test.given]
+steps.list.outputs.main_sha = "9f3c2ab"
+steps.list.outputs.worktree = ".worktrees/scope-main"
+steps.pick.outputs.left = 1
+steps.ask.outputs.answer = {
+  issue = 412,
+  id = "a-restore-it",
+  label = "Restore it",
+  description = "0 means never again.",
+  title = "Retry flag ignores zero",
+  column = "backlog",
+  need = "decision",
+  summary = "The ticket asks whether --retry 0 means never.",
+  plan = "- run.go: treat 0 as never"
+}
+
+[test.expect]
+steps.record.brief_contains = [
+  "The checkout is origin/main at 9f3c2ab.",
+  "Restore it",
+  "- run.go: treat 0 as never"
+]
+
+# ===============
+# more
+# ===============
+#
+[[test]]
+name = "more passes when every ticket has its answer"
+run = ["more"]
+given.state.scopes = [{ issue = 412 }, { issue = 431 }]
+given.state.answered = [412, 431]
+expect.steps.more.accepted = true
+
+[[test]]
+name = "more rejects while a ticket is left"
+run = ["more"]
+given.state.scopes = [{ issue = 412 }, { issue = 431 }]
+given.state.answered = [412]
+expect.steps.more.accepted = false
+
+# ===============
+# report
+# ===============
+#
+[[test]]
+name = "report lists each ticket with the route picked, or not settled"
+run = ["report"]
+
+[test.given]
+steps.list.outputs.main_sha = "9f3c2ab"
+state.scopes = [
+  {
+    issue = 412,
+    title = "Retry flag ignores zero",
+    column = "backlog",
+    need = "decision"
+  },
+  {
+    issue = 431,
+    title = "Drop the legacy alias",
+    column = "backlog",
+    need = "nothing"
+  }
+]
+state.picks = [{ issue = 412, answer = "a-restore-it", label = "Restore it" }]
+
+[test.expect]
+steps.report.outputs.settled = 1
+steps.report.outputs.swept = 2
+steps.report.outputs.summary = """
+Checked against origin/main at 9f3c2ab. 2 ticket(s) taken; 1 settled.
+
+- #412 Retry flag ignores zero (backlog, decision): **Restore it**
+- #431 Drop the legacy alias (backlog, nothing): not settled
+"""
+
+[[test]]
+name = "report on a sweep that took no ticket"
+run = ["report"]
+
+[test.given]
+steps.list.outputs.main_sha = "9f3c2ab"
+state.scopes = []
+state.picks = []
+
+[test.expect]
+steps.report.outputs.settled = 0
+steps.report.outputs.swept = 0
+steps.report.outputs.summary = "Checked against origin/main at 9f3c2ab. 0 ticket(s) taken; 0 settled.\n\n\n"

@@ -1,0 +1,19 @@
+[metadata]
+spec_version = "1.2.9"
+
+# The main path, a file rewritten in place, is not tested: no key checks a
+# file's content, and the run would change the fixture.
+[[test]]
+name = "a file that does not parse fails the step"
+run = ["format"]
+cwd = "fixtures"
+given.inputs.target = "broken"
+expect.steps.format.status = "failed"
+
+[[test]]
+name = "the check brief names the folder"
+run = ["check"]
+given.inputs.target = "src"
+expect.steps.check.brief_contains = [
+  "The Go files in `src` were just formatted",
+]

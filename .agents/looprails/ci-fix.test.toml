@@ -1,0 +1,186 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: status: fetches origin/main and reads the run with gh
+
+# ===============
+# fix
+# ===============
+#
+[[test]]
+name = "the fixer's brief holds the task of the red run"
+run = ["fix"]
+given.item = {
+  task = "main-checks.yml failed on main's last commit, 4f2a9c1 \"Add the tally example\"",
+  worktree = ".worktrees/ci-fix",
+  commit = "4f2a9c1"
+}
+expect.steps.fix.brief_contains = [
+  "main-checks.yml failed on main's last commit, 4f2a9c1",
+  "of at most 3",
+]
+
+# ===============
+# clear
+# ===============
+#
+[[test]]
+name = "clear empties the failures the fixer has read"
+run = ["clear"]
+
+[test.given]
+state.failures = [
+  { name = "test", status = "failed", report = "--- FAIL: TestCount" },
+]
+steps.status.outputs.items = [
+  {
+    task = "Fix TestCount.",
+    worktree = ".worktrees/ci-fix",
+    commit = "4f2a9c1"
+  },
+]
+
+[test.expect]
+state.failures = []
+
+# ===============
+# passing
+# ===============
+#
+[[test]]
+name = "passing accepts a round every check passed on"
+run = ["passing"]
+given.state.tried = ["Fixed the nil map in tally.Count."]
+given.state.failures = []
+expect.steps.passing.accepted = true
+
+[[test]]
+name = "passing sends the failures of an early round back to the fixer"
+run = ["passing"]
+given.state.tried = ["Fixed the nil map in tally.Count."]
+given.state.failures = [
+  { name = "test", status = "failed", report = "--- FAIL: TestCount" },
+]
+expect.steps.passing.accepted = false
+
+[[test]]
+name = "passing lets the third round through with its failures"
+run = ["passing"]
+given.state.tried = ["Round one.", "Round two.", "Round three."]
+given.state.failures = [
+  { name = "test", status = "failed", report = "--- FAIL: TestCount" },
+]
+expect.steps.passing.accepted = true
+
+# ===============
+# push
+# ===============
+#
+# not tested: push with every check passed: fetches origin and pushes to main
+# This path returns before any git command.
+[[test]]
+name = "push pushes nothing while a check still fails"
+run = ["push"]
+
+[test.given]
+state.tried = ["Round one.", "Round two.", "Round three."]
+state.failures = [
+  { name = "test", status = "failed", report = "--- FAIL: TestCount" },
+  { name = "lint", status = "failed", report = "unused variable" },
+]
+steps.status.outputs.url = "https://github.com/SkyG-Org/LoopRail/actions/runs/101"
+steps.status.outputs.items = [
+  {
+    task = "Fix TestCount.",
+    worktree = ".worktrees/ci-fix",
+    commit = "4f2a9c1"
+  },
+]
+
+[test.expect]
+state.pushed = ""
+state.note = "These checks still fail after the last round: test, lint. Nothing pushed."
+
+# ===============
+# report
+# ===============
+#
+[[test]]
+name = "report on a green main names the commit and uses no round"
+run = ["report"]
+
+[test.given.state]
+found = {
+  commit = "4f2a9c1",
+  subject = "Add the tally example",
+  ci = "green",
+  url = "https://github.com/SkyG-Org/LoopRail/actions/runs/101",
+  message = "main-checks is green; nothing to fix.",
+  worktree = ""
+}
+tried = []
+failures = []
+pushed = ""
+note = ""
+
+[test.expect.steps.report.outputs]
+outcome = "green"
+rounds = 0
+report = """
+Commit checked: 4f2a9c1 "Add the tally example"
+main-checks: green, https://github.com/SkyG-Org/LoopRail/actions/runs/101
+main-checks is green; nothing to fix."""
+
+[[test]]
+name = "report on a pushed fix is fixed"
+run = ["report"]
+
+[test.given.state]
+found = {
+  commit = "4f2a9c1",
+  subject = "Add the tally example",
+  ci = "red",
+  url = "https://github.com/SkyG-Org/LoopRail/actions/runs/101",
+  message = "main-checks is red; fixing it.",
+  worktree = ".worktrees/ci-fix"
+}
+tried = ["Fixed the nil map in tally.Count."]
+failures = []
+pushed = "9b1d04e"
+note = "Pushed 9b1d04e to main."
+
+[test.expect.steps.report]
+outputs = { outcome = "fixed", rounds = 1 }
+log_contains = [
+  "Fix rounds used: 1",
+  "Pushed to main: 9b1d04e",
+  "1. Fixed the nil map in tally.Count.",
+]
+
+[[test]]
+name = "report after three failed rounds is unfixed and keeps the checkout"
+run = ["report"]
+
+[test.given.state]
+found = {
+  commit = "4f2a9c1",
+  subject = "Add the tally example",
+  ci = "red",
+  url = "https://github.com/SkyG-Org/LoopRail/actions/runs/101",
+  message = "main-checks is red; fixing it.",
+  worktree = ".worktrees/ci-fix"
+}
+tried = ["Round one.", "Round two.", "Round three."]
+failures = [
+  { name = "test", status = "failed", report = "--- FAIL: TestCount" },
+]
+pushed = ""
+note = "These checks still fail after the last round: test. Nothing pushed."
+
+[test.expect.steps.report]
+outputs = { outcome = "unfixed", rounds = 3 }
+log_contains = [
+  "Not fixed: These checks still fail after the last round: test. Nothing pushed.",
+  "3. Round three.",
+  "The checkout is kept at .worktrees/ci-fix.",
+]

@@ -1,0 +1,41 @@
+[metadata]
+spec_version = "1.2.9"
+
+# not tested: clear: only removes files, and no key checks that a file is gone
+
+[[test]]
+name = "the code brief holds the task"
+run = ["code"]
+given.inputs.task = "Add a --json flag to the list command"
+expect.steps.code.brief_contains = [
+  "Your task: Add a --json flag to the list command",
+]
+
+# Each fixture is a Go module of one package and one test.
+[[test]]
+name = "passing tests are accepted"
+run = ["checks"]
+cwd = "fixtures/go-pass"
+serial = true
+expect.steps.checks.accepted = true
+
+[[test]]
+name = "a failing test is rejected"
+run = ["checks"]
+cwd = "fixtures/go-fail"
+serial = true
+expect.steps.checks.accepted = false
+
+[[test]]
+name = "the review brief holds the task and the coder's summary"
+run = ["review"]
+
+[test.given]
+inputs.task = "Add a --json flag to the list command"
+steps.code.outputs.summary = "Added the flag and a test for it."
+
+[test.expect]
+steps.review.brief_contains = [
+  "A coder worked on this task: Add a --json flag to the list command",
+  "The coder says: Added the flag and a test for it.",
+]

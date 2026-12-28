@@ -1,0 +1,13 @@
+[metadata]
+spec_version = "1.2.9"
+
+# The list comes from looprail-dev, so its names are not repeated here: the
+# test passes when the command runs and its output fits the step's schema.
+[[test]]
+name = "the checks list fits the step's schema"
+run = ["list"]
+given.inputs.worktree = "."
+expect.steps.list.status = "passed"
+
+# not tested: checks: runs the real checks on the whole checkout
+# not tested: tests: runs the Go tests of the whole checkout

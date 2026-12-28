@@ -1,0 +1,53 @@
+[metadata]
+spec_version = "1.2.9"
+
+# list.sh is named from the top of the repository, so these tests run there
+# and name their fixtures from there.
+[[test]]
+name = "each comment is listed with its file, line and trimmed text"
+run = ["list"]
+given.inputs.target = "docs/examples/triage/fixtures/src"
+expect.steps.list.outputs.items = [
+  {
+    file = "docs/examples/triage/fixtures/src/a.go",
+    line = 4,
+    text = "// TODO: handle the empty case"
+  },
+  {
+    file = "docs/examples/triage/fixtures/src/a.go",
+    line = 9,
+    text = "// FIXME: off by one at the end"
+  },
+]
+
+[[test]]
+name = "a folder with no comments gives an empty list"
+run = ["list"]
+given.inputs.target = "docs/examples/triage/fixtures/clean"
+expect.steps.list.outputs.items = []
+
+[[test]]
+name = "a folder grep cannot read fails the step"
+run = ["list"]
+given.inputs.target = "docs/examples/triage/fixtures/no-such-folder"
+expect.steps.list.status = "failed"
+expect.steps.list.exit = 2
+
+[[test]]
+name = "the sort brief holds the folder and the comments"
+run = ["sort"]
+
+[test.given]
+inputs.target = "src"
+steps.list.outputs.items = [
+  { file = "src/a.go", line = 4, text = "// TODO: handle the empty case" },
+]
+
+[test.expect]
+steps.sort.brief_contains = [
+  "comments of `src`",
+  "src/a.go",
+  "// TODO: handle the empty case",
+]
+
+# not run: pick (human) and fix (looprail)
