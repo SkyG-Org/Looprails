@@ -8,9 +8,14 @@ import (
 	"testing"
 	"time"
 
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/design"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
+
+// checksDir holds the live page's checks in strict TypeScript, which run
+// in Chromium after testdata/live-prelude.js.
+const checksDir = "testdata/checks"
 
 // builtScript is the compiled script of the base name name, as the pages
 // carry it.
@@ -111,7 +116,9 @@ func TestStaticPageIsNotLive(t *testing.T) {
 
 // liveFile writes the live page with the design the runner sends for
 // fixture, the text of the briefs it names, the prelude that fakes the
-// server and then each of scripts from testdata, and answers its path.
+// server and then each of scripts: a .js from testdata, or a check in
+// strict TypeScript from testdata/checks, compiled with the shared
+// testkit. It answers its path.
 func liveFile(t *testing.T, fixture string, scripts ...string) string {
 	t.Helper()
 	page, err := Live("")
@@ -169,6 +176,12 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 	var head strings.Builder
 	head.WriteString("<script>window.testDesign = " + string(d) + "; window.testBriefs = " + string(b) + "; window.testViews = " + string(v) + ";</script>")
 	for _, name := range append([]string{"live-prelude.js"}, scripts...) {
+		// A check in strict TypeScript, testdata/checks/<name>.ts, runs
+		// compiled with the shared testkit.
+		if strings.HasSuffix(name, ".ts") {
+			head.WriteString(checkts.Script(checkts.CompileChecks(t, checksDir, name)))
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join("testdata", name))
 		if err != nil {
 			t.Fatal(err)

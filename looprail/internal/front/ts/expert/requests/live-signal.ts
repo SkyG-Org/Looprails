@@ -31,9 +31,8 @@ namespace looprail.signal {
   let fail = false;
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
-    const e = document.createElement(tag);
+    const e = looprail.dom.el(tag, null, words);
     if (cls) e.className = cls;
-    if (words !== undefined) e.textContent = words;
     return e;
   }
 
