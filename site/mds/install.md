@@ -96,6 +96,7 @@ looprail install --global   # your home folder
 - `install` owns only the entry's `type` and `command`. Keys you add to it, such as `disabled` or `environment`, stay.
 - In `native` mode, the plugin goes in `.opencode/plugins/looprail/`, or `$XDG_CONFIG_HOME/opencode/plugins/looprail/` with `--global`. Switching to `mcp` mode removes those managed files on the next install, and keeps the server entry.
 - The plugin follows the project's runs through [`looprail runs status --std`](../guide/#command-runs-status-details), and `looprail run --std` and `looprail runs resume --std` for the runs it starts. It shows them in a Looprail panel that `/looprail` or `ctrl+l` opens in the TUI, and in the prompt's footer and the sidebar. There `p`, `r`, `k`, `a` and `s` pause, resume, kill, answer and start a run with no LLM turn. A request of a run a session started is also asked as a session form.
+- A run whose process died shows as interrupted. The plugin checks it again every 15 seconds, and one that ended once the run list shows it unfinished again. It follows it again once another process resumes it, from a terminal, a detached run or another front end. The panels then hear its new and closed requests and its end.
 - It runs `looprail` from `PATH`, or the command in `$LOOPRAIL_COMMAND`.
 - OpenCode reloads its config live, so its sessions need no restart.
 
