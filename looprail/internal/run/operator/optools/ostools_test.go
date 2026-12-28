@@ -10,8 +10,22 @@ import (
 	"testing"
 )
 
-func TestOsTools(t *testing.T) {
+func TestOsEnvNames(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	t.Setenv("OPTOOLS_SOME_NAME", "optools-some-value")
+	c := connect(t, newFixture(t).runDir)
+	text, _ := c.try("os.env_names", nil)
+	var env envNamesOut
+	c.call("os.env_names", nil, &env)
+	if !slices.Contains(env.Names, "OPTOOLS_SOME_NAME") || !slices.IsSorted(env.Names) || strings.Contains(text, "optools-some-value") {
+		t.Errorf("os.env_names = %s", text)
+	}
+}
+
+func TestOsTools(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 
@@ -39,13 +53,6 @@ func TestOsTools(t *testing.T) {
 		t.Errorf("os.resources on Linux = %+v", res)
 	}
 
-	text, _ := c.try("os.env_names", nil)
-	var env envNamesOut
-	c.call("os.env_names", nil, &env)
-	if !slices.Contains(env.Names, "OPTOOLS_SOME_NAME") || !slices.IsSorted(env.Names) || strings.Contains(text, "optools-some-value") {
-		t.Errorf("os.env_names = %s", text)
-	}
-
 	var which whichOut
 	c.call("os.which", map[string]any{"name": "git"}, &which)
 	if len(which.Matches) == 0 || !strings.HasPrefix(which.Matches[0].Version, "git version") {
@@ -59,6 +66,9 @@ func TestOsTools(t *testing.T) {
 // TestOsWhichRunsNoUnknownTool finds a tool on the PATH through a symlink,
 // and never runs it, since it is on no list.
 func TestOsWhichRunsNoUnknownTool(t *testing.T) {
+	if !alone(t) {
+		return
+	}
 	f := newFixture(t)
 	bin, real := t.TempDir(), t.TempDir()
 	ran := filepath.Join(t.TempDir(), "ran")
@@ -88,6 +98,7 @@ func TestOsWhichRunsNoUnknownTool(t *testing.T) {
 }
 
 func TestHideArgsAndElapsed(t *testing.T) {
+	t.Parallel()
 	got := hideArgs([]string{"cmd", "--token", "abc", "--api-key=x", "-v", "--password", "-x", "plain"})
 	if want := []string{"cmd", "--token", "[redacted]", "--api-key=x", "-v", "--password", "-x", "plain"}; !slices.Equal(got, want) {
 		t.Errorf("hideArgs = %v, want %v", got, want)

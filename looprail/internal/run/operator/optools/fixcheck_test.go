@@ -12,6 +12,7 @@ import (
 )
 
 func TestAFixStepIsCheckedBeforeItIsSaved(t *testing.T) {
+	t.Parallel()
 	_, noSh := exec.LookPath("sh")
 	for _, tc := range []struct {
 		name  string
@@ -39,6 +40,7 @@ func TestAFixStepIsCheckedBeforeItIsSaved(t *testing.T) {
 		{name: "env reference in brief", in: fixStepIn{Kind: "agent", Description: "d", Brief: "Use {{ env.TOKEN }}."}, want: "brief holds {{ env.NAME }}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.needs && noSh != nil {
 				t.Skip("no sh on PATH")
 			}
@@ -54,6 +56,7 @@ func TestAFixStepIsCheckedBeforeItIsSaved(t *testing.T) {
 }
 
 func TestAFixStepKeepsWhatItIsGiven(t *testing.T) {
+	t.Parallel()
 	p, err := fixProposal(context.Background(), fixStepIn{Kind: " shell ", Description: " Copy it. ", Script: "\ncp a b\n",
 		Verify: []string{"test -f b"}, Reverts: " rm b ", Checked: []string{"a exists", " ", "cp is on PATH"}})
 	if err != nil {
@@ -69,6 +72,7 @@ func TestAFixStepKeepsWhatItIsGiven(t *testing.T) {
 // once, and takes the next call; it does not nudge a turn with a fix step,
 // with no cause to name, or whose failure may run no more fix steps.
 func TestRespondNudgesOnceForAFixStep(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	folder, _ := operator.Open(f.runDir)
