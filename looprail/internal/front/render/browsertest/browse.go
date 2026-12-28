@@ -1,7 +1,8 @@
 // Package browsertest runs page tests in one headless Chromium per test
 // binary and component tests in Node with jsdom: a browser page passes when
 // its checks mark the body data-test="passed", and fails with its
-// data-failure text. Only tests import it. Headless Chromium and jsdom
+// data-failure text. A load ends as soon as the page sets either, so its
+// virtual time budget only caps a page that never does. Only tests import it. Headless Chromium and jsdom
 // component runs for every page's tests go through it.
 //
 // A test binary starts its Chromium on the first page a test opens and
