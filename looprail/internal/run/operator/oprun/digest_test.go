@@ -95,6 +95,7 @@ func section(t *testing.T, digest, heading string) string {
 }
 
 func TestDigestTitle(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	if _, err := o.folder.WriteTitle("The operator's title"); err != nil {
 		t.Fatal(err)
@@ -113,6 +114,7 @@ func TestDigestTitle(t *testing.T) {
 }
 
 func TestDigestStepsAreCut(t *testing.T) {
+	t.Parallel()
 	var steps []engine.StepState
 	for i := range 300 {
 		steps = append(steps, engine.StepState{Name: fmt.Sprintf("step-%03d", i), Kind: spec.KindShell, Status: engine.Passed, Loops: 1})
@@ -132,6 +134,7 @@ func TestDigestStepsAreCut(t *testing.T) {
 }
 
 func TestDigestKeepsTheNewestNotes(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	const line = 128
 	older := 6
@@ -158,6 +161,7 @@ func TestDigestKeepsTheNewestNotes(t *testing.T) {
 }
 
 func TestDigestOlderNotesLineOnlyWhenNotesAreLeftOut(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	for _, n := range []operator.Note{{Text: "The run started."}, {Step: "code", Text: "code failed.", Issues: []string{"a flake", "no tests"}}} {
 		if err := o.folder.AppendNote(n); err != nil {
@@ -183,6 +187,7 @@ func writeTurns(t *testing.T, o *Operator, turns ...operator.TurnRecord) {
 }
 
 func TestDigestEarlierInvestigations(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	ended := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	writeTurns(t, o,
@@ -204,6 +209,7 @@ func TestDigestEarlierInvestigations(t *testing.T) {
 }
 
 func TestDigestEarlierInvestigationsAreCut(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	ended := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	for n := 1; n <= 30; n++ {
@@ -221,6 +227,7 @@ func TestDigestEarlierInvestigationsAreCut(t *testing.T) {
 }
 
 func TestDigestOpenQuestions(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	item := 2
 	writeLogs(t, o.dir, func(_ *logs.Log, run *logs.Writer) {
@@ -240,6 +247,7 @@ func TestDigestOpenQuestions(t *testing.T) {
 }
 
 func TestDigestIsCut(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t)
 	writeLogs(t, o.dir, func(_ *logs.Log, run *logs.Writer) {
 		for i := range 2 * digestBytes / digestLine {
@@ -262,6 +270,7 @@ func stepFactsEvent() engine.Event {
 }
 
 func TestStepFacts(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t, engine.StepState{Name: "code", Kind: spec.KindAgent, Status: engine.Failed, Loops: 2})
 	steps := filepath.Join(o.dir, "steps", "code")
 	writeDigestSummary(t, filepath.Join(steps, "0", engine.FailureSummaryFile), "loop 0 summary", 1)
@@ -292,6 +301,7 @@ func TestStepFacts(t *testing.T) {
 }
 
 func TestStepFactsOfAChildRunsStep(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t, engine.StepState{Name: "child", Kind: spec.KindLooprail, Status: engine.Failed, Loops: 1})
 	loop := filepath.Join(o.dir, "steps", "child", "1")
 	writeDigestState(t, filepath.Join(loop, "run"), engine.StepState{Name: "inner", Kind: spec.KindAgent, Status: engine.Failed})
@@ -304,6 +314,7 @@ func TestStepFactsOfAChildRunsStep(t *testing.T) {
 }
 
 func TestSummaries(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t,
 		engine.StepState{Name: "code", Kind: spec.KindAgent, Status: engine.Failed, Loops: 2},
 		engine.StepState{Name: "gate", Kind: spec.KindShellGate, Status: engine.Failed, Loops: 1},
@@ -337,6 +348,7 @@ func TestSummaries(t *testing.T) {
 }
 
 func TestLogTail(t *testing.T) {
+	t.Parallel()
 	o := digestOperator(t, engine.StepState{Name: "code", Kind: spec.KindAgent, Status: engine.Failed})
 	lines := factLogLines + 10
 	writeLogs(t, o.dir, func(l *logs.Log, run *logs.Writer) {

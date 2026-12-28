@@ -52,6 +52,7 @@ message = { description = "The message.", schema = { type = "string" } }
 // continues the run as if its process died in the second: the second step
 // loads the first run's session, or says why it could not.
 func TestAContinuedRunLoadsItsAgentsSession(t *testing.T) {
+	t.Parallel()
 	dir, runDir := t.TempDir(), t.TempDir()
 	sessions := filepath.Join(dir, "sessions")
 	text := fmt.Sprintf(coder, "run") + fmt.Sprintf(twoCoderSteps, dir)

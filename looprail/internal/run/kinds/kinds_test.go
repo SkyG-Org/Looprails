@@ -83,6 +83,7 @@ func runLooprailWith(t *testing.T, text string, inputs map[string]any, att engin
 }
 
 func TestShellRunsCommandsInOrderInCwd(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprail(t, `
 [[step.a]]
@@ -130,6 +131,7 @@ run = ["echo one > f", "echo two >> f", "cat f", "echo to-stderr >&2"]
 }
 
 func TestShellStopsAtFirstFailure(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprail(t, `
 [[step.a]]
@@ -151,6 +153,7 @@ run = ["true", "exit 3", "touch ran"]
 }
 
 func TestAFailedCommandsErrorEndsWithItsOutput(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -211,6 +214,7 @@ func noShellFiles(t *testing.T, dir string) {
 }
 
 func TestShellKeepsTheWholeOutputOfAFailedCommand(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -262,6 +266,7 @@ run = ["echo fine", "seq 1 5000; exit 2"]
 }
 
 func TestShellKeepsTheOutputOfAKilledCommand(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -283,6 +288,7 @@ run = ["echo dying; kill -9 $$"]
 }
 
 func TestShellGateKeepsTheOutputOfARejectedCommandOnly(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell-gate"
@@ -305,6 +311,7 @@ run = ["echo accepted; exit 1", "echo rejected; exit 3"]
 }
 
 func TestShellLogOfAFailedForEachItemIsTheItemsFolder(t *testing.T) {
+	t.Parallel()
 	att := &asked{}
 	r := runLooprailAsking(t, `
 [[step.list]]
@@ -351,6 +358,7 @@ run = ["echo item {{ each.name }}; test {{ each.name }} = a"]
 }
 
 func TestTailDropsALineCutShortHoweverTheOutputArrives(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 3*tailBytes)
 	for _, tt := range []struct {
 		name   string
@@ -361,6 +369,7 @@ func TestTailDropsALineCutShortHoweverTheOutputArrives(t *testing.T) {
 		{"with the end after the buffer was trimmed", []string{long[:2*tailBytes+1], long[2*tailBytes+1:] + "\nend\n"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			w := &tail{}
 			for _, s := range tt.writes {
 				if _, err := w.Write([]byte(s)); err != nil {
@@ -375,6 +384,7 @@ func TestTailDropsALineCutShortHoweverTheOutputArrives(t *testing.T) {
 }
 
 func TestShellGate(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		run, accept string
 		code        int
@@ -392,6 +402,7 @@ func TestShellGate(t *testing.T) {
 }
 
 func TestShellOutputs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, run, err string
 		want           map[string]any
@@ -429,6 +440,7 @@ func TestShellOutputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -477,6 +489,7 @@ func equal(a, b any) bool {
 }
 
 func TestShellQuotesValuesAndRepeatsListFlags(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprail(t, `
 [[step.src]]
@@ -534,6 +547,7 @@ func (a answerWith) Ask(context.Context, engine.Question) (engine.Answer, error)
 }
 
 func TestAHumanChoiceOfStopInAnyCaseStopsTheRun(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte(`[metadata]
 spec_version = "1.0.0"
 name = "t"
@@ -592,6 +606,7 @@ func outputLog(t *testing.T, dir, step string) string {
 }
 
 func TestShellKeepsTheOutputOfEveryCommandInOutputLog(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -608,6 +623,7 @@ run = ["echo one; echo err-one >&2", "echo two"]
 }
 
 func TestShellOutputLogHoldsTheWholeOutputOfAFailedCommandAndEveryRetry(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -642,6 +658,7 @@ run = ["echo fine", "seq 1 5000; exit 2"]
 }
 
 func TestShellOutputLogGrowsWhileACommandRuns(t *testing.T) {
+	t.Parallel()
 	gate := filepath.Join(t.TempDir(), "gate")
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n[inputs.static]\n"+`
 [[step.a]]
@@ -719,6 +736,7 @@ run = ["printf 'token %s, ' \"$LOOPRAIL_TEST_TOKEN\"; sleep 0.1; echo \"again $L
 // names the folder of its log records and its output.log, relative to the
 // run folder, and they hold what the step and each item did.
 func TestAStepEventNamesTheLogAndTheOutputLogOfItsRun(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.list]]
 kind = "shell"
@@ -784,6 +802,7 @@ run = ["echo item {{ each.name }}"]
 }
 
 func TestShellTextOutputsAreReadBySchema(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		line string
 		err  string
@@ -845,6 +864,7 @@ func (c *replyConv) Close() error               { return nil }
 // prompt.md, its MCP servers and the ask_human tool they serve, with its
 // description and schemas, are byte for byte the same.
 func TestAnAgentSeesTheSameAskToolWithNobodyToAsk(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \"1.0.0\"\nname = \"t\"\n"+strings.ReplaceAll(codeStep, "%CODE", `["fake-acp"]`)), spec.Source{Dir: briefDir(t)})
 	if err != nil {
 		t.Fatal(err)

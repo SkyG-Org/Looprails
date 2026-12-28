@@ -22,6 +22,7 @@ func question(id, step string) *model.Request {
 // elapsed time at the answer, the model, the tokens, the brief and the
 // summaries, with the run's total tokens, and a for_each step its items.
 func TestStatusCarriesWhatTheStepTableShowed(t *testing.T) {
+	t.Parallel()
 	start := time.Now().Add(-3 * time.Minute)
 	m := &model.Run{Changes: &events.Changes{Added: 4, FilesRead: 2}, Steps: []*model.Step{
 		{Name: "code", Status: "running", Started: &start, Model: "claude-agent-acp opus", Brief: "/w/briefs/code.md", Input: "brief code.md", Output: "a|b",
@@ -55,6 +56,7 @@ func TestStatusCarriesWhatTheStepTableShowed(t *testing.T) {
 // those before, its pause, its controls, its operator, its inputs, how to
 // resume it and the signals it keeps.
 func TestStatusCarriesWhatTheRunEventSays(t *testing.T) {
+	t.Parallel()
 	m := model.New()
 	m.Apply(&events.Run{State: events.RunStarting})
 	m.Apply(&events.Done{Exit: 1, End: runCancelled})
@@ -73,6 +75,7 @@ func TestStatusCarriesWhatTheRunEventSays(t *testing.T) {
 }
 
 func TestLastOutputDropsColourAndHarnessNoise(t *testing.T) {
+	t.Parallel()
 	got := readableOutput([]string{
 		"looprail: run folder /r",
 		"[session/create] sessionId=690c phase=settings durationMs=16 totalMs=17",
@@ -89,6 +92,7 @@ func TestLastOutputDropsColourAndHarnessNoise(t *testing.T) {
 }
 
 func TestStatusGivesTheViewCommands(t *testing.T) {
+	t.Parallel()
 	run := fullRun(fixture(runRunning, Facts{ID: "code-1", Dir: "/p/.looprail/runs/code-1"}, nil))
 	if f := run.Follow; f == nil || f.Terminal != "looprail runs status --watch '/p/.looprail/runs/code-1'" || f.Browser != "looprail runs status --web '/p/.looprail/runs/code-1'" {
 		t.Errorf("follow %+v", run.Follow)
@@ -96,6 +100,7 @@ func TestStatusGivesTheViewCommands(t *testing.T) {
 }
 
 func TestStatusForAStepListsItsFilesAndCommands(t *testing.T) {
+	t.Parallel()
 	files := &events.Files{Read: []string{"a.go", "b.go"}, ReadDropped: 3, Edited: []string{"a.go"}, Commands: []string{"go test ./..."}}
 	rv := fixture(runRunning, Facts{ID: "code-1", Dir: "/p/.looprail/runs/code-1"}, &model.Run{Steps: []*model.Step{
 		{Name: "code", Status: "running", Changes: &events.Changes{Added: 2, FilesEdited: 1, FilesRead: 5}, Files: files},
@@ -118,6 +123,7 @@ func TestStatusForAStepListsItsFilesAndCommands(t *testing.T) {
 }
 
 func TestStatusCarriesAFailureWithItsChoicesAndReply(t *testing.T) {
+	t.Parallel()
 	q := question("q1", "gate")
 	q.Choices = []string{"retry", "skip", "stop", "feedback", "ask"}
 	q.Failure = &events.Failure{Error: "rejected", Summary: "could not generate summary", Reply: "The fixture is missing.\n", Output: "\x1b[1mFAIL\x1b[0m\n", Log: "/runs/x/logs/0001/gate~1"}
@@ -144,6 +150,7 @@ func operatorRun() (Facts, *model.Run) {
 }
 
 func TestStatusCarriesTheOperatorsNoteResponseAndFix(t *testing.T) {
+	t.Parallel()
 	f, m := operatorRun()
 	out := runStatus(fixture(runNeedsInput, f, m), view{})
 	run := out.Runs[0]
@@ -161,6 +168,7 @@ func TestStatusCarriesTheOperatorsNoteResponseAndFix(t *testing.T) {
 }
 
 func TestStatusNamesTheRunsTitle(t *testing.T) {
+	t.Parallel()
 	f, m := operatorRun()
 	m.Design = &events.Design{Looprail: "code"}
 	if run := fullRun(fixture(runNeedsInput, f, m)); run.Title != "" || run.Looprail != "code" {
@@ -173,6 +181,7 @@ func TestStatusNamesTheRunsTitle(t *testing.T) {
 }
 
 func TestStatusCarriesAFailedOperatorAndTheQuestionStands(t *testing.T) {
+	t.Parallel()
 	f, m := operatorRun()
 	m.Operator = &model.Operator{State: "failed", Error: "the harness exited"}
 	m.Requests[0].Failure.Operator = nil
@@ -188,6 +197,7 @@ func TestStatusCarriesAFailedOperatorAndTheQuestionStands(t *testing.T) {
 }
 
 func TestAnEndedRunWithAnOperatorNamesReflect(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{runPassed, runFailed, runCancelled, runInterrupted} {
 		rv := fixture(state, Facts{ID: "r1"}, &model.Run{Operator: &model.Operator{State: "stopped"}})
 		if next := nextStep(rv); !strings.Contains(next, `call reflect {"run_id":"r1"}`) || strings.Contains(next, "nothing more to call") {
@@ -208,6 +218,7 @@ func TestAnEndedRunWithAnOperatorNamesReflect(t *testing.T) {
 // its attachments and the operator's proposal, with the calls that answer
 // it, decline it and give the proposal.
 func TestStatusCarriesAnAgentsQuestionAndTheCallsThatAnswerIt(t *testing.T) {
+	t.Parallel()
 	agentQ := func(id, kind string) *model.Request {
 		q := question(id, "code")
 		q.Ask, q.Source, q.QuestionKind = "Which?", events.SourceAgent, kind
@@ -254,6 +265,7 @@ func TestStatusCarriesAnAgentsQuestionAndTheCallsThatAnswerIt(t *testing.T) {
 // asked in words and answered by its id; the inputs form carries its
 // fields as its schema.
 func TestStatusCarriesTheRequestsBeforeTheSteps(t *testing.T) {
+	t.Parallel()
 	saved := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	m := model.New()
 	m.Apply(&events.Inputs{Fields: []events.Field{{Name: "who"}}})
@@ -275,6 +287,7 @@ func TestStatusCarriesTheRequestsBeforeTheSteps(t *testing.T) {
 }
 
 func TestStatusOfARunAnotherProcessRunsGivesTheCallAndTheTerminalCommand(t *testing.T) {
+	t.Parallel()
 	q := question("q1", "gate")
 	q.Ask, q.Choices = "Go on?", []string{"retry", "stop"}
 	rv := fixture(runNeedsInput, Facts{ID: "code-1", Dir: "/runs/code-1", Foreign: true, PID: 42, Note: "run by process 42, which this server did not start: it reports and answers the run, and only that process can cancel or resume it"},
@@ -292,6 +305,7 @@ func TestStatusOfARunAnotherProcessRunsGivesTheCallAndTheTerminalCommand(t *test
 // A failed run gives its last output and names the steps that hit a usage
 // limit in every view, so the user hears why it failed and when to resume.
 func TestAFailedRunGivesItsLastOutputAndWhenToResume(t *testing.T) {
+	t.Parallel()
 	var cursor uint64 = 3
 	rv := fixture(runFailed, Facts{Resumable: true, Output: []string{"\x1b[1mquota\x1b[0m"}},
 		&model.Run{Steps: []*model.Step{{Name: "code", Status: "failed", Outcome: "limited"}}})
@@ -311,6 +325,7 @@ func TestAFailedRunGivesItsLastOutputAndWhenToResume(t *testing.T) {
 // run_edited takes the command to run as its text, both from this server
 // and from a terminal when another process runs the run.
 func TestTheOperatorsCommandQuestionSaysRunEditedTakesTheCommand(t *testing.T) {
+	t.Parallel()
 	q := &model.Request{ID: "1-3", Kind: model.KindQuestion, About: events.AboutOperatorCommand, Ask: "The operator asks you to run a command.",
 		Choices: []string{"run", "run_edited", "decline"}}
 	out := runStatus(fixture(runNeedsInput, Facts{ID: "code-1", Dir: "/r"}, &model.Run{Requests: []*model.Request{q}}), view{})
@@ -331,6 +346,7 @@ func TestTheOperatorsCommandQuestionSaysRunEditedTakesTheCommand(t *testing.T) {
 // finished once the run ended, and unknown with no estimate or once its
 // latest end passed, which keeps the times it gave.
 func TestStatusCarriesTheOperatorsStatusUpdate(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	f, m := operatorRun()
 	rv := fixture(runNeedsInput, f, m)
@@ -367,6 +383,7 @@ func TestStatusCarriesTheOperatorsStatusUpdate(t *testing.T) {
 // it with values, but no decline; another process's run gives the command
 // with --value.
 func TestStatusCarriesAStepsTypedQuestion(t *testing.T) {
+	t.Parallel()
 	q := question("q1", "pick")
 	q.Ask, q.QuestionKind = "Which?", "multi_choice"
 	q.Options = []events.Option{{ID: "1412", Group: "Worth doing", Selected: true}, {ID: "1398"}}
@@ -387,6 +404,7 @@ func TestStatusCarriesAStepsTypedQuestion(t *testing.T) {
 // A run whose steps at work only wait shows its waits apart from pending,
 // and next never asks to answer them.
 func TestAWaitingRunShowsItsWaitsAndAsksForNoAnswer(t *testing.T) {
+	t.Parallel()
 	since := time.Now().Add(-2 * time.Minute)
 	m := &model.Run{Steps: []*model.Step{{Name: "devqueue", Path: "devqueue", Kind: "wait", Status: "running", Started: &since, Input: "waiting for: the device test"}},
 		Waits: []*model.Wait{{ID: "q1", Step: "devqueue", Path: "devqueue", Description: "the device test", Until: "file", Since: &since}}}
@@ -416,6 +434,7 @@ func TestAWaitingRunShowsItsWaitsAndAsksForNoAnswer(t *testing.T) {
 // A wait on until.api gives its attempt, the time left of its timeout and
 // what its requests met, so a poll that gets a 503 shows it.
 func TestAWaitShowsWhatItMet(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	since, ends := now.Add(-40*time.Minute), now.Add(50*time.Minute)
 	w := waitOutput(&model.Wait{ID: "q1", Step: "ci", Description: "the CI build", Until: "api", Since: &since, Attempt: 2, Attempts: 3,
@@ -436,6 +455,7 @@ func TestAWaitShowsWhatItMet(t *testing.T) {
 // process that ended with no done event passed when it exited 0, and is
 // interrupted when it left a checkpoint, else failed.
 func TestTheRunStateComesFromItsEventsAndItsProcess(t *testing.T) {
+	t.Parallel()
 	m := model.New()
 	if got := runState(m, Facts{Live: true}, false); got != runRunning {
 		t.Errorf("a live run with no event is %s", got)
@@ -477,6 +497,7 @@ func TestTheRunStateComesFromItsEventsAndItsProcess(t *testing.T) {
 // and each step inside it by that title in place of the item's index; an
 // item with no title keeps its index, and the run keeps its own title.
 func TestStatusNamesATicketStepByItsTitle(t *testing.T) {
+	t.Parallel()
 	m := model.New()
 	zero, one := 0, 1
 	for _, ev := range []any{

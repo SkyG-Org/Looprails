@@ -60,6 +60,7 @@ func (s *shower) count() (shown, ended int) {
 // written, and removes it on_success, so the loop back into it waits for a
 // file written afresh.
 func TestAFileWaitEndsWhenItsFileIsWrittenAndUsesItUp(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	result := filepath.Join(work, ".looprail", "result.json")
 	start := time.Now()
@@ -113,6 +114,7 @@ max_loops = 1
 // A file wait with no file fails as timed out on each attempt, makes
 // retries + 1 of them, and then fails the step.
 func TestAFileWaitWithNoFileTimesOutOnEachAttempt(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	var mu sync.Mutex
 	var limits []time.Duration
@@ -157,6 +159,7 @@ until = { file = "ci-done" }
 // timeout, keeps the attempts made, removes nothing, and ends at once on a
 // file written while the run was stopped.
 func TestAResumedFileWaitKeepsItsTimeAndAttempts(t *testing.T) {
+	t.Parallel()
 	work, unit := t.TempDir(), t.TempDir()
 	f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
@@ -216,6 +219,7 @@ until = { file = { path = "done", delete_file = ["on_wait_start", "on_retry"] } 
 // file written after the wait began ends it; a folder at the path fails the
 // step and is left.
 func TestOnRetryRemovesTheFileOfAnEarlierPassAndLeavesAFolder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "done")
 	os.WriteFile(path, nil, 0o644)
@@ -238,6 +242,7 @@ func TestOnRetryRemovesTheFileOfAnEarlierPassAndLeavesAFolder(t *testing.T) {
 // A waiting step holds no slot of [limits] or of the kind limits: the one
 // shell slot of each goes to the step that writes the file it waits for.
 func TestAWaitingStepHoldsNoSlot(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"

@@ -18,6 +18,7 @@ import (
 // the operator still opens, and a set the file's agent no longer takes
 // names the run.
 func TestAnEndedRunsOperatorTakesTheSetsTheRunStartedWith(t *testing.T) {
+	t.Parallel()
 	model, command, row := "big", []string{"my-acp", "--fast"}, 3
 	for _, tc := range []struct {
 		name string
@@ -30,6 +31,7 @@ func TestAnEndedRunsOperatorTakesTheSetsTheRunStartedWith(t *testing.T) {
 		{"a set the agent no longer takes", spec.Sets{"@ops": {LLM: &row}}, "applying the sets the run in"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			work, dir := t.TempDir(), t.TempDir()
 			text := "[metadata]\nspec_version = \"1.0.0\"\nname = \"w\"\n\n[operator]\nagent = { name = \"ops\" }\n\n" +
 				"[agents.ops]\nlifetime = \"run\"\n\n[[agents.ops.llm]]\ncommand = [\"claude-agent-acp\"]\n\n" +

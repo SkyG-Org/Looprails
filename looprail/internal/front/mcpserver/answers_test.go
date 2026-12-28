@@ -78,6 +78,7 @@ func served(t *testing.T) (tools, resources []string) {
 // Catalog, and every resource of runs it lists or has a template of, and
 // nothing else.
 func TestAnswersAreEveryToolAndRunResource(t *testing.T) {
+	t.Parallel()
 	tools, resources := served(t)
 	catalog, err := Catalog()
 	if err != nil {
@@ -98,6 +99,7 @@ func TestAnswersAreEveryToolAndRunResource(t *testing.T) {
 // A tool or a resource of runs Answers leaves out fails and is named, and
 // so does an Answer of neither.
 func TestAToolOrResourceAnswersLeavesOutFails(t *testing.T) {
+	t.Parallel()
 	tools, resources := served(t)
 	answers := slices.DeleteFunc(Answers(), func(a Answer) bool {
 		return a.Name == "get_looprail_trail" || a.Name == "looprail-run-limits"

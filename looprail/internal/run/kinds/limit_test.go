@@ -83,6 +83,7 @@ func pinRow(i int) func(*spec.File) error {
 }
 
 func TestAUsageLimitMovesTheAgentToItsNextRow(t *testing.T) {
+	t.Parallel()
 	r := runSessions(t, limitFile(), map[string][]string{
 		"CLAUDE": {"-models", "default,opus", "-limit"},
 		"CODEX":  {"-reply", `{"message":"codex"}`},
@@ -569,6 +570,9 @@ func TestTheRowsAnAgentTries(t *testing.T) {
 		},
 	}} {
 		t.Run(c.name, func(t *testing.T) {
+			if len(c.env) == 0 {
+				t.Parallel()
+			}
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}

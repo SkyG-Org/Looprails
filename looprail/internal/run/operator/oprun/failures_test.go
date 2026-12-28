@@ -18,6 +18,7 @@ import (
 // as a when that is false does, and finds one note on it in notes.md and
 // as a note the operator wrote, and no turn for it.
 func TestAStepSkippedByItsWhenGetsAPlainNote(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play()
 	o := r.start(Config{})
@@ -54,6 +55,7 @@ func TestAStepSkippedByItsWhenGetsAPlainNote(t *testing.T) {
 }
 
 func TestTheStartWaitGrowsWithTheFailuresInARow(t *testing.T) {
+	t.Parallel()
 	o := blank(Config{})
 	if first, second := o.startWait(1), o.startWait(2); first != startBackoff || second != 2*startBackoff {
 		t.Errorf("waits %v and %v", first, second)
@@ -67,6 +69,7 @@ func TestTheStartWaitGrowsWithTheFailuresInARow(t *testing.T) {
 // start, with a backoff of an hour, and finds no second start tried, and
 // the operator ended while its worker waits, with no failure recorded.
 func TestASessionThatFailsToStartWaitsBeforeTheNext(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.agent = []string{filepath.Join(t.TempDir(), "no-such-harness")}
 	o := r.start(Config{StartBackoff: time.Hour})
@@ -102,6 +105,7 @@ func TestASessionThatFailsToStartWaitsBeforeTheNext(t *testing.T) {
 // backoff of an hour, and finds all three sessions failed to start as one
 // failure in a row, the operator waiting rather than failed.
 func TestThreeLanesThatFailToStartTogetherShareOneWait(t *testing.T) {
+	t.Parallel()
 	lanes := map[laneID]bool{laneOf(operator.TurnNote): true, laneOf(operator.TurnAnswer): true, laneOf(operator.TurnInvestigation): true}
 	if len(lanes) != 3 {
 		t.Fatalf("the jobs go to %d lanes", len(lanes))
@@ -155,6 +159,7 @@ func TestThreeLanesThatFailToStartTogetherShareOneWait(t *testing.T) {
 // as failed, each session replaced, no response for the run, and the
 // operator answering a person after it.
 func TestAnInvestigationThatFailsTwiceLeavesTheQuestion(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: "## Failure: ci", Fail: true},
@@ -208,6 +213,7 @@ func TestAnInvestigationThatFailsTwiceLeavesTheQuestion(t *testing.T) {
 // once, stops one while its turn runs, and finds it ends stopped while the
 // other goes on and answers.
 func TestStoppingOneOfTwoRunningTurnsLeavesTheOther(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: "## Failure: ci", Hang: true},

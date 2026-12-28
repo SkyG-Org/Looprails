@@ -255,6 +255,7 @@ func (s slowServer) RoundTrip(r *http.Request) (*http.Response, error) {
 // answer, and only the step's timeout would end the request. The bubble's
 // fake clock lets the 90 seconds go by at once.
 func TestAnAPIWaitTakesAnAnswerThatComesLate(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
@@ -302,6 +303,7 @@ func TestAnAPIWaitMissingAnOutputIsNotRetried(t *testing.T) {
 // while it waits: the one slot goes to the api step that makes the
 // answer change.
 func TestAnAPIWaitHoldsNoSlotAndTimesOut(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	ready := false
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -381,6 +383,7 @@ until = { api = { url = "{{ inputs.base }}/state", wait_status = [404], fail_sta
 // and holds for a value of the same type and value; a body that is not
 // JSON or a path that leads nowhere makes it not hold.
 func TestAJSONTestFollowsItsPath(t *testing.T) {
+	t.Parallel()
 	body := `{"checks": [{"status": "ok", "n": 1, "done": true}], "1": "key"}`
 	for _, tt := range []struct {
 		text, path string

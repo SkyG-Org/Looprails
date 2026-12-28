@@ -63,6 +63,7 @@ message = { description = "The message.", schema = { type = "string" } }
 `
 
 func TestAStepSessionTakesTheOnFailRetry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	r := runSessions(t, fmt.Sprintf(coder, "step")+namedCode+`
 [[step.review]]
@@ -94,6 +95,7 @@ max_loops = 1
 }
 
 func TestARetryGoesIntoTheStepSession(t *testing.T) {
+	t.Parallel()
 	r := runSessions(t, fmt.Sprintf(coder, "step")+namedCode,
 		map[string][]string{"CODE": {"-reply", `not json`, "-failover-reply", `{"message":"second try"}`}},
 		nil, "retry|End with the message field.")
@@ -112,6 +114,7 @@ func TestARetryGoesIntoTheStepSession(t *testing.T) {
 }
 
 func TestAFailoverClosesThePooledSessionAndStartsAnother(t *testing.T) {
+	t.Parallel()
 	text := fmt.Sprintf(coder, "item") + strings.Replace(namedCode, `brief = "brief.md"`, "brief = \"brief.md\"\nfailover = \"agent\"", 1)
 	r := runSessions(t, text, map[string][]string{"CODE": {"-reply", `not json`, "-failover-reply", `{"message":"second try"}`}}, nil)
 	st := r.st.get("code")
@@ -131,6 +134,7 @@ func TestAFailoverClosesThePooledSessionAndStartsAnother(t *testing.T) {
 }
 
 func TestTheSecondStepOfAnItemSessionIsAskedForItsOwnFields(t *testing.T) {
+	t.Parallel()
 	calls := filepath.Join(t.TempDir(), "replies")
 	r := runSessions(t, fmt.Sprintf(coder, "item")+namedCode+`
 [[step.docs]]
@@ -172,6 +176,7 @@ config = { effort = "high", ultrafast = true }
 `
 
 func TestTheRowsConfigIsSetAndAnUnknownOneFallsThrough(t *testing.T) {
+	t.Parallel()
 	r := runSessions(t, configRows+namedCode, map[string][]string{"CODE": {"-config", "effort=low|high,ultrafast=bool", "-reply", `{"message":"done"}`}}, nil)
 	if st := r.st.get("code"); r.code != 0 || st.Status != engine.Passed {
 		t.Fatalf("exit %d, %+v\n%s", r.code, st, r.output)
@@ -203,6 +208,7 @@ provider = "codex"
 `
 
 func TestAPinnedUnknownClaudeFamilyFailsTheRow(t *testing.T) {
+	t.Parallel()
 	pin := func(f *spec.File) error {
 		sets := spec.Sets{}
 		set, err := spec.ParseSet("@coder", "llm=0,model=claude-foo-1-0")
@@ -236,6 +242,7 @@ max_loops = 1
 // session answers: its tokens, its messages and its prompt and reply count
 // and land on that step.
 func TestATalkTurnIsBoundToItsStep(t *testing.T) {
+	t.Parallel()
 	const why = "The nil check went missing."
 	run := func(answers ...string) sessionRun {
 		replies := strings.Join([]string{`{"message": "done"}`, `{"message": "done"}`, "the summary", why}, acptest.ReplySeparator)
@@ -288,6 +295,7 @@ func (c childTmpdirs) Run(ctx context.Context, t *engine.Task) engine.Result {
 }
 
 func TestARunSessionKeepsItsTmpdirsInAChild(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	unshared := false
 	for _, tc := range []struct {
 		name          string

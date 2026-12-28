@@ -176,7 +176,7 @@ func AppendOperator(dir string, ev engine.OperatorEvent) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer Unhold(lock)
 	// A run that died left its PID, which no one may take for a live one's
 	// while this holds the lock.
 	if err := lock.Truncate(0); err != nil {

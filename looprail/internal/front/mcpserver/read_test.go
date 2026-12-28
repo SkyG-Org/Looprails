@@ -28,6 +28,7 @@ func toolJSON(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 // JSON of that part's resource, and is refused where the resource is not
 // found.
 func TestEachReadToolGivesItsPartsResource(t *testing.T) {
+	t.Parallel()
 	runs := recordedRuns(t)
 	_, cs := resourceSession(t, newFakeRuns(runs...), 0)
 	parts := []struct{ tool, part string }{
@@ -62,6 +63,7 @@ func TestEachReadToolGivesItsPartsResource(t *testing.T) {
 // its log folder's records, the trail pages by record id to its end, and
 // the output log from a byte offset is only what follows it.
 func TestTheReadToolsPageAForEachRun(t *testing.T) {
+	t.Parallel()
 	foreach := t.TempDir()
 	if err := os.CopyFS(foreach, os.DirFS(filepath.Join(parityData, "foreach"))); err != nil {
 		t.Fatal(err)
@@ -181,6 +183,7 @@ func moreArgs(t *testing.T, more, tool, tail string) map[string]any {
 // first by the after each gives: the last page asks only for the events
 // left, and has no more.
 func TestEventsMoreReadsBackToTheFirst(t *testing.T) {
+	t.Parallel()
 	_, cs := resourceSession(t, newFakeRuns(recordedRuns(t)...), 0)
 	var all []any
 	for after := any(0); after != nil; {
@@ -213,6 +216,7 @@ func TestEventsMoreReadsBackToTheFirst(t *testing.T) {
 // A step's logs with more records than n say in more which call reads
 // them all, from the start.
 func TestLogsMoreReadsTheWholeLog(t *testing.T) {
+	t.Parallel()
 	_, cs := resourceSession(t, newFakeRuns(recordedRuns(t)...), 0)
 	whole := toolJSON(t, cs, "get_looprail_logs", map[string]any{"run_id": "failure", "n": maxRecords})
 	if len(whole["records"].([]any)) < 2 || whole["more"] != nil {

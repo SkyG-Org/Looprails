@@ -122,7 +122,7 @@ func SetPersonTitle(dir, title string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	defer lock.Close()
+	defer Unhold(lock)
 	if err := lock.Truncate(0); err != nil {
 		return State{}, err
 	}

@@ -51,6 +51,7 @@ func freeRedirect(t *testing.T) string {
 }
 
 func TestServersAreSignedInToBeforeTheSteps(t *testing.T) {
+	t.Parallel()
 	srv := mcpauthtest.Start(t, mcpauthtest.Options{})
 	other := mcpauthtest.Start(t, mcpauthtest.Options{})
 	dir := t.TempDir()
@@ -133,6 +134,7 @@ func TestServersAreSignedInToBeforeTheSteps(t *testing.T) {
 // run --detach starts, has a looprail step whose looprail needs a sign-in
 // fail that step, with nobody asked and nothing sent to the server.
 func TestNoSignInHoldsForALooprailStepsRun(t *testing.T) {
+	t.Parallel()
 	srv := mcpauthtest.Start(t, mcpauthtest.Options{})
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "child.toml"), []byte(signInFile(srv.URL, "child", "")), 0o600); err != nil {

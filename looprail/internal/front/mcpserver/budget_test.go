@@ -74,6 +74,7 @@ func longTags(t reflect.Type, seen map[reflect.Type]bool) []string {
 }
 
 func TestToolStringsKeepTheirBudget(t *testing.T) {
+	t.Parallel()
 	tools, err := Catalog()
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +88,7 @@ func TestToolStringsKeepTheirBudget(t *testing.T) {
 }
 
 func TestOverBudgetNamesTheToolAndTheString(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", detailBudget+1)
 	tools := []Tool{{
 		Name:    "some_tool",
@@ -112,6 +114,7 @@ func TestOverBudgetNamesTheToolAndTheString(t *testing.T) {
 }
 
 func TestServerSendsOnlyTheSummary(t *testing.T) {
+	t.Parallel()
 	tools, err := Catalog()
 	if err != nil {
 		t.Fatal(err)

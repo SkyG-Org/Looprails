@@ -280,6 +280,7 @@ func TestDecisionModelEveryRowFails(t *testing.T) {
 }
 
 func TestDecisionState(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string]any{
 		"plain text":            "plain text",
 		`{"a": 1}`:              map[string]any{"a": json.Number("1")},
@@ -300,6 +301,7 @@ func TestDecisionState(t *testing.T) {
 // An answer that leaves out the probability of a criterion or a level fails
 // the step, rather than reporting 0 for it.
 func TestDecisionOutputsMissingProbability(t *testing.T) {
+	t.Parallel()
 	yes := true
 	qs := map[string]*spec.Question{
 		"dept":  {Type: spec.QuestionChoice, Probabilities: &yes, Criteria: map[string]string{"billing": "B.", "shipping": "S."}},

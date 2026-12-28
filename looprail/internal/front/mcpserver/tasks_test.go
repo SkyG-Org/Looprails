@@ -12,6 +12,7 @@ import (
 // input, whose message names the request, the step it is about and the
 // call that answers it.
 func TestATaskNamesEachKindOfRequest(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		req  *model.Request
 		want string
@@ -38,6 +39,7 @@ func TestATaskNamesEachKindOfRequest(t *testing.T) {
 // A run that failed is retryable when its model holds how to resume it or
 // it was interrupted, and a live or passed run never is.
 func TestATaskIsRetryableFromItsCheckpoint(t *testing.T) {
+	t.Parallel()
 	resume := func() *model.Run { return &model.Run{Resume: "looprail run --resume /r"} }
 	for _, tc := range []struct {
 		rv     runView

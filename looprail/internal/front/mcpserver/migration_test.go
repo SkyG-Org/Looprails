@@ -49,6 +49,7 @@ func lastSection(s string) string {
 }
 
 func TestMigrationOfAFileWithNoMetadataSaysToAddIt(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	writeLooprail(t, project, "old.toml", noMetadataText)
 	h := startAliases(t, project, t.TempDir(), false)
@@ -60,6 +61,7 @@ func TestMigrationOfAFileWithNoMetadataSaysToAddIt(t *testing.T) {
 }
 
 func TestMigrationOfACurrentFileNeedsNoGuide(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	writeLooprail(t, project, "new.toml", looprailText("new", "A new file.", ""))
 	h := startAliases(t, project, t.TempDir(), false)
@@ -71,6 +73,7 @@ func TestMigrationOfACurrentFileNeedsNoGuide(t *testing.T) {
 }
 
 func TestMigrationOfANewerFileSaysToUpgrade(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	writeLooprail(t, project, "future.toml", "[metadata]\nspec_version = \"9.0.0\"\nname = \"future\"\n")
 	h := startAliases(t, project, t.TempDir(), false)
@@ -82,6 +85,7 @@ func TestMigrationOfANewerFileSaysToUpgrade(t *testing.T) {
 }
 
 func TestMigrationWithNoArgumentsIsTheIndex(t *testing.T) {
+	t.Parallel()
 	h := startAliases(t, t.TempDir(), t.TempDir(), false)
 
 	got, isErr := h.call("get_looprail_migration", map[string]any{})
@@ -101,6 +105,7 @@ func TestMigrationWithNoArgumentsIsTheIndex(t *testing.T) {
 }
 
 func TestMigrationBetweenVersions(t *testing.T) {
+	t.Parallel()
 	h := startAliases(t, t.TempDir(), t.TempDir(), false)
 
 	got, isErr := h.call("get_looprail_migration", map[string]any{"from": spec.Version})
@@ -118,6 +123,7 @@ func TestMigrationBetweenVersions(t *testing.T) {
 }
 
 func TestMigrationRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	h := startAliases(t, t.TempDir(), t.TempDir(), false)
 	for _, args := range []map[string]any{
 		{"file": "x.toml", "from": "0.1.0"},
@@ -133,6 +139,7 @@ func TestMigrationRefusesBadArguments(t *testing.T) {
 }
 
 func TestValidateNamesTheMigrationOfAnOlderMajor(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	writeLooprail(t, project, "old.toml", noMetadataText)
 	writeLooprail(t, project, "new.toml", looprailText("new", "A new file.", ""))
@@ -160,6 +167,7 @@ func TestValidateNamesTheMigrationOfAnOlderMajor(t *testing.T) {
 }
 
 func TestValidateReportsAFileWithNoMetadataWithOneError(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	writeLooprail(t, project, "old.toml", noMetadataText)
 	h := startAliases(t, project, t.TempDir(), false)
@@ -174,6 +182,7 @@ func TestValidateReportsAFileWithNoMetadataWithOneError(t *testing.T) {
 }
 
 func TestResourcesListTheMigrationsAndProposals(t *testing.T) {
+	t.Parallel()
 	h := startAliases(t, t.TempDir(), t.TempDir(), false)
 	res, err := h.sess.ListResources(context.Background(), nil)
 	if err != nil {
@@ -213,6 +222,7 @@ func planSection(s string) string {
 }
 
 func TestMigrateShowsTheDiffThenWrites(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	path := writeLooprail(t, project, "old.toml", oldText)
 	h := startAliases(t, project, t.TempDir(), false)
@@ -239,6 +249,7 @@ func TestMigrateShowsTheDiffThenWrites(t *testing.T) {
 }
 
 func TestMigrationAndMigrateReportTheSamePlan(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	writeLooprail(t, project, "old.toml", oldProviderText)
 	h := startAliases(t, project, t.TempDir(), false)
@@ -267,6 +278,7 @@ func TestMigrationAndMigrateReportTheSamePlan(t *testing.T) {
 }
 
 func TestStartRefusesAFileThatRunsAnOlderMajor(t *testing.T) {
+	t.Parallel()
 	project := t.TempDir()
 	path := writeLooprail(t, project, "old.toml", oldText)
 	writeLooprail(t, project, "parent.toml", looprailText("parent", "Runs old.", "")+"\n[[step.child]]\nkind = \"looprail\"\ndescription = \"Runs old.\"\nlooprail = \".agents/looprails/old.toml\"\n")

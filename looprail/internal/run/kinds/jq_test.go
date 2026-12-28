@@ -83,6 +83,7 @@ func TestAJQFilterListsTheOpenTitles(t *testing.T) {
 // than one value or none, fails, runs past its timeout, or gives a result
 // that does not match its outputs. Each failure is retried.
 func TestAJQFilterFailsSayingWhy(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, filter, timeout, want string
 		attempts                    int
@@ -90,10 +91,11 @@ func TestAJQFilterFailsSayingWhy(t *testing.T) {
 		{"two values", ".issues[]", "", "the jq filter gave 2 values where 1 is needed", 2},
 		{"none", "empty", "", "the jq filter gave none", 2},
 		{"fails", `error("no titles")`, "", "the jq filter failed: error: no titles", 2},
-		{"timeout", "[range(1e12)] | length", "1s", "the jq filter timed out after 1s", 2},
+		{"timeout", "[range(1e12)] | length", "100ms", "the jq filter timed out after 100ms", 2},
 		{"outputs", "[1]", "", "the jq filter gave an array, not an object holding the outputs total", 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			text := "[metadata]\nspec_version = \"" + spec.Version + "\"\nname = \"t\"\n\n[[step.s]]\nkind = \"script\"\ndescription = \"Runs s.\"\nruntime = \"jq\"\nretries = 1\ninput = { issues = [1, 2] }\nscript = '" + c.filter + "'\n"
 			if c.timeout != "" {
 				text += "timeout = \"" + c.timeout + "\"\n"

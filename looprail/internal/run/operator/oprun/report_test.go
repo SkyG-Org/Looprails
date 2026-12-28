@@ -25,6 +25,7 @@ import (
 // apart, and at most gen.max_reports, the end's left out. With both
 // triggers off a run has its first alone.
 func TestReportTurnsKeepTheirLimits(t *testing.T) {
+	t.Parallel()
 	g := userconfig.DefaultGen()
 	start := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
@@ -70,6 +71,7 @@ func TestReportTurnsKeepTheirLimits(t *testing.T) {
 // A report turn is due after the fifth update since the last started,
 // even before five minutes passed.
 func TestTheFifthUpdateMakesAReportDue(t *testing.T) {
+	t.Parallel()
 	g := userconfig.DefaultGen()
 	p := reportPlan{first: reportFirst, gap: reportGap, every: g.ReportEvery, after: g.ReportAfterUpdates, most: g.MaxReports}
 	start := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
@@ -85,6 +87,7 @@ func TestTheFifthUpdateMakesAReportDue(t *testing.T) {
 // What counts as an update is a step or an item, nested ones included,
 // that passed, failed, was retried or was sent back.
 func TestWhatCountsAsAnUpdate(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	for _, c := range []struct {
 		ev  engine.Event
@@ -157,10 +160,16 @@ func notesIn(t *testing.T, dir string) int {
 // before it. Each report is an operator event of its own, and the run's
 // end takes one more.
 func TestAReportTurnRevisesFromTheNotesSinceTheLast(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
+	// A new session's first prompt holds the brief, whose "Progress
+	// reports" holds headReport: the status turn and w/inner's note turn,
+	// whichever opens the second session, post no report of their own.
 	r.play(
 		acptest.Play{When: headRunStarted, Wait: r.gate, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
+		acptest.Play{When: headStatus},
+		acptest.Play{When: headStepEnded},
 		acptest.Play{When: headReport, Calls: r.report("Working")},
 	)
 	gen := userconfig.Gen{ReportAfterUpdates: 2, MaxReports: 24}
@@ -205,6 +214,7 @@ func TestAReportTurnRevisesFromTheNotesSinceTheLast(t *testing.T) {
 
 // A request that opens inside a nested looprail makes a report due.
 func TestARequestInANestedLooprailMakesAReportDue(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	o := r.start(Config{ReportFirst: time.Hour})
@@ -224,6 +234,7 @@ func TestARequestInANestedLooprailMakesAReportDue(t *testing.T) {
 // childOperator names it, gets its note: by rule for a clean pass, and in a
 // note turn for any other end.
 func TestAStepOfANestedLooprailGetsANote(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: headRunStarted, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
@@ -252,6 +263,7 @@ func TestAStepOfANestedLooprailGetsANote(t *testing.T) {
 // A report turn that runs as the run ends is ended with it, and the end's
 // own report runs after it.
 func TestAReportTurnRunningAsTheRunEndsEndsWithIt(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	// A new session's first prompt holds the brief, whose "Progress
@@ -286,10 +298,11 @@ func TestAReportTurnRunningAsTheRunEndsEndsWithIt(t *testing.T) {
 // The end's report waits in the notes lane behind the final note and a
 // step's note kept as the run ended, which take both its workers for their
 // whole turn once the notes running then ran out. It has a wait of its own
-// after theirs, so it lands all the same, and the exit is at most one note
-// turn and one report turn later.
+// after theirs, so it lands all the same. The notes that hang run out only
+// when the test fires their time limits, and the exit then needs no other
+// timer.
 func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
-	const noteLimit, reportLimit = time.Second, 10 * time.Second
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	r.play(
@@ -298,7 +311,8 @@ func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
 		acptest.Play{When: headRunEnded, Hang: true},
 		acptest.Play{When: headStepEnded, Hang: true},
 	)
-	o := r.start(Config{TurnLimit: noteLimit, ReportFirst: time.Hour, ReportLimit: reportLimit})
+	clock := &turnClock{}
+	o := r.start(Config{TurnLimit: turnLimit, ReportFirst: time.Hour, turnTimer: clock.after})
 	waitfor.WaitFor(t, "the first note", func() bool { return len(r.kinds(engine.OperatorNote)) == 1 })
 	now := time.Now()
 	// a's and b's notes take both workers, each a turn of its own, and c's
@@ -313,10 +327,26 @@ func TestTheEndsReportLandsAfterNotesThatTakeTheirTurn(t *testing.T) {
 			return running && len(o.lanes[laneNotes].queue) == max(0, i+1-noteWorkers)
 		})
 	}
-	began := time.Now()
-	o.End(context.Background(), 0)
-	if took := time.Since(began); took > noteLimit+reportLimit {
-		t.Errorf("the end took %v, over one note turn of %v and one report turn of %v", took, noteLimit, reportLimit)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		o.End(context.Background(), 0)
+	}()
+	ranOut := 0
+	waitfor.WaitFor(t, "the end to close the operator", func() bool {
+		if f := clock.take(operator.TurnNote, turnLimit, nil); f != nil {
+			f()
+			ranOut++
+		}
+		select {
+		case <-ended:
+			return true
+		default:
+			return false
+		}
+	})
+	if ranOut != 4 {
+		t.Errorf("%d notes ran out, want a's, b's, c's and the final one", ranOut)
 	}
 	var order []operator.TurnKind
 	for _, turn := range r.turns() {
@@ -348,6 +378,7 @@ func (r *fakeRun) writeDesign() {
 // under which part of the run; with none off it, the prompt asks for no
 // redraw.
 func TestStepsOffThePictureMakeAReportDue(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	o := r.start(Config{ReportFirst: time.Hour})
 	defer o.End(context.Background(), 0)
@@ -379,6 +410,7 @@ func TestStepsOffThePictureMakeAReportDue(t *testing.T) {
 // failed stays live, a gate whose rejection sends the run back does not,
 // and a step that runs no looprail is live while one of its items is.
 func TestTheOperatorCountsLiveStepsAsThePage(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	o := r.start(Config{ReportFirst: time.Hour})
 	defer o.End(context.Background(), 0)
@@ -416,6 +448,7 @@ func TestTheOperatorCountsLiveStepsAsThePage(t *testing.T) {
 // running longest. A step that asks a person or failed is in what asks a
 // person, so it is never off the picture.
 func TestTheOperatorCountsThePagesAgentStep(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	o := r.start(Config{ReportFirst: time.Hour})
 	defer o.End(context.Background(), 0)
@@ -449,6 +482,7 @@ func TestTheOperatorCountsThePagesAgentStep(t *testing.T) {
 // minute between report turns and for the redraw limit since the scene
 // was drawn, and none is due once the run took its most.
 func TestAReportDueOffThePictureKeepsTheLimits(t *testing.T) {
+	t.Parallel()
 	p := reportPlan{first: reportFirst, gap: reportGap, most: 2}
 	at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	if soon, ok := p.soon(at, at, 3*time.Minute, 1); !ok || !soon.Equal(at.Add(3*time.Minute)) {
@@ -465,6 +499,7 @@ func TestAReportDueOffThePictureKeepsTheLimits(t *testing.T) {
 // The same looprail run twice: the second run's first report prompt holds
 // its design and nothing of the first run's scene.
 func TestASecondRunStartsFromABlankSlate(t *testing.T) {
+	t.Parallel()
 	var firsts []string
 	for i := range 2 {
 		r := newFakeRun(t)
@@ -495,6 +530,7 @@ func TestASecondRunStartsFromABlankSlate(t *testing.T) {
 // at most once gen.agent_report_minutes after the last, and none for that
 // trigger while it wrote nothing new; with 0 the trigger is off.
 func TestTheAgentsWordsMakeAReportDue(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	last := start.Add(reportFirst)
 	p := reportPlan{first: reportFirst, gap: reportGap, every: 5 * time.Minute, agent: 2 * time.Minute, most: 60}
@@ -526,6 +562,7 @@ func TestTheAgentsWordsMakeAReportDue(t *testing.T) {
 // started, and leaves the step not quiet. A call with no result past its
 // quiet_ok makes one due, and so does the call's end.
 func TestAnAgentsSilenceMakesAReportDue(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.reports = true
 	o := r.start(Config{ReportFirst: time.Hour})

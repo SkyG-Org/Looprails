@@ -32,6 +32,7 @@ func (s *screen) Changed(run *model.Run, _ model.Change)       { s.run = run.Clo
 // step with its state, its loop and its retry, each for_each item with its
 // label and state, and each open request with the step it is about.
 func TestAStatusReportsWhatTheTUIShowsOfARecordedRun(t *testing.T) {
+	t.Parallel()
 	eachStop(t, func(t *testing.T, rv runView, tui *model.Run) {
 		out := runOutput(rv, view{}, time.Now())
 		compare(t, "the run's state", []string{pill(out.State, tui)}, []string{tuiPill(tui)})
@@ -45,6 +46,7 @@ func TestAStatusReportsWhatTheTUIShowsOfARecordedRun(t *testing.T) {
 // replay, the run in the _meta of tasks/get is resources/read of its
 // looprail://run/<id>, and the task needs input while a request is open.
 func TestATaskCarriesTheRunResourceOfARecordedRun(t *testing.T) {
+	t.Parallel()
 	eachStop(t, func(t *testing.T, rv runView, tui *model.Run) {
 		now := time.Now()
 		task := taskGet(rv, now)
@@ -83,6 +85,7 @@ func eachStop(t *testing.T, check func(t *testing.T, rv runView, tui *model.Run)
 		lines := eventLines(t, src)
 		for _, stop := range stops(t, lines) {
 			t.Run(fmt.Sprintf("%s/%d", e.Name(), stop), func(t *testing.T) {
+				t.Parallel()
 				dir := t.TempDir()
 				var b bytes.Buffer
 				for _, l := range lines[:stop] {

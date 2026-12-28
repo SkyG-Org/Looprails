@@ -149,22 +149,29 @@ func (h *progressHarness) seen(match func(mcp.ProgressNotificationParams) bool) 
 }
 
 func TestStatusWaitsByDefault(t *testing.T) {
-	h := startProgress(t, Options{DefaultWait: time.Second})
+	t.Parallel()
+	const wait = 150 * time.Millisecond
+	h := startProgress(t, Options{DefaultWait: wait})
 	st := h.started()
 	begin := time.Now()
 	_, st = h.call("get_looprail_status", map[string]any{"run_id": st.ID}, nil)
-	if waited := time.Since(begin); waited < 900*time.Millisecond || st.State != runRunning {
+	if waited := time.Since(begin); waited < wait*9/10 || st.State != runRunning {
 		t.Errorf("without wait_seconds an unchanging run answered after %s, %s", waited, st.State)
 	}
+	// wait_seconds 0 answers at once, however long the default wait.
+	const long = time.Minute
+	h = startProgress(t, Options{DefaultWait: long})
+	st = h.started()
 	begin = time.Now()
 	h.call("get_looprail_status", map[string]any{"run_id": st.ID, "wait_seconds": 0}, nil)
-	if waited := time.Since(begin); waited >= 900*time.Millisecond {
+	if waited := time.Since(begin); waited >= long/2 {
 		t.Errorf("wait_seconds 0 answered after %s", waited)
 	}
 }
 
 func TestStartAnswersWithTheStatus(t *testing.T) {
-	h := startProgress(t, Options{DefaultWait: time.Second})
+	t.Parallel()
+	h := startProgress(t, Options{DefaultWait: 150 * time.Millisecond})
 	text, st := h.call("start_looprail", map[string]any{"file": h.file}, nil)
 	if len(st.Steps) != 2 || st.Steps[0].Name != "a" || st.Steps[0].Status != "running" || st.Steps[0].Model != "sonnet" || st.Follow == nil {
 		t.Errorf("start gives %+v", st)
@@ -187,6 +194,7 @@ func TestStartAnswersWithTheStatus(t *testing.T) {
 }
 
 func TestProgressNotificationsNeedAToken(t *testing.T) {
+	t.Parallel()
 	h := startProgress(t, Options{DefaultWait: time.Minute, ProgressEvery: time.Hour})
 	st := h.started()
 	done := make(chan RunOutput, 1)
@@ -231,6 +239,7 @@ func TestProgressNotificationsNeedAToken(t *testing.T) {
 }
 
 func TestNextSaysWhatToCall(t *testing.T) {
+	t.Parallel()
 	req := func(r *model.Request) *model.Run { return &model.Run{Requests: []*model.Request{r}} }
 	for _, c := range []struct {
 		state string
@@ -264,6 +273,7 @@ func TestNextSaysWhatToCall(t *testing.T) {
 // at the same time: the step that runs, or the wait step and what it
 // waits for, and the estimate; with more than one run, each after its id.
 func TestProgressSaysWhatTheStatusBarSays(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	began := now.Add(-130 * time.Second)
 	design := func(steps ...string) *events.Design {
@@ -308,6 +318,7 @@ func TestProgressSaysWhatTheStatusBarSays(t *testing.T) {
 }
 
 func TestProgressAlwaysGrows(t *testing.T) {
+	t.Parallel()
 	p := &progress{}
 	var got []float64
 	for _, done := range []int{0, 0, 0, 1, 1, 0, 2} {
@@ -326,7 +337,8 @@ func TestProgressAlwaysGrows(t *testing.T) {
 // A status since a cursor waits for a step and gives only what changed,
 // and every status carries its structured content and cursor.
 func TestStatusSinceACursorGivesWhatChanged(t *testing.T) {
-	h := startProgress(t, Options{DefaultWait: time.Second})
+	t.Parallel()
+	h := startProgress(t, Options{DefaultWait: 150 * time.Millisecond})
 	st := h.started()
 	callRaw := func(args map[string]any) (*mcp.CallToolResult, error) {
 		return h.sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_looprail_status", Arguments: args})

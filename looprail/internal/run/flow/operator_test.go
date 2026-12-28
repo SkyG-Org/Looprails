@@ -146,6 +146,7 @@ func runRecords(t *testing.T, dir, kind string) []logs.Record {
 }
 
 func TestOperatorEventsReachTheLogTheStateAndTheFront(t *testing.T) {
+	t.Parallel()
 	f := loadFile(t, `
 [[step.a]]
 kind = "shell"
@@ -178,6 +179,7 @@ run = ["true"]
 }
 
 func TestARevisedQuestionIsRecordedAndAnswered(t *testing.T) {
+	t.Parallel()
 	f := loadFile(t, `
 [[step.ci]]
 kind = "shell"
@@ -243,8 +245,10 @@ run = ["true"]
 }
 
 func TestAResolutionIsRecordedForEachAnswer(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{engine.ActionRetry, engine.ActionSkip, engine.ActionStop} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			marker := filepath.Join(t.TempDir(), "failed")
 			f := loadFile(t, fmt.Sprintf(`
 [[step.ci]]
@@ -277,6 +281,7 @@ run = ["test -f %s || { touch %s; exit 1; }"]
 }
 
 func TestAChildRunsStepsReachTheParentsOperator(t *testing.T) {
+	t.Parallel()
 	p := newParent(t, `
 [[step.w]]
 kind = "looprail"
@@ -347,6 +352,7 @@ func (o *endingOperator) End(ctx context.Context, _ int) {
 // code and the end in state.json and the checkpoint gone before the answer,
 // and the answer recorded in the run's log.
 func TestTheRunsResultIsRecordedBeforeItsOperatorEnds(t *testing.T) {
+	t.Parallel()
 	f := loadFile(t, `
 [[step.a]]
 kind = "shell"
@@ -433,6 +439,7 @@ func (agentAsking) Run(ctx context.Context, t *engine.Task) engine.Result {
 }
 
 func TestAChildsAgentQuestionCarriesTheProposalUnderTheLooprailStep(t *testing.T) {
+	t.Parallel()
 	p := newParent(t, `
 [[step.w]]
 kind = "looprail"

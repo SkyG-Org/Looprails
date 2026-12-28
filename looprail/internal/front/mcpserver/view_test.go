@@ -42,6 +42,7 @@ func noRendering(t *testing.T, name string, res *mcp.CallToolResult) {
 // their own after it. The run is the recorded failure, while its failure
 // waits.
 func TestFullStatusIsItsData(t *testing.T) {
+	t.Parallel()
 	rv := goldenStop(t, "failure")
 	res, out := runResult(rv, view{detail: DetailFull})
 	got := blocks(res)
@@ -84,6 +85,7 @@ func runningRun(now time.Time) runView {
 // failed, with the counts, and no whole status; its next polls since the
 // cursor with a short wait.
 func TestShortAnswersCarryNoWholeStatus(t *testing.T) {
+	t.Parallel()
 	var cursor uint64 = 9
 	rv := runningRun(time.Now())
 	for name, v := range map[string]view{"brief": {detail: DetailBrief}, "since": {since: &cursor}} {
@@ -107,6 +109,7 @@ func TestShortAnswersCarryNoWholeStatus(t *testing.T) {
 }
 
 func TestNormalStatusLeavesOutTheDetails(t *testing.T) {
+	t.Parallel()
 	rv := goldenStop(t, "failure")
 	res, out := runResult(rv, view{detail: DetailNormal})
 	noRendering(t, "normal", res)
@@ -120,6 +123,7 @@ func TestNormalStatusLeavesOutTheDetails(t *testing.T) {
 }
 
 func TestBriefGivesEveryStepOnceTheRunEnded(t *testing.T) {
+	t.Parallel()
 	rv := runningRun(time.Now())
 	rv = fixture(runPassed, rv.facts, rv.m)
 	_, out := runResult(rv, view{detail: DetailBrief})
@@ -129,6 +133,7 @@ func TestBriefGivesEveryStepOnceTheRunEnded(t *testing.T) {
 }
 
 func TestSinceListsWhatChanged(t *testing.T) {
+	t.Parallel()
 	var cursor uint64 = 9
 	changes := []Delta{
 		{What: DeltaStep, Name: "code", From: "pending", To: "running"},
@@ -167,6 +172,7 @@ func TestSinceListsWhatChanged(t *testing.T) {
 }
 
 func TestListingGivesEachRunInShort(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	var all []runView
 	for i, state := range []string{runInterrupted, runPassed, runRunning, runNeedsInput} {

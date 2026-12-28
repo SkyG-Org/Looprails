@@ -93,6 +93,7 @@ func failure(name string) map[string]any {
 }
 
 func TestImplementLoopsBackToCodeWhileChecksFail(t *testing.T) {
+	t.Parallel()
 	var sawFailures []any
 	code, s, st := runRepoLooprail(t, "implement.toml", map[string]any{"task": "t", "worktree": ".", "feedback": "", "checkpoint": false}, map[string]func(int, *engine.Task) engine.Result{
 		"code": func(call int, tk *engine.Task) engine.Result {
@@ -127,8 +128,10 @@ func TestImplementLoopsBackToCodeWhileChecksFail(t *testing.T) {
 }
 
 func TestCIFixRunsOnlyOnRedAndReplacesFailures(t *testing.T) {
+	t.Parallel()
 	for _, ci := range []string{"green", "red"} {
 		t.Run(ci, func(t *testing.T) {
+			t.Parallel()
 			code, s, st := runRepoLooprail(t, "ci-fix.toml", nil, map[string]func(int, *engine.Task) engine.Result{
 				"status": func(int, *engine.Task) engine.Result {
 					return engine.Result{Outputs: map[string]any{"ci": ci, "worktree": ".", "found": map[string]any{"ci": ci}}}
@@ -164,6 +167,7 @@ func TestCIFixRunsOnlyOnRedAndReplacesFailures(t *testing.T) {
 }
 
 func TestRepoLooprailsPassExplicitInputs(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{".agents/looprails", "docs/examples"} {
 		root := filepath.Join("..", "..", "..", "..", dir)
 		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
@@ -197,6 +201,7 @@ func repoCall(t *testing.T, tk *engine.Task) map[string]any {
 }
 
 func TestCodeReviewGatePassesOnTheThirdReviewOrWithNoFeedback(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		finds   func(call int) bool
@@ -207,6 +212,7 @@ func TestCodeReviewGatePassesOnTheThirdReviewOrWithNoFeedback(t *testing.T) {
 		{"no findings", func(int) bool { return false }, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			code, s, st := runRepoLooprail(t, "code-loop.toml", map[string]any{"task": "t", "worktree": ".", "merge_main": "", "base": "", "checkpoint": false, "remote": "origin/main"}, map[string]func(int, *engine.Task) engine.Result{
 				"start": func(int, *engine.Task) engine.Result {
 					return engine.Result{Outputs: map[string]any{"base": "abc123"}}
@@ -257,6 +263,7 @@ func (a *approver) Ask(_ context.Context, q engine.Question) (engine.Answer, err
 }
 
 func TestReleasePublishesOnlyOncePersonApproves(t *testing.T) {
+	t.Parallel()
 	outputs := func(o map[string]any) func(int, *engine.Task) engine.Result {
 		return func(int, *engine.Task) engine.Result { return engine.Result{Outputs: o} }
 	}
@@ -268,6 +275,7 @@ func TestReleasePublishesOnlyOncePersonApproves(t *testing.T) {
 		{"no", 0},
 	} {
 		t.Run(tt.answer, func(t *testing.T) {
+			t.Parallel()
 			att := &approver{answer: tt.answer}
 			code, s, _ := runRepoLooprailAsking(t, "release.toml", map[string]any{"since": ""}, map[string]func(int, *engine.Task) engine.Result{
 				"pending-ci": outputs(map[string]any{"run": 0}),
@@ -296,6 +304,7 @@ func TestReleasePublishesOnlyOncePersonApproves(t *testing.T) {
 }
 
 func TestCodeLoopHandsTheReviewsEvidenceToTheCoder(t *testing.T) {
+	t.Parallel()
 	evidence := []any{map[string]any{"quote": "let x = 1", "source": "nix/a.nu:3"}}
 	var fed []any
 	code, s, _ := runRepoLooprail(t, "code-loop.toml", map[string]any{"task": "t", "worktree": ".", "merge_main": "", "base": "", "checkpoint": true, "remote": "origin/main"}, map[string]func(int, *engine.Task) engine.Result{
@@ -331,6 +340,7 @@ func TestCodeLoopHandsTheReviewsEvidenceToTheCoder(t *testing.T) {
 }
 
 func TestSingleTicketFilesOnlyTheMustFixFindingsWithTheirEvidence(t *testing.T) {
+	t.Parallel()
 	outputs := func(o map[string]any) func(int, *engine.Task) engine.Result {
 		return func(int, *engine.Task) engine.Result { return engine.Result{Outputs: o} }
 	}
@@ -357,6 +367,7 @@ func TestSingleTicketFilesOnlyTheMustFixFindingsWithTheirEvidence(t *testing.T) 
 			{"only optional findings", []any{}, []any{map[string]any{"title": "a nit", "body": "b", "category": "nit"}}, 0},
 		} {
 			t.Run(rail.step+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
 				var item map[string]any
 				code, s, st := runRepoLooprail(t, rail.file, rail.inputs, map[string]func(int, *engine.Task) engine.Result{
 					"existing":    outputs(map[string]any{"found": false, "url": "", "branch": "", "base": ""}),

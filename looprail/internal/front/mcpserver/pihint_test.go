@@ -11,6 +11,7 @@ import (
 
 // The pi extension swaps startHint for its own, finding it by its start.
 func TestPiExtensionFindsTheStartHint(t *testing.T) {
+	t.Parallel()
 	src, err := fs.ReadFile(pi.Files, "index.ts")
 	if err != nil {
 		t.Fatal(err)

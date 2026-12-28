@@ -408,6 +408,7 @@ arguments = { channel = "C1", text = "{{ env.WF_TOKEN }}" }
 }
 
 func TestRequestStepFailsWhenAVariableIsUnset(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.post]]
 kind = "api"

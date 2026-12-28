@@ -454,7 +454,7 @@ func (s *Supervisor) spawn(r *run, mode Mode, inputs string, unattended bool) er
 	project := cmp.Or(r.project, s.cfg.Cwd)
 	wrap, err := nixWrap(r.file, project, s.env())
 	if err != nil {
-		lock.Close()
+		rundir.Unhold(lock)
 		return err
 	}
 	flowMode := flow.Fresh
@@ -472,7 +472,7 @@ func (s *Supervisor) spawn(r *run, mode Mode, inputs string, unattended bool) er
 	rp, err := start.Start(runner.Options{Path: r.file, Inputs: inputs, Dir: r.dir, Mode: flowMode, Kinds: s.cfg.KindLimits, Via: telemetry.ViaMCP, Command: "run", Unattended: unattended, Notify: settings, Gen: gen, GenSettings: &genSettings})
 	if err != nil {
 		errW.Close()
-		lock.Close()
+		rundir.Unhold(lock)
 		return fmt.Errorf("starting looprail run: %w", err)
 	}
 	p.runner, p.pid = rp, rp.PID()
@@ -515,7 +515,7 @@ func nixWrap(file, project string, env []string) (func([]string) []string, error
 func (s *Supervisor) exited(r *run, p *proc, waitErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p.lock.Close()
+	rundir.Unhold(p.lock)
 	exit := -1
 	if p.state != nil {
 		exit = p.state.ExitCode()
