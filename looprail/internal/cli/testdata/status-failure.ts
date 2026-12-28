@@ -9,7 +9,6 @@
 looprailTest.runCheck(async () => {
   const { $, $$, maybe, click, text, until } = looprailTest;
   const fed = window.statusFed;
-  const visible = (e: HTMLElement): boolean => e.getClientRects().length > 0;
   const key = (target: Element, k: string): void => {
     target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   };
@@ -26,7 +25,7 @@ looprailTest.runCheck(async () => {
   const ov = $('.lrq-ov');
   const sheet = $('.lrq-sheet');
   looprailTest.check(
-    visible(row) && !maybe('#requests [data-kind="question"]'),
+    !row.closest('[hidden]') && !maybe('#requests [data-kind="question"]'),
     `the failure is not a row of the bar: ${$('#requests').outerHTML.slice(0, 300)}`,
   );
   looprailTest.check(

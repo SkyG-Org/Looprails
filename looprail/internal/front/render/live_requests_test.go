@@ -3,6 +3,9 @@ package render
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
 
 // The live page carries the script and the styles that answer the run,
@@ -64,10 +67,10 @@ func TestLiveMigrateEnd(t *testing.T) {
 func TestLiveMigrateReload(t *testing.T) {
 	browserTest(t)
 	file := liveFile(t, "ship.toml", "live-migrate-reload.js")
+	tab := browsertest.NewTab(t)
 	for _, chose := range []string{"cancel", "update"} {
 		t.Run(chose, func(t *testing.T) {
-			t.Parallel()
-			browse(t, "1440,1000", "file://"+file+"?chose="+chose)
+			tab.Browse(t, 20*time.Second, "1440,1000", "file://"+file+"?chose="+chose)
 		})
 	}
 }
