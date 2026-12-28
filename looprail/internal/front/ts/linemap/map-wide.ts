@@ -69,7 +69,7 @@ namespace looprail.linemap.wide {
       if (w === undefined) {
         if (!probe) {
           probe = document.createElement('span');
-          probe.className = 'lm-lname';
+          probe.className = 'lmap-lname';
           probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;left:0;top:0';
           document.body.append(probe);
         }
@@ -88,6 +88,116 @@ namespace looprail.linemap.wide {
     return columns(f, room(f, shown)).W;
   }
 
+  // laneGap is the gap between the lanes of f: geo.nestGap when a looprail
+  // step's nested chip shares its stage with another lane, else geo.gap.
+  export function laneGap(f: FileDef): number {
+    return layout.of(f).cols.some((col) => col.length > 1 && col.some((n) => n.real && marks.nests(data.step(f, n.id)))) ? geo.nestGap : geo.gap;
+  }
+
+  // isUp says the stop id sits in the top lane of a stage of two or more.
+  function isUp(f: FileDef, id: string): boolean {
+    const n = layout.of(f).nodes.get(id)!;
+    return n.k > 1 && n.pos === -(n.k - 1) / 2;
+  }
+
+  // Point is where the node id sits: the middle of its stage x, its lane
+  // c, where its tracks come in i and go out o, past its fan if it has
+  // one, and the node.
+  interface Point {
+    x: number;
+    c: number;
+    i: number;
+    o: number;
+    n: Node;
+  }
+
+  function point(f: FileDef, C: Columns, gap: number, id: string): Point {
+    const n = layout.of(f).nodes.get(id)!;
+    const x = C.x[n.stage];
+    const f2 = n.real && layout.fanCount(f, data.step(f, id)) ? geo.fan : 0;
+    return { x, c: n.pos * gap, i: x - f2, o: x + f2, n };
+  }
+
+  // L1, L9-L11, L13: stops are the stops of f, the looprail at the end of
+  // at, each in its box at its stage and lane, gap px apart, a looprail
+  // step's with its nested chip; the stop picked is pressed.
+  export function stops(f: FileDef, at: string[], C: Columns, gap: number, picked: string | null, shown: Shown): string {
+    const G = geo;
+    const L = layout.of(f);
+    const half = G.disc / 2;
+    let h = '';
+    for (const id of L.order) {
+      const s = data.step(f, id);
+      const up = isUp(f, id);
+      const fan = layout.fanCount(f, s);
+      const y = L.nodes.get(id)!.pos * gap;
+      const fh = fan ? Math.max(G.disc, (fan - 1) * G.fd + 30) : 0;
+      const edge = fan ? fh / 2 : half;
+      const pos = up ? 'bottom:' + marks.f1(-(y + edge)) + 'px' : 'top:' + marks.f1(y - edge) + 'px';
+      const look = { narrow: false, fan, disc: fan ? 'height:' + fh + 'px' : '', picked: picked === marks.key(at, id), shown };
+      const nest = marks.nests(s);
+      const wide = nest ? ' nestw' : fan ? ' fanw' : '';
+      h += '<div class="sw' + (up ? ' up' : '') + wide + '" style="left:' + marks.f1(C.x[L.nodes.get(id)!.stage]) + 'px;' + pos + '">' + marks.stop(f, at, id, look) + (nest ? marks.nestChip(at, s!) : '') + '</div>';
+    }
+    return h;
+  }
+
+  // Lines are the SVG of the line's tracks: the tracks and the thin
+  // tracks of the fans, and over them the dots and the gate bars.
+  export interface Lines {
+    tracks: string;
+    top: string;
+  }
+
+  // L4-L8, L10: lines are the tracks of f, one per edge of the layout,
+  // with its bends, the thin tracks of each fan, a fork dot where two or
+  // more tracks leave a stop, a join dot where two or more arrive, the
+  // dots where a fan parts and meets, and a gate's bar past its disc.
+  export function lines(f: FileDef, C: Columns, gap: number): Lines {
+    const G = geo;
+    const L = layout.of(f);
+    const half = G.disc / 2;
+    const P = (id: string): Point => point(f, C, gap, id);
+    let p = '';
+    let top = '';
+    for (const e of L.edges) {
+      const A = P(e.a);
+      const B = P(e.b);
+      const dc = Math.abs(B.c - A.c);
+      let pts: [number, number][];
+      if (!dc) pts = [[A.o, A.c], [B.i, B.c]];
+      else if (A.n.outs > 1 || !(B.n.ins > 1)) {
+        const fx = A.o + G.r;
+        const run = Math.max(8, Math.min(dc, B.i - fx - (B.n.real ? half + 4 : 0)));
+        pts = [[A.o, A.c], [fx, A.c], [fx + run, B.c], [B.i, B.c]];
+      } else {
+        const j = B.i - G.r;
+        const run = Math.max(8, Math.min(dc, j - A.o - (A.n.real ? half + 4 : 0)));
+        pts = [[A.o, A.c], [j - run, A.c], [j, B.c], [B.i, B.c]];
+      }
+      p += marks.track(e.of[0], e.of[1], marks.roundedPath(pts, 12));
+    }
+    for (const id of L.order) {
+      const A = P(id);
+      const s = data.step(f, id);
+      const n = layout.fanCount(f, s);
+      if (A.n.outs > 1) top += marks.forkDot(id, A.o + G.r, A.c);
+      if (A.n.ins > 1) top += marks.joinDot(id, A.i - G.r, A.c);
+      if (n) {
+        const slots: [number, number][][] = [];
+        for (let i = 0; i < n; i++) {
+          const dy = (i - (n - 1) / 2) * G.fd;
+          const a = Math.abs(dy);
+          slots.push([[A.i, A.c], [A.i + a + 4, A.c + dy], [A.o - a - 4, A.c + dy], [A.o, A.c]]);
+        }
+        p += marks.fan(id, slots);
+        top += marks.fanDots(id, [A.i, A.c], [A.o, A.c]);
+      }
+      if (s?.gate) top += marks.gateBar(id, A.x + half + 7, A.c - 11, A.x + half + 7, A.c + 11);
+    }
+    return { tracks: p, top };
+  }
+
   // draw draws f, the looprail at the end of at, into map, scaled by zoom,
   // with the layers shown, and the spotlight card of the stop picked, if
   // any, under the line, and the ledger under that.
@@ -98,28 +208,13 @@ namespace looprail.linemap.wide {
     const half = G.disc / 2;
     const node = (id: string): Node => L.nodes.get(id)!;
     const X = (id: string): number => C.x[node(id).stage];
-    const isUp = (id: string): boolean => node(id).k > 1 && node(id).pos === -(node(id).k - 1) / 2;
-    const fanN = (id: string): number => layout.fanCount(f, data.step(f, id));
-    const gap = L.cols.some((col) => col.length > 1 && col.some((n) => n.real && marks.nests(data.step(f, n.id)))) ? G.nestGap : G.gap;
+    const gap = laneGap(f);
     const groups = shown.cond ? layout.groups(f) : [];
     const zoned = new Set(groups.map((g) => g.stage));
 
     // The stops first, so their words can be measured, and the zones'
     // captions, whose width the zone sets, so the text wraps inside it.
-    let h = '';
-    for (const id of L.order) {
-      const s = data.step(f, id);
-      const up = isUp(id);
-      const fan = fanN(id);
-      const y = node(id).pos * gap;
-      const fh = fan ? Math.max(G.disc, (fan - 1) * G.fd + 30) : 0;
-      const edge = fan ? fh / 2 : half;
-      const pos = up ? 'bottom:' + marks.f1(-(y + edge)) + 'px' : 'top:' + marks.f1(y - edge) + 'px';
-      const look = { narrow: false, fan, disc: fan ? 'height:' + fh + 'px' : '', picked: picked === marks.key(at, id), shown };
-      const nest = marks.nests(s);
-      const wide = nest ? ' nestw' : fan ? ' fanw' : '';
-      h += '<div class="sw' + (up ? ' up' : '') + wide + '" style="left:' + marks.f1(X(id)) + 'px;' + pos + '">' + marks.stop(f, at, id, look) + (nest ? marks.nestChip(at, s!) : '') + '</div>';
-    }
+    let h = stops(f, at, C, gap, picked, shown);
     const span = new Map<number, [number, number]>();
     for (const grp of groups) {
       const g = grp.stage;
@@ -130,7 +225,7 @@ namespace looprail.linemap.wide {
         '<span class="zc ' + end + '" data-g="' + g + '" style="left:' + marks.f1(x1 + 4) + 'px;width:' + marks.f1(x2 - x1 - 8) + 'px" title="' + esc(grp.title) + '">' + esc(text) + '</span>';
       h += cap('top', grp.top) + (grp.bottom ? cap('bot', grp.bottom) : '');
     }
-    map.className = 'lm-map hmap';
+    map.className = 'lmap-map hmap';
     map.style.zoom = '';
     map.style.setProperty('--zoom', String(zoom));
     map.style.width = marks.f1(C.W) + 'px';
@@ -159,49 +254,10 @@ namespace looprail.linemap.wide {
     });
 
     // The tracks.
-    let p = '';
-    let top = '';
-    const P = (id: string) => {
-      const n = node(id);
-      const x = C.x[n.stage];
-      const f2 = n.real && fanN(id) ? G.fan : 0;
-      return { x, c: n.pos * gap, i: x - f2, o: x + f2, n };
-    };
-    for (const e of L.edges) {
-      const A = P(e.a);
-      const B = P(e.b);
-      const dc = Math.abs(B.c - A.c);
-      let pts: [number, number][];
-      if (!dc) pts = [[A.o, A.c], [B.i, B.c]];
-      else if (A.n.outs > 1 || !(B.n.ins > 1)) {
-        const fx = A.o + G.r;
-        const run = Math.max(8, Math.min(dc, B.i - fx - (B.n.real ? half + 4 : 0)));
-        pts = [[A.o, A.c], [fx, A.c], [fx + run, B.c], [B.i, B.c]];
-      } else {
-        const j = B.i - G.r;
-        const run = Math.max(8, Math.min(dc, j - A.o - (A.n.real ? half + 4 : 0)));
-        pts = [[A.o, A.c], [j - run, A.c], [j, B.c], [B.i, B.c]];
-      }
-      p += marks.track(e.of[0], e.of[1], marks.roundedPath(pts, 12));
-    }
-    for (const id of L.order) {
-      const A = P(id);
-      const n = fanN(id);
-      const s = data.step(f, id);
-      if (A.n.outs > 1) top += marks.forkDot(id, A.o + G.r, A.c);
-      if (A.n.ins > 1) top += marks.joinDot(id, A.i - G.r, A.c);
-      if (n) {
-        const slots: [number, number][][] = [];
-        for (let i = 0; i < n; i++) {
-          const dy = (i - (n - 1) / 2) * G.fd;
-          const a = Math.abs(dy);
-          slots.push([[A.i, A.c], [A.i + a + 4, A.c + dy], [A.o - a - 4, A.c + dy], [A.o, A.c]]);
-        }
-        p += marks.fan(id, slots);
-        top += marks.fanDots(id, [A.i, A.c], [A.o, A.c]);
-      }
-      if (s?.gate) top += marks.gateBar(id, A.x + half + 7, A.c - 11, A.x + half + 7, A.c + 11);
-    }
+    const P = (id: string): Point => point(f, C, gap, id);
+    const drawn = lines(f, C, gap);
+    let p = drawn.tracks;
+    const top = drawn.top;
 
     // C1, C2, C4: the zones, their captions over and under the stage, and
     // the skip track from the fork dot to the join dot: straight down the
@@ -258,7 +314,7 @@ namespace looprail.linemap.wide {
       placed.push({ g1, g2, y, under });
       // An end leaves or enters from the side when a lane sits above it.
       const self = s.name === s.on_fail!.step;
-      const side = (id: string): boolean => under || self || L.cols[node(id).stage].some((n) => n.pos < node(id).pos) || isUp(id);
+      const side = (id: string): boolean => under || self || L.cols[node(id).stage].some((n) => n.pos < node(id).pos) || isUp(f, id);
       const ax = side(s.name) ? A.x + C.w[A.n.stage] / 2 - 4 : A.x;
       const bx = side(s.on_fail!.step) ? B.x - C.w[B.n.stage] / 2 + 4 : B.x;
       const from: [number, number][] = side(s.name) ? [[A.x + half + 11, A.c], [ax, A.c]] : [[A.x, A.c - half - 3]];
@@ -290,7 +346,7 @@ namespace looprail.linemap.wide {
     map.style.height = marks.f1(H) + 'px';
     const svg = map.querySelector('svg.trk')!;
     svg.setAttribute('height', marks.f1(H));
-    looprail.markup.put(svg, looprail.kit.defs('lm') + '<g transform="translate(0 ' + marks.f1(Y) + ')">' + zones + led.svg + p + top + lead + '</g>');
+    looprail.markup.put(svg, looprail.kit.defs('lmap') + '<g transform="translate(0 ' + marks.f1(Y) + ')">' + zones + led.svg + p + top + lead + '</g>');
     map.style.zoom = String(zoom);
   }
 
@@ -362,7 +418,7 @@ namespace looprail.linemap.wide {
           esc(name) +
           '" aria-label="' +
           esc(name + ': ' + said) +
-          '"><span class="skn lm-lname">' +
+          '"><span class="skn lmap-lname">' +
           esc(name) +
           '</span>' +
           m.map(marks.stateMark).join('') +
@@ -379,7 +435,7 @@ namespace looprail.linemap.wide {
       lives.forEach((l, i) => {
         const look = (left: number, w: number, cls = ''): string =>
           '<div class="lf' + cls + '" data-life="' + i + '" style="top:' + marks.f1(y) + 'px;left:' + marks.f1(left) + 'px;width:' + marks.f1(w) + 'px;--c:var(' + l.colour + ', var(--edge))" title="' + esc(l.name + ': ' + (l.text || l.source)) + '">';
-        h += '<span class="ll lm-lname" data-life="' + i + '" style="top:' + marks.f1(y) + 'px">' + esc(l.name) + '</span>';
+        h += '<span class="ll lmap-lname" data-life="' + i + '" style="top:' + marks.f1(y) + 'px">' + esc(l.name) + '</span>';
         const steps = l.steps.filter(on);
         if (l.whole) h += look(first, last - first) + '<code>' + esc(l.source) + '</code> · ' + esc(l.text) + '</div>';
         else if (l.spots) {

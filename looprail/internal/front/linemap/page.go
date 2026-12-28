@@ -37,7 +37,8 @@ var packed = packfs.Open(builtPack)
 
 // shared, scripts and sheets are what the page carries, in order: the
 // shared modules of ../ts/common/ it uses, then its own scripts, each by
-// its path under builtDir, and its own sheets, after render.Tokens.
+// its path under builtDir, and its own sheets, after render.Tokens and
+// render.BaseStyle.
 var (
 	shared  = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/kit.js", "common/theme.js"}
 	scripts = []string{
@@ -73,7 +74,7 @@ var loadShell = sync.OnceValue(func() *shell {
 	if err := packfs.Fresh(builtPackage, builtPack, tsbuild.Packs, tsbuild.Written(builtDir, builtPacked)...); err != nil {
 		panic("linemap: " + err.Error())
 	}
-	css := []string{string(render.Tokens())}
+	css := []string{string(render.Tokens()), render.BaseStyle()}
 	for _, name := range sheets {
 		css = append(css, asset("assets/"+name))
 	}

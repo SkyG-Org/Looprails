@@ -26,30 +26,55 @@ namespace looprail.linemap.narrow {
   const fd = 9;
   const reach = 52;
 
-  interface Point {
+  export interface Point {
     x: number;
     y: number;
   }
 
-  // draw draws f, the looprail at the end of at, into map, with the
-  // layers shown, and the spotlight card of the stop picked, if any, in the
-  // line right under its row.
-  export function draw(map: HTMLElement, f: FileDef, at: string[], picked: string | null, shown: Shown): void {
+  // Gutter is the gutter the line of f runs down: its width w, and lane,
+  // how far apart its lanes are.
+  export interface Gutter {
+    w: number;
+    lane: number;
+  }
+
+  // gutter is the gutter of f: 92 px, 30 px wider per lane beyond two, up
+  // to 136 px, its lanes at most 44 px apart.
+  export function gutter(f: FileDef): Gutter {
+    const maxK = Math.max(...layout.of(f).cols.map((c) => c.length));
+    const w = Math.min(136, 92 + Math.max(0, maxK - 2) * 30);
+    return { w, lane: maxK > 1 ? Math.min(44, (w - disc - 8) / (maxK - 1)) : 0 };
+  }
+
+  // Ruler is where the pieces of f sit across its gutter: the fan count
+  // of a stop, the x of its lane, and the width of its fan's capsule.
+  interface Ruler {
+    fanN: (id: string) => number;
+    tx: (id: string) => number;
+    fanW: (id: string) => number;
+  }
+
+  function ruler(f: FileDef, G: Gutter): Ruler {
     const L = layout.of(f);
-    const lives = shown.life ? layout.lives(f) : [];
-    const shownRails = lives.slice(0, most);
-    const PR = shownRails.length ? 14 + shownRails.length * 9 : 0;
-    const groups = new Map((shown.cond ? layout.groups(f) : []).map((g) => [g.stage, g]));
-    const maxK = Math.max(...L.cols.map((c) => c.length));
-    const GW = Math.min(136, 92 + Math.max(0, maxK - 2) * 30);
-    const lg = maxK > 1 ? Math.min(44, (GW - disc - 8) / (maxK - 1)) : 0;
-    const MX = GW / 2;
     const fanN = (id: string): number => layout.fanCount(f, data.step(f, id));
-    const tx = (id: string): number => MX + L.nodes.get(id)!.pos * lg;
-    const fanW = (id: string): number => Math.max(disc, Math.min((fanN(id) - 1) * fd + 30, 2 * Math.min(tx(id), GW - tx(id)) - 10));
+    const tx = (id: string): number => G.w / 2 + L.nodes.get(id)!.pos * G.lane;
+    const fanW = (id: string): number => Math.max(disc, Math.min((fanN(id) - 1) * fd + 30, 2 * Math.min(tx(id), G.w - tx(id)) - 10));
+    return { fanN, tx, fanW };
+  }
+
+  // L1, L9-L11, L13, P1, C1, C2: rows are the rows of f, the looprail at
+  // the end of at, one per stop, its disc at its lane of the gutter, a
+  // fan's as a capsule; the stop picked is pressed, with its spotlight
+  // card under it; a looprail step's nested chip after that; and with
+  // Conditions on, the rows of each stage that runs steps at once in a
+  // zone with its captions.
+  export function rows(f: FileDef, at: string[], picked: string | null, shown: Shown): string {
+    const L = layout.of(f);
+    const groups = new Map((shown.cond ? layout.groups(f) : []).map((g) => [g.stage, g]));
+    const { fanN, tx, fanW } = ruler(f, gutter(f));
     let h = '';
     L.cols.forEach((col, g) => {
-      let rows = '';
+      let list = '';
       for (const n of col) {
         if (!n.real) continue;
         const fan = fanN(n.id);
@@ -64,36 +89,37 @@ namespace looprail.linemap.narrow {
         const spot = look.picked ? looprail.linemap.spotlight.card(f, at, n.id, false) : '';
         const s = data.step(f, n.id);
         const nest = marks.nests(s) ? '<div class="vnest">' + marks.nestChip(at, s!) + '</div>' : '';
-        rows += '<div class="vw' + (fan ? ' fanrow' : '') + (spot ? ' spotted' : '') + '">' + marks.stop(f, at, n.id, look) + spot + nest + '</div>';
+        list += '<div class="vw' + (fan ? ' fanrow' : '') + (spot ? ' spotted' : '') + '">' + marks.stop(f, at, n.id, look) + spot + nest + '</div>';
       }
       // C1, C2: a stage that runs steps at once, in its zone.
       const grp = groups.get(g);
-      if (!grp) h += rows;
-      else h += '<div class="vzone" data-g="' + g + '" title="' + esc(grp.title) + '"><p class="cap">' + esc(grp.top) + '</p>' + rows + (grp.bottom ? '<p class="cap">' + esc(grp.bottom) + '</p>' : '') + '</div>';
+      if (!grp) h += list;
+      else h += '<div class="vzone" data-g="' + g + '" title="' + esc(grp.title) + '"><p class="cap">' + esc(grp.top) + '</p>' + list + (grp.bottom ? '<p class="cap">' + esc(grp.bottom) + '</p>' : '') + '</div>';
     });
-    map.className = 'lm-map vmap';
-    map.style.zoom = '';
-    map.style.removeProperty('--zoom');
-    map.style.width = '';
-    map.style.height = '';
-    map.style.setProperty('--gw', GW + 'px');
-    map.style.setProperty('--pr', PR + 'px');
-    looprail.markup.put(map, '<svg class="trk" aria-hidden="true" focusable="false"></svg>' + (shownRails.length ? '<p class="cap rcap">Lives for</p>' : '') + h + lifeKey(lives));
+    return h;
+  }
 
-    // Where the rows put each disc, and each lane a track passes through:
-    // at the middle of its stage's rows.
-    const box = map.getBoundingClientRect();
-    const c = new Map<string, Point>();
-    for (const el of map.querySelectorAll<HTMLElement>(':scope > .vw > .st, :scope > .vzone > .vw > .st')) {
-      const r = el.querySelector('.si')!.getBoundingClientRect();
-      c.set(el.dataset.step!, { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2 });
-    }
-    for (const col of L.cols) {
-      const ys = col.filter((n) => n.real && c.has(n.id)).map((n) => c.get(n.id)!.y);
-      const y = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
-      for (const n of col) if (!n.real) c.set(n.id, { x: MX + n.pos * lg, y });
-    }
+  // Lines are the SVG of the line's tracks: the tracks, the thin tracks
+  // of the fans, the skip tracks and the ways back, and over them the dots
+  // and the gate bars.
+  export interface Lines {
+    tracks: string;
+    top: string;
+  }
 
+  // L4-L8, L10, L12, C4: lines are the tracks of f through c, where each
+  // disc of the map and each lane a track passes through sits, with the
+  // layers shown: one per edge of the layout, with its bends, one fork dot
+  // where several tracks part and one join dot where several meet, the
+  // thin tracks of each fan with the dots where they part and meet, a
+  // gate's bar under its disc, the skip tracks with Conditions on, and
+  // the ways back.
+  export function lines(f: FileDef, c: Map<string, Point>, shown: Shown): Lines {
+    const L = layout.of(f);
+    const groups = new Map((shown.cond ? layout.groups(f) : []).map((g) => [g.stage, g]));
+    const G = gutter(f);
+    const GW = G.w;
+    const { fanN, tx, fanW } = ruler(f, G);
     let p = '';
     let top = '';
     const dots = new Set<string>();
@@ -180,11 +206,49 @@ namespace looprail.linemap.narrow {
       const x = Math.max(3, Math.min(A.x, B.x) - half - 14 - 6 * lv++);
       p += marks.wayBack(s, [[A.x - half - 2, A.y], [x, A.y], [x, B.y], [B.x - half - 7, B.y]], 12);
     }
-    p += rails(shownRails, c, map.offsetWidth - PR);
+    return { tracks: p, top };
+  }
+
+  // draw draws f, the looprail at the end of at, into map, with the
+  // layers shown, and the spotlight card of the stop picked, if any, in the
+  // line right under its row.
+  export function draw(map: HTMLElement, f: FileDef, at: string[], picked: string | null, shown: Shown): void {
+    const L = layout.of(f);
+    const lives = shown.life ? layout.lives(f) : [];
+    const shownRails = lives.slice(0, most);
+    const PR = shownRails.length ? 14 + shownRails.length * 9 : 0;
+    const { w: GW, lane: lg } = gutter(f);
+    const MX = GW / 2;
+    const h = rows(f, at, picked, shown);
+    map.className = 'lmap-map vmap';
+    map.style.zoom = '';
+    map.style.removeProperty('--zoom');
+    map.style.width = '';
+    map.style.height = '';
+    map.style.setProperty('--gw', GW + 'px');
+    map.style.setProperty('--pr', PR + 'px');
+    looprail.markup.put(map, '<svg class="trk" aria-hidden="true" focusable="false"></svg>' + (shownRails.length ? '<p class="cap rcap">Lives for</p>' : '') + h + lifeKey(lives));
+
+    // Where the rows put each disc, and each lane a track passes through:
+    // at the middle of its stage's rows.
+    const box = map.getBoundingClientRect();
+    const c = new Map<string, Point>();
+    for (const el of map.querySelectorAll<HTMLElement>(':scope > .vw > .st, :scope > .vzone > .vw > .st')) {
+      const r = el.querySelector('.si')!.getBoundingClientRect();
+      c.set(el.dataset.step!, { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2 });
+    }
+    for (const col of L.cols) {
+      const ys = col.filter((n) => n.real && c.has(n.id)).map((n) => c.get(n.id)!.y);
+      const y = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
+      for (const n of col) if (!n.real) c.set(n.id, { x: MX + n.pos * lg, y });
+    }
+
+    const drawn = lines(f, c, shown);
+    const p = drawn.tracks + rails(shownRails, c, map.offsetWidth - PR);
     const svg = map.querySelector('svg.trk')!;
     svg.setAttribute('width', String(map.offsetWidth));
     svg.setAttribute('height', String(map.offsetHeight));
-    looprail.markup.put(svg, looprail.kit.defs('lm') + p + top);
+    looprail.markup.put(svg, looprail.kit.defs('lmap') + p + drawn.top);
   }
 
   // F1-F4: rails are the rails of lives down the right edge of the map,

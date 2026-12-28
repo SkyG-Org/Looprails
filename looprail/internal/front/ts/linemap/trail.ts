@@ -46,18 +46,20 @@ namespace looprail.linemap.trail {
     return '<nav class="trail" aria-label="The looprails you dived through">' + h + '</nav>';
   }
 
-  // T1: drawBar writes the bar over every page into el: Back, to the level
-  // above, and the trail, while the page is dived in; else nothing, and el
-  // hides.
-  export function drawBar(el: HTMLElement, d: Definition, p: Place): void {
+  // T1: bar is the bar over every page: Back, to the level above, and the
+  // trail, while the page is dived in; else ''.
+  export function bar(d: Definition, p: Place): string {
     const up = p.at.slice(0, -1);
+    return p.at.length
+      ? '<button class="lmap-btn lmap-back" type="button" data-at="' + esc(up.join('/')) + '" aria-label="Back to ' + esc(file(d, p, up)) + '">' + back + 'Back</button>' + trail(d, p)
+      : '';
+  }
+
+  // drawBar writes the bar into el, which hides while the page is not
+  // dived in.
+  export function drawBar(el: HTMLElement, d: Definition, p: Place): void {
     el.hidden = !p.at.length;
-    looprail.markup.put(
-      el,
-      p.at.length
-        ? '<button class="lm-btn lm-back" type="button" data-at="' + esc(up.join('/')) + '" aria-label="Back to ' + esc(file(d, p, up)) + '">' + back + 'Back</button>' + trail(d, p)
-        : '',
-    );
+    looprail.markup.put(el, bar(d, p));
   }
 
   // T3: childHead is the head of the Line map of the looprail at the end of
@@ -75,7 +77,7 @@ namespace looprail.linemap.trail {
       : 'once';
     const inputs = (c.inputs || []).filter((i) => i.group === 'static').length;
     return (
-      '<div class="lm-child"><p class="lm-child-t">' +
+      '<div class="lmap-child"><p class="lmap-child-t">' +
       looprail.kit.mini('looprail', 22) +
       '<span><b>' +
       esc(s.name) +
@@ -83,7 +85,7 @@ namespace looprail.linemap.trail {
       esc(c.name) +
       '</b> ' +
       often +
-      '</span></p><p class="lm-child-p"><code class="hl">' +
+      '</span></p><p class="lmap-child-p"><code class="hl">' +
       syntax.path(c.path) +
       '</code> · ' +
       words.many(c.steps.length, 'step', 'steps') +

@@ -2,19 +2,29 @@
 
 Each row is one element the page draws: what it shows, where the looprail file says it, the field of the definition document it is drawn from, and the TypeScript module and function under `ts/linemap/` that draws it. The doc comment of each drawing function names the rows it draws.
 
-`TestEachRowIsDrawn` in `page_test.go` has a sub-test per browser row id, run at 390 px and at 1440 px on the pages of every fixture of `testdata/`; the checks are in `testdata/checks/rows.js`, and each takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
+Every row id has one check in `testdata/checks/rows.ts`, which takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
-Beside the rows, `map_test.go` holds five things.
+- `TestRowComponents` in `page_test.go` runs every check in jsdom on the pages of every fixture and folder of `testdata/`, at 390 px and at 1440 px. It holds all but what only a browser measures: position, size, computed colour and style, scrolling and real focus.
+- `TestEachRowIsDrawn` runs in Chromium, on the four pages of `rowPages` only, at both widths, the rows of the set `measured` of `rows.ts`, those whose checks measure. It holds only those measures there, not the text and markup jsdom held, with a sub-test per row id.
 
-- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no browser: the checks of how a page draws (`testdata/checks/any.js`) run in the one load of each page at each width that the two walks below make, so running this test alone does not run them. They check the line before the walk, and after it dive into every looprail step, at any depth, and back out.
+The checks under `testdata/checks/` are strict TypeScript on the shared testkit (`ts/testkit/`), compiled by their `tsconfig.json` when a test loads them; `TestTheChecksTypeCheck` compiles each, and `TestPageScriptsLint` in `render` lints them.
+
+Beside the rows, `map_test.go` holds these tests.
+
+- `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no page.
+- `TestLineComponents` checks how each of them draws, in jsdom at both widths (`ts/linemap/walk.component.js`). It finds no script error, both termini and one stop per step in the order of the line's stages, with no stop picked and with one. After the walk it finds the same in every looprail step dived into, at any depth, and back out. It draws a looprail with no step too, which no file can be: both termini, joined by one track.
 - `TestEveryLooprailStepRunsAFileOfTheDocument` holds every looprail step of them to a file of the document, so the chip's "file not found" form is never drawn for a file `spec` accepted.
-- `TestTheKeyboardWalksTheLine` loads each of them at both widths once, runs the checks of `any.js`, and on the selected files walks the line with the keyboard (`testdata/checks/keys.js`). It moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
-- `TestTheWalkHoldsStillUnderReducedMotion` takes the selected walks under reduced motion, and holds the page still, with a stop picked and dived in too. The web check runs each of the two walks on its own, so that each stays within its timeout.
+- `TestTheKeyboardWalksTheLine` loads the files of the table of walks below in Chromium, at both widths, and runs `testdata/checks/any.ts` and `keys.ts` for what jsdom cannot measure. That is the size of the window, the stops' reading order on the page and their natural Tab order, real focus, a focused stop that `:focus-visible` leaves undimmed, the scroll after a dive and that nothing is wider than the window. 
+  - It walks the line with the keyboard, moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
+  - `TestLineComponents` runs the same walk, `keys.ts`, on every input.
+- `TestTheWalkHoldsStillUnderReducedMotion` takes the walks of the table that say both under reduced motion, and holds the page still, with a stop picked and dived in too.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.
 
-`TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.js`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `tokens.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.
+`TestTheShell` in `page_test.go` measures the shell on a phone in Chromium (`testdata/checks/shell.ts`): on each page nothing is wider than the window, and the menu's links and the Theme button are 40 px square at least. `TestShellComponents` (`ts/linemap/shell/shell.component.js`) holds the rest of the shell at both widths: the page an address opens and the address written back, the menu's mark, the title, one history entry per click, Back and Forward, and no element of a run's progress. The page each other address opens is a case of `ts/linemap/address.test.ts`.
 
-`TestLooprailPicker` in `page_test.go` opens a folder with several loaded looprails at 390 × 844 and 1280 × 900 px. Its browser checks in `testdata/checks/picker.js` cover the following behavior.
+`TestTheColoursFollowTheTheme` in `page_test.go` holds the page's background, a track and a string token of the TOML view to their variables in every style, mode and colour-vision correction of the sheets (`testdata/checks/theme.ts`). `TestOnlyThePageUsesTheSyntaxColours` in `boundary_test.go` finds no `--syn-*` outside `tokens.css` and the page, and `TestNoTokenTakesAKindsColour` in `colours_test.go` no `--k-*` or `--f-*` inside `.hl`.
+
+`TestLooprailPicker` in `page_test.go` opens a folder with several loaded looprails at 390 × 844 and 1280 × 900 px. Its browser checks in `testdata/checks/picker.ts` cover the following behavior.
 
 - The H1 name opens a bottom sheet at widths up to 900 px and a dropdown below the name on wider screens.
 - Search filters names and descriptions. A checkmark identifies the current file and paths distinguish repeated names.
@@ -33,9 +43,9 @@ Columns:
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| H1 | The name links to the Line map. With several loaded files it opens a searchable picker instead, a bottom sheet up to 900 px and a dropdown above. A check marks the current file and paths distinguish repeated names. | The file's path, `[metadata].name` and `.description` | `File.Path`, `File.Name`, `File.Description` | `folder.entries`, `files[file].name`, `.description`, `.path` | `#lm-name` and `#lm-picker` in the template, `app.ts: head()`, `picker()`, `switchFile()` | `--fg`, `--accent`, `--panel`, `--muted` |
-| H2 | The file's path and its description, the description clipped to two lines under 900 px | the file's path; `[metadata].description` | `File.Path`, `File.Description` | `files[root].path`, `.description` | `#lm-path`, `#lm-lead`; `app.ts: head()` | `--muted`, `--mono` |
-| H3 | The menu: Line map, State, Setup, the page shown marked `aria-current="page"` | none (page chrome) | none | none | The template's `nav.lm-menu a[data-page]`; `app.ts: pages()`, `setPage()`; `address.ts: read()`, `write()` | `--accent`, `--on-accent`, `--line` |
+| H1 | The name links to the Line map. With several loaded files it opens a searchable picker instead, a bottom sheet up to 900 px and a dropdown above. A check marks the current file and paths distinguish repeated names. | The file's path, `[metadata].name` and `.description` | `File.Path`, `File.Name`, `File.Description` | `folder.entries`, `files[file].name`, `.description`, `.path` | `#lmap-name` and `#lmap-picker` in the template, `app.ts: head()`, `picker()`, `switchFile()` | `--fg`, `--accent`, `--panel`, `--muted` |
+| H2 | The file's path and its description, the description clipped to two lines under 900 px | the file's path; `[metadata].description` | `File.Path`, `File.Description` | `files[root].path`, `.description` | `#lmap-path`, `#lmap-lead`; `app.ts: head()` | `--muted`, `--mono` |
+| H3 | The menu: Line map, State, Setup, the page shown marked `aria-current="page"` | none (page chrome) | none | none | The template's `nav.lmap-menu a[data-page]`; `app.ts: pages()`, `setPage()`; `address.ts: read()`, `write()` | `--accent`, `--on-accent`, `--line` |
 | H4 | The Theme button and its dialog | none | none | none | The template's `#theme-open`; the dialog is `common/theme.ts`, carried through `render.SharedScript("common/theme.js")`, not rewritten | the shared dialog's own, in `theme-dialog.css` |
 | H5 | The header names the **root** looprail when dived in; the tab's title and the footer name the one shown | as H1 | as H1 | `root`, or the folder's `file=`; the file at `at` for the title | `app.ts: head()`, with `data.ts: at()` | |
 
@@ -47,11 +57,11 @@ On the spotlight strip, ← is disabled on the first stop and → on the last. A
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| B1 | The bar over the map that holds the Show chips and the strip; it sticks under the header where the header is sticky, else at the top of the window | none | none | none | `map.ts: draw()` writes `#lm-bar`; `app.ts: stick()` sets `--stick` | `--panel` at 93 %, `--line` |
-| B2 | "Show" and four chips, Conditions, State, Lifetimes and Facts, each a toggle with `aria-pressed`, 40 by 40 px at least. A layer's marks show only while it is on | none | none | none | `app.ts: drawLayers()` → `#lm-layers .chip[data-layer]`, `setLayer()`; the one list of layers, `address.ts: shows`; `map.ts: draw()` | `--accent`, `--on-accent`, `--line` |
-| B3 | The glance strip: "N steps in M stages · up to K at once · G gates · W ways back · O ways on · A asks of a person · C nested looprails", zero counts left out. K counts the largest stage and what a `for_each` runs at once only when the file gives that number | counts over `[step.*]`: `kind`, `on_fail`, `for_each`, `needs`; `[limits.*].max_parallel`; `maxItems` | `len(File.Steps)`, `spec.IsGate(Step.Kind)`, `Step.OnFail`, `Step.Ahead`, `Step.Kind` | `steps[].gate`, `.on_fail`, `.kind`, `.for_each.max_items`, `.limit_keys`, `limits[]`, and the stages of `layout.ts` | `words.ts: glance()`; `spotlight.ts: drawStrip()` writes `#lm-strip`, `aria-live="polite"` | `--muted`; dashed `--line` border |
-| B4 | The spotlight strip, in place of the glance while a stop is picked: "Spotlight", the stop's shape, its name, "step n of m" (or "where the line starts", "where the line ends"), then ← → ✕, each 40 by 40 px | the picked `[step.<id>]`, its place in the file | `Step.Name`, index in `File.Steps` | `steps[].name`, `.number`; the line's order of `layout.ts: of()` | `spotlight.ts: drawStrip()` writes `#lm-strip.lm-now.k-<kind>`, `.pk-n`, `.pk-i`, `.pk-w`, `.pk-b button[data-role=prev\|next\|clear]` | `--k-<kind>`, `--accent`, `--card` |
-| B5 | The "Marked" strip, in place of the glance while a state key's steps are marked: "Marked", "the steps that set, append or read `state.<key>`", and ✕, named "Clear the marks", 40 by 40 px. The other stops dim to 40 %; Escape, ✕ and a pick clear the marks | `[state.<key>]` | `StateValue.Name` | `state[].name`, `.set_by`, `.appended_by`, `.read_by`, `.file_read_by`; `touch` in the address | `spotlight.ts: drawStrip()` writes `#lm-strip.lm-marked`; `spotlight.ts: mark()`, `touched()` → `.st.hl`, `.st.dim`, `.lm-map.has-state`; `app.ts: setTouch()` | `--accent` |
+| B1 | The bar over the map that holds the Show chips and the strip; it sticks under the header where the header is sticky, else at the top of the window | none | none | none | `map.ts: draw()` writes `#lmap-bar`; `app.ts: stick()` sets `--stick` | `--panel` at 93 %, `--line` |
+| B2 | "Show" and four chips, Conditions, State, Lifetimes and Facts, each a toggle with `aria-pressed`, 40 by 40 px at least. A layer's marks show only while it is on | none | none | none | `app.ts: drawLayers()` → `#lmap-layers .chip[data-layer]`, `setLayer()`; the one list of layers, `address.ts: shows`; `map.ts: draw()` | `--accent`, `--on-accent`, `--line` |
+| B3 | The glance strip: "N steps in M stages · up to K at once · G gates · W ways back · O ways on · A asks of a person · C nested looprails", zero counts left out. K counts the largest stage and what a `for_each` runs at once only when the file gives that number | counts over `[step.*]`: `kind`, `on_fail`, `for_each`, `needs`; `[limits.*].max_parallel`; `maxItems` | `len(File.Steps)`, `spec.IsGate(Step.Kind)`, `Step.OnFail`, `Step.Ahead`, `Step.Kind` | `steps[].gate`, `.on_fail`, `.kind`, `.for_each.max_items`, `.limit_keys`, `limits[]`, and the stages of `layout.ts` | `words.ts: glance()`; `spotlight.ts: drawStrip()` writes `#lmap-strip`, `aria-live="polite"` | `--muted`; dashed `--line` border |
+| B4 | The spotlight strip, in place of the glance while a stop is picked: "Spotlight", the stop's shape, its name, "step n of m" (or "where the line starts", "where the line ends"), then ← → ✕, each 40 by 40 px | the picked `[step.<id>]`, its place in the file | `Step.Name`, index in `File.Steps` | `steps[].name`, `.number`; the line's order of `layout.ts: of()` | `spotlight.ts: drawStrip()` writes `#lmap-strip.lmap-now.k-<kind>`, `.pk-n`, `.pk-i`, `.pk-w`, `.pk-b button[data-role=prev\|next\|clear]` | `--k-<kind>`, `--accent`, `--card` |
+| B5 | The "Marked" strip, in place of the glance while a state key's steps are marked: "Marked", "the steps that set, append or read `state.<key>`", and ✕, named "Clear the marks", 40 by 40 px. The other stops dim to 40 %; Escape, ✕ and a pick clear the marks | `[state.<key>]` | `StateValue.Name` | `state[].name`, `.set_by`, `.appended_by`, `.read_by`, `.file_read_by`; `touch` in the address | `spotlight.ts: drawStrip()` writes `#lmap-strip.lmap-marked`; `spotlight.ts: mark()`, `touched()` → `.st.hl`, `.st.dim`, `.lmap-map.has-state`; `app.ts: setTouch()` | `--accent` |
 
 ## Layers
 
@@ -146,9 +156,9 @@ The bar shows only when dived in, over every page.
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| T1 | Back, "‹ Back", 40 by 40 px at least, named "Back to `<file>`" (the root's name one level down): it goes up one level | none | none | none | `trail.ts: drawBar()` → `#lm-trail button.lm-back[data-at]`; `app.ts: dive()` | `--line`, `--fg`; the bar `--k-looprail` |
+| T1 | Back, "‹ Back", 40 by 40 px at least, named "Back to `<file>`" (the root's name one level down): it goes up one level | none | none | none | `trail.ts: drawBar()` → `#lmap-trail button.lmap-back[data-at]`; `app.ts: dive()` | `--line`, `--fg`; the bar `--k-looprail` |
 | T2 | The trail: the root's name, then "step · file" for each level, each a link to its level at least 40 px high, the last bold and marked `aria-current="location"`. It wraps, one crumb per level, and never scrolls sideways; the root's name is never clipped | each level's `[step.<id>].looprail` | `Step.Name`, `Step.Looprail` | `steps[].name`, `steps[].runs.path` along the `at` path | `trail.ts: trail()` → `nav.trail`, `.crumb`, `.tr-s`, `.tr-f`, `.sep` | `--muted`, `--fg`, `--accent` on focus |
-| T3 | The head of the child's Line map: "`<step>` runs `<child name>` once", or "once for each item of `<for_each>` (at most N), all at once", then the child's path, its step count and its input count | parent's `[step.<id>].for_each`, child's `[metadata].name` | `Step.ForEach`, `Step.Child.Name`, `len(Child.Steps)`, `len(Child.Static)` | parent `steps[].for_each.text`, `.max_items`; child `files[k].name`, `.path`, `.steps.length`, `.inputs[]` of `group: "static"` | `trail.ts: childHead()`, written into `#lm-mhead` by `map.ts: draw()`; `syntax.ts: text()`, `path()` | `kit.mini("looprail", 22)`, `--muted` |
+| T3 | The head of the child's Line map: "`<step>` runs `<child name>` once", or "once for each item of `<for_each>` (at most N), all at once", then the child's path, its step count and its input count | parent's `[step.<id>].for_each`, child's `[metadata].name` | `Step.ForEach`, `Step.Child.Name`, `len(Child.Steps)`, `len(Child.Static)` | parent `steps[].for_each.text`, `.max_items`; child `files[k].name`, `.path`, `.steps.length`, `.inputs[]` of `group: "static"` | `trail.ts: childHead()`, written into `#lmap-mhead` by `map.ts: draw()`; `syntax.ts: text()`, `path()` | `kit.mini("looprail", 22)`, `--muted` |
 
 ## State page
 
@@ -156,7 +166,7 @@ One card per `[state.*]` key of the looprail shown, the child's once dived in (`
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| SP1 | The heading "State" and one sentence naming the looprail shown, or "`<name>` keeps no state." | `[state.*]` | `File.State` | `state[]`, `files[k].name` | `state-page.ts: draw()`, `head()` → `.lm-phead[data-head="state"]` | `--fg`, `--muted` |
+| SP1 | The heading "State" and one sentence naming the looprail shown, or "`<name>` keeps no state." | `[state.*]` | `File.State` | `state[]`, `files[k].name` | `state-page.ts: draw()`, `head()` → `.lmap-phead[data-head="state"]` | `--fg`, `--muted` |
 | SP2 | A key's card: `state.<key>`, its schema in words and its default | `[state.<key>].schema`, `.default` | `StateValue.Name`, `Declaration.Written`, `Declaration.Schema` | `state[].name`, `.schema`, `.default` | `state-page.ts: key()` → `li.skey[data-state] .inname`; `card.ts: typeOf()`, `words.ts: schemaWords()` | `--mono`; `--syn-key`, `--syn-type`, `--syn-number` |
 | SP3 | "Steps on the map", 40 px high: the Line map, as one entry of the history, with the steps that set, append or read the key marked and the rest dimmed (B5) | none | none | `state[].set_by`, `.appended_by`, `.read_by`, `.file_read_by` | `state-page.ts: key()` → `button.chip[data-touch]`; `app.ts: setTouch()`; `spotlight.ts: mark()` | `--accent` |
 | SP4 | The key's description | `[state.<key>].description` | `Declaration.Description` | `state[].description` | `state-page.ts: key()` → `p.idesc` | `--fg` |
@@ -215,8 +225,8 @@ The spotlight ends, and the focus goes back to its stop, with the same stop pres
 
 Everything the file says about the stop in the spotlight (`card.ts: draw()`), in the Card view or the TOML view (JSON for a looprail written as JSON).
 
-- At 900 px and wider it is a panel under the map, `#lm-insp`, which shows the looprail's overview while nothing is picked.
-- Below 900 px it is a bottom sheet over the scrim `#lm-scrim`, open only with `card=1` in the address.
+- At 900 px and wider it is a panel under the map, `#lmap-insp`, which shows the looprail's overview while nothing is picked.
+- Below 900 px it is a bottom sheet over the scrim `#lmap-scrim`, open only with `card=1` in the address.
 - "Full card" and "TOML" on the spotlight card open it. Close, the scrim and Escape close the sheet and leave the spotlight on, with the focus on "Full card".
 - The Card / TOML switch writes `view=toml` in the address, with `card=1` for a stop's card and alone for the overview, so Back, Forward and a reload come back to it.
 - Every value is coloured by `syntax.ts`, each kind of token by its own `--syn-*` variable (7.11).
@@ -224,7 +234,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| K1 | The panel under the map (≥ 900 px), or the bottom sheet, at most 78 % of the window high, over a scrim, with a sticky "Close ✕" named "Close" (< 900 px) | none | none | none | `map.ts: draw()` writes `#lm-insp`, `#lm-scrim`; `card.ts: draw()`, `button.sheet-x[data-close]` | `--bg`, `--line`, `--ink` at 35 % scrim |
+| K1 | The panel under the map (≥ 900 px), or the bottom sheet, at most 78 % of the window high, over a scrim, with a sticky "Close ✕" named "Close" (< 900 px) | none | none | none | `map.ts: draw()` writes `#lmap-insp`, `#lmap-scrim`; `card.ts: draw()`, `button.sheet-x[data-close]` | `--bg`, `--line`, `--ink` at 35 % scrim |
 | K2 | Crumbs: the root's name › each step dived through › this stop, the last `aria-current="location"` | each level's `[step.<id>].looprail` | `Step.Name`, `Step.Looprail` | `files[root].name`, the `at` path | `card.ts: crumbs()` → `nav.crumbs` | `--muted` |
 | K3 | Head: name, kind pill, `for_each` pill with `#icon-foreach`, and the Card / TOML switch, each button 40 px and `aria-pressed` | `kind`, `for_each` | `Step.Kind`, `Step.ForEach` | `steps[].kind`, `.for_each` | `card.ts: head()`, `views()` → `.chead`, `h2.name`, `.pill.foreach`, `.vseg button[data-view]` | `kit.icon(kind)`, `#icon-foreach`, `--k-<kind>`, `--accent` |
 | K4 | Section "Order": step n of m and its stage, needs, unlocks, at once with, fan-out ("one `<agent or run>` for each item, up to `<limit>` at once"), limit | `needs`, `for_each`, `[limits.*]` | `Step.Needs`, `Step.ForEach`, `Step.LimitKey()`, `File.Limits` | `steps[].number`, `.needs`, `.for_each`, `.limit_keys`, `limits[]` | `card.ts: order()` | `--muted` notes |
@@ -251,7 +261,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| G1 | "Key to the map", folded under the map | none | none | none | `legend.ts: draw()` writes `#lm-legend details` | `--muted`, `--edge` |
+| G1 | "Key to the map", folded under the map | none | none | none | `legend.ts: draw()` writes `#lmap-legend details` | `--muted`, `--edge` |
 | G2 | "Kinds": the shape of `inputs` and of each kind this looprail uses | `kind` | `Step.Kind` | `steps[].kind` | `legend.ts: draw()` | `kit.mini(kind, 20)` |
 | G3 | "Tracks": needs, one slot of a for_each, the way past when `when` is false, on_fail | none | none | none | `legend.ts: draw()` | as L4, L10, L12 |
 | G4 | "Marks": fork, join, gate, dashed ring, the number badge (X1) | none | none | none | `legend.ts: draw()` | as L6–L9 |
@@ -261,32 +271,23 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 | # | Visual | In the file | Go today | Definition field | New | Theme |
 | --- | --- | --- | --- | --- | --- | --- |
-| Z1 | Footer: "Rendered by looprail render from `<file>`.", "A static reading of the file: what the looprail is set to do, not a run of it." and the version | the file's path | `File.Path`; `render.Version` | `files[k].path` of the looprail shown, `version` | The template's `footer.lm-foot`; `app.ts: head()` | `--muted` |
+| Z1 | Footer: "Rendered by looprail render from `<file>`.", "A static reading of the file: what the looprail is set to do, not a run of it." and the version | the file's path | `File.Path`; `render.Version` | `files[k].path` of the looprail shown, `version` | The template's `footer.lmap-foot`; `app.ts: head()` | `--muted` |
 
 ## Representative keyboard walks
 
-`TestWalkSelection` checks this selection against the generated definitions at 390×844 and 1440×1000, with each normal walk sharing its file's smoke load. In Chromium, every input checks the actual viewport, reading order, Tab eligibility, stops and fit, including nested dives.
+`TestWalkSelection` holds this table to at most four files, each of which has the feature of its row, and covering between them split and join, fan, return path, nested, long or overflowing names and layered state, with nested and return path under reduced motion too. `TestTheKeyboardWalksTheLine` loads each file once at each width, eight loads; `TestTheWalkHoldsStillUnderReducedMotion` the files of the rows that say both.
 
-`TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.js` for every input at both widths. It follows nested addresses, renders all 16 layer combinations per distinct file at each width, and checks toggles, zones, badges, state marks and lifetime rails.
+`TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.ts` for every input at both widths. It follows nested addresses, renders all 16 layer combinations per distinct file at each width, and checks toggles, zones, badges, state marks and lifetime rails.
 
 | Feature | File | Motion |
 | --- | --- | --- |
-| linear | `testdata/ends/noinput.toml` | normal |
 | split/join | `testdata/lines/lines.toml` | normal |
 | fan | `testdata/lines/lines.toml` | normal |
 | return path | `testdata/lines/lines.toml` | both |
 | nested | `testdata/nested/root.toml` | both |
 | long/overflowing | `testdata/shell/long.toml` | normal |
-| layered state | `testdata/layers/layers.toml` | both |
-| complex workflow | `.agents/looprails/implement.toml` | both |
+| layered state | `testdata/layers/layers.toml` | normal |
 
-## Visual row owners
+## Visual row pages
 
-`TestEachRowIsDrawn` owns every shipped row in Chromium except those listed for `TestRowComponents` alone, while L15 describes the unshipped signal arrow and has no test. The rows below also run in `TestRowComponents` on every file and folder at both widths, checking markup and addresses. Chromium keeps position, size, colour, scrolling, navigation and focus.
-
-H1, H5, Z1 and U14 stay in `TestEachRowIsDrawn` alone. For T3, Chromium checks the visible child heading and its fit after a dive while the component checks the heading text and markup. For V1, Chromium opens Source for each step and requires visible content while the component checks the exact source spans, gutters and masks.
-
-| Owner | Rows |
-| --- | --- |
-| TestRowComponents | B3 L6 L7 L10 G2 G3 G4 G5 SP4 U2 |
-| TestRowComponents and TestEachRowIsDrawn | T3 C1 S1 F1 F2 F3 F4 X1 P4 K4 V1 |
+`TestEachRowIsDrawn` loads in Chromium only the pages of `rowPages` in `page_test.go`: `layers/layers.toml`, `lines/lines.toml`, `env/env.toml` and the folder `nested/`. Between them they draw every layer, every kind of track, state keys, lifetimes, a Setup page with every group of variables, a dive two levels deep and a picker of several files. `TestRowComponents` runs every check on every fixture and folder in jsdom, so a row's text, markup, addresses and focus are held on all of them, and its geometry on those four, in Chromium alone.
