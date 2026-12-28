@@ -28,9 +28,10 @@ const ServerName = "looprail"
 
 // The integration mode IDs harnesses offer.
 const (
-	ModeFull   = "full"
-	ModeMCP    = "mcp"
-	ModeNative = "native"
+	ModeFull     = "full"
+	ModeMCP      = "mcp"
+	ModeNative   = "native"
+	ModeEmbedded = "embedded"
 )
 
 // Mode is one integration tier a harness offers.
@@ -67,11 +68,10 @@ type Harness struct {
 	// relative to the harness's own folder, in place of Skills in the
 	// home directory: it moves with HomeEnv.
 	GlobalSkills string
-	// Extension is an extension install writes into a folder named
-	// looprail under ProjectExtensions or GlobalExtensions, in the mode
-	// ExtensionMode; nil for none.
-	Extension         fs.FS
-	ExtensionMode     string
+	// Extensions is, by mode, the extension install writes into a folder
+	// named looprail under ProjectExtensions or GlobalExtensions; a mode
+	// it does not name writes none.
+	Extensions        map[string]fs.FS
 	ProjectExtensions string
 	GlobalExtensions  string
 	// Settings is a settings file, relative to the project folder or the
@@ -169,17 +169,18 @@ var Harnesses = []Harness{
 			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill"},
 		},
 		ProjectConfig: ".pi/mcp.json", GlobalDir: ".pi/agent", HomeEnv: "PI_CODING_AGENT_DIR", GlobalConfig: "mcp.json", Format: piMCPFormat, Skills: ".agents/skills",
-		Extension: pi.Files, ExtensionMode: ModeFull, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi"),
+		Extensions: map[string]fs.FS{ModeFull: pi.Files}, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi"),
 	},
 	{
 		ID: "opencode", Name: "OpenCode",
 		Modes: []Mode{
 			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill", Default: true},
 			{ID: ModeNative, Label: "native", Description: "MCP, skill, plugin"},
+			{ID: ModeEmbedded, Label: "embedded", Description: "MCP, skill, plugin with looprail's web page and terminal UI"},
 		},
 		ProjectConfig: "opencode.jsonc", GlobalDir: ".config/opencode", HomeEnv: "XDG_CONFIG_HOME", HomeEnvSubdir: "opencode", GlobalConfig: "opencode.jsonc", AltConfigs: []string{"opencode.json"},
 		Format: openCodeFormat, Skills: ".agents/skills", Found: foundAs("opencode"), ReloadsLive: true,
-		Extension: opencode.Files, ExtensionMode: ModeNative, ProjectExtensions: ".opencode/plugins", GlobalExtensions: "plugins",
+		Extensions: map[string]fs.FS{ModeNative: opencode.Files, ModeEmbedded: opencode.Embedded}, ProjectExtensions: ".opencode/plugins", GlobalExtensions: "plugins",
 	},
 }
 
@@ -685,7 +686,8 @@ func newPlan(o Options) *plan {
 	}
 	for _, c := range chosen {
 		h := c.harness
-		if h.Extension == nil || c.mode != h.ExtensionMode {
+		ext := h.Extensions[c.mode]
+		if ext == nil {
 			continue
 		}
 		dir := filepath.Join(o.globalDir(h), h.GlobalExtensions)
@@ -693,11 +695,11 @@ func newPlan(o Options) *plan {
 			dir = filepath.Join(o.Dir, h.ProjectExtensions)
 		}
 		addDir(filepath.Join(dir, ServerName))
-		err := fs.WalkDir(h.Extension, ".", func(rel string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(ext, ".", func(rel string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			b, err := fs.ReadFile(h.Extension, rel)
+			b, err := fs.ReadFile(ext, rel)
 			if err != nil {
 				return err
 			}

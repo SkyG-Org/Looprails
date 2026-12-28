@@ -8,9 +8,12 @@
 // session form, and cancels the form once the panel or another front end
 // answered it; a host without it leaves the form to the TUI part. It also
 // registers looprail mcp, so the agent's tools stay when no config file
-// names it.
+// names it. For the embedded panels it serves a run's looprail runs status
+// --web page and runs status terminal UI too (src/embedded.ts): a panel
+// that closes detaches them, and the run goes on.
 
 import { Plugin } from "@opencode/plugin";
+import { Embedded } from "./embedded.ts";
 import { type FormField, formFields, formId, formTitle, payloadOf } from "./forms.ts";
 import { LooprailRpc } from "./rpc.ts";
 import { RpcError, Runs } from "./runs.ts";
@@ -170,6 +173,15 @@ export default Plugin.define({
 			},
 		});
 
+		const embedded = new Embedded({
+			command,
+			project,
+			listener: {
+				frame: (frame) => send("pty.frame", frame),
+				closed: (ptyId, exitCode) => send("pty.closed", { ptyId, exitCode }),
+			},
+		});
+
 		// A form this process made is answered as the run takes the answer.
 		if (sessionForms && ctx.event) {
 			const replies = ctx.event.subscribe({ types: ["form.replied", "form.cancelled"] });
@@ -216,6 +228,13 @@ export default Plugin.define({
 			signalStep: handle((i: { runId: string; step: string; fail?: boolean; message?: string }) => runs.signalStep(i.runId, i.step, i.fail, i.message)),
 			askOperator: handle((i: { runId: string; question: string }) => runs.askOperator(i.runId, i.question)),
 			getStepLogs: handle((i: { runId: string; step: string; tail?: number }) => runs.getStepLogs(i.runId, i.step, i.tail)),
+			openWebView: handle((i: { runId: string }) => embedded.openWebView(i.runId)),
+			closeWebView: handle((i: { viewId: string }) => embedded.closeWebView(i.viewId)),
+			tuiCommand: handle(async (i: { runId: string }) => embedded.tuiCommand(i.runId)),
+			openTuiPty: handle((i: { runId: string; cols: number; rows: number }) => embedded.openTuiPty(i.runId, i.cols, i.rows)),
+			resizeTuiPty: handle(async (i: { ptyId: string; cols: number; rows: number }) => embedded.resizeTuiPty(i.ptyId, i.cols, i.rows)),
+			sendTuiPtyInput: handle(async (i: { ptyId: string; data: string }) => embedded.sendTuiPtyInput(i.ptyId, i.data)),
+			closeTuiPty: handle((i: { ptyId: string }) => embedded.closeTuiPty(i.ptyId)),
 		});
 		emit = (name, data) => registered.events.emit(name, data);
 		disposers.push(() => registered.dispose());
@@ -264,6 +283,7 @@ export default Plugin.define({
 				} catch {}
 			}
 			runs.close();
+			embedded.close();
 		};
 	},
 });
