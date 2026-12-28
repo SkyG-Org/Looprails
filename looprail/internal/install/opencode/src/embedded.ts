@@ -8,8 +8,9 @@
 // A view lives while its client holds it: the client calls keepViews with
 // the ids it holds at least every KEEP_MS, and a call on a PTY keeps it
 // too. A view no call kept for lease ms is closed, as its client crashed,
-// reloaded or lost the server. At most maxViews are open at once: opening
-// one more closes the one kept longest ago.
+// reloaded or lost the server. At most maxViews are open at once, those
+// still starting counted: one more open is refused, as closing a view
+// another client keeps would take it from that client.
 //
 // It imports only node, ./runs.ts, ./schemas.ts and ./terminal.ts, and
 // takes the PTY as an option, so the tests run it under node against a
@@ -21,7 +22,6 @@ import { KEEP_MS } from "./schemas.ts";
 import { type Cursor, type PtyRow, Screen } from "./terminal.ts";
 
 export type PtyFrame = { ptyId: string; seq: number; rows: PtyRow[]; cursor: Cursor };
-
 
 export type EmbeddedListener = {
 	frame(frame: PtyFrame): void;
@@ -56,7 +56,7 @@ export type EmbeddedOptions = {
 	// lease is how long a view lives with no call that keeps it, in ms.
 	lease?: number;
 	// maxViews is how many views, web and terminal together, are open at
-	// once.
+	// once, those still starting counted.
 	maxViews?: number;
 };
 
@@ -76,7 +76,7 @@ export class Embedded {
 	private sweeper?: ReturnType<typeof setInterval>;
 
 	constructor(opts: EmbeddedOptions) {
-		this.opts = { wait: 15000, frameMs: 33, lease: 4 * KEEP_MS, maxViews: 8, pty: defaultPty, ...opts };
+		this.opts = { wait: 15000, frameMs: 33, lease: 4 * KEEP_MS, maxViews: 16, pty: defaultPty, ...opts };
 	}
 
 	// keepViews keeps each view of ids open for another lease, and gives
@@ -97,7 +97,7 @@ export class Embedded {
 	// browser opened, and gives its address with the page's token.
 	async openWebView(runId: string): Promise<{ url: string; viewId: string }> {
 		checkId(runId);
-		await this.makeRoom();
+		this.reserve();
 		const [bin, ...pre] = this.opts.command;
 		const child = spawn(bin, [...pre, "runs", "status", "--web", "--addr", "127.0.0.1:0", "--project", this.opts.project, "--", runId], {
 			cwd: this.opts.project,
@@ -106,10 +106,19 @@ export class Embedded {
 		});
 		const viewId = `web-${++this.next}`;
 		const exited = new Promise<void>((resolve) => child.on("close", () => resolve()));
+		// The view counts from now, in the tick that reserved it, so opens
+		// that overlap see it.
+		const view: View = { child, exited, kept: Date.now() };
+		this.views.set(viewId, view);
+		this.sweep();
+		void exited.then(() => {
+			if (this.views.get(viewId) === view) this.views.delete(viewId);
+		});
 		let stderr = "";
 		const url = await new Promise<string>((resolve, reject) => {
 			const fail = (message: string) => {
 				clearTimeout(timer);
+				if (this.views.get(viewId) === view) this.views.delete(viewId);
 				reject(new RpcError("process_error", message, { stderr }));
 			};
 			const timer = setTimeout(() => {
@@ -128,9 +137,6 @@ export class Embedded {
 			child.on("error", (err) => fail(err.message));
 			child.on("close", (code) => fail(stderr.trim().split("\n").pop() || `looprail runs status --web ended with ${code}`));
 		});
-		this.views.set(viewId, { child, exited, kept: Date.now() });
-		this.sweep();
-		void exited.then(() => this.views.delete(viewId));
 		return { url, viewId };
 	}
 
@@ -156,7 +162,7 @@ export class Embedded {
 	// of the last frame sent before it: a frame of a higher seq is newer.
 	async openTuiPty(runId: string, cols: number, rows: number): Promise<{ ptyId: string; seq: number; rows: PtyRow[] }> {
 		const { command: argv } = this.tuiCommand(runId);
-		await this.makeRoom();
+		this.reserve();
 		cols = size(cols, 80);
 		rows = size(rows, 24);
 		const ptyId = `pty-${++this.next}`;
@@ -262,20 +268,30 @@ export class Embedded {
 		return this.views.has(id) ? this.closeWebView(id) : this.closeTuiPty(id);
 	}
 
-	// makeRoom closes the views kept longest ago until one more fits.
-	private async makeRoom(): Promise<void> {
-		const all = [...this.views.entries(), ...this.ptys.entries()].sort(([, a], [, b]) => a.kept - b.kept);
-		const over = all.length - Math.max(1, this.opts.maxViews) + 1;
-		await Promise.all(all.slice(0, Math.max(0, over)).map(([id]) => this.closeView(id)));
+	// reserve makes room for one more view, which its caller adds in the
+	// same tick: it closes the views no call kept for a lease, and refuses
+	// the open while maxViews are still open.
+	private reserve(): void {
+		this.reap();
+		const open = this.views.size + this.ptys.size;
+		if (open >= this.opts.maxViews) {
+			throw new RpcError("refused", `${open} looprail views are open on this server, the most it holds: close one, or wait for a gone client's to close`);
+		}
 	}
 
-	// sweep closes, every quarter lease, each view no call kept for a
-	// lease, while any is open. It holds no process open.
+	// reap closes each view no call kept for a lease. A closed view leaves
+	// its map at once.
+	private reap(): void {
+		const stale = Date.now() - this.opts.lease;
+		for (const [id, v] of [...this.views.entries(), ...this.ptys.entries()]) if (v.kept < stale) void this.closeView(id);
+	}
+
+	// sweep reaps every quarter lease while any view is open. It holds no
+	// process open.
 	private sweep(): void {
 		if (this.sweeper) return;
 		this.sweeper = setInterval(() => {
-			const stale = Date.now() - this.opts.lease;
-			for (const [id, v] of [...this.views.entries(), ...this.ptys.entries()]) if (v.kept < stale) void this.closeView(id);
+			this.reap();
 			if (this.views.size === 0 && this.ptys.size === 0) {
 				clearInterval(this.sweeper);
 				this.sweeper = undefined;

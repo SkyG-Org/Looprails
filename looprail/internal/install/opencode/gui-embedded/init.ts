@@ -11,8 +11,8 @@
 // the server closes it once this Desktop is gone.
 
 import { Desktop, type DesktopCtx, el } from "../src/desktop.ts";
-import { KEEP_MS } from "../src/schemas.ts";
 import type { RunDetail } from "../src/state.ts";
+import { keep } from "../src/views.ts";
 
 declare const ui: Record<string, unknown>;
 
@@ -30,22 +30,16 @@ export function init(ctx: DesktopCtx): void {
 
 	const d = new Desktop(ctx, { id: "looprail-embedded", render: () => renderPanel(), onClose: () => detach(), selected: () => detach() });
 
-	// A page the server closed, as when this Desktop lost it for a lease,
-	// offers to open it again.
-	setInterval(async () => {
-		const held = web;
-		if (!held?.viewId) return;
-		const out = await d.call<{ open: string[] }>("keepViews", { ids: [held.viewId] });
-		if (out && !out.open.includes(held.viewId) && web === held) {
-			held.failed = true;
-			d.refresh();
-		}
-	}, KEEP_MS);
+	// stopKeeping stops keeping the page, which runs only while one is
+	// open.
+	let stopKeeping: (() => void) | undefined;
 
 	// detach closes the page's process and the terminal: the run goes on.
 	function detach(): void {
 		if (web?.viewId) void d.call("closeWebView", { viewId: web.viewId });
 		web = undefined;
+		stopKeeping?.();
+		stopKeeping = undefined;
 		terminal?.handle?.dispose();
 		terminal = undefined;
 	}
@@ -65,6 +59,16 @@ export function init(ctx: DesktopCtx): void {
 		}
 		mine.viewId = out.viewId;
 		mine.url = out.url;
+		// A page the server closed, as when this Desktop lost it for a
+		// lease, offers to open it again.
+		stopKeeping ??= keep(
+			<T>(method: string, input: unknown) => d.call<T>(method, input),
+			() => (web?.viewId && !web.failed ? [web.viewId] : []),
+			() => {
+				if (web) web.failed = true;
+				d.refresh();
+			},
+		);
 		d.refresh();
 	}
 

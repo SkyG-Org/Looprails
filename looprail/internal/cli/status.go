@@ -99,9 +99,10 @@ func statusRun(c *call, h webHooks) int {
 	if !ok {
 		return 2
 	}
-	if o.web || !o.std && !o.watch && !o.asJSON {
+	if !o.std && !o.asJSON {
 		// The terminal or the page's opener going, as when a PTY closes,
-		// detaches as Ctrl-C does: the run goes on.
+		// detaches the terminal UI, --watch or --web as Ctrl-C does: the
+		// run goes on.
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, syscall.SIGHUP)
 		defer stop()
