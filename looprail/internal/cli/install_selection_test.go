@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/install"
+	"github.com/SkyG-Org/Looprail/looprail/internal/install/opencode"
 	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
 
@@ -453,5 +455,68 @@ func TestInstallOpenCodeFlagCheckAndTextOutput(t *testing.T) {
 	}
 	if strings.Contains(text, "Restart the harness sessions") {
 		t.Errorf("opencode-only text output should not emit restart note:\n%s", text)
+	}
+}
+
+// opencode:native writes the plugin into the project's or the global
+// plugins folder and --check finds it current; opencode:mcp then removes
+// the plugin and keeps the MCP registration.
+func TestInstallOpenCodeNativeWritesAndRemovesPlugin(t *testing.T) {
+	var plugin []string
+	err := fs.WalkDir(opencode.Files, ".", func(rel string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			plugin = append(plugin, rel)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, global := range []bool{false, true} {
+		f := newInstallFixture(t)
+		scope, dir, cfg := []string{"--project", f.project}, filepath.Join(f.project, ".opencode/plugins/looprail"), filepath.Join(f.project, "opencode.jsonc")
+		if global {
+			scope, dir, cfg = []string{"--global"}, filepath.Join(f.home, ".config/opencode/plugins/looprail"), filepath.Join(f.home, ".config/opencode/opencode.jsonc")
+		}
+		r := f.install(t, append(slices.Clone(scope), "--harnesses", "opencode:native")...)
+		if want := []install.SelectedHarness{{ID: "opencode", Name: "OpenCode", Mode: install.ModeNative}}; !slices.Equal(r.Selected, want) {
+			t.Errorf("global=%v: selected = %+v, want %+v", global, r.Selected, want)
+		}
+		got := statuses(r)
+		for _, rel := range plugin {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if got[p] != "created extension OpenCode" {
+				t.Errorf("global=%v: %s = %q, files %v", global, rel, got[p], got)
+			}
+			want, _ := fs.ReadFile(opencode.Files, rel)
+			if have := string(readBytes(t, p)); !strings.Contains(have, string(want)) {
+				t.Errorf("global=%v: %s is not the embedded file", global, rel)
+			}
+		}
+		var out, errOut bytes.Buffer
+		if code := runInstall(append(slices.Clone(scope), "--check", "--json"), nil, &out, &errOut, selfCommand(t), selfCommand(t)); code != 0 {
+			t.Fatalf("global=%v: --check exit %d: %s %s", global, code, out.String(), errOut.String())
+		}
+		var check install.Report
+		if err := json.Unmarshal(out.Bytes(), &check); err != nil {
+			t.Fatal(err)
+		}
+		if check.Outdated == nil || *check.Outdated {
+			t.Errorf("global=%v: --check outdated = %v, files %+v", global, check.Outdated, check.Files)
+		}
+		r = f.install(t, append(slices.Clone(scope), "--harnesses", "opencode:mcp")...)
+		got = statuses(r)
+		for _, rel := range plugin {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			if got[p] != "removed extension OpenCode" {
+				t.Errorf("global=%v: after opencode:mcp %s = %q", global, rel, got[p])
+			}
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Errorf("global=%v: %s still exists after opencode:mcp", global, p)
+			}
+		}
+		if reg := openCodeEntry(t, cfg); reg.Command != selfCommand(t)[0] {
+			t.Errorf("global=%v: the registration went with the plugin: %+v", global, reg)
+		}
 	}
 }

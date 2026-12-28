@@ -1,0 +1,16 @@
+{
+  "name": "looprail-opencode",
+  "private": true,
+  "description": "Follow, start, answer, pause, resume and kill looprail runs from OpenCode's TUI and Desktop, over looprail --std, with no LLM turn.",
+  "type": "module",
+  "exports": {
+    "./server": "./src/index.ts",
+    "./tui": "./src/tui.tsx",
+    "./rpc": "./src/rpc.ts"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "*",
+    "@opentui/solid": "*",
+    "solid-js": "*"
+  }
+}
