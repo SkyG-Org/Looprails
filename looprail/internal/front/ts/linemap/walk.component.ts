@@ -14,6 +14,11 @@ type Walked = ComponentWindow & { afterAny(): Promise<void> };
 const page0 = fixtures.page as string;
 const html = page0.replace('<head>', () => '<head><script>' + (fixtures.keys as string) + '</script>');
 const definitions = fixtures.definitions as Record<string, Definition>;
+// walks are the files of the table of walks of VISUALS.md.
+const walks = fixtures.walks as string[];
+// dives are, by looprail, a route to each file of its document that no
+// looprail draws at its root.
+const dives = fixtures.dives as Record<string, string[]>;
 const layers = ['cond', 'state', 'life', 'facts'];
 
 // one is the element selector finds in root, and fails when there is none.
@@ -103,12 +108,70 @@ for (const size of fixtures.widths as string[]) {
     );
   });
 
-  // A shared child can occur at many nested paths and across documents.
-  // Visit every route and check every address, but render the full 16-layer
-  // DOM matrix once per distinct file definition at each width in this batch.
+  // Every looprail draws on its page, which the maps draw by measuring it:
+  // with no script error, its stops in the line's order, with no layer on
+  // and none of their marks, with its first stop picked and its card, and
+  // with every layer on and their marks, the zones and the rails among
+  // them. What the maps write for each set of layers, the order of the
+  // line and every address are line/line.component.ts's, with no page.
+  // The files of the walks hold all this in their walk, in one window.
+  for (const [name, d] of Object.entries(definitions)) {
+    if (walks.includes(name)) continue;
+    test(name + ' draws at ' + size, () =>
+      page(
+        page0,
+        async ({ w, document, tick }) => {
+          const { address, app, data, layout } = w.looprail.linemap;
+          const f = d.files[d.root];
+          const stops = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#lmap-page-map .lmap-map .st.stop')];
+          assert.deepEqual(
+            stops().map((b) => b.dataset.step),
+            [...layout.of(f).order],
+          );
+          checkLayers(document, layout, f, []);
+          stops()[0].click();
+          assert.equal(app.current().sel, 'inputs');
+          assert.equal(document.querySelectorAll('#lmap-page-map .spot').length, 1, 'the spotlight cards');
+          assert.deepEqual(
+            stops()
+              .filter((b) => b.getAttribute('aria-pressed') === 'true')
+              .map((b) => b.dataset.step),
+            ['inputs'],
+          );
+          w.location.hash = address.write({ ...address.start(d), layers }, d);
+          await tick(0);
+          assert.equal(app.current().sel, null);
+          checkLayers(document, layout, f, layers);
+          // A file no looprail draws at its root draws where a dive shows it.
+          for (const route of dives[name] || []) {
+            const at = route.split('/');
+            const g = data.at(d, d.root, at);
+            assert.ok(g, route);
+            w.location.hash = address.write({ ...address.start(d), at, layers }, d);
+            await tick(0);
+            assert.equal(app.shown()?.path, g.path, route);
+            assert.deepEqual(
+              stops().map((b) => b.dataset.key),
+              [...layout.of(g).order].map((id) => [...at, id].join('/')),
+              route,
+            );
+            checkLayers(document, layout, g, layers);
+          }
+        },
+        Number(size.split(',')[0]),
+        d,
+      ));
+  }
+
+  // The files of the walks, which Chromium walks too, are walked in full:
+  // the keys and the spotlight from keys.ts, every set of layers by its
+  // chips, and every route of their looprail steps by their nested chips,
+  // with the keys there too, and Back. A shared child can occur at many
+  // nested paths: the sixteen sets of layers draw once per distinct file.
   const drawn = new Set<string>();
   for (const [name, d] of Object.entries(definitions)) {
-    test(name + ' at ' + size, () =>
+    if (!walks.includes(name)) continue;
+    test(name + ' walked at ' + size, () =>
       page(
         html,
         async (c) => {
@@ -197,18 +260,6 @@ for (const size of fixtures.widths as string[]) {
                 checkAddress(['cond']);
                 toggle('cond');
                 checkAddress([]);
-              }
-            }
-            for (let mask = 0; mask < 16; mask++) {
-              const selected = layers.filter((_, j) => mask & (1 << j));
-              for (const stop of order) {
-                const sel = [...at, stop].join('/');
-                const place = { ...address.start(d), at, layers: selected, sel };
-                const got = address.read(address.write(place, d), d);
-                assert.deepEqual([...got.at], at);
-                assert.equal(got.sel, sel);
-                assert.deepEqual([...got.layers], selected);
-                assert.equal(data.at(d, got.file, got.at), f);
               }
             }
             for (const s of f.steps) {

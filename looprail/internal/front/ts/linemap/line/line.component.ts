@@ -1,0 +1,356 @@
+// The line of every looprail TestLineModels draws, with no page and no
+// window: for each definition of the fixture definitions, each file at
+// every route a dive reaches it by, the line's order, the address of
+// every stop under every set of layers, the stops, badges, zones, chips,
+// ledger rows and nested chips the wide and the narrow map write for each
+// of the sixteen sets of layers, and the strip and the spotlight card of
+// every stop (B4, P1-P8), each worked out from the document on its own. Each definition gets a context
+// of its own, since data.doc reads the page's block once. What only a
+// page holds, the clicks, the keys, the dives and what the maps draw by
+// measuring, is walk.component.ts.
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as vm from 'node:vm';
+
+type Definition = looprail.linemap.data.Definition;
+type FileDef = looprail.linemap.data.FileDef;
+type Linemap = typeof looprail.linemap;
+
+const file = process.env.LOOPRAIL_FIXTURES;
+if (!file) throw Error('LOOPRAIL_FIXTURES must name the fixtures the Go test drew');
+const definitions = (JSON.parse(fs.readFileSync(file, 'utf8')) as { definitions: Record<string, Definition> }).definitions;
+
+// built is the script go generate compiles from the TypeScript file name,
+// as load.ts finds it: a name under linemap/ is the line map page's, every
+// other the Expert page's, which compiles common/ too.
+const ts = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+function built(name: string): string {
+  const page = path.join(ts, name.startsWith('linemap/') ? 'linemap' : 'expert');
+  const { compilerOptions: o } = JSON.parse(fs.readFileSync(path.join(page, 'tsconfig.json'), 'utf8')) as { compilerOptions: { rootDir: string; outDir: string } };
+  return path.join(page, o.outDir, path.relative(path.join(page, o.rootDir), path.join(ts, name)) + '.js');
+}
+const modules = ['common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight', 'linemap/map-wide', 'linemap/map-narrow'];
+const scripts = modules.map((name) => new vm.Script(fs.readFileSync(built(name), 'utf8'), { filename: built(name) }));
+
+// linemap runs the modules in a context of their own, as the unit tests
+// load them, with no document; then the page block holds d, and every
+// kind has a fill.
+function linemap(d: Definition): Linemap {
+  const text = JSON.stringify(d);
+  const context = vm.createContext({});
+  for (const s of scripts) s.runInContext(context);
+  Object.assign(context, {
+    document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: text } : null) },
+    getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
+  });
+  const lm = (context as unknown as { looprail: typeof looprail }).looprail.linemap;
+  // A step link's address is the app's, which reads the page's place.
+  Object.assign(lm, { app: { addressOf: (k: string) => '#sel=' + k } });
+  return lm;
+}
+
+const layers = ['cond', 'state', 'life', 'facts'];
+// sets are the sixteen sets of layers, in the order address.ts writes
+// them.
+const sets = Array.from({ length: 16 }, (_, mask) => layers.filter((_, j) => mask & (1 << j)));
+
+const unescape = (s: string): string => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const text = (html: string): string => unescape(html.replace(/<[^>]+>/g, ''));
+const all = (html: string, re: RegExp): string[] => [...html.matchAll(re)].map((m) => unescape(m[1]));
+// keysOf are the data-key of each stop of html, a map's markup, in order,
+// and stepsOf their data-step.
+const keysOf = (html: string): string[] => all(html, /<button class="st stop[^"]*" type="button" data-key="([^"]*)"/g);
+const stepsOf = (html: string): string[] => all(html, /<button class="st stop[^"]*" type="button" data-key="[^"]*" data-step="([^"]*)"/g);
+const count = (html: string, re: RegExp): number => [...html.matchAll(re)].length;
+
+// Route is a file of a definition and the dive that reaches it.
+interface Route {
+  file: string;
+  at: string[];
+}
+
+// routes are every file of d at every route a dive reaches it by, from
+// the root, failing on a cycle of looprail steps.
+function routes(d: Definition): Route[] {
+  const out: Route[] = [];
+  const ancestors = new Set<string>();
+  const visit = (key: string, at: string[]): void => {
+    assert.ok(!ancestors.has(key), 'cycle at ' + at.join('/'));
+    ancestors.add(key);
+    out.push({ file: key, at });
+    for (const s of d.files[key].steps) if (s.runs && d.files[s.runs.file]) visit(s.runs.file, [...at, s.name]);
+    ancestors.delete(key);
+  };
+  visit(d.root, []);
+  return out;
+}
+
+for (const [name, d] of Object.entries(definitions)) {
+  const lm = linemap(d);
+  const { address, data, layout, marks, wide, narrow } = lm;
+  const reached = routes(d);
+
+  test(name + ': a dive reaches every file of the document, and each route its file', () => {
+    assert.deepEqual([...new Set(reached.map((r) => r.file))].sort(), Object.keys(d.files).sort());
+    for (const r of reached) assert.equal(data.at(d, d.root, r.at), d.files[r.file], r.at.join('/'));
+    if (name === 'testdata/nested/root.toml') {
+      const at = reached.map((r) => r.at.join('/'));
+      assert.ok(at.includes('one/down') && at.includes('two/down'), 'both routes to the shared leaf');
+    }
+  });
+
+  test(name + ': the line holds both termini and every step once, in the order of its stages', () => {
+    for (const { file: key } of reached) {
+      const f = d.files[key];
+      const order = [...layout.of(f).order];
+      assert.deepEqual(order.slice().sort(), ['inputs', ...f.steps.map((s) => s.name), 'outputs'].sort(), key);
+      assert.equal(order[0], 'inputs');
+      assert.equal(order.at(-1), 'outputs');
+      const stage = layout.stages(f);
+      const of = (id: string): number => (id === 'inputs' ? 0 : id === 'outputs' ? Infinity : (stage.get(id) ?? NaN));
+      for (let i = 1; i < order.length; i++) assert.ok(of(order[i - 1]) <= of(order[i]), key + ': ' + order[i] + ' comes after ' + order[i - 1] + ' but is of an earlier stage');
+    }
+  });
+
+  test(name + ': every route, every set of layers and every stop of it reads back from its address', () => {
+    for (const { file: key, at } of reached) {
+      const f = d.files[key];
+      for (const selected of sets) {
+        const place = address.read(address.write({ ...address.start(d), at, layers: selected }, d), d);
+        assert.deepEqual([...place.at], at);
+        assert.deepEqual([...place.layers], selected);
+        assert.equal(place.sel, null);
+        assert.equal(data.at(d, place.file, place.at), f);
+        for (const stop of layout.of(f).order) {
+          const sel = [...at, stop].join('/');
+          const got = address.read(address.write({ ...address.start(d), at, layers: selected, sel }, d), d);
+          assert.deepEqual([...got.at], at, sel);
+          assert.equal(got.sel, sel);
+          assert.deepEqual([...got.layers], selected, sel);
+          assert.equal(data.at(d, got.file, got.at), f, sel);
+        }
+      }
+    }
+  });
+
+  test(name + ': with each set of layers the maps write each stop in the line order, and only the marks of the layers on', () => {
+    for (const { file: key, at } of reached) {
+      const f = d.files[key];
+      const order = [...layout.of(f).order];
+      const stopKeys = order.map((id) => marks.key(at, id));
+      const groups = layout.groups(f).length;
+      const lives = layout.lives(f).length;
+      const nested = f.steps.filter((s) => s.runs && d.files[s.runs.file]).map((s) => marks.key(at, s.name));
+      for (const selected of sets) {
+        const shown = marks.shownOf(selected);
+        const on = (l: string): boolean => selected.includes(l);
+        const when = key + ' at ' + (at.join('/') || 'the root') + ' with ' + (selected.join('+') || 'no layer') + ': ';
+        // room only moves the line right of the ledger's names, which the
+        // page measures, so the stages sit at their least here.
+        const C = wide.columns(f);
+        const w = wide.stops(f, at, C, wide.laneGap(f), null, shown);
+        const n = narrow.rows(f, at, null, shown);
+        for (const [map, html] of [
+          ['wide', w],
+          ['narrow', n],
+        ]) {
+          assert.deepEqual(stepsOf(html), order, when + 'the ' + map + ' stops');
+          assert.deepEqual(keysOf(html), stopKeys, when + 'the ' + map + ' keys');
+          assert.equal(count(html, /<span class="no" /g), on('facts') ? f.steps.length : 0, when + 'the ' + map + ' badges');
+          assert.deepEqual(all(html, /<button class="nest" type="button" data-nest="([^"]*)"/g), nested, when + 'the ' + map + ' nested chips');
+        }
+        assert.equal(count(n, /<div class="vzone" /g), on('cond') ? groups : 0, when + 'the narrow zones');
+        // A layer's marks show only while it is on: Conditions' whens and
+        // ways back in words, Facts' short facts and descriptions.
+        const alone = f.steps.filter((s) => s.when !== undefined && !layout.groups(f).some((g) => !g.fan && g.steps.includes(s.name))).length;
+        for (const [map, html] of [
+          ['wide', w],
+          ['narrow', n],
+        ])
+          assert.equal(count(html, /<span class="wn" /g), on('cond') ? alone : 0, when + 'the ' + map + ' whens in words');
+        assert.equal(count(n, /<span class="lpn" /g), on('cond') ? f.steps.filter((s) => s.on_fail).length : 0, when + 'the narrow ways back in words');
+        assert.equal(count(w, /<span class="lpn" /g), 0, when + 'the wide stops write a way back in words');
+        if (!on('facts')) for (const html of [w, n]) assert.equal(count(html, /<span class="(tg|vd)"/g), 0, when + 'facts with Facts off');
+        const chips: string[] = [];
+        if (on('state'))
+          for (const s of f.steps) {
+            chips.push(...s.state_update.map((u) => u.name));
+            chips.push(...new Set(s.reads.filter((r) => r.scope === 'state').map((r) => r.name)));
+            if (s.reads_state_file) chips.push('$LOOPRAIL_STATE');
+          }
+        const drawn = [...n.matchAll(/<span class="sc( imp)?"(?: data-state="([^"]*)")?/g)].map((m) => (m[1] ? '$LOOPRAIL_STATE' : unescape(m[2])));
+        assert.deepEqual(drawn.sort(), chips.sort(), when + 'the narrow state chips');
+        const ledger = wide.ledger(f, shown, C, 0).html;
+        const keys = on('state') ? f.state || [] : [];
+        const rows = ledger.split('<button class="srow" ').slice(1);
+        assert.deepEqual(
+          rows.map((r) => unescape(/^type="button" data-state="([^"]*)"/.exec(r)?.[1] ?? '')),
+          keys.map((k) => k.name),
+          when + 'the ledger rows',
+        );
+        for (const [i, k] of keys.entries()) {
+          const want = k.set_by.length + k.appended_by.length + k.read_by.length + k.file_read_by.filter((id) => !k.read_by.includes(id)).length + Number(k.outputs.length > 0);
+          assert.equal(count(rows[i].split('</button>')[0], /<span class="sm /g), want, when + 'the marks of state.' + k.name);
+        }
+        assert.equal(new Set(all(ledger, /<div class="lf(?: [^"]*)?" data-life="(\d+)"/g)).size, on('life') ? lives : 0, when + 'the lives of the ledger');
+      }
+    }
+  });
+}
+
+type StepDef = looprail.linemap.data.StepDef;
+
+// stagesOf are the stages of the steps of f, worked out from the needs
+// alone: one past the last of the needs that are steps of f.
+function stagesOf(f: FileDef): Map<string, number> {
+  const byName = new Map(f.steps.map((s) => [s.name, s]));
+  const out = new Map<string, number>();
+  const of = (name: string, seen = new Set<string>()): number => {
+    const known = out.get(name);
+    if (known !== undefined) return known;
+    if (seen.has(name)) return 1;
+    seen.add(name);
+    const g = 1 + Math.max(0, ...(byName.get(name)?.needs ?? []).filter((n) => byName.has(n)).map((n) => of(n, seen)));
+    out.set(name, g);
+    return g;
+  };
+  for (const s of f.steps) of(s.name);
+  return out;
+}
+
+// remarkKeys are the keys a step's card lists after its order, in the
+// card's order, and remarkText what the file wrote for each.
+function remarkKeys(s: StepDef): string[] {
+  const has = (k: string): boolean => s.keys.some((x) => x.key === k);
+  return [
+    s.when !== undefined && 'when',
+    s.until && 'until',
+    s.timeout && 'timeout',
+    has('accept_exit') && 'accept_exit',
+    s.on_fail && 'on_fail',
+    s.for_each && 'for_each',
+    has('cwd') && 'cwd',
+    s.agent && 'agent',
+    s.brief && 'brief',
+    s.runs && 'looprail',
+  ].filter((k): k is string => typeof k === 'string');
+}
+function remarkText(s: StepDef, k: string): string {
+  const key = s.keys.find((x) => x.key === k);
+  const written: Record<string, string | undefined> = { when: s.when, until: s.until?.text, timeout: s.timeout, for_each: s.for_each?.text, brief: s.brief?.path, looprail: s.runs?.path };
+  return String(written[k] ?? (key ? key.text : ''));
+}
+
+for (const [name, d] of Object.entries(definitions)) {
+  const lm = linemap(d);
+  const { layout, marks, narrow, spotlight } = lm;
+  const none = marks.shownOf([]);
+
+  test(name + ': the strip and the spotlight card of every stop at every route', () => {
+    for (const { file: key, at } of routes(d)) {
+      const f = d.files[key];
+      const order = [...layout.of(f).order];
+      const byName = new Map(f.steps.map((s) => [s.name, s]));
+      const stage = stagesOf(f);
+      const k = (id: string): string => [...at, id].join('/');
+      for (const [i, id] of order.entries()) {
+        const s = byName.get(id);
+        const when = key + ' at ' + (at.join('/') || 'the root') + ', ' + id + ': ';
+
+        // B4: Spotlight, its shape, its name, where it sits, and ← → ✕,
+        // with no stop before the first or after the last.
+        const strip = spotlight.strip(f, at, id);
+        assert.ok(strip.className.startsWith('lmap-strip lmap-now'), when + strip.className);
+        const where = s ? 'step ' + s.number + ' of ' + f.steps.length : id === 'inputs' ? 'where the line starts' : 'where the line ends';
+        assert.match(strip.html, /<span class="cap">Spotlight<\/span><span class="pk-i"><svg /, when + 'the strip');
+        assert.ok(strip.html.includes('<b class="nm">' + id + '</b><span class="pk-w">' + where + '</span>'), when + 'the strip names ' + text(strip.html));
+        const nav = (role: string): string => /<button class="lmap-btn" type="button" data-role="([a-z]+)"([^>]*)>([^<]*)<\/button>/g.exec(strip.html.slice(strip.html.indexOf('data-role="' + role + '"') - 50))?.[0] ?? '';
+        const [prev, next, end] = ['prev', 'next', 'clear'].map(nav);
+        assert.ok(prev.endsWith('>←</button>') && next.endsWith('>→</button>') && end.endsWith('>✕</button>'), when + 'the strip buttons ' + [prev, next, end].join(' '));
+        assert.equal(/ data-key="([^"]*)"/.exec(prev)?.[1] ?? null, i ? k(order[i - 1]) : null, when + '←');
+        assert.equal(prev.includes(' disabled'), i === 0, when + '← disabled');
+        assert.equal(/ data-key="([^"]*)"/.exec(next)?.[1] ?? null, i < order.length - 1 ? k(order[i + 1]) : null, when + '→');
+        assert.equal(next.includes(' disabled'), i === order.length - 1, when + '→ disabled');
+
+        for (const named of [true, false]) {
+          const card = spotlight.card(f, at, id, named);
+          const as = when + (named ? 'the named card: ' : 'the card: ');
+          // P1, P3: a group of its stop, with ✕.
+          assert.ok(card.startsWith('<div class="spot" data-spot="' + k(id) + '" role="group" aria-label="' + id + ', in the spotlight"'), as + card.slice(0, 120));
+          assert.ok(card.includes('<button class="lmap-btn sp-x" type="button" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button>'), as + 'the ✕');
+          // P2: the head row of shape, name and kind only when named.
+          assert.equal(/<p class="sp-h k-[^"]*"><span class="pk-i"><svg [^]*?<\/span><b class="nm">([^<]*)<\/b><span class="pill /.exec(card)?.[1] ?? null, named ? id : null, as + 'the head row');
+          // P4: the description, or what a terminus is.
+          const describe = s ? s.description || '' : id === 'inputs' ? 'What ' + f.name + ' takes in.' : 'What a run gives back.';
+          assert.equal(text(/<p class="sp-d">([^]*?)<\/p>/.exec(card)?.[1] ?? ''), describe, as + 'the description');
+          // P5, P6: needs, unlocks and at once with, as links, then the
+          // remarks; a terminus lists none.
+          const dl = /<dl class="sp-f">([^]*)<\/dl>/.exec(card)?.[1] ?? '';
+          const rows = dl
+            .split('<div><dt>')
+            .slice(1)
+            .map((r): [string, string] => {
+              const [dt, rest] = r.split('</dt><dd>');
+              return [unescape(dt), rest.replace(/<\/dd><\/div>$/, '')];
+            });
+          if (!s) {
+            assert.deepEqual(rows, [], as + 'a terminus lists rows');
+          } else {
+            const peers = f.steps.filter((o) => o.name !== id && stage.get(o.name) === stage.get(id)).map((o) => o.name);
+            const want: [string, string[]][] = [
+              ['needs', s.needs],
+              ['unlocks', f.steps.filter((o) => o.needs.includes(id)).map((o) => o.name)],
+              ...(peers.length ? [['at once with', peers] as [string, string[]]] : []),
+            ];
+            assert.deepEqual(
+              rows.slice(0, want.length).map((r) => r[0]),
+              want.map((r) => r[0]),
+              as + 'the rows of its order',
+            );
+            for (const [j, [row, list]] of want.entries()) {
+              const dd = rows[j][1];
+              assert.deepEqual(text(dd) === 'nothing' ? [] : all(dd, /<a class="sl" [^>]*data-key="([^"]*)"/g), list.map(k), as + 'the links of ' + row);
+            }
+            const remarks = rows.slice(want.length);
+            assert.deepEqual(
+              remarks.map((r) => r[0]),
+              remarkKeys(s),
+              as + 'the remarks',
+            );
+            for (const [r, dd] of remarks) {
+              const t = remarkText(s, r);
+              const masked = t.includes(d.hidden);
+              assert.equal(dd.includes('class="t-hid"'), masked, as + r + ' shows its mask as ' + dd);
+              if (r === 'on_fail') assert.equal(text(dd), (s.on_fail?.step ?? '') + (s.on_fail?.max_loops ? ' · max_loops ' + s.on_fail.max_loops : ''), as + r);
+              else if (r === 'agent') assert.equal(text(dd), s.agent, as + r);
+              else if (!masked) {
+                assert.ok(t.includes(text(dd).replace(/^"|"$/g, '')), as + r + ' reads ' + JSON.stringify(text(dd)) + ', not as written: ' + JSON.stringify(t));
+                assert.ok(dd.includes('<code class="hl"><span class="hl">'), as + r + ' does not go through syntax.ts');
+              }
+            }
+          }
+          // P7: the state chips are buttons, the whole state file a span.
+          const chips = /<p class="chips">([^]*?)<\/p>/.exec(card)?.[1] ?? '';
+          const got = [...chips.matchAll(/<button type="button" class="sc" data-state="([^"]*)"[^>]*>(<i>([^<]*)<\/i>|<svg)/g)].map((m) => (m[3] ?? 'eye') + unescape(m[1]));
+          const want = s ? [...s.state_update.map((u) => (u.how === 'set' ? '=' : '+') + u.name), ...[...new Set(s.reads.filter((r) => r.scope === 'state').map((r) => r.name))].map((n) => 'eye' + n)] : [];
+          assert.deepEqual(got, want, as + 'the state chips');
+          assert.equal(count(chips, /<span class="sc imp"/g), s?.reads_state_file ? 1 : 0, as + 'the whole state file');
+          // P8: Full card and TOML open its card.
+          assert.ok(
+            card.endsWith('<p class="sp-b"><button class="lmap-btn" type="button" data-card="' + k(id) + '">Full card</button><button class="lmap-btn" type="button" data-card="' + k(id) + '" data-view="toml">TOML</button></p></div>'),
+            as + 'the card buttons',
+          );
+        }
+
+        // P1: on the narrow map the card is the next sibling of its row.
+        const rows = narrow.rows(f, at, k(id), none);
+        assert.equal(count(rows, /<div class="spot" /g), 1, when + 'the narrow spotlight cards');
+        const own = rows.indexOf(' data-key="' + k(id) + '" data-step="');
+        assert.ok(own > 0 && rows.slice(rows.indexOf('</button>', own) + 9).startsWith('<div class="spot" data-spot="' + k(id) + '"'), when + 'the narrow card is not right after its row');
+      }
+    }
+  });
+}
