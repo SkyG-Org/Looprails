@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/term"
@@ -40,7 +42,7 @@ func init() {
 			{0, "Printed the run, or with --watch or --web, the run passed."},
 			{1, "With --watch, --web or --std, the run failed or its process died."},
 			{2, "The invocation was wrong, or the run folder could not be read."},
-			{130, "Ctrl-C stopped watching, or with --std stdin ended. The run goes on."},
+			{130, "Ctrl-C or a hang-up stopped watching, or with --std stdin ended. The run goes on."},
 		},
 		output:  outputOf[statusReport],
 		aliases: []alias{{path: "status", until: "2027-06-04"}},
@@ -96,6 +98,13 @@ func statusRun(c *call, h webHooks) int {
 	found, ok := findRun(o.project, o.dir, whereStatus, errs)
 	if !ok {
 		return 2
+	}
+	if o.web || !o.std && !o.watch && !o.asJSON {
+		// The terminal or the page's opener going, as when a PTY closes,
+		// detaches as Ctrl-C does: the run goes on.
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, syscall.SIGHUP)
+		defer stop()
 	}
 	if o.web {
 		first, err := webFirstPage(c.env)
