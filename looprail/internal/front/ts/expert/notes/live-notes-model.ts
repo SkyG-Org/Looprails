@@ -16,13 +16,14 @@
 //                               the stored choice is '0'.
 //   writeToggle(storage, on)    Stores the choice, leaving it to the page
 //                               when the storage refuses.
-//   forData(env)                { said, newest, content, lineHTML,
-//                               scopeHTML, took } over the data layer env
-//                               gives: rows(key), latest(key),
-//                               crumbs(key, base), parent(key),
-//                               summary(key, loop), within(key, other),
-//                               short(path), esc(text) and elapsed(from,
-//                               to). It reads no document.
+//   forData(env)                { said, newest, content, lineOf, scopeOf,
+//                               took } over the data layer env gives:
+//                               rows(key), latest(key), crumbs(key, base),
+//                               parent(key), summary(key, loop),
+//                               within(key, other), short(path) and
+//                               elapsed(from, to). It reads no document:
+//                               lineOf and scopeOf say what live-notes
+//                               draws of a line and of the ⟩.
 //
 // The page has it as looprail.notesModel.
 namespace looprail.notesModel {
@@ -83,7 +84,6 @@ namespace looprail.notesModel {
     summary(key: string, loop: number): string;
     within(key: string, other: string): boolean;
     short(path: string[]): string;
-    esc(text: unknown): string;
     elapsed(from: string | undefined, to: string | undefined): string;
   }
 
@@ -124,13 +124,32 @@ namespace looprail.notesModel {
     state: string;
   }
 
+  // NoteLine is a note line as live-notes draws it, a button: its class,
+  // the first record id of its row, its row's node key and loop, what it
+  // opens and the file it names, its title, and its parts: the tag, the
+  // path below the note's node, the text, and how it ended with its class.
+  export interface NoteLine {
+    cls: string;
+    record?: string;
+    rowKey: string;
+    rowLoop: string;
+    what?: string;
+    file?: string;
+    title: string;
+    tag: string;
+    path?: string;
+    text: string;
+    end?: string;
+    endCls?: string;
+  }
+
   // Notes is what forData gives.
   export interface Notes {
     said(w: Row, chars: number): Said;
     newest(ks: string[], base: string, max: number): Shown[];
     content(n: Node): Line[];
-    lineHTML(x: Line, age: number, chars: number): string;
-    scopeHTML(ks: string[]): string;
+    lineOf(x: Line, age: number, chars: number): NoteLine;
+    scopeOf(ks: string[]): string;
     took(w: Row): string;
   }
 
@@ -256,67 +275,43 @@ namespace looprail.notesModel {
       return newest(n.keys, n.fold ? env.parent(n.keys[0]) || '' : n.key || '', n.max);
     }
 
-    function lineHTML(x: Line, age: number, chars: number): string {
-      const E = env.esc;
-      if (isSum(x)) {
-        return (
-          '<button type="button" class="ln-l is-sum" data-row-key="' +
-          E(x.key) +
-          '" data-row-loop="' +
-          x.loop +
-          '" title="' +
-          E(x.sum) +
-          '">' +
-          '<span class="ln-tg">∑</span><span class="ln-tx">' +
-          E(x.sum) +
-          '</span></button>'
-        );
-      }
+    // lineOf is the note line of x, aged age, the newest 0, its text cut
+    // to chars.
+    function lineOf(x: Line, age: number, chars: number): NoteLine {
+      if (isSum(x)) return { cls: 'ln-l is-sum', rowKey: x.key ?? '', rowLoop: String(x.loop), title: x.sum, tag: '∑', text: x.sum };
       const w = x.w;
       const s = said(w, chars);
-      return (
-        '<button type="button" class="ln-l o' +
-        age +
-        (s.cls ? ' ' + s.cls : '') +
-        '" data-record="' +
-        E(w.id) +
-        '" data-row-key="' +
-        E(w.key) +
-        '" data-row-loop="' +
-        w.loop +
-        '"' +
-        ' data-what="' +
-        s.what +
-        '"' +
-        (s.file ? ' data-file="' + E(s.file) + '"' : '') +
-        ' title="' +
-        E((x.path ? x.path + ': ' : '') + String(w.text).slice(0, 300)) +
-        '">' +
-        '<span class="ln-tg">' +
-        E(s.tag) +
-        '</span><span class="ln-tx">' +
-        (x.path ? '<span class="ln-path">' + E(x.path) + '</span>' : '') +
-        E(s.text) +
-        '</span>' +
-        (s.end ? '<span class="ln-end' + (s.endCls ? ' is-' + s.endCls : '') + '">' + E(s.end) + '</span>' : '') +
-        '</button>'
-      );
+      const out: NoteLine = {
+        cls: 'ln-l o' + age + (s.cls ? ' ' + s.cls : ''),
+        record: w.id,
+        rowKey: w.key,
+        rowLoop: String(w.loop),
+        what: s.what,
+        title: (x.path ? x.path + ': ' : '') + String(w.text).slice(0, 300),
+        tag: s.tag,
+        text: s.text,
+      };
+      if (s.file) out.file = s.file;
+      if (x.path) out.path = x.path;
+      if (s.end) {
+        out.end = s.end;
+        out.endCls = 'ln-end' + (s.endCls ? ' is-' + s.endCls : '');
+      }
+      return out;
     }
 
-    // scopeHTML is the ⟩ of the note of the node keys ks: the nearest key
-    // whose subtree holds them all.
-    function scopeHTML(ks: string[]): string {
-      const E = env.esc;
+    // scopeOf is the key the ⟩ of the note of the node keys ks shows only
+    // in the trail: the nearest whose subtree holds them all, or ''.
+    function scopeOf(ks: string[]): string {
       let k: string | null | undefined = ks[0];
       while (k) {
         const at: string = k;
         if (ks.every((x) => env.within(at, x))) break;
         k = env.parent(at);
       }
-      if (!k) return '';
-      return '<button type="button" class="ln-sc" data-scope="' + E(k) + '" title="Show only this in the trail" aria-label="Show only ' + E(k) + ' in the trail">⟩</button>';
+      return k || '';
     }
 
-    return { said, newest, content, lineHTML, scopeHTML, took };
+    return { said, newest, content, lineOf, scopeOf, took };
   }
 }

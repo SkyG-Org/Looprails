@@ -39,14 +39,14 @@ namespace looprail.trailKeys {
 
   looprail.kit.ready(() => {
     const T = looprail.trail;
+    const TM = looprail.trailModel;
     const R = looprail.records;
     const P = looprail.panel;
     // PAGE matches are fetched at a time; a second key of gg or za counts
-    // within TWICE ms of the first.
+    // within TM.TWICE ms of the first.
     const PAGE = 50;
-    const TWICE = 800;
     let ui: Box | null = null;
-    let chord = { key: '', at: 0 };
+    let chord: looprail.trailModel.Chord = { key: '', at: 0 };
     let Q = blank();
     let asked = 0;
 
@@ -105,16 +105,10 @@ namespace looprail.trailKeys {
     function paint(): void {
       if (!ui) return;
       const said = ui.said;
-      const n = Q.capped ? 'at least ' + Q.count : String(Q.count);
-      let t = '';
-      if (!Q.q) t = '';
-      else if (Q.error) t = Q.error;
-      else if (!Q.f || (Q.busy && Q.i < 0)) t = '…';
-      else if (!Q.count) t = 'no match';
-      else t = (Q.i < 0 ? '–' : Q.i + 1) + '/' + n;
-      said.textContent = t;
-      said.classList.toggle('is-bad', !!Q.error);
-      said.title = Q.q && Q.count ? 'Match ' + (Q.i + 1) + ' of ' + n + ' in the run' : '';
+      const c = TM.counter({ q: Q.q, asked: !!Q.f, busy: Q.busy, error: Q.error, count: Q.count, capped: Q.capped, i: Q.i });
+      said.textContent = c.text;
+      said.classList.toggle('is-bad', c.bad);
+      said.title = c.title;
     }
 
     // ---- the search ----
@@ -291,30 +285,14 @@ namespace looprail.trailKeys {
         if (n instanceof Text && p && !p.closest('mark, button, .tr-t') && (n.nodeValue || '').toLowerCase().indexOf(low) >= 0) nodes.push(n);
       }
       nodes.forEach((t) => {
-        const s = t.nodeValue || '';
-        const lo = s.toLowerCase();
-        const frag = document.createDocumentFragment();
-        let i = 0;
-        let j: number;
-        while ((j = lo.indexOf(low, i)) >= 0) {
-          frag.appendChild(document.createTextNode(s.slice(i, j)));
-          const m = document.createElement('mark');
-          m.className = 'tk-m';
-          m.textContent = s.slice(j, j + q.length);
-          frag.appendChild(m);
-          i = j + q.length;
-        }
-        frag.appendChild(document.createTextNode(s.slice(i)));
-        t.replaceWith(frag);
+        t.replaceWith(looprail.dom.frag(TM.pieces(t.nodeValue || '', q).map((p) => (p.hit ? looprail.dom.el('mark', { class: 'tk-m' }, p.text) : document.createTextNode(p.text)))));
       });
     }
 
     // under is whether a hit of the step run key~loop lies in the episode
     // of the header h: its own, or that of a step inside it.
     function under(h: HTMLElement, key: string, loop: number): boolean {
-      const k = h.dataset.key || '';
-      if (key === k) return loop === Number(h.dataset.loop);
-      return R.inside(key, k) && (key.slice(k.length).indexOf('/') >= 0 || loop === Number(h.dataset.loop));
+      return TM.under(h.dataset.key || '', Number(h.dataset.loop), key, loop, R.inside);
     }
 
     // mark marks the hits drawn, and counts on each header the hits held
@@ -365,10 +343,9 @@ namespace looprail.trailKeys {
     }
 
     function twice(k: string): boolean {
-      const now = Date.now();
-      const was = chord.key === k && now - chord.at < TWICE;
-      chord = was ? { key: '', at: 0 } : { key: k, at: now };
-      return was;
+      const t = TM.twice(chord, k, Date.now());
+      chord = t.chord;
+      return t.was;
     }
 
     function openPanel(): void {
@@ -380,40 +357,73 @@ namespace looprail.trailKeys {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.body.dataset.mode !== 'line' || !ui || field(e.target)) return;
       const input = ui.input;
       const k = e.key;
-      const z = chord.key === 'z' && Date.now() - chord.at < TWICE;
-      if (k === 't') {
-        if (P.collapsed()) openPanel();
-        else P.collapse();
-      } else if (k === '/') {
-        openPanel();
-        input.focus();
-        input.select();
-      } else if (P.collapsed()) return;
-      else if (z && k === 'a') {
-        chord = { key: '', at: 0 };
-        T.toggle();
-      } else if (k === 'z') {
-        chord = { key: 'z', at: Date.now() };
-      } else if (k === 'n') next(1);
-      else if (k === 'N') next(-1);
-      else if (k === 'Escape') {
-        if (Q.q || input.value) clear();
-        else if (T.selected()) T.unselect();
-        else return;
-      } else if (k === 'j') T.step(1);
-      else if (k === 'k') T.step(-1);
-      else if (k === 'g') {
-        if (twice('g')) {
+      const collapsed = P.collapsed();
+      const act = TM.action(k, {
+        z: chord.key === 'z' && Date.now() - chord.at < TM.TWICE,
+        collapsed,
+        searching: !!(Q.q || input.value),
+        selected: !!T.selected(),
+        control: control(e.target),
+        // A g counts towards gg only where it acts.
+        gg: k === 'g' && !collapsed && twice('g'),
+      });
+      switch (act) {
+        case 'panel':
+          if (collapsed) openPanel();
+          else P.collapse();
+          break;
+        case 'search':
+          openPanel();
+          input.focus();
+          input.select();
+          break;
+        case 'fold':
+          chord = { key: '', at: 0 };
+          T.toggle();
+          break;
+        case 'chord':
+          chord = { key: 'z', at: Date.now() };
+          break;
+        case 'next':
+          next(1);
+          break;
+        case 'prev':
+          next(-1);
+          break;
+        case 'clear':
+          clear();
+          break;
+        case 'unselect':
+          T.unselect();
+          break;
+        case 'down':
+          T.step(1);
+          break;
+        case 'up':
+          T.step(-1);
+          break;
+        case 'top':
           T.step(-Infinity);
           T.top();
-        }
-      } else if (k === 'G') {
-        T.step(Infinity);
-        T.bottom();
-      } else if (k === 'o' || (k === 'Enter' && !control(e.target))) T.open();
-      else if (k === '[') T.move(-1);
-      else if (k === ']') T.move(1);
-      else return;
+          break;
+        case 'wait':
+          break;
+        case 'bottom':
+          T.step(Infinity);
+          T.bottom();
+          break;
+        case 'open':
+          T.open();
+          break;
+        case 'back':
+          T.move(-1);
+          break;
+        case 'forth':
+          T.move(1);
+          break;
+        case '':
+          return;
+      }
       e.preventDefault();
     }
 

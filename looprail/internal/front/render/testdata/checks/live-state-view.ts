@@ -1,6 +1,6 @@
 // live-state-view.ts checks the State view of the Expert page run --web
 // serves, whose selector's State entry the Simple page's changes draw,
-// with the count of changes. It runs after live-prelude.js, on one of
+// with the count of changes. It runs after live-prelude.ts, on one of
 // three runs:
 //
 //   - a looprail that declares no state (ship.toml): no State entry, and an

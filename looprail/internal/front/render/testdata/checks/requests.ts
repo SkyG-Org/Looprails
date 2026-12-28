@@ -1,4 +1,4 @@
-// requests.ts runs on the live page of ship.toml after live-prelude.js,
+// requests.ts runs on the live page of ship.toml after live-prelude.ts,
 // which stands in for the server, and checks in Chromium what only a
 // browser lays out of the modals a run's requests open: the page behind
 // each modal is inert, real focus goes back to what had it on Esc, the

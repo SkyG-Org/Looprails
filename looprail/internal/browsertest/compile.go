@@ -40,6 +40,23 @@ var (
 // every compiled script in tsconfigDir is returned after any shared scripts.
 func CompileChecks(t testing.TB, tsconfigDir string, scripts ...string) string {
 	t.Helper()
+	return assemble(t, tsconfigDir, suiteOf(t, tsconfigDir), true, scripts)
+}
+
+// Compiled is CompileChecks without the shared scripts: the check scripts
+// named alone, for a page that carries the testkit already, as one a
+// CompileChecks of this or another suite gave.
+func Compiled(t testing.TB, tsconfigDir string, scripts ...string) string {
+	t.Helper()
+	if len(scripts) == 0 {
+		t.Fatal("browsertest: Compiled needs the scripts to give")
+	}
+	return assemble(t, tsconfigDir, suiteOf(t, tsconfigDir), false, scripts)
+}
+
+// suiteOf is the project in tsconfigDir compiled, once per test binary.
+func suiteOf(t testing.TB, tsconfigDir string) *compiledSuite {
+	t.Helper()
 	tsc := lookTSC(t)
 	absDir, err := filepath.Abs(tsconfigDir)
 	if err != nil {
@@ -56,7 +73,7 @@ func CompileChecks(t testing.TB, tsconfigDir string, scripts ...string) string {
 	if entry.err != nil {
 		t.Fatalf("browsertest: %v", entry.err)
 	}
-	return assemble(t, tsconfigDir, entry.suite, scripts)
+	return entry.suite
 }
 
 func lookTSC(t testing.TB) string {
@@ -249,9 +266,12 @@ func commonDir(files []string) string {
 	return dir
 }
 
-func assemble(t testing.TB, tsconfigDir string, suite *compiledSuite, scripts []string) string {
+func assemble(t testing.TB, tsconfigDir string, suite *compiledSuite, shared bool, scripts []string) string {
 	t.Helper()
-	parts := append([]string(nil), suite.shared...)
+	var parts []string
+	if shared {
+		parts = append(parts, suite.shared...)
+	}
 	if len(scripts) == 0 {
 		for _, k := range suite.checkOrder {
 			parts = append(parts, suite.checks[k])

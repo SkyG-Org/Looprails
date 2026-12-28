@@ -220,7 +220,7 @@
     // A burst from parallel items: each keeps its newest three, and the
     // parent the newest of all, with its short path.
     changes.length = 0;
-    const burst = (r: LooprailRecord) => window.feed.onmessage({ data: JSON.stringify({ type: 'record', record: r }) });
+    const burst = (r: LooprailRecord) => liveFeed().message({ data: JSON.stringify({ type: 'record', record: r }) });
     for (let n = 0; n < 5; n++) for (let i = 0; i < 3; i++) burst(rec('check', 'shell', 'call', 'check ' + i + ' #' + n, { item: i, data: { index: n } }));
     burst(rec('region[0]/zone[1]/canary', 'harness', 'stderr', 'canary up'));
     await frame();
@@ -339,7 +339,7 @@
         block: 'k' + i,
         data: i % 4 ? null : { index: i },
       });
-      window.feed.onmessage({ data: JSON.stringify({ type: 'record', record: r }) });
+      liveFeed().message({ data: JSON.stringify({ type: 'record', record: r }) });
     }
     await frame();
     const h = R.held();

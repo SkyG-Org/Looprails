@@ -11,9 +11,9 @@ import (
 // run until the reader scrolls up, scopes to a node, jumps to failures and
 // send-backs, opens the node of a row on the Line, draws a third view
 // through its registry, names the running episode in the phone's peek bar
-// and stays within its bounds with 300 items, as testdata/live-trail.js
+// and stays within its bounds with 300 items, as testdata/live-trail.ts
 // checks.
 func TestLiveTrail(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "rows.toml", "live-trail.js")
+	liveScenario(t, "rows.toml", "live-trail.ts")
 }

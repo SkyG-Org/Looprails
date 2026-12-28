@@ -5,251 +5,182 @@
 // how it ended, and the episodes inside it nested under it. The top three
 // levels of headers stick. A for_each's quiet items fold into one line per
 // group, a send-back is a divider after the run that sent it, and a failed
-// output shows open, at most twelve lines. It draws only what the trail
-// chose; the trail handles every data-act.
+// output shows open, at most twelve lines. It builds its elements with
+// looprail.dom, an opened thought or message as looprail.markdown renders
+// it, and takes what each line says from looprail.trailModel. It draws
+// only what the trail chose, and draws again only the top episodes that
+// changed; the trail handles every data-act.
 namespace looprail.trailEpisodes {
   type Episode = looprail.trail.Episode;
 
   looprail.kit.ready(() => {
     const T = looprail.trail;
+    const TM = looprail.trailModel;
     const L = looprail.live;
-    const E = looprail.escape.esc;
     const F = looprail.format;
-    const STICK = 3;
-    const HEAD = 31;
+    const D = looprail.dom;
 
-    function count(n: number, one: string, many?: string): string {
-      return n + ' ' + (n === 1 ? one : many || one + 's');
-    }
-    function at(e: Episode): string {
-      return ' data-key="' + E(e.key) + '" data-loop="' + e.loop + '"';
-    }
-    // indent is the style that sets a line's depth.
-    function indent(d: number): string {
-      return ' style="--d:' + d + '"';
+    // at is the marks of a line of the episode e: its key and its loop.
+    function at(e: Episode): Record<string, string> {
+      return { key: e.key, loop: String(e.loop) };
     }
 
-    function chip(e: Episode, timed: boolean): string {
-      let t = '';
-      if (timed && e.started) t = '<span class="rl-time"' + (e.finished || !e.live ? '>' + E(F.elapsed(e.started, e.finished)) : ' data-started="' + E(e.started) + '">') + '</span>';
-      const word = e.item && e.item.stopped ? 'stopped' : e.item && e.item.retries ? L.says(e.state) + ', try ' + (e.item.retries + 1) : L.says(e.state);
-      return '<span class="rl-st st-' + E(e.state) + '"><span class="rl-stw">' + E(word) + '</span>' + t + '</span>';
+    function chip(e: Episode, timed: boolean): HTMLElement {
+      let t: HTMLElement | null = null;
+      if (timed && e.started) {
+        t = e.finished || !e.live ? D.el('span', { class: 'rl-time' }, F.elapsed(e.started, e.finished)) : D.el('span', { class: 'rl-time', dataset: { started: e.started } });
+      }
+      return D.el('span', { class: 'rl-st st-' + e.state }, D.el('span', { class: 'rl-stw' }, TM.stateWord(e, L.says)), t);
     }
 
     // name is the crumbs above the episode, the nearest one only below the
     // top, then its own name, which never gives way to them.
-    function name(e: Episode): string {
-      const c = e.crumbs.slice(0, -1);
-      let h = '';
-      if (e.depth && c.length > 1)
-        h +=
-          '<button type="button" class="tr-cr" data-act="scope" data-scope="' +
-          E(c[c.length - 2].key) +
-          '" title="Show ' +
-          E(
-            c
-              .slice(0, -1)
-              .map((x) => x.label)
-              .join(' ▸ '),
-          ) +
-          '">…</button><span class="tr-sep">▸</span>';
-      (e.depth ? c.slice(-1) : c).forEach((x) => {
-        h += '<button type="button" class="tr-cr" data-act="scope" data-scope="' + E(x.key) + '" title="Show only ' + E(x.label) + '">' + E(x.label) + '</button><span class="tr-sep">▸</span>';
+    function name(e: Episode): looprail.dom.Child[] {
+      const c = TM.nameCrumbs(e);
+      const h: HTMLElement[] = [];
+      if (c.more) {
+        h.push(D.el('button', { type: 'button', class: 'tr-cr', dataset: { act: 'scope', scope: c.more.key }, title: c.more.title }, '…'), D.el('span', { class: 'tr-sep' }, '▸'));
+      }
+      c.crumbs.forEach((x) => {
+        h.push(
+          D.el('button', { type: 'button', class: 'tr-cr', dataset: { act: 'scope', scope: x.key }, title: 'Show only ' + x.label }, x.label),
+          D.el('span', { class: 'tr-sep' }, '▸'),
+        );
       });
-      return (h ? '<span class="tr-crumbs">' + h + '</span>' : '') + '<b class="tr-name">' + E(e.title) + '</b>';
+      return [h.length ? D.el('span', { class: 'tr-crumbs' }, h) : null, D.el('b', { class: 'tr-name' }, e.title)];
     }
 
-    function header(e: Episode): string {
+    function header(e: Episode): HTMLElement {
       const d = e.depth;
-      const style = d < STICK ? 'top:' + d * HEAD + 'px;z-index:' + (20 - d) + ';' : 'position:relative;';
-      const tw =
-        !e.open || e.kids.length || e.rows.length || e.older || e.earlier || e.forEach || e.loading
-          ? '<button type="button" class="tr-tw" data-act="fold" aria-expanded="' + e.open + '" aria-label="' + (e.open ? 'Fold' : 'Open') + ' ' + E(e.title) + '">' + (e.open ? '▾' : '▸') + '</button>'
-          : '<span class="tr-tw"></span>';
-      let said =
-        (e.input ? '<span class="tr-in">' + looprail.json.value(e.given, { label: 'what ' + e.title + ' was given' }) + '</span>' : '') +
-        (e.summary ? '<span class="tr-sum" title="' + E(e.summary) + '">' + E(e.summary) + '</span>' : '');
-      if (!said) said = '<span class="tr-in"></span>';
-      return (
-        '<div class="tr-h st-' +
-        E(e.state) +
-        (e.old ? ' is-old' : '') +
-        (e.item && e.item.stopped ? ' is-stopped' : '') +
-        (e.summary ? ' is-settled' : '') +
-        '"' +
-        at(e) +
-        ' data-ep="' +
-        E(e.id) +
-        '"' +
-        (e.record ? ' data-id="' + E(e.record) + '"' : '') +
-        ' style="--d:' +
-        d +
-        ';' +
-        style +
-        '" title="' +
-        E(e.crumbs.map((x) => x.label).join(' ▸ ') + (e.many ? ', run ' + e.loop : '') + (e.old ? ': an earlier run, click to show it on the Line' : '')) +
-        '">' +
-        tw +
-        T.shape(e.kind, 20) +
-        name(e) +
-        (e.many ? '<span class="tr-run">run ' + e.loop + '</span>' : '') +
-        said +
-        chip(e, !e.summary) +
-        '</div>'
+      const stuck = TM.stick(d);
+      const style: Record<string, string> = stuck ? { '--d': String(d), top: stuck.top + 'px', 'z-index': String(stuck.z) } : { '--d': String(d), position: 'relative' };
+      const tw = TM.twisty(e)
+        ? D.el(
+            'button',
+            { type: 'button', class: 'tr-tw', dataset: { act: 'fold' }, attrs: { 'aria-expanded': String(e.open), 'aria-label': (e.open ? 'Fold' : 'Open') + ' ' + e.title } },
+            e.open ? '▾' : '▸',
+          )
+        : D.el('span', { class: 'tr-tw' });
+      const said: HTMLElement[] = [];
+      if (e.input) said.push(D.el('span', { class: 'tr-in' }, looprail.json.valueEl(e.given, { label: 'what ' + e.title + ' was given' })));
+      if (e.summary) said.push(D.el('span', { class: 'tr-sum', title: e.summary }, e.summary));
+      if (!said.length) said.push(D.el('span', { class: 'tr-in' }));
+      return D.el(
+        'div',
+        {
+          class: ['tr-h', 'st-' + e.state, e.old && 'is-old', !!e.item && e.item.stopped && 'is-stopped', !!e.summary && 'is-settled'],
+          dataset: Object.assign(at(e), { ep: e.id, id: e.record || null }),
+          style,
+          title: TM.headTitle(e),
+        },
+        tw,
+        T.shapeEl(e.kind, 20),
+        name(e),
+        e.many ? D.el('span', { class: 'tr-run' }, 'run ' + e.loop) : null,
+        said,
+        chip(e, !e.summary),
       );
     }
 
-    function row(e: Episode, w: looprail.records.Row, d: number): string {
+    function row(e: Episode, w: looprail.records.Row, d: number): HTMLElement {
       const t = T.tail(w);
       const tag = T.tag(w);
-      let cls = 'tr-r' + (w.failed ? ' is-bad' : '') + (w.kind === 'thought' ? ' is-think' : '');
-      let x: string;
-      const head = ' data-id="' + E(w.id) + '"' + at(e) + indent(d) + ' title="' + E(w.type) + '"';
+      const cls: (string | false)[] = ['tr-r', w.failed && 'is-bad', w.kind === 'thought' && 'is-think'];
+      const marks = { class: cls, dataset: Object.assign({ id: w.id }, at(e)), style: { '--d': d }, title: w.type };
+      const time = D.el('span', { class: 'tr-t' }, F.timeOfDay(w.began));
       if (w.kind === 'output') {
-        const all = T.whole(w.id);
-        const out = w.lines || [];
-        const lines = all ? out : out.slice(0, T.lines);
-        return (
-          '<div class="' +
-          cls +
-          '"' +
-          head +
-          '><span class="tr-t">' +
-          E(F.timeOfDay(w.began)) +
-          '</span><span class="lv-tag t-out">out</span><span class="tr-x">' +
-          E(T.text(w)) +
-          '</span><span class="tr-tail bad">✗</span>' +
-          '<pre class="tr-pre">' +
-          E(lines.join('\n')) +
-          '</pre>' +
-          (out.length > T.lines ? '<button type="button" class="tr-more" data-act="all" data-row="' + E(w.id) + '">' + (all ? 'show ' + T.lines : 'show all ' + out.length) + '</button>' : '') +
-          '</div>'
+        const out = TM.outputLines(w, T.whole(w.id));
+        return D.el(
+          'div',
+          marks,
+          time,
+          D.el('span', { class: 'lv-tag t-out' }, 'out'),
+          D.el('span', { class: 'tr-x' }, T.text(w)),
+          D.el('span', { class: 'tr-tail bad' }, '✗'),
+          D.el('pre', { class: 'tr-pre' }, out.lines.join('\n')),
+          out.toggle ? D.el('button', { type: 'button', class: 'tr-more', dataset: { act: 'all', row: w.id } }, out.toggle) : null,
         );
       }
+      let x: looprail.dom.Child[];
       if (w.kind === 'thought' || w.kind === 'message') {
         const open = T.expanded(w.id);
-        cls += open ? ' is-open' : '';
-        x =
-          '<button type="button" class="tr-op" data-act="expand" data-row="' +
-          E(w.id) +
-          '" aria-expanded="' +
-          open +
-          '" aria-label="' +
-          (open ? 'Fold' : 'Open') +
-          ' the ' +
-          E(w.kind) +
-          '">' +
-          (open ? '▾' : '▸') +
-          '</button>' +
-          (open ? looprail.markdown.container(w.text).outerHTML : E('"' + w.text.trim().replace(/\s+/g, ' ') + '"'));
-      } else x = E(w.text.replace(/\n/g, ' ⏎ '));
-      return (
-        '<div class="' +
-        cls +
-        '"' +
-        head +
-        '><span class="tr-t">' +
-        E(F.timeOfDay(w.began)) +
-        '</span><span class="lv-tag t-' +
-        E(tag === '$' ? 'sh' : tag) +
-        '">' +
-        E(tag) +
-        '</span>' +
-        '<span class="tr-x">' +
-        x +
-        '</span><span class="tr-tail ' +
-        t.cls +
-        '">' +
-        E(t.text) +
-        '</span></div>'
+        if (open) cls.push('is-open');
+        x = [
+          D.el(
+            'button',
+            { type: 'button', class: 'tr-op', dataset: { act: 'expand', row: w.id }, attrs: { 'aria-expanded': String(open), 'aria-label': (open ? 'Fold' : 'Open') + ' the ' + w.kind } },
+            open ? '▾' : '▸',
+          ),
+          open ? looprail.markdown.container(w.text) : TM.quote(w.text),
+        ];
+      } else x = [TM.oneLine(w.text)];
+      return D.el(
+        'div',
+        marks,
+        time,
+        D.el('span', { class: 'lv-tag ' + TM.tagClass(tag) }, tag),
+        D.el('span', { class: 'tr-x' }, x),
+        D.el('span', { class: 'tr-tail ' + t.cls }, t.text),
       );
     }
 
-    const ACTS: Record<string, string> = { earlier: 'earlier rows', later: 'later rows', show: 'show', more: 'show', quiet: 'show' };
-
-    function line(cls: string, d: number, inner: string, ep?: Episode, act?: string | null): string {
-      return (
-        '<div class="' +
-        cls +
-        '"' +
-        indent(d) +
-        '>' +
-        inner +
-        (act && ep ? ' <button type="button" class="tr-more" data-act="' + act + '" data-ep="' + E(ep.id) + '">' + (ACTS[act] || act) + '</button>' : '') +
-        '</div>'
+    // line is a line of an episode at depth d: its words, and the button of
+    // its act, which acts on ep.
+    function line(cls: string, d: number, words: string, ep?: Episode, act?: string | null): HTMLElement {
+      return D.el(
+        'div',
+        { class: cls, style: { '--d': d } },
+        words,
+        act && ep ? [' ', D.el('button', { type: 'button', class: 'tr-more', dataset: { act, ep: ep.id } }, TM.actLabel(act))] : null,
       );
     }
 
-    function rows(e: Episode): string {
+    function rows(e: Episode): HTMLElement[] {
       const d = e.depth + 1;
-      let h = '';
-      if (e.earlier || e.older) h += line('tr-gap', d, e.earlier ? count(e.earlier, 'earlier row') : 'Earlier rows are in the logs.', e, e.loading ? null : 'earlier');
-      if (e.starved && !e.rows.length) h += line('tr-gap', d, count(e.starved, 'row') + ' not drawn.', e, 'show');
-      else if (e.starved) h += line('tr-gap', d, count(e.starved, 'more row') + ' not drawn.', e, 'show');
-      e.rows.forEach((w) => {
-        h += row(e, w, d);
-      });
-      if (e.later) h += line('tr-gap', d, 'Later rows are in the logs.', e, e.loading ? null : 'later');
-      if (e.loading && !e.rows.length) h += line('tr-gap', d, 'Fetching its rows…');
-      else if (e.error) h += line('tr-gap is-bad', d, E(e.error));
-      else if (!e.rows.length && !e.older && !e.earlier && !e.kids.length && !e.forEach && e.kind !== 'looprail') h += line('tr-gap', d, e.live ? 'No rows yet.' : 'It wrote no rows.');
-      return h;
+      return TM.rowLines(e).map((l) => ('row' in l ? row(e, l.row, d) : line(l.cls, d, l.gap, e, l.act)));
     }
 
-    function folds(e: Episode): string {
+    function folds(e: Episode): HTMLElement[] {
       const d = e.depth + 1;
-      let h = '';
-      e.folds.forEach((g) => {
-        const words = '<b>' + g.n + ' ' + E(g.words) + '</b>' + (g.calls !== null && g.eps ? ' (' + count(g.calls, 'call') + ')' : '');
-        h +=
-          '<div class="tr-fold st-' +
-          E(g.group === 'notrun' ? 'pending' : g.group) +
-          '"' +
-          indent(d) +
-          '>' +
-          (g.eps ? '<button type="button" class="tr-more" data-act="quiet" data-ep="' + E(e.id) + '">▸ ' + words + ' · show</button>' : words) +
-          '</div>';
+      const out = e.folds.map((g) => {
+        const w = TM.foldWords(g);
+        const words = [D.el('b', null, w.bold), w.calls];
+        return D.el(
+          'div',
+          { class: 'tr-fold st-' + TM.foldState(g.group), style: { '--d': d } },
+          g.eps ? D.el('button', { type: 'button', class: 'tr-more', dataset: { act: 'quiet', ep: e.id } }, '▸ ', words, ' · show') : words,
+        );
       });
-      if (e.refold) h += '<div class="tr-fold"' + indent(d) + '><button type="button" class="tr-more" data-act="quiet" data-ep="' + E(e.id) + '">▴ fold ' + e.refold + ' again</button></div>';
-      return h;
+      if (e.refold) {
+        out.push(D.el('div', { class: 'tr-fold', style: { '--d': d } }, D.el('button', { type: 'button', class: 'tr-more', dataset: { act: 'quiet', ep: e.id } }, '▴ fold ' + e.refold + ' again')));
+      }
+      return out;
     }
 
-    function episode(e: Episode): string {
-      let h = '<section class="tr-ep' + (e.open ? ' is-open' : '') + '">' + header(e);
+    // episode is the lines of an episode: its section, and the divider of
+    // its send-back after it.
+    function episode(e: Episode): HTMLElement[] {
+      const sec = D.el('section', { class: ['tr-ep', e.open && 'is-open'] }, header(e));
       if (e.open) {
-        const kids = folds(e) + (e.more ? line('tr-gap', e.depth + 1, count(e.more, 'more item') + ' not drawn.', e, 'more') : '') + e.shown.map(episode).join('');
-        h += e.forEach ? kids + rows(e) : rows(e) + kids;
+        const more = e.more ? [line('tr-gap', e.depth + 1, TM.count(e.more, 'more item') + ' not drawn.', e, 'more')] : [];
+        const kids = [...folds(e), ...more, ...e.shown.flatMap(episode)];
+        sec.append(...(e.forEach ? [...kids, ...rows(e)] : [...rows(e), ...kids]));
       }
-      h += '</section>';
-      if (e.back) {
-        h +=
-          '<div class="tr-back" data-key="' +
-          E(e.key) +
-          '" data-loop="' +
-          e.loop +
-          '" data-back="' +
-          E(e.id) +
-          '~back"' +
-          indent(e.depth) +
-          '>↩ sent back to ' +
-          E(e.back.to) +
-          ' (' +
-          e.back.n +
-          (e.back.max !== null && e.back.max !== undefined ? ' of ' + e.back.max : '') +
-          ') · the next run is a new episode</div>';
-      }
-      return h;
+      if (!e.back) return [sec];
+      const back = D.el(
+        'div',
+        { class: 'tr-back', dataset: { key: e.key, loop: e.loop, back: e.id + '~back' }, style: { '--d': e.depth } },
+        '↩ sent back to ' + e.back.to + ' (' + TM.backWords(e.back) + ') · the next run is a new episode',
+      );
+      return [sec, back];
     }
 
     T.view('episodes', {
       label: 'episodes',
       draw: (host, model) => {
         host.classList.add('tr-eps');
-        const html = model.roots.map(episode).join('') || '<p class="tr-empty">' + (L.all().length ? 'No step has started yet.' : 'The run is starting.') + '</p>';
-        if (host.dataset.sig !== html) {
-          looprail.markup.put(host, html);
-          host.dataset.sig = html;
-        }
+        const lines = model.roots.flatMap(episode);
+        T.patch(host, lines.length ? lines : [D.el('p', { class: 'tr-empty' }, L.all().length ? 'No step has started yet.' : 'The run is starting.')]);
       },
     });
   });

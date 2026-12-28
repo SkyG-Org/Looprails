@@ -68,7 +68,7 @@ func TestTheViewsPartOffersStateOnceTheRunKeepsIt(t *testing.T) {
 // page at that view, whose selector shows the same entries, as the Simple
 // page's changes draw them, with that one marked, and whose tab names the
 // view. The two pages are served under one address, as run --web serves
-// them, and the Expert page's run is faked by render's live-prelude.js.
+// them, and the Expert page's run is faked by render's live-prelude.ts.
 func TestSetupAndStateFromTheSimplePageOpenTheExpertPage(t *testing.T) {
 	browsertest.Chromium(t)
 	r := replayRun(t, "single_ticket", atLine(smoothAt))

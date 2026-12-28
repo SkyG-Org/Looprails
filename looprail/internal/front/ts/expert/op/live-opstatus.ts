@@ -1,6 +1,7 @@
 // live-opstatus.js says where the run's operator is with a failure on the
 // live page, as looprail.opStatus, for the failure bar and the
-// failure modal:
+// failure modal, from the operator's work and turns, as looprail.opModel
+// (live-op-model.ts) reads them:
 //
 //   state(r)            Where the operator is with the failure r: working,
 //                       starting (its turn left the queue and waits for the
@@ -30,16 +31,10 @@
 //                       when it says the operator's turn ended.
 namespace looprail.opStatus {
   const live = looprail.live;
+  const M = looprail.opModel;
 
-  // Working is the investigation of a failure the operator takes, starts or
-  // has queued, with the running turn a queued one waits behind.
-  export interface Working {
-    t: LooprailOpTurn;
-    ahead: LooprailOpTurn | null;
-  }
-
-  // Label names a choice of the failure r.
-  export type Label = (choice: string, r: LooprailRequestView) => string;
+  export type Working = looprail.opModel.Working;
+  export type Label = looprail.opModel.Label;
 
   // ColumnHow is how column fills the modal's operator column: label names
   // a choice, fix is the person's edit of the fix, edit whether the field
@@ -63,54 +58,12 @@ namespace looprail.opStatus {
     return e;
   }
 
-  function sameItem(a: number | null | undefined, b: number | null | undefined): boolean {
-    return a === undefined || a === null ? b === undefined || b === null : a === b;
-  }
-  function about(t: LooprailTurn, r: LooprailRequestView): boolean {
-    return t.kind === 'investigation' && t.step === r.step && sameItem(t.item, r.item);
-  }
-  function responseOf(r: LooprailRequestView): LooprailOperatorResponse | null {
-    const o = r.failure && r.failure.operator;
-    return o && typeof o === 'object' ? o : null;
-  }
-  function cap(text: string): string {
-    const s = String(text || '');
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  }
-
   export function working(r: LooprailRequestView): Working | null {
-    const w = live.work();
-    if (!w) return null;
-    const running = w.running || [];
-    const t = running.filter((x) => about(x, r))[0];
-    if (t) return { t: t, ahead: null };
-    const q = (w.queue || []).filter((x) => about(x, r))[0];
-    return q ? { t: q, ahead: aheadOf(running, q) } : null;
-  }
-
-  // aheadOf is the running turn the queued turn q waits behind: the newest
-  // running turn of its kind, as the operator takes each kind in a lane of
-  // its own, else the oldest running turn, null with none.
-  function aheadOf(running: LooprailOpTurn[], q: LooprailTurn): LooprailOpTurn | null {
-    for (let i = running.length - 1; i >= 0; i--) if (running[i].kind === q.kind) return running[i];
-    return running[0] || null;
-  }
-
-  // investigated is the newest investigation of r's step that ended with a
-  // transcript, null when there is none.
-  function investigated(r: LooprailRequestView): LooprailTurn | null {
-    const ts = live.turns();
-    for (let i = ts.length - 1; i >= 0; i--) if (ts[i].n && about(ts[i], r)) return ts[i];
-    return null;
+    return M.working(r, live.work());
   }
 
   export function state(r: LooprailRequestView): string {
-    const o = responseOf(r);
-    if (o) return o.verdict === 'stopped' ? 'stopped' : o.verdict === 'give_up' ? 'gaveup' : 'answer';
-    const w = working(r);
-    if (!w) return 'none';
-    if (w.ahead) return 'queued';
-    return w.t.started ? 'working' : 'starting';
+    return M.state(r, live.work());
   }
 
   // clockOf is a clock that counts from since, which the interval below
@@ -132,41 +85,15 @@ namespace looprail.opStatus {
   }
 
   export function chip(r: LooprailRequestView, label: Label): HTMLElement | null {
-    const s = state(r);
-    const c = el('span', 'lrq-chip is-' + s);
-    const w = working(r);
-    const o = responseOf(r);
-    switch (s) {
-      case 'working':
-        if (!w) return null;
-        c.append(spin(), el('span', 'lrq-chipt', 'operator · ' + looprail.op.doing(w.t)), clockOf(w.t.started));
-        break;
-      case 'starting':
-        c.append(ring(), el('span', 'lrq-chipt', 'operator · starting'));
-        break;
-      case 'queued':
-        c.append(ring(), el('span', 'lrq-chipt', 'operator · queued'));
-        break;
-      case 'answer': {
-        const rec = o && o.recommended && o.recommended.choice;
-        c.append(el('span', 'lrq-star', '★'), el('span', 'lrq-chipt', rec ? 'operator recommends ' + label(rec, r) : 'operator answered'));
-        break;
-      }
-      case 'gaveup':
-        c.append(el('span', 'lrq-chipt', 'operator found no answer'));
-        break;
-      case 'stopped':
-        c.append(el('span', 'lrq-chipt', 'operator stopped'));
-        break;
-      default:
-        return null;
-    }
-    return c;
-  }
-
-  // took is how long the investigation t took, as " in 14s", or nothing.
-  function took(t: LooprailTurn | null): string {
-    return t && t.started && t.ended ? ' in ' + looprail.format.elapsed(t.started, t.ended) : '';
+    const c = M.chip(r, live.work(), label);
+    if (!c) return null;
+    const e = el('span', 'lrq-chip is-' + c.state);
+    if (c.mark === 'spin') e.append(spin());
+    else if (c.mark === 'ring') e.append(ring());
+    else if (c.mark === 'star') e.append(el('span', 'lrq-star', '★'));
+    e.append(el('span', 'lrq-chipt', c.words));
+    if (c.state === 'working') e.append(clockOf(c.since));
+    return e;
   }
 
   function list(items: unknown[]): HTMLElement {
@@ -175,38 +102,6 @@ namespace looprail.opStatus {
       ul.append(el('li', '', String(t)));
     });
     return ul;
-  }
-  function nonEmpty<T>(a: T[] | undefined): T[] {
-    return Array.isArray(a) ? a.filter((x) => x !== null && x !== undefined && String(x) !== '') : [];
-  }
-  function access(o: LooprailOperatorResponse): string[] {
-    return nonEmpty(o.access_missing).map((a) => a.what + (a.why ? ': ' + a.why : ''));
-  }
-
-  // A line of the operator's turn, in plain words: a tool call as what it
-  // does, else the line's text.
-  function stepWords(l: LooprailOpLine, r: LooprailRequestView): string {
-    if (l.kind === 'tool') return cap(looprail.op.doing({ lines: [l], step: r.step, item: r.item }));
-    return String(l.text || '').trim();
-  }
-  function stepMark(l: LooprailOpLine, last: boolean): string {
-    if (l.kind !== 'tool') return '“';
-    if (/^failed: /.test(String(l.text))) return '✕';
-    return /^done: /.test(String(l.text)) || !last ? '✓' : '…';
-  }
-
-  // nowText is what the operator does now, as a sentence: its latest
-  // thought's first sentence, or its latest tool call in plain words.
-  function nowText(t: LooprailOpTurn, r: LooprailRequestView): string {
-    const ls = t.lines || [];
-    const l = ls[ls.length - 1];
-    if (!l) return 'Starting the investigation';
-    if (l.kind === 'tool') return stepWords(l, r);
-    const first = String(l.text || '')
-      .replace(/[*_`#>]/g, '')
-      .trim()
-      .split(/(?<=[.!?])\s|\n/)[0];
-    return cap(first.length > 160 ? first.slice(0, 159).replace(/\s+\S*$/, '') + '…' : first) || cap(looprail.op.doing(t));
   }
 
   function top(into: HTMLElement, words: string, mark?: Node): HTMLElement {
@@ -231,8 +126,8 @@ namespace looprail.opStatus {
     const out = lines.map((l, i) => {
       const last = i === lines.length - 1;
       const cls = 'lrq-st is-' + l.kind + (last ? ' is-now' : '');
-      const words = stepWords(l, r);
-      const mark = stepMark(l, last);
+      const words = M.stepWords(l, r);
+      const mark = M.stepMark(l, last);
       let li = had.get(String(l.n));
       if (li && li.dataset.sig === cls + '|' + mark + '|' + words) return li;
       li = li || el('li');
@@ -249,13 +144,10 @@ namespace looprail.opStatus {
   }
 
   function drawWorking(into: HTMLElement, r: LooprailRequestView, s: string, w: Working, how: { stop: boolean }): void {
-    const line =
-      s === 'working'
-        ? top(into, 'Investigating', spin())
-        : top(into, s === 'queued' ? 'Queued behind ' + (w.ahead ? looprail.op.purpose(w.ahead) : 'another turn') : 'Starting to investigate', ring());
+    const line = top(into, M.workingHead(s, w), s === 'working' ? spin() : ring());
     if (s === 'working') line.append(clockOf(w.t.started));
     if (s === 'working') {
-      const now = el('p', 'lrq-now', nowText(w.t, r));
+      const now = el('p', 'lrq-now', M.nowText(w.t, r));
       const ol = el('ol', 'lrq-steps');
       ol.setAttribute('aria-label', 'What the operator did so far');
       into.append(now, ol);
@@ -277,14 +169,14 @@ namespace looprail.opStatus {
     into.append(acts);
   }
 
-  function drawFix(into: HTMLElement, fix: NonNullable<LooprailOperatorResponse['fix']>, how: ColumnHow): void {
-    const orig = Array.isArray(fix.commands) && fix.commands.length ? fix.commands.join('\n') : String(fix.brief || '');
+  function drawFix(into: HTMLElement, fix: looprail.opModel.Fix, how: ColumnHow): void {
+    const orig = M.fixText(fix);
     const box = el('div', 'lrq-fixbox');
     const head = el('div', 'lrq-fixh');
     head.append(el('code', 'lrq-fixn', 'fix-' + fix.number), el('span', 'lrq-kind', (fix.kind || 'shell') + ' step'));
     if (fix.description) head.append(el('span', 'lrq-fixd', fix.description));
     box.append(head);
-    const what = fix.kind === 'agent' ? 'brief' : fix.script ? 'script, run as one command' : 'commands';
+    const what = M.fixWhat(fix);
     if (!how.edit) {
       if (fix.script) box.append(el('p', 'lrq-fixl', 'One script, run as one command.'));
       box.append(el('pre', 'lrq-pre', orig));
@@ -293,7 +185,7 @@ namespace looprail.opStatus {
       return;
     }
     const mine = how.fix;
-    const edited = !!mine && mine.orig === orig && mine.value !== orig;
+    const edited = M.fixEdited(mine, orig);
     const undo = el('button', 'lrq-mini lrq-undo', 'Undo my edit');
     undo.type = 'button';
     undo.dataset.lrqUndo = '1';
@@ -305,7 +197,7 @@ namespace looprail.opStatus {
     ta.spellcheck = false;
     ta.dataset.orig = orig;
     ta.value = mine && edited ? mine.value : orig;
-    ta.rows = Math.min(9, ta.value.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 60)), 0) + 1);
+    ta.rows = M.fixRows(ta.value);
     box.append(lab, ta);
     fixMore(box, fix);
     box.append(el('p', 'lrq-hint', 'Run fix runs this as one step of this run, in the same folder. The looprail file does not change, and nothing retries on its own.'));
@@ -315,11 +207,11 @@ namespace looprail.opStatus {
   // fixMore draws what a fix step shows beside its commands or brief: the
   // verify commands it runs after them in the same step, how to revert it,
   // and what the operator checked before it proposed it.
-  function fixMore(box: HTMLElement, fix: NonNullable<LooprailOperatorResponse['fix']>): void {
-    const verify = nonEmpty(fix.verify);
+  function fixMore(box: HTMLElement, fix: looprail.opModel.Fix): void {
+    const verify = M.nonEmpty(fix.verify);
     if (verify.length) box.append(el('p', 'lrq-fixl', 'Then it verifies, in the same step:'), el('pre', 'lrq-pre', verify.join('\n')));
     if (fix.reverts) box.append(el('p', 'lrq-fixl', 'To revert it:'), md(fix.reverts, 'lrq-optext'));
-    const checked = nonEmpty(fix.checked);
+    const checked = M.nonEmpty(fix.checked);
     if (checked.length) {
       const ul = el('ul', 'lrq-ul');
       checked.forEach((c) => ul.append(el('li', '', c)));
@@ -328,7 +220,7 @@ namespace looprail.opStatus {
   }
 
   function drawAnswer(into: HTMLElement, r: LooprailRequestView, o: LooprailOperatorResponse, t: LooprailTurn | null, how: ColumnHow): void {
-    top(into, 'Looked into it' + took(t));
+    top(into, 'Looked into it' + M.took(t));
     if (o.what_happened) into.append(md(o.what_happened, 'lrq-diag'));
     if (o.likely_cause) {
       const h = el('h4', 'lrq-h4', 'Likely cause');
@@ -345,16 +237,11 @@ namespace looprail.opStatus {
       into.append(rec);
     }
     if (o.fix) drawFix(into, o.fix, how);
-    const more = [
-      { t: 'Looked at', items: nonEmpty(o.looked_at) },
-      { t: 'Ruled out', items: nonEmpty(o.ruled_out) },
-      { t: 'Access it did not have', items: access(o) },
-      { t: 'What else would help', items: nonEmpty(o.would_help) },
-    ].filter((m) => m.items.length);
+    const more = M.answerMore(o);
     if (more.length) {
       const d = el('details', 'lrq-more');
       const sum = el('summary', '', 'What it checked');
-      sum.append(el('span', 'lrq-moren', more.map((m) => m.items.length + ' ' + m.t.toLowerCase()).join(' · ')));
+      sum.append(el('span', 'lrq-moren', M.moreCounts(more)));
       d.append(sum);
       more.forEach((m) => {
         d.append(el('h4', 'lrq-h4', m.t), list(m.items));
@@ -364,28 +251,25 @@ namespace looprail.opStatus {
   }
 
   function drawGaveUp(into: HTMLElement, o: LooprailOperatorResponse, t: LooprailTurn | null): void {
-    top(into, 'Found no answer' + took(t));
+    top(into, 'Found no answer' + M.took(t));
     if (o.what_happened) into.append(md(o.what_happened, 'lrq-diag'));
-    const help = nonEmpty(o.would_help);
+    const help = M.nonEmpty(o.would_help);
     if (help.length) {
       const box = el('div', 'lrq-help');
       box.append(el('h4', 'lrq-h4', 'What would help'), list(help));
       into.append(box);
     }
-    [
-      { t: 'Access it did not have', items: access(o) },
-      { t: 'Ruled out', items: nonEmpty(o.ruled_out) },
-      { t: 'Looked at', items: nonEmpty(o.looked_at) },
-    ].forEach((m) => {
-      if (m.items.length) into.append(el('h4', 'lrq-h4', m.t), list(m.items));
+    M.gaveUpMore(o).forEach((m) => {
+      into.append(el('h4', 'lrq-h4', m.t), list(m.items));
     });
   }
 
   export function column(into: HTMLElement, r: LooprailRequestView, how: ColumnHow): boolean {
-    const s = state(r);
-    const w = working(r);
-    const o = responseOf(r);
-    const t = o ? investigated(r) : null;
+    const work = live.work();
+    const s = M.state(r, work);
+    const w = M.working(r, work);
+    const o = M.responseOf(r);
+    const t = o ? M.investigated(r, live.turns()) : null;
     if (s === 'none' && !how.had) {
       into.replaceChildren();
       into.dataset.sig = '';
@@ -395,13 +279,13 @@ namespace looprail.opStatus {
     const stops = !!(operator && operator.stop);
     if (s === 'working' && w && into.dataset.req === r.id && into.dataset.state === 'working' && into.dataset.turn === w.t.id) {
       const now = into.querySelector('.lrq-now');
-      const words = nowText(w.t, r);
+      const words = M.nowText(w.t, r);
       if (now && now.textContent !== words) now.textContent = words;
       const ol = into.querySelector<HTMLElement>('.lrq-steps');
       if (ol) paintSteps(ol, w.t, r);
       return true;
     }
-    const sig = [r.id, s, w ? w.t.id + (w.ahead ? '~' + w.ahead.id : '') : '', JSON.stringify(o), t ? t.n : '', how.edit, stops].join('|');
+    const sig = M.columnSig(r, s, w, o, t, how.edit, stops);
     if (into.dataset.sig === sig) return true;
     const same = into.dataset.req === r.id;
     const moreOpen = same && !!into.querySelector('.lrq-more[open]');

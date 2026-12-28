@@ -162,7 +162,7 @@ func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, test := range append(pageTestScripts(t), checks...) {
+	for _, test := range checks {
 		b, err := os.ReadFile(test)
 		if err != nil {
 			t.Fatal(err)

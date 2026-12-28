@@ -43,6 +43,7 @@ namespace looprail.notes {
     const N = looprail.nodes;
     const M = looprail.items;
     const X = looprail.notesModel;
+    const { el, frag } = looprail.dom;
     const hasLine = looprail.pageLine.line;
     const hasRoot = document.querySelector<HTMLElement>('.railhost .line');
     if (!hasLine || !hasRoot) return;
@@ -115,11 +116,28 @@ namespace looprail.notes {
       summary: (k, loop) => R.summary(k, loop),
       within: (k, o) => N.within(k, o),
       short: looprail.kit.short,
-      esc: looprail.escape.esc,
       elapsed: (a, b) => L.elapsed(a, b),
     });
 
     // ---- the nodes and their notes
+
+    // scopeButton is the ⟩ that shows only the subtree of the key k in the
+    // trail, which live-link.js gives its meaning; none for no key.
+    function scopeButton(k: string): HTMLElement | null {
+      if (!k) return null;
+      return el('button', { type: 'button', class: 'ln-sc', dataset: { scope: k }, title: 'Show only this in the trail', attrs: { 'aria-label': 'Show only ' + k + ' in the trail' } }, '⟩');
+    }
+
+    // lineButton is the note line v.
+    function lineButton(v: looprail.notesModel.NoteLine): HTMLElement {
+      return el(
+        'button',
+        { type: 'button', class: v.cls, dataset: { record: v.record, rowKey: v.rowKey, rowLoop: v.rowLoop, what: v.what, file: v.file }, title: v.title },
+        el('span', { class: 'ln-tg' }, v.tag || null),
+        el('span', { class: 'ln-tx' }, v.path ? el('span', { class: 'ln-path' }, v.path) : null, v.text || null),
+        v.end ? el('span', { class: v.endCls }, v.end) : null,
+      );
+    }
 
     function node(el: HTMLElement, host: HTMLElement | null, max: number, at: Element | null, fold?: boolean): Drawn | null {
       const ks = keysOf(el);
@@ -165,8 +183,9 @@ namespace looprail.notes {
             x.loop = n.loop;
           }
         });
-        const html = T.scopeHTML(n.keys) + c.map((x, i) => T.lineHTML(x, c.length - 1 - i, chars)).join('');
-        const sig = mode + '|' + html;
+        const scope = T.scopeOf(n.keys);
+        const lines = c.map((x, i) => T.lineOf(x, c.length - 1 - i, chars));
+        const sig = mode + '|' + JSON.stringify([scope, lines]);
         let note = n.host.querySelector<HTMLElement>(':scope > .ln-note');
         if (!note) {
           note = document.createElement('div');
@@ -179,7 +198,7 @@ namespace looprail.notes {
         note.dataset.noteKey = n.key || n.keys.join(' ');
         note.dataset.noteLoop = String(n.loop);
         if (note.dataset.sig !== sig) {
-          looprail.markup.put(note, html);
+          note.replaceChildren(frag(scopeButton(scope), lines.map(lineButton)));
           note.dataset.sig = sig;
           changed = true;
         }

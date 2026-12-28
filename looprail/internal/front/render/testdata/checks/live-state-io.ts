@@ -19,7 +19,7 @@
   if (agent && window.testDesign) {
     const design: LooprailDesignEvent = window.testDesign;
     for (const s of design.steps) if (s.step === 'ticket/fix') s.kind = 'agent';
-    const run: TestStateRun = window.testStateRun;
+    const run = stateRun();
     for (const s of run.steps || []) if (s.path === 'ticket/fix') s.kind = 'agent';
   }
   // get is the element selector finds under root, which the check needs.

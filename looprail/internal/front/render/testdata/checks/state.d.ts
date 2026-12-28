@@ -31,13 +31,15 @@ interface TestStateRun {
   at(t: number): string;
 }
 
-// TestStatusFed is what internal/cli's status --web tests set on
-// window.statusFed for the state checks: the recorded run's snapshot, its
-// records oldest first and the views part its server drew.
+// TestStatusFed is what internal/cli's status --web tests hand the page
+// status --web served, which live-prelude.ts puts on window.statusFed:
+// the recorded run's snapshot, its records oldest first, the views part
+// its server drew and the state each step run saw at its start.
 interface TestStatusFed {
-  snapshot: unknown;
-  records: LooprailRecord[];
+  snapshot: LiveSnapshot;
+  records: SearchRecord[];
   views: string;
+  states?: Record<string, unknown>;
 }
 
 // Json is a value of the run's state as the checks read it, which

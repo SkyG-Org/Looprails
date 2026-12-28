@@ -260,17 +260,13 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 	}
 }
 
-// TestPageScriptsTypeCheck type-checks the scripts the page's browser tests
-// put on it with --checkJs, with the TypeScript compiler nix develop
-// provides, against the declarations of the page's own TypeScript, and also
-// type-checks the Node unit tests and load.ts via ../ts/tsconfig.test.json
-// against fresh page declarations and LOOPRAIL_NODE_TYPES. Each browser test
-// script is checked as the browser loads it: with the live prelude for a live
-// one, but never with another test's script, so each is a program of its own,
-// and the programs are checked side by side.
+// TestPageScriptsTypeCheck type-checks the Node unit tests, the component
+// tests and load.ts via ../ts/tsconfig.test.json against fresh page
+// declarations and LOOPRAIL_NODE_TYPES, with the TypeScript compiler nix
+// develop provides, and fails a check of the browser tests that is still
+// JavaScript.
 func TestPageScriptsTypeCheck(t *testing.T) {
 	tsc := lookTSC(t)
-	decls := declarations(t, tsc)
 	t.Run("tsconfig.test.json", func(t *testing.T) {
 		t.Parallel()
 		checkDeclarationFreshness(t)
@@ -281,43 +277,23 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 			t.Errorf("tsc on tsconfig.test.json: %v\n%s", err, out)
 		}
 	})
-	for _, test := range pageTestScripts(t) {
-		name := filepath.Base(test)
-		if name == "live-prelude.js" {
-			continue
-		}
-		files := slices.Clone(decls)
-		if strings.HasPrefix(name, "live-") {
-			files = append(files, "testdata/live-prelude.js")
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if out, err := typeCheck(tsc, append(files, test)); err != nil {
-				t.Errorf("tsc on %s: %v\n%s", name, err, out)
-			}
-		})
-	}
-}
-
-// pageTestScripts are the scripts the page's browser tests put on it: every
-// testdata/*.js. The website's scripts and their tests are TypeScript, which
-// sitegen/sitetest checks.
-func pageTestScripts(t *testing.T) []string {
-	t.Helper()
-	all, err := filepath.Glob("testdata/*.js")
+	// The checks the browser tests put on a page are strict TypeScript,
+	// which TestTheLiveChecksTypeCheck compiles: none is JavaScript.
+	js, err := filepath.Glob("testdata/*.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return all
+	if len(js) > 0 {
+		t.Errorf("testdata holds checks in JavaScript, %v: write each as strict TypeScript in %s", js, checksDir)
+	}
 }
 
 // declarations are the files that declare what a test script may call:
 // what the Expert page's TypeScript, in ../ts/expert/ and ../ts/common/,
-// declares, and testdata/test-globals.d.ts, what only the tests put on
-// window.
+// declares.
 func declarations(t *testing.T, tsc string) []string {
 	t.Helper()
-	return append(emitDeclarations(t, tsc), "testdata/test-globals.d.ts")
+	return emitDeclarations(t, tsc)
 }
 
 // emitDeclarations has tsc build the Expert page's TypeScript as
@@ -513,10 +489,7 @@ func TestPageLayoutInTheBrowser(t *testing.T) {
 func TestLineReturnPaths(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	script, err := os.ReadFile("testdata/returns.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	script := testScript(t, "returns.ts")
 	dir := t.TempDir()
 	for _, name := range []string{"ahead", "lanes"} {
 		t.Run(name, func(t *testing.T) {
@@ -526,7 +499,7 @@ func TestLineReturnPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			file := filepath.Join(dir, name+".html")
-			page = bytes.Replace(page, []byte("<head>"), []byte("<head><script>"+string(script)+"</script>"), 1)
+			page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+script), 1)
 			if err := os.WriteFile(file, page, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -538,21 +511,18 @@ func TestLineReturnPaths(t *testing.T) {
 // The Line view of a looprail with no inputs draws its first steps, and
 // its last steps that nothing joins, as stacked lanes, each on one spur,
 // with no rail above the first spur or below the last, as the live page
-// does and testdata/splits.js checks.
+// does and testdata/splits.ts checks.
 func TestLineSplits(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	script, err := os.ReadFile("testdata/splits.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	script := testScript(t, "splits.ts")
 	page, err := HTML(loadFixture(t, "forks.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "forks.html")
-	page = bytes.Replace(page, []byte("<head>"), []byte("<head><script>"+string(script)+"</script>"), 1)
+	page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+script), 1)
 	if err := os.WriteFile(file, page, 0o600); err != nil {
 		t.Fatal(err)
 	}

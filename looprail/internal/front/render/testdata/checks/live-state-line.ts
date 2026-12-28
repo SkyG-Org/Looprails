@@ -1,5 +1,5 @@
 // live-state-line.ts checks what live-state-line.js draws of a run's state
-// on the Line view, after testdata/live-prelude.js.
+// on the Line view, after live-prelude.ts.
 //
 // On a looprail that declares no state, rows.toml, whose looprail steps
 // declare none either, no chip, pip, Its state button or bar shows.

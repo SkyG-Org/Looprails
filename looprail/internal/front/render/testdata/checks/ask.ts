@@ -1,4 +1,4 @@
-// ask.ts runs on the live page of ship.toml after live-prelude.js and
+// ask.ts runs on the live page of ship.toml after live-prelude.ts and
 // checks in Chromium what only a browser does with a typed question's
 // modal: it shows, laid out, and a proposal's value opens the value viewer
 // above it, a native modal dialog out of the shell's queue, with the keys

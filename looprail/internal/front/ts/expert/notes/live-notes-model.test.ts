@@ -28,7 +28,6 @@ const layer = (rows: looprail.notesModel.Row[], summaries?: Record<string, strin
   summary: (k, loop) => (summaries || {})[k + ':' + loop] || '',
   within: (k, o) => o === k || o.startsWith(k + '/') || o.startsWith(k + '['),
   short: (path) => path.join('/'),
-  esc: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
   elapsed: () => '12s',
 });
 
@@ -122,10 +121,24 @@ test('a call and its result are one line, a failure has its class', () => {
   assert.equal(bad.what, 'failure');
   const out = m.said(row('check[2]', 'output', 'disk full\nno space left\n'), 40);
   assert.deepEqual([out.tag, out.text, out.cls, out.what], ['out', 'disk full', 'is-bad', 'failure']);
-  const html = m.lineHTML({ w: failed, path: '' }, 0, 40);
-  assert.match(html, /class="ln-l o0 is-failed"/);
-  assert.match(html, /<span class="ln-end is-bad">✗ exit 1<\/span>/);
-  assert.match(html, /data-row-key="check\[2\]"/);
+  const line = m.lineOf({ w: failed, path: '' }, 0, 40);
+  assert.deepEqual(line, {
+    cls: 'ln-l o0 is-failed',
+    record: failed.id,
+    rowKey: 'check[2]',
+    rowLoop: '1',
+    what: 'failure',
+    title: 'echo disk',
+    tag: '$',
+    text: 'echo disk',
+    end: '✗ exit 1',
+    endCls: 'ln-end is-bad',
+  });
+  assert.equal(m.lineOf({ w: ok, path: '' }, 2, 40).endCls, 'ln-end is-ok');
+  assert.equal(m.lineOf({ w: ok, path: '' }, 2, 40).cls, 'ln-l o2');
+  assert.equal(m.lineOf({ w: open, path: '' }, 0, 40).endCls, 'ln-end', 'an open call ends with no class');
+  const file = m.lineOf({ w: row('check[2]', 'file', 'src/a "b".go\nmore'), path: '' }, 0, 40);
+  assert.deepEqual([file.what, file.file, file.tag, file.text, file.end], ['files', 'src/a "b".go', 'file', 'src/a "b".go', undefined]);
   assert.equal(m.took(Object.assign({}, open, { began: at(0), ended: at(30) })), '12s');
 });
 
@@ -137,8 +150,11 @@ test('a parent rolls up the newest row from inside it, with its short path', () 
   assert.ok('w' in got[0]);
   assert.equal(got[0].w, rows[1]);
   assert.equal(got[0].path, 'zone/canary');
-  const html = m.lineHTML(got[0], 0, 40);
-  assert.match(html, /<span class="ln-path">zone\/canary<\/span>/);
+  const line = m.lineOf(got[0], 0, 40);
+  assert.equal(line.path, 'zone/canary');
+  assert.equal(line.title, 'zone/canary: sh canary.sh');
+  assert.equal(m.lineOf({ w: rows[0], path: '' }, 0, 40).path, undefined, 'a line with no path has one');
+  assert.equal(m.lineOf({ w: { ...rows[0], text: 'x'.repeat(400) }, path: '' }, 0, 40).title.length, 300);
   // A row of the node itself has no path.
   const own = model.forData(layer([row('plan', 'call', 'sh plan.sh')])).content({ key: 'plan', keys: ['plan'], loop: 1, max: 3, state: 'running' });
   assert.ok('w' in own[0]);
@@ -156,9 +172,14 @@ test('a settled node says its summary, a running one its rows', () => {
   assert.ok('w' in running);
   assert.equal(running.w.text, 'sh plan.sh');
   assert.equal(m.content(Object.assign({ state: 'passed' }, base, { loop: 2 })).length, 1, 'with no summary of that run it falls back to the rows');
-  const html = m.lineHTML({ sum: '✓ planned <3>', key: 'plan', loop: 1 }, 0, 40);
-  assert.match(html, /class="ln-l is-sum"/);
-  assert.match(html, /✓ planned &lt;3>/);
+  assert.deepEqual(m.lineOf({ sum: '✓ planned <3>', key: 'plan', loop: 1 }, 0, 40), {
+    cls: 'ln-l is-sum',
+    rowKey: 'plan',
+    rowLoop: '1',
+    title: '✓ planned <3>',
+    tag: '∑',
+    text: '✓ planned <3>',
+  });
 });
 
 test('the fold of 300 items rolls up only what it hides', () => {
@@ -171,7 +192,7 @@ test('the fold of 300 items rolls up only what it hides', () => {
   assert.equal(got[0].w.text, 'echo c295');
   assert.equal(got[0].path, '[295]');
   assert.equal(m.newest(['check[0]'], 'check', 5).length, 1);
-  assert.match(m.scopeHTML(hidden), /data-scope="check"/);
-  assert.match(m.scopeHTML(['plan']), /data-scope="plan"/);
-  assert.equal(m.scopeHTML(['a', 'b']), '');
+  assert.equal(m.scopeOf(hidden), 'check');
+  assert.equal(m.scopeOf(['plan']), 'plan');
+  assert.equal(m.scopeOf(['a', 'b']), '');
 });

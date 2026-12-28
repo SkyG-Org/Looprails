@@ -110,13 +110,14 @@ func decodeElements() (elements, error) {
 var dataEl = regexp.MustCompile(`data-el=\\?["']([a-z][a-z-]*)|dataset\.el\s*=\s*'([a-z][a-z-]*)'|setAttribute\('data-el',\s*'([a-z][a-z-]*)'\)|\bmake\(\{\s*el:\s*'([a-z][a-z-]*)'`)
 
 // webElements is each data-el the files of sources name, once, sorted:
-// those of each folder whose extension it lists.
+// those of each folder whose extension it lists, but its unit and
+// component tests.
 func webElements(t *testing.T, sources map[string][]string) []string {
 	t.Helper()
 	var out []string
 	for root, exts := range sources {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || strings.HasSuffix(path, ".test.ts") || !slices.Contains(exts, filepath.Ext(path)) {
+			if err != nil || d.IsDir() || strings.HasSuffix(path, ".test.ts") || strings.HasSuffix(path, ".component.ts") || !slices.Contains(exts, filepath.Ext(path)) {
 				return err
 			}
 			b, err := os.ReadFile(path)

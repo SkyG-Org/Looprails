@@ -257,24 +257,20 @@ func markupScript(t *testing.T) string {
 // says why its HTML is safe: a new call fails until someone has read it
 // and changed both.
 var markupCalls = map[string]int{
-	"ts/common/live-header.ts":               1,
-	"ts/common/markdown.ts":                  1,
-	"ts/expert/notes/live-notes.ts":          1,
-	"ts/expert/page/line.ts":                 1,
-	"ts/expert/trail/live-trail-episodes.ts": 1,
-	"ts/expert/trail/live-trail-flat.ts":     2,
-	"ts/expert/trail/live-trail.ts":          3,
-	"ts/linemap/app.ts":                      1,
-	"ts/linemap/card.ts":                     1,
-	"ts/linemap/legend.ts":                   1,
-	"ts/linemap/map-narrow.ts":               2,
-	"ts/linemap/map-wide.ts":                 3,
-	"ts/linemap/map.ts":                      3,
-	"ts/linemap/setup-page.ts":               1,
-	"ts/linemap/spotlight.ts":                2,
-	"ts/linemap/state-page.ts":               1,
-	"ts/linemap/trail.ts":                    1,
-	"ts/simple/page.ts":                      2,
+	"ts/common/live-header.ts": 1,
+	"ts/common/markdown.ts":    1,
+	"ts/expert/page/line.ts":   1,
+	"ts/linemap/app.ts":        1,
+	"ts/linemap/card.ts":       1,
+	"ts/linemap/legend.ts":     1,
+	"ts/linemap/map-narrow.ts": 2,
+	"ts/linemap/map-wide.ts":   3,
+	"ts/linemap/map.ts":        3,
+	"ts/linemap/setup-page.ts": 1,
+	"ts/linemap/spotlight.ts":  2,
+	"ts/linemap/state-page.ts": 1,
+	"ts/linemap/trail.ts":      1,
+	"ts/simple/page.ts":        2,
 }
 
 var (

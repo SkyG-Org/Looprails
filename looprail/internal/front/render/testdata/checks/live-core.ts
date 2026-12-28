@@ -53,7 +53,7 @@
 
     // Before anything arrives the bar says it is connecting.
     await until(() => window.feed, 'the event source');
-    check(window.feed.url === 'events', 'the page follows ' + window.feed.url);
+    check(liveFeed().url === 'events', 'the page follows ' + liveFeed().url);
     check(pill().textContent === 'connecting' && words() === 'Connecting to the run.', 'the bar does not say it is connecting');
     check(live.following() && follow().checked, 'Follow live is not on at first');
     check(live.run().state === 'starting' && !live.over() && live.requests().length === 0, 'the run does not start empty');
@@ -98,10 +98,10 @@
 
     // A step and two chunks of its message arrive in one frame and paint once.
     n = calls.length;
-    window.feed.onmessage({
+    liveFeed().message({
       data: JSON.stringify({ type: 'step', step: { name: 'lint', path: 'lint', kind: 'shell', status: 'running', started: '2026-11-12T01:01:06Z' } }),
     });
-    window.feed.onmessage({ data: JSON.stringify({ type: 'live', name: 'lint', line: { kind: 'message', text: 'Hel' } }) });
+    liveFeed().message({ data: JSON.stringify({ type: 'live', name: 'lint', line: { kind: 'message', text: 'Hel' } }) });
     await send({ type: 'live', name: 'lint', line: { kind: 'message', text: 'lo' } });
     check(calls.length === n + 1 && !calls[n].all && calls[n].paths.join() === 'lint', 'one frame painted ' + JSON.stringify(calls.slice(n)));
     check(live.status('lint') === 'running', 'lint is ' + live.status('lint'));
@@ -204,13 +204,13 @@
     check(live.following(), 'Follow live did not turn on again');
 
     // A dropped connection shows, and a snapshot after it replaces the state.
-    window.feed.onerror();
+    liveFeed().error();
     await until(() => pill().textContent === 'reconnecting', 'the bar to say it reconnects');
     check(text('#runbar .freshness').includes('Disconnected'), 'the bar does not say it is disconnected');
-    window.feed.readyState = 2;
-    window.feed.onerror();
+    liveFeed().readyState = 2;
+    liveFeed().error();
     await until(() => words().includes('Lost the run'), 'the bar to say the run is lost');
-    window.feed.readyState = 1;
+    liveFeed().readyState = 1;
     await send(snapshot);
     check(live.status('lint') === null && live.executions('docs/stale').length === 0 && live.status('code') === 'passed', 'the snapshot did not replace the state');
     check(pill().textContent === 'running', 'the bar did not come back after the snapshot');
@@ -228,13 +228,13 @@
     check(text('#runbar .runtext code') === resume && !!$('#runbar .runcopy'), 'the bar does not show how to continue the run');
     check(text('#runbar .runclock') === 'took 1m 5s', 'the ended run took ' + text('#runbar .runclock'));
     check(text('#runbar .freshness') === 'Run ended', 'the bar does not say the run ended');
-    check(window.feed.readyState === 1 && !live.gone(), 'the page stopped following an ended run that looprail still serves');
+    check(liveFeed().readyState === 1 && !live.gone(), 'the page stopped following an ended run that looprail still serves');
 
     // Once the run ended, its events dropping says looprail stopped serving
     // the page: it does not reconnect, and the bar says so.
-    window.feed.onerror();
+    liveFeed().error();
     await until(() => live.gone(), 'the page to mark looprail gone');
-    check(window.feed.readyState === 2, 'the page reconnects once looprail stopped serving it');
+    check(liveFeed().readyState === 2, 'the page reconnects once looprail stopped serving it');
     await until(() => words().includes('looprail stopped serving this page.'), 'the bar to say looprail stopped');
     has(words(), 'The run failed, exit 1: failed: review rejected.');
     check(text('#runbar .freshness') === 'Run ended · looprail stopped', 'the bar says ' + text('#runbar .freshness'));

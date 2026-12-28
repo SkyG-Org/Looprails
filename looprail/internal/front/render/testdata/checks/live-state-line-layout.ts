@@ -9,7 +9,7 @@
 (() => {
   document.addEventListener('DOMContentLoaded', async () => {
     const S = looprail.state;
-    const run: TestStateRun = window.testStateRun;
+    const run = stateRun();
     // need is the element selector finds under root, which the check needs.
     const need = (selector: string, root?: ParentNode | null): HTMLElement => {
       const e = $(selector, root);

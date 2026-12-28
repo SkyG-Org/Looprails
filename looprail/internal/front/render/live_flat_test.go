@@ -11,10 +11,10 @@ import (
 // below, the selected row opened to the rest, the step events hidden until
 // asked for; it keeps the trail's scope, follow-live, selection and bounds,
 // opens a row's node on the Line, draws two-line rows on a phone and keeps
-// the reader's view over a reload, as testdata/live-flat.js checks.
+// the reader's view over a reload, as testdata/live-flat.ts checks.
 func TestLiveFlat(t *testing.T) {
 	browserTest(t)
-	file := liveFile(t, "rows.toml", "live-flat.js")
+	file := liveFile(t, "rows.toml", "live-flat.ts")
 	for _, size := range []string{"390,844", "1440,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()

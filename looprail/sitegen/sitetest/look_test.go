@@ -96,9 +96,9 @@ func TestEveryPageCarriesRendersLook(t *testing.T) {
 // The mock on Home tags its Trail's records as the run page's Trail does.
 func TestHomesTrailTagsAreTheRunPages(t *testing.T) {
 	t.Parallel()
-	table := regexp.MustCompile(`\bTAGS = \{([^}]*)\}`).FindStringSubmatch(renderAsset(t, "gen/expert/trail/live-trail.js"))
+	table := regexp.MustCompile(`\bTAGS = \{([^}]*)\}`).FindStringSubmatch(renderAsset(t, "gen/expert/trail/live-trail-model.js"))
 	if table == nil {
-		t.Fatal("render's compiled live-trail.js has no TAGS")
+		t.Fatal("render's compiled live-trail-model.js has no TAGS")
 	}
 	tags := map[string]bool{"$": true, "tool": true}
 	for _, m := range regexp.MustCompile(`\w+: '([^']+)'`).FindAllStringSubmatch(table[1], -1) {

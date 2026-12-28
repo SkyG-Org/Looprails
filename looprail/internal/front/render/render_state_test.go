@@ -146,7 +146,7 @@ func TestThePageDrawsTheStateAsTheLivePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := testScript(t, "live-prelude.js") + testScript(t, "live-state-render.ts")
+	head := livePrelude(t) + liveCheck(t, "live-state-render.ts")
 	dir := t.TempDir()
 	write := func(name string, page []byte) string {
 		path := filepath.Join(dir, name)

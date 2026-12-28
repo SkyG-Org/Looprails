@@ -118,7 +118,7 @@
     };
     const is = (want: string, what: string) => check(shows(want), what + ' shows the ' + name() + ' icon, not ' + want);
     const timers = (want: number, what: string) => check(iconTimers.size === want, what + ' keeps ' + iconTimers.size + ' icon timers, not ' + want);
-    const deliver = (m: unknown) => window.feed.onmessage({ data: JSON.stringify(m) });
+    const deliver = (m: unknown) => liveFeed().message({ data: JSON.stringify(m) });
     // tick moves the clock on and waits for the icon's timer to show want.
     const tick = async (ms: number, want: string, what: string) => {
       clock += ms;
@@ -264,7 +264,7 @@
     is('waiting:0', 'a hidden tab with a question open');
     deliver({ type: 'closed', id: 'q1' });
     is('running:0', 'a hidden tab with the question answered');
-    window.feed.onerror();
+    liveFeed().error();
     is('bot', 'a hidden tab that lost the run');
     timers(0, 'a hidden tab that lost the run');
     deliver({ type: 'run', run });
@@ -274,7 +274,7 @@
     for (const cb of held) raf(cb);
 
     // A dropped connection shows the bot until the page hears from the run.
-    window.feed.onerror();
+    liveFeed().error();
     await until(() => name() === 'bot', 'the bot while the page reconnects');
     await send({ type: 'snapshot', run, steps: [step('code', 'running')], requests: [requests[0]] });
     is('waiting:0', 'a reconnected run with a question open');

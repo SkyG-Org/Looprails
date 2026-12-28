@@ -2,6 +2,7 @@ package render
 
 import (
 	"encoding/json"
+	"html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,6 +111,46 @@ func TestStaticPageIsNotLive(t *testing.T) {
 	}
 }
 
+// liveFixture is what a live page's test hands testdata/checks/live-prelude.ts, in
+// <meta name="looprail-test-live">, as its LiveFixture: the design the
+// runner sends, the text of the briefs it names, the views part of a run
+// that keeps state, whether the prelude keeps the design back, and whether
+// a reduction replays its Chromium checks.
+type liveFixture struct {
+	Design any               `json:"design,omitempty"`
+	Briefs map[string]string `json:"briefs,omitempty"`
+	Views  string            `json:"views,omitempty"`
+	Held   bool              `json:"held,omitempty"`
+	Replay bool              `json:"replay,omitempty"`
+}
+
+// liveMeta is fixture as the <meta name="looprail-test-live"> the prelude
+// reads.
+func liveMeta(t *testing.T, fixture any) string {
+	t.Helper()
+	b, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `<meta name="looprail-test-live" content="` + html.EscapeString(string(b)) + `">`
+}
+
+// livePrelude is the fake server a live check runs after, as one script
+// element: the testkit and checksDir's live-search.ts and live-prelude.ts,
+// compiled.
+func livePrelude(t *testing.T) string {
+	t.Helper()
+	return checkts.Script(checkts.CompileChecks(t, checksDir, "live-search.ts", "live-prelude.ts"))
+}
+
+// liveCheck is the script element of the check name of checksDir, which
+// runs after livePrelude: strict TypeScript, compiled against the page's
+// declarations and the testkit the prelude carries.
+func liveCheck(t *testing.T, name string) string {
+	t.Helper()
+	return checkts.Script(checkts.Compiled(t, checksDir, name))
+}
+
 // liveFile writes the live page with the design the runner sends for
 // fixture, the text of the briefs it names, the prelude that fakes the
 // server and then each of scripts: a .js from testdata, or a check in
@@ -139,6 +180,13 @@ func servedFile(t *testing.T, fixture string, scripts ...string) string {
 // livePageFile writes page, a live page, as liveFile does.
 func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) string {
 	t.Helper()
+	return writeLivePage(t, page, fixture, false, scripts)
+}
+
+// writeLivePage writes page as livePageFile does, and with held the
+// prelude keeps the design back for the case to send, as undesignedFile's.
+func writeLivePage(t *testing.T, page []byte, fixture string, held bool, scripts []string) string {
+	t.Helper()
 	ds := design.Of(loadFixture(t, fixture), fixtures)
 	briefs := map[string]string{}
 	for _, s := range ds.Steps {
@@ -151,31 +199,21 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 		}
 		briefs[s.Brief] = string(b)
 	}
-	d, err := json.Marshal(ds)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(briefs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// testViews is the views part of a run that keeps state, as the
-	// Simple page's changes draw it, with 987654 for its count of changes.
+	// views is the views part of a run that keeps state, as the Simple
+	// page's changes draw it, with 987654 for its count of changes.
 	views, err := ViewSelector(Selector{Simple: "simple", Expert: "expert", View: overviewID, Label: runViews, State: true, Changes: 987654, Here: "simple"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := json.Marshal(string(views))
-	if err != nil {
-		t.Fatal(err)
+	replay := false
+	for _, name := range scripts {
+		replay = replay || browsertest.Replay(strings.TrimPrefix(strings.TrimSuffix(name, filepath.Ext(name)), "live-"))
 	}
 	var head strings.Builder
-	head.WriteString("<script>window.testDesign = " + string(d) + "; window.testBriefs = " + string(b) + "; window.testViews = " + string(v) + ";</script>")
-	for _, name := range append([]string{"live-prelude.js"}, scripts...) {
-		if browsertest.Replay(strings.TrimPrefix(strings.TrimSuffix(name, filepath.Ext(name)), "live-")) {
-			head.WriteString(`<script>document.documentElement.dataset.replay = '';</script>`)
-		}
-		head.WriteString(testScript(t, name))
+	head.WriteString(liveMeta(t, liveFixture{Design: ds, Briefs: briefs, Views: string(views), Held: held, Replay: replay}))
+	head.WriteString(livePrelude(t))
+	for _, name := range scripts {
+		head.WriteString(liveCheck(t, name))
 	}
 	file := filepath.Join(t.TempDir(), "live.html")
 	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+head.String(), 1)), 0o600); err != nil {
@@ -185,24 +223,17 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 }
 
 // checksDir holds the strict TypeScript checks the page's tests put on it,
-// on the shared testkit, ts/testkit, after testdata/live-prelude.js on a
+// on the shared testkit, ts/testkit, after its live-prelude.ts on a
 // live page, whether they run in jsdom or in Chromium.
 // internal/browsertest compiles them once per test binary.
 const checksDir = "testdata/checks"
 
-// testScript is the test script name as an inline script element: a
-// check of checksDir, with the testkit before it, when name ends in .ts,
-// else testdata/name as it is.
+// testScript is the script element of the check name of checksDir, with
+// the testkit before it, for a page that carries no prelude, as a static
+// page.
 func testScript(t *testing.T, name string) string {
 	t.Helper()
-	if strings.HasSuffix(name, ".ts") {
-		return checkts.Script(checkts.CompileChecks(t, checksDir, name))
-	}
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return "<script>" + string(b) + "</script>"
+	return checkts.Script(checkts.CompileChecks(t, checksDir, name))
 }
 
 // liveComponent runs file, a page with the checks of a scenario in its
@@ -253,10 +284,10 @@ func TestLiveCore(t *testing.T) {
 // when the clipboard refuses,
 // and its description that opens; the bar's edge cases and every state of
 // the run, at a phone's width, about 900px and a desktop's, in both
-// themes, as testdata/live-header.js checks.
+// themes, as testdata/live-header.ts checks.
 func TestLiveHeader(t *testing.T) {
 	browserTest(t)
-	liveScenario(t, "ship.toml", "live-header.js", "390,844", "900,900", "1400,1000")
+	liveScenario(t, "ship.toml", "live-header.ts", "390,844", "900,900", "1400,1000")
 }
 
 // The end of a run takes over the header: each end with its word, its
@@ -264,10 +295,10 @@ func TestLiveHeader(t *testing.T) {
 // command to continue it, and no overflow, at 320px, about 900px and
 // 1600px wide; with no entrance on a page opened once the run was over,
 // nothing that animates under reduced motion, and no end for a run
-// looprail stopped following, as testdata/live-end.js checks.
+// looprail stopped following, as testdata/live-end.ts checks.
 func TestLiveEnd(t *testing.T) {
 	browserTest(t)
-	file := liveFile(t, "ship.toml", "live-end.js")
+	file := liveFile(t, "ship.toml", "live-end.ts")
 	tab := browsertest.NewTab(t)
 	for _, c := range []struct {
 		name, size, query string
@@ -283,32 +314,48 @@ func TestLiveEnd(t *testing.T) {
 	}
 }
 
-// The run bar's Pause, Resume and Kill show only while the run goes and the
-// server offers them, post their action, and the pill says pausing and
-// paused, as testdata/live-control.js checks.
-func TestLiveControl(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-control.js")
-}
-
-// The Expert page run --web serves shows Pause and Stop… in its status bar
-// while the view stream has delivered no Now strip, and its page switch
-// carries the open sections, as testdata/live-served.js checks.
-func TestLiveServedStatusBarHoldsTheControls(t *testing.T) {
-	browserTest(t)
-	liveServedScenario(t, "live-served.js")
+// The status bar of the Expert page run --web serves hides while it holds
+// no Now strip and no control shows, as shell.css says, so it shows once
+// the server offers Pause and Stop…, before the view stream delivers or
+// when it never does; and base.css hides whatever is [hidden], as the
+// component tests read a control that does not show. That the controls
+// show, post and follow the run is ts/expert/shell/control.component.ts's.
+func TestTheEmptyStatusBarHides(t *testing.T) {
+	hides := map[string]string{}
+	for _, name := range []string{"base.css", "shell.css"} {
+		css, err := assetFiles.ReadFile("assets/css/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range cssRules(string(css)) {
+			for _, d := range r.decls {
+				if d[0] == "display" && strings.HasPrefix(d[1], "none") {
+					for _, sel := range strings.Split(r.selector, ", ") {
+						hides[sel] = d[1]
+					}
+				}
+			}
+		}
+	}
+	for sel, how := range map[string]string{
+		`[hidden]`: "none !important",
+		`.blend .nowbox:not(:has([data-part="now"] > *)):not(:has(.runcontrols:not([hidden])))`: "none",
+	} {
+		if hides[sel] != how {
+			t.Errorf("the page's CSS does not hide %s with display: %s", sel, how)
+		}
+	}
 }
 
 // The Expert page run --web serves shows the Simple page's Ask Operator
 // control, which the Simple page's changes bring as the header's op part,
-// between its views and the page switch, as the Simple page shows it; its
-// badge counts the new updates; Ask Operator opens the Ask Operator view,
-// where it reads Close Operator, which returns to the view it was opened
-// from, and the page switch leads out of the view to either page,
-// as testdata/live-opctl.js checks.
+// with its badge, with the Simple page's look and within the screen, as
+// testdata/live-opctl.ts checks. Where it sits, its badge's count, the
+// view it opens and the view Close Operator returns to are
+// TestLiveComponents' (../ts/expert/op/opctl.component.ts).
 func TestLiveServedAskOperatorIsTheSimplePagesControl(t *testing.T) {
 	browserTest(t)
-	liveServedScenario(t, "live-opctl.js")
+	liveServedScenario(t, "live-opctl.ts")
 }
 
 // liveServedScenario draws the Expert page run --web serves for ship.toml,
@@ -326,14 +373,14 @@ func liveServedScenario(t *testing.T, script string) {
 // On the Expert page run --web serves, the header's +N chip opens every
 // input of the run in a modal of its own, and over an open modal too: the
 // header's row of inputs stays pressable above the scrim, and Esc closes
-// the inputs modal alone, as testdata/live-inputs.js checks.
+// the inputs modal alone, as testdata/live-inputs.ts checks.
 func TestLiveServedInputsChipOpensEveryInput(t *testing.T) {
 	browserTest(t)
 	page, err := LiveServed("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := livePageFile(t, page, "ship.toml", "live-inputs.js")
+	file := livePageFile(t, page, "ship.toml", "live-inputs.ts")
 	for _, size := range []string{"390,844", "1400,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
@@ -345,10 +392,10 @@ func TestLiveServedInputsChipOpensEveryInput(t *testing.T) {
 // On the Expert page run --web serves, scrolling the Outputs modal's body
 // leaves the header and the modal as they are, and scrolling the line
 // with no modal open drops the parts of the header that scroll away and
-// brings them back at its top, as testdata/live-scroll.js checks.
+// brings them back at its top, as testdata/live-scroll.ts checks.
 func TestLiveServedHeaderStaysWhileAModalScrolls(t *testing.T) {
 	browserTest(t)
-	liveServedScenario(t, "live-scroll.js")
+	liveServedScenario(t, "live-scroll.ts")
 }
 
 // Every element of the web inventory on the live page is found by its
@@ -357,23 +404,13 @@ func TestLiveElementsAreFoundByTheirName(t *testing.T) {
 	liveComponent(t, liveFile(t, "rows.toml", "live-elements.ts"), "")
 }
 
-// What the run produced shows once it is over, and not while it goes: the
-// run bar's Outputs (n) button and the Outputs modal, a row per output
-// with its value whole and Copy, and Copy all. The modal opens by itself
-// when the page sees the run end, at most once and only once no other
-// modal is open; a page opened on a run already over, ?phase=over, shows
-// the button only, and a run that starts and ends with no paint between,
-// ?phase=quick, still opens the modal by itself, as
-// testdata/live-outputs.js checks at a phone's size and a desktop's.
+// The Outputs modal of a run that is over, at a phone's size and a
+// desktop's: its size, its foot in view, focus on Close and back on the
+// button, and the value viewer, a native modal dialog above it, which
+// copies a secret as the mask until a reader reveals it, as
+// testdata/live-outputs.ts checks. What it shows and copies, and when it
+// opens by itself, is ts/expert/shell/outputs.component.ts's.
 func TestLiveOutputs(t *testing.T) {
 	browserTest(t)
-	file := liveFile(t, "ship.toml", "live-outputs.js")
-	for _, size := range []string{"390,844", "1440,1000"} {
-		for _, phase := range []string{"", "?phase=over", "?phase=quick"} {
-			t.Run(size+phase, func(t *testing.T) {
-				t.Parallel()
-				browse(t, size, "file://"+file+phase)
-			})
-		}
-	}
+	liveScenario(t, "ship.toml", "live-outputs.ts", "390,844", "1440,1000")
 }

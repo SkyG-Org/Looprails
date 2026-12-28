@@ -1,5 +1,5 @@
 // Declarations for fixtures injected by statusweb_parity_test.go,
-// live-prelude.js, and the Expert page's looprail namespace.
+// render/testdata/checks/live-prelude.ts, and the Expert page's looprail namespace.
 interface StatusFailureInfo {
   log?: string;
 }

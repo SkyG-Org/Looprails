@@ -10,11 +10,11 @@ import (
 // mounted in it, then sits right of the Line on a desktop, resized by its
 // grip and its keys, and at the bottom on a phone, as a sheet whose handle
 // snaps it to peek, half or full; both collapse, leave a step's details and
-// keep their width and collapse over a reload, as testdata/live-panel.js
+// keep their width and collapse over a reload, as testdata/live-panel.ts
 // checks.
 func TestLivePanel(t *testing.T) {
 	browserTest(t)
-	file := liveFile(t, "ship.toml", "live-panel.js")
+	file := liveFile(t, "ship.toml", "live-panel.ts")
 	for _, size := range []string{"390,844", "1440,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()

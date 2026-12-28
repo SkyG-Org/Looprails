@@ -10,7 +10,7 @@
   document.addEventListener('DOMContentLoaded', async () => {
     const L = looprail.live;
     const IO = looprail.io;
-    const run: TestStateRun = window.testStateRun;
+    const run = stateRun();
     await until(() => L.design() && document.body.dataset.rail === 'on', 'the Line view');
     const shown = () => $('.lio-ov:not([hidden]) .lio-body');
     const part = (): HTMLElement | null => {

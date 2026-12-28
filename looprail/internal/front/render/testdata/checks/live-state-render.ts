@@ -1,6 +1,6 @@
 // live-state-render.ts checks that the page looprail render writes for
 // state.toml draws its [state] as the live page draws a run's that changed
-// none of it yet. It runs after live-prelude.js, for its helpers, on:
+// none of it yet. It runs after live-prelude.ts, for its helpers, on:
 //
 //   - the Expert page run --web serves for state.toml, given only the
 //     run's design, with no state view yet, and the views part the

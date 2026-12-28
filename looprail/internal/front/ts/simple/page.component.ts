@@ -217,7 +217,7 @@ interface Served {
   tick(ms: number): Promise<void>;
 }
 
-// served runs a page whose Expert scripts render's live-prelude.js feeds,
+// served runs a page whose Expert scripts render's live-prelude.ts feeds,
 // answering each post to reply, kept in posts, with what replies says, ok
 // by default.
 function served(markup: string, run: (s: Served) => Promise<void>, replies: (body: Post) => unknown = () => ({ ok: true })) {

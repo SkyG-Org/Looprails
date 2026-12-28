@@ -111,35 +111,30 @@ func splitWindowTests(t *testing.T, tests []string) (plain, window []string) {
 func TestLiveComponents(t *testing.T) {
 	fixtures := map[string]string{}
 	fixtures["ship"] = liveFile(t, "ship.toml")
+	fixtures["served"] = servedFile(t, "ship.toml")
+	fixtures["state"] = liveFile(t, "state.toml", "live-state-run.ts")
 	fixtures["waits"] = liveFile(t, "waits.toml")
 	fixtures["undesigned"] = undesignedFile(t, "ship.toml")
-	for name, fixture := range map[string]string{"keys": "rows", "trail": "rows"} {
-		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
+	// notes is the live page of rows.toml, for the margin notes, and opctl
+	// the Expert page run --web serves for ship.toml, for its Ask Operator
+	// control.
+	fixtures["notes"] = liveFile(t, "rows.toml")
+	fixtures["opctl"] = servedFile(t, "ship.toml")
+	for name, script := range map[string]string{"keys": "live-keys.ts", "trail": "live-trail.ts", "flat": "live-flat.ts", "link": "live-link.ts"} {
+		fixtures[name] = liveFile(t, "rows.toml", script)
 	}
 	t.Parallel()
 	browsertest.Components(t, "../ts", "expert/*", fixtures)
 }
 
 // undesignedFile is liveFile for a run that sends its design only once a
-// case sends it, as a run that offers to update its files does: the page
-// holds the design as window.heldDesign, and the prelude sends none.
+// case sends it, as a run that offers to update its files does: the
+// prelude holds the design as window.heldDesign, and sends none.
 func undesignedFile(t *testing.T, fixture string) string {
 	t.Helper()
-	file := liveFile(t, fixture)
-	b, err := os.ReadFile(file)
+	page, err := Live("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := string(b)
-	design := strings.Index(page, "<script>window.testDesign = ")
-	end := strings.Index(page[max(design, 0):], "</script>")
-	if design < 0 || end < 0 {
-		t.Fatalf("%s has no script of its design", file)
-	}
-	at := design + end + len("</script>")
-	held := page[:at] + "<script>window.heldDesign = window.testDesign; window.testDesign = null;</script>" + page[at:]
-	if err := os.WriteFile(file, []byte(held), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
+	return writeLivePage(t, page, fixture, true, nil)
 }

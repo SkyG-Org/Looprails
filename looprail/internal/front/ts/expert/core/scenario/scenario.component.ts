@@ -1,6 +1,6 @@
 // The Expert page's scenarios in jsdom: a page render's Go test drew with
 // the checks of one scenario of render/testdata/checks in its head, after
-// render/testdata/live-prelude.js on a live page, which liveComponent in
+// render/testdata/checks/live-prelude.ts on a live page, which liveComponent in
 // render/live_test.go hands it as the fixture scenario, at each of widths
 // and at query in its address. The scenario passes once it marks the body
 // data-test="passed"; a page error or data-failure fails it at once, and

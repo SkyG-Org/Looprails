@@ -1,4 +1,4 @@
-// confirm.ts runs on the live page of ship.toml after live-prelude.js and
+// confirm.ts runs on the live page of ship.toml after live-prelude.ts and
 // checks in Chromium what only a browser lays out of the review of a new
 // run: the page behind its modal is inert, with every section open the
 // body scrolls on a phone and the foot with Start stays in the window, and
