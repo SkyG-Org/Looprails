@@ -15,20 +15,18 @@
 // close every diff and Cancel when no text box has focus; Esc or Answer
 // later shuts the dialog and leaves a card in #requests that opens it
 // again. A run that ends at the offer, with no design, leaves a note there
-// that says why, from the run's view on a page opened after it ended. Every answer goes through looprail.answer.post. It is
-// looprail.migrate:
+// that says why, from the run's view on a page opened after it ended. Every
+// answer goes through looprail.answer.post. What it decides with no page
+// under it, its words, the lines of a diff, which diffs are open and what
+// the note of the end says, is live-migrate-model.js's, which loads before
+// it. It builds its elements with looprail.dom, through looprail.answer.el.
+// It is looprail.migrate:
 //
 //   shows()   Whether the offer, or the note of a run that ended at it,
 //             shows in #requests, which keeps the panel in view.
 namespace looprail.migrate {
-  // Offer is a request of the kind migrate, with the offer it carries.
-  type Offer = LooprailRequestView & { migrate: LooprailMigrateView };
-
-  // MigratePost is what Update or Cancel posts, as migratePost in
-  // web/migrate.go reads it.
-  interface MigratePost {
-    update: boolean;
-  }
+  type Offer = looprail.migrateModel.Offer;
+  const M = looprail.migrateModel;
 
   // Parts are what the script draws in #requests, made once the page has
   // loaded: holder, which holds the card, the dialog and the note.
@@ -62,27 +60,6 @@ namespace looprail.migrate {
   const el = req.el;
   const button = req.buttons('lrm');
 
-  function capital(s: string): string {
-    return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
-  }
-
-  function offerOf(l: typeof looprail.live): Offer | null {
-    return l.requests().find((q): q is Offer => q.kind === 'migrate' && !!q.migrate) || null;
-  }
-
-  function actionOf(m: LooprailMigrateView, id: string): LooprailMigrateView['actions'][number] | null {
-    return (m.actions || []).find((a) => a.id === id) || null;
-  }
-
-  // Placed is what placesOf reads of a file: its path and its places.
-  type Placed = { path: string; places?: LooprailMigratePlace[] };
-
-  function placesOf(m: { files?: Placed[] }): { f: Placed; p: LooprailMigratePlace }[] {
-    const out: { f: Placed; p: LooprailMigratePlace }[] = [];
-    for (const f of m.files || []) for (const p of f.places || []) out.push({ f, p });
-    return out;
-  }
-
   // The dialog.
 
   function diffOf(f: LooprailMigrateFile, id: string): HTMLElement {
@@ -90,31 +67,15 @@ namespace looprail.migrate {
     pre.id = id;
     pre.tabIndex = 0;
     pre.setAttribute('aria-label', 'The diff of ' + f.path);
-    for (const line of String(f.diff || '')
-      .replace(/\n$/, '')
-      .split('\n')) {
-      const c =
-        line.indexOf('+++') === 0 || line.indexOf('---') === 0
-          ? 'is-file'
-          : line.charAt(0) === '+'
-            ? 'is-add'
-            : line.charAt(0) === '-'
-              ? 'is-del'
-              : line.indexOf('@@') === 0
-                ? 'is-hunk'
-                : '';
-      pre.append(el('span', c, line || ' '));
-    }
+    pre.append(...M.diffLines(f.diff).map((l) => el('span', l.cls, l.text)));
     pre.hidden = !opened.has(f.path);
     return pre;
   }
 
   function placeOf(p: LooprailMigratePlace): HTMLElement {
     const li = el('li', 'lrm-place');
-    const at: string[] = [];
-    if (p.line) at.push('line ' + p.line);
-    if (p.field) at.push(p.field);
-    if (at.length) li.append(el('code', 'lrm-at', at.join(' · ')), ' ');
+    const at = M.at(p);
+    if (at) li.append(el('code', 'lrm-at', at), ' ');
     li.append(el('span', 'lrm-ptext', p.text || ''));
     const guide = el('span', 'lrm-guide', 'Guide step ');
     guide.append(el('code', '', p.fix || ''));
@@ -139,22 +100,12 @@ namespace looprail.migrate {
     const top = el('div', 'lrm-ftop');
     top.append(el('code', 'lrm-path', f.path), el('span', 'lrm-counts', f.counts || ''));
     li.append(top);
-    const by = el('p', 'lrm-by');
-    if (f.step) {
-      by.append('Run by the step ');
-      by.append(el('code', '', f.step));
-    } else by.textContent = 'The looprail the run was started on';
-    if (f.version) by.append(' · spec ' + f.version);
-    li.append(by);
-    const notes: string[] = [];
-    if (f.tracked && f.dirty) notes.push('Git tracks it and it has changes not committed: commit them first to keep the update apart from them.');
-    else if (f.dirty) notes.push('It has changes git has not committed.');
-    if (f.backup) notes.push('It gets a copy at ' + f.backup + ' before it is written.');
-    if (f.writable === false) notes.push('It cannot be written, so the update fails.');
-    for (const n of notes) li.append(el('p', 'lrm-note', n));
+    const b = M.by(f);
+    li.append(looprail.dom.el('p', { class: 'lrm-by' }, b.step ? ['Run by the step ', el('code', '', b.step)] : 'The looprail the run was started on', b.spec));
+    for (const n of M.notes(f)) li.append(el('p', 'lrm-note', n));
     const places = f.places || [];
     if (places.length) {
-      li.append(el('p', 'lrm-h', (places.length === 1 ? 'A place' : places.length + ' places') + ' left by hand'));
+      li.append(el('p', 'lrm-h', M.placesHead(places.length)));
       const ul = el('ul', 'lrm-places');
       for (const p of places) ul.append(placeOf(p));
       li.append(ul);
@@ -189,39 +140,24 @@ namespace looprail.migrate {
     const tt = el('div', 'lrm-tt');
     const title = el('h2', '');
     title.id = 'lrm-title';
-    title.append('Update ', el('code', '', m.file || 'the looprail'), ' to spec ' + (m.to_version || ''));
+    const t = M.title(m);
+    title.append('Update ', el('code', '', t.file), t.to);
     const files = m.files || [];
-    const sub = el(
-      'p',
-      'lrq-sub',
-      'It loads files as old as spec ' +
-        (m.from_version || '') +
-        '. ' +
-        (files.length === 1 ? 'One file' : files.length + ' files') +
-        ' would be updated. Nothing runs until you answer.',
-    );
+    const sub = el('p', 'lrq-sub', M.sub(m));
     sub.id = 'lrm-sub';
     tt.append(title, sub);
     const later = button('Answer later', 'lrq-x lrm-later', 'later');
     later.title = 'Close without answering: the run keeps waiting';
     head.append(el('span', 'lrq-badge lrm-badge', 'Update'), tt, later);
     const main = el('div', 'lrm-main');
-    if (m.by_hand) {
-      const n = placesOf(m).length;
-      main.append(
-        el(
-          'p',
-          'lrm-lead',
-          (n === 1 ? 'A step is' : 'Steps are') + ' left by hand. Update writes what is automatic and stops the run: make the edits listed here, then start the run again.',
-        ),
-      );
-    }
+    const byHand = M.lead(m);
+    if (byHand) main.append(el('p', 'lrm-lead', byHand));
     const ul = el('ul', 'lrm-files');
     for (const f of files) ul.append(fileOf(f));
     main.append(ul);
     const warnings = m.warnings || [];
     if (warnings.length) {
-      main.append(el('p', 'lrm-h', (warnings.length === 1 ? 'A file' : warnings.length + ' files') + ' still will not load once updated'));
+      main.append(el('p', 'lrm-h', M.warned(warnings.length)));
       const wl = el('ul', 'lrm-warnings');
       for (const w of warnings) wl.append(warningOf(w));
       main.append(wl);
@@ -230,12 +166,10 @@ namespace looprail.migrate {
     const acts = el('div', 'lrq-acts');
     const lead = el('div', 'lrq-actsmain');
     const side = el('div', 'lrq-actsside');
-    const up = actionOf(m, 'update');
-    const no = actionOf(m, 'cancel');
-    const ub = button(capital(up ? up.label : 'update'), 'btn lrq-btn primary lrm-update', 'update');
-    kbd(ub, up?.key || 'u');
-    const cb = button(capital(no ? no.label : 'cancel'), 'btn lrq-btn lrq-danger lrm-cancel', 'cancel');
-    kbd(cb, no?.key || 'c');
+    const ub = button(M.label(m, 'update'), 'btn lrq-btn primary lrm-update', 'update');
+    kbd(ub, M.key(m, 'update', 'u'));
+    const cb = button(M.label(m, 'cancel'), 'btn lrq-btn lrq-danger lrm-cancel', 'cancel');
+    kbd(cb, M.key(m, 'cancel', 'c'));
     lead.append(ub);
     side.append(cb);
     acts.append(lead, side);
@@ -252,8 +186,9 @@ namespace looprail.migrate {
   // is shut.
   function fillCard(p: Parts, o: Offer): void {
     const m = o.migrate;
+    const f = M.from(m);
     const from = el('p', 'lrq-from', 'The run offers to update ');
-    from.append(el('code', '', m.file || 'its looprail'), ' from spec ' + (m.from_version || '') + ' to ' + (m.to_version || ''));
+    from.append(el('code', '', f.file), f.versions);
     const acts = el('div', 'lrq-acts');
     acts.append(button('Review the update', 'btn primary', 'review'));
     p.card.replaceChildren(from, el('p', 'lrq-text', busy ? 'Your answer is on its way.' : 'Nothing runs until you answer.'), acts);
@@ -294,14 +229,6 @@ namespace looprail.migrate {
 
   // The ending.
 
-  // choseOf is what the run's view says the run chose at the offer it ended
-  // at: true for update, false for cancel, null for neither.
-  function choseOf(end: LooprailMigrateEndView | null): boolean | null {
-    if (end?.chose === 'update') return true;
-    if (end?.chose === 'cancel') return false;
-    return null;
-  }
-
   // ending is what the note says of a run that ended at the offer, with no
   // design: what the person chose, and the places left by hand. A page that
   // did not see the offer, or saw no answer to it, as one opened after the
@@ -310,24 +237,12 @@ namespace looprail.migrate {
   function ending(end: LooprailMigrateEndView | null): HTMLElement {
     const d = el('div', 'lrm-end');
     d.setAttribute('role', 'status');
-    const m: { file?: string; by_hand?: boolean; files?: Placed[] } = offered?.migrate || end || {};
-    const file = m.file || 'the looprail';
-    const mine = chose !== null;
-    const how = mine ? chose : choseOf(end);
-    let why: string;
-    if (how === false && mine) why = 'The run ended at the offer to update ' + file + ': you cancelled it, so no file was written and nothing ran.';
-    else if (how === false) why = 'The run ended at the offer to update ' + file + ': the run was cancelled, so no file was written and nothing ran.';
-    else if (how === true && m.by_hand)
-      why =
-        'The run ended after the update: the automatic steps of ' +
-        file +
-        ' were written, and the places below are left by hand. Make those edits, then start the run again.';
-    else if (how === true) why = 'The run ended after the update, before its looprail loaded.';
-    else why = 'The run ended while it offered to update ' + file + ', with no answer from this page.';
-    d.append(el('p', 'lrq-from', 'The run ended before it started'), el('p', 'lrq-text', why));
-    if (how === true && m.by_hand) {
+    const m: looprail.migrateModel.Ended = offered?.migrate || end || {};
+    const said = M.ending(chose, end, m);
+    d.append(el('p', 'lrq-from', 'The run ended before it started'), el('p', 'lrq-text', said.why));
+    if (said.places) {
       const ul = el('ul', 'lrm-places');
-      for (const x of placesOf(m)) {
+      for (const x of M.placesOf(m)) {
         const li = placeOf(x.p);
         li.prepend(el('code', 'lrm-path', x.f.path), ' ');
         ul.append(li);
@@ -342,7 +257,7 @@ namespace looprail.migrate {
   function paint(): void {
     const p = parts;
     if (!p) return;
-    const now = offerOf(p.live);
+    const now = M.offerOf(p.live.requests());
     if (now) {
       const fresh = now.id !== seen;
       if (fresh) {
@@ -408,8 +323,7 @@ namespace looprail.migrate {
     fill(p, o);
     fillCard(p, o);
     focusFirst(p);
-    const post: { migrate: MigratePost } = { migrate: { update } };
-    req.post(id, post, {
+    req.post(id, M.post(update), {
       alive: () => seen === id,
       refused: (_res, words) => {
         chose = null;
@@ -427,13 +341,7 @@ namespace looprail.migrate {
 
   // toggle opens or closes the diff of path, or every diff with no path.
   function toggle(p: Parts, path: string): void {
-    const files = r ? r.migrate.files || [] : [];
-    const all = files.filter((f) => f.diff).map((f) => f.path);
-    if (path) {
-      if (opened.has(path)) opened.delete(path);
-      else opened.add(path);
-    } else if (all.every((x) => opened.has(x))) opened.clear();
-    else for (const x of all) opened.add(x);
+    opened = M.toggled(opened, r ? r.migrate.files || [] : [], path);
     for (const t of p.dialog.querySelectorAll<HTMLButtonElement>('[data-lrm="diff"]')) {
       const on = opened.has(t.dataset.value ?? '');
       const pre = document.getElementById(t.getAttribute('aria-controls') ?? '');
@@ -488,8 +396,7 @@ namespace looprail.migrate {
     const typing = t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement || t instanceof HTMLSelectElement;
     if (typing || e.ctrlKey || e.metaKey || e.altKey || !e.key || e.key.length !== 1) return;
     const k = e.key.toLowerCase();
-    const diff = r ? actionOf(r.migrate, 'diff') : null;
-    if (k === (diff?.key || 'd')) {
+    if (k === (r ? M.key(r.migrate, 'diff', 'd') : 'd')) {
       e.preventDefault();
       toggle(p, '');
       return;

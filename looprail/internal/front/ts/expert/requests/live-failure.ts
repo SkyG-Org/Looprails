@@ -37,6 +37,12 @@
 //   sending(id)       Whether an answer to id was sent and its request has
 //                     not closed.
 //   onChange(fn)      Registers fn(), called when what sending says changes.
+//
+// What it decides with no page under it, the choices, their words and
+// keys, the tabs of What went wrong, the output's marked lines, the next
+// failure and what each answer posts, is live-failure-model.js's, which
+// loads before it. It builds its elements with looprail.dom, through
+// looprail.answer.el.
 namespace looprail.failure {
   // Parts is the modal and what this script draws in it: the evidence and
   // the operator's column in its body.
@@ -50,25 +56,9 @@ namespace looprail.failure {
     foot: HTMLElement;
   }
 
-  // Choice is what a failure offers: a choice posted as its action, or
-  // Continue or Stop the run, posted as the text the question takes.
-  interface Choice {
-    c: string;
-    how: 'action' | 'say';
-  }
-
-  // Evidence is a tab of What went wrong.
-  interface Evidence {
-    k: 'output' | 'session' | 'reply' | 'summary';
-    t: string;
-    n?: number;
-    body: string;
-  }
-
-  // Answer is what the modal posts: a choice as its action, with the text
-  // of Feedback, Ask or an edited fix, or Continue or Stop the run as the
-  // text the question takes.
-  type Answer = { action: string; text?: string } | { text: string };
+  type Answer = looprail.failureModel.Answer;
+  const M = looprail.failureModel;
+  const { responseOf, recommended, errorOf, words } = M;
 
   const live = looprail.live;
   let parts: Parts | null = null;
@@ -90,7 +80,7 @@ namespace looprail.failure {
   const button = req.buttons('lrf');
 
   export function isFailure(r: LooprailRequestView): boolean {
-    return r.kind === 'question' && !r.about && !!r.failure;
+    return M.isFailure(r);
   }
   function failures(): LooprailRequestView[] {
     return live.requests().filter(isFailure);
@@ -98,50 +88,14 @@ namespace looprail.failure {
   function byId(id: string | null): LooprailRequestView | null {
     return failures().filter((r) => r.id === id)[0] || null;
   }
-  function responseOf(r: LooprailRequestView): LooprailOperatorResponse | null {
-    const o = r.failure && r.failure.operator;
-    return o && typeof o === 'object' ? o : null;
-  }
-  function recommended(r: LooprailRequestView): string {
-    const o = responseOf(r);
-    return (o && o.recommended && o.recommended.choice) || '';
-  }
   function stateOf(r: LooprailRequestView): string {
     return looprail.opStatus.state(r);
   }
-  function errorOf(r: LooprailRequestView): string {
-    return r.failure && typeof r.failure.error === 'string' && r.failure.error ? r.failure.error : r.ask || '';
+  export function label(c: string, r: LooprailRequestView): string {
+    return M.label(c, r);
   }
   function str(v: unknown): string {
     return typeof v === 'string' ? v : '';
-  }
-
-  const LABELS: Record<string, string> = { skip: 'Skip', stop: 'Stop the run', feedback: 'Feedback…', ask: 'Ask the agent…', continue: 'Continue' };
-  const KEYS: Record<string, string> = { retry: 'r', skip: 's', fix: 'f', feedback: 'b', ask: 'a' };
-
-  function words(c: string, r: LooprailRequestView): string {
-    if (c === 'retry') return 'Retry ' + nameOf(r);
-    if (c === 'fix') {
-      const o = responseOf(r);
-      return 'Run fix-' + (o && o.fix ? o.fix.number : 1);
-    }
-    return LABELS[c] || c.charAt(0).toUpperCase() + c.slice(1);
-  }
-  export function label(c: string, r: LooprailRequestView): string {
-    return words(c, r).replace(/…$/, '');
-  }
-
-  // choicesOf is what a failure offers: each usable choice, posted as its
-  // action, or Continue and Stop the run, posted as the text the question
-  // takes. A choice that is not a non-empty string is left out.
-  function choicesOf(r: LooprailRequestView): Choice[] {
-    const offered = Array.isArray(r.choices) ? r.choices.filter((c) => typeof c === 'string' && c !== '') : [];
-    if (!offered.length)
-      return [
-        { c: 'continue', how: 'say' },
-        { c: 'stop', how: 'say' },
-      ];
-    return offered.map((c) => ({ c: c, how: 'action' }));
   }
 
   // The header.
@@ -187,9 +141,6 @@ namespace looprail.failure {
 
   // What went wrong.
 
-  // HOT marks a line of output that tells of the failure.
-  const HOT = /\b(error|errors|fail|failed|failure|panic|fatal|conflict|exception|timed out|no such file)\b|exit (status|code) [1-9]/i;
-
   function drawEvidence(r: LooprailRequestView): HTMLElement {
     const f: LooprailFailure = r.failure || {};
     const s = el('section', 'lrq-ev');
@@ -197,13 +148,9 @@ namespace looprail.failure {
     const err = el('pre', 'lrq-err', errorOf(r) || 'The step left no error.');
     err.id = 'lrq-error';
     s.append(el('h3', 'lrq-h', 'What went wrong'), err);
-    const all: Evidence[] = [];
-    if (str(f.output)) all.push({ k: 'output', t: 'Output', n: str(f.output).replace(/\n$/, '').split('\n').length, body: str(f.output) });
-    if (str(f.session_error)) all.push({ k: 'session', t: 'Session error', body: str(f.session_error) });
-    if (str(f.reply)) all.push({ k: 'reply', t: "Agent's last reply", body: str(f.reply) });
-    if (str(f.summary)) all.push({ k: 'summary', t: 'Explanation', body: str(f.summary) });
-    const cur = all.some((p) => p.k === tabs[r.id]) ? tabs[r.id] : all.length ? all[0].k : '';
-    const p = all.filter((x) => x.k === cur)[0];
+    const all = M.evidence(r);
+    const p = M.tab(all, tabs[r.id]);
+    const cur = p ? p.k : '';
     if (p) {
       const tl = el('div', 'lrq-etabs');
       tl.setAttribute('role', 'tablist');
@@ -220,14 +167,11 @@ namespace looprail.failure {
       let box: HTMLElement;
       if (p.k === 'output') {
         box = el('div', 'lrq-term');
-        p.body
-          .replace(/\n$/, '')
-          .split('\n')
-          .forEach((line, i) => {
-            const l = el('div', 'lrq-ln' + (HOT.test(line) ? ' is-hot' : ''));
-            l.append(el('span', 'lrq-lnn', String(i + 1)), el('span', 'lrq-lnt', line || ' '));
-            box.append(l);
-          });
+        for (const line of M.lines(p.body)) {
+          const l = el('div', 'lrq-ln' + (line.hot ? ' is-hot' : ''));
+          l.append(el('span', 'lrq-lnn', String(line.n)), el('span', 'lrq-lnt', line.text || ' '));
+          box.append(l);
+        }
       } else if (p.k === 'session') box = el('pre', 'lrq-term lrq-termerr', p.body);
       else box = looprail.markdown.container(p.body, { cls: 'lrq-prose' });
       box.id = 'lrq-panel';
@@ -274,9 +218,7 @@ namespace looprail.failure {
       box.append(lab, ta, row);
       f.append(box);
     }
-    const cs = choicesOf(r);
-    const at = cs.findIndex((x) => x.how === 'action' && x.c === best);
-    if (at > 0) cs.unshift(cs.splice(at, 1)[0]);
+    const cs = M.ordered(r);
     const acts = el('div', 'lrq-acts');
     const lead = el('div', 'lrq-actsmain');
     const side = el('div', 'lrq-actsside');
@@ -303,7 +245,7 @@ namespace looprail.failure {
         b.title = 'The operator recommends this answer';
       }
       b.append(el('span', '', words(x.c, r)));
-      const k = x.how === 'action' && KEYS[x.c];
+      const k = M.keyOf(x);
       if (k) {
         const kbd = el('kbd', 'lrq-kbd', k.toUpperCase());
         kbd.setAttribute('aria-hidden', 'true');
@@ -345,7 +287,7 @@ namespace looprail.failure {
       return;
     }
     if (!r) {
-      const next = fs.filter((f) => !f.elsewhere && !sent.has(f.id))[0] || (fs.length && fs.every((f) => f.elsewhere) ? fs[0] : null);
+      const next = M.next(fs, sent);
       if (!next) {
         close(true);
         return;
@@ -495,12 +437,9 @@ namespace looprail.failure {
   function act(c: string): void {
     const r = byId(shown);
     if (!r || r.elsewhere || sent.has(r.id) || !parts) return;
-    const body: { action: string; text?: string } = { action: c };
-    if (c === 'fix') {
-      const ta = parts.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-fix');
-      if (ta && ta.value !== ta.dataset.orig && ta.value.trim()) body.text = ta.value;
-    }
-    answer(r, body, label(c, r) + (body.text ? ', with your edit' : ''));
+    const ta = parts.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-fix');
+    const a = M.act(c, r, c === 'fix' && ta ? { orig: ta.dataset.orig ?? '', value: ta.value } : null);
+    answer(r, a.body, a.what);
   }
 
   function compose(mode: string): void {
@@ -519,12 +458,13 @@ namespace looprail.failure {
     const r = byId(shown);
     const ta = parts && parts.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-text');
     if (!r || !ta || sent.has(r.id)) return;
-    if (!ta.value.trim()) {
-      say('Write something first: the agent gets exactly this text.');
+    const a = M.compose(mode, ta.value);
+    if ('error' in a) {
+      say(a.error);
       ta.focus();
       return;
     }
-    answer(r, { action: mode, text: ta.value }, mode === 'feedback' ? 'Feedback' : 'Ask the agent');
+    answer(r, a.body, a.what);
   }
 
   function copy(b: HTMLElement): void {
@@ -621,7 +561,10 @@ namespace looprail.failure {
         return;
       case 'say': {
         const r = byId(shown);
-        if (r && !sent.has(r.id)) answer(r, { text: v }, label(v, r));
+        if (r && !sent.has(r.id)) {
+          const a = M.say(v, r);
+          answer(r, a.body, a.what);
+        }
         return;
       }
       case 'compose':

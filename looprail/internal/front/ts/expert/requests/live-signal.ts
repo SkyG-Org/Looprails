@@ -10,7 +10,9 @@
 // then says what became of it, as the command line words it: taken, or
 // refused with the run's reason, which changed nothing. Focus goes back
 // to the button pressed. This script may load before live-modal.js, so it
-// makes the modal at ready time, never as it loads.
+// makes the modal at ready time, never as it loads. What the modal asks
+// and says, and the message a signal carries, are live-signal-model.js's,
+// which loads before it.
 namespace looprail.signal {
   // Parts are the modal's own parts, made at ready time.
   interface Parts {
@@ -31,9 +33,8 @@ namespace looprail.signal {
   let fail = false;
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
-    const e = document.createElement(tag);
+    const e = looprail.dom.el(tag, null, words);
     if (cls) e.className = cls;
-    if (words !== undefined) e.textContent = words;
     return e;
   }
 
@@ -56,10 +57,9 @@ namespace looprail.signal {
   function ask(p: Parts, b: HTMLElement): void {
     place = b.dataset.signal || '';
     fail = b.dataset.fail !== undefined;
-    p.title.textContent = (fail ? 'Fail' : 'Release') + ' step ' + place + '?';
-    p.words.textContent = fail
-      ? 'The step fails, as if its condition failed, and the run goes on as a failure says.'
-      : 'The step passes, as if its condition held, and the run goes on.';
+    const asked = looprail.signalModel.ask(place, fail);
+    p.title.textContent = asked.title;
+    p.words.textContent = asked.words;
     p.field.hidden = !fail;
     p.input.value = '';
     p.said.hidden = true;
@@ -67,20 +67,19 @@ namespace looprail.signal {
     p.said.classList.remove('refused');
     p.no.textContent = 'Keep waiting';
     p.yes.hidden = false;
-    p.yes.textContent = fail ? 'Fail the step' : 'Release the step';
+    p.yes.textContent = asked.yes;
     p.yes.classList.toggle('signalfail', fail);
   }
 
   // send posts the signal, and says in the modal what became of it.
   function send(m: LooprailModalPart, p: Parts): void {
-    const message = fail ? p.input.value.trim() : '';
+    const message = looprail.signalModel.message(fail, p.input.value);
     m.busy(true);
     void live.signal(place, fail, message).then((r) => {
       m.busy(false);
-      const b = r.body || {};
-      const ok = r.status === 200;
-      p.said.textContent = b.said || b.error || (ok ? 'The run took the signal.' : 'The run did not take the signal.');
-      p.said.classList.toggle('refused', !ok);
+      const said = looprail.signalModel.said(r.status, r.body);
+      p.said.textContent = said.words;
+      p.said.classList.toggle('refused', said.refused);
       p.said.hidden = false;
       p.yes.hidden = true;
       p.field.hidden = true;
