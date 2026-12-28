@@ -124,6 +124,10 @@ type Config struct {
 	// backoff waits that long, and is false when ctx ended first. Nil is
 	// wait.
 	backoff func(ctx context.Context, d time.Duration) bool
+	// TurnTimer arms one of the timers of a turn of kind kind, its time
+	// limit or the wrap-up at 3/4 of it, as turnTimer does, for the tests
+	// of a package that cannot name a turn. Nil is time.AfterFunc.
+	TurnTimer func(kind operator.TurnKind, d time.Duration, f func()) (stop func() bool)
 	// turnTimer arms one of the timers of turn t, its time limit or the
 	// wrap-up at 3/4 of it: f runs once d passed, unless stop ran first,
 	// which says whether it kept f from running. Nil is time.AfterFunc.

@@ -85,6 +85,9 @@ func (o *Operator) armTurn(t *turnState, d time.Duration, f func()) (stop func()
 	if o.cfg.turnTimer != nil {
 		return o.cfg.turnTimer(t, d, f)
 	}
+	if o.cfg.TurnTimer != nil {
+		return o.cfg.TurnTimer(t.j.kind, d, f)
+	}
 	return time.AfterFunc(d, f).Stop
 }
 

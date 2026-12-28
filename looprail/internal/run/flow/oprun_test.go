@@ -409,15 +409,66 @@ type runnerFunc func(context.Context, *engine.Task) engine.Result
 
 func (f runnerFunc) Run(ctx context.Context, t *engine.Task) engine.Result { return f(ctx, t) }
 
+// limitClock stands in for the time limit of an investigation of limit:
+// it ends the turn only when the test fires it. Every other timer of a
+// turn is real.
+type limitClock struct {
+	limit time.Duration
+	mu    sync.Mutex
+	f     func()
+}
+
+func (c *limitClock) after(kind operator.TurnKind, d time.Duration, f func()) func() bool {
+	if kind != operator.TurnInvestigation || d != c.limit {
+		return time.AfterFunc(d, f).Stop
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.f = f
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		armed := c.f != nil
+		c.f = nil
+		return armed
+	}
+}
+
+// fire ends the investigation at its time limit, once that is armed.
+func (c *limitClock) fire(t *testing.T) {
+	t.Helper()
+	var f func()
+	waitfor.WaitFor(t, "the investigation's time limit", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		f, c.f = c.f, nil
+		return f != nil
+	})
+	f()
+}
+
+// journalHolds says a turn of the operator in the run folder dir
+// journalled an entry of kind.
+func journalHolds(dir string, kind operator.EntryKind) bool {
+	paths, _ := filepath.Glob(filepath.Join(dir, operator.Dir, "turns", "*", "journal.jsonl"))
+	for _, p := range paths {
+		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), `"`+string(kind)+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestAnInvestigationThatRunsOutGivesUp(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		cfg  oprun.Config
 		play acptest.Play
-		// slow is a turn long enough to see its slot held.
-		slow bool
+		// timed is a turn the test ends at its time limit, once it saw its
+		// slot held and its script written.
+		timed bool
 	}{
-		"over max_turn_seconds": {cfg: oprun.Config{TurnLimit: 2 * time.Second}, play: acptest.Play{When: "## Failure: ci", Hang: true}, slow: true},
+		"over max_turn_seconds": {cfg: oprun.Config{TurnLimit: time.Minute}, play: acptest.Play{When: "## Failure: ci", Hang: true}, timed: true},
 		"over the token cap":    {cfg: oprun.Config{TokenCap: 1000}, play: acptest.Play{When: "## Failure: ci", Context: 5000, Hang: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -435,6 +486,11 @@ kind = "shell"
 description = "Runs ci."
 run = ["true"]
 `)
+			cfg := tc.cfg
+			clock := &limitClock{limit: cfg.TurnLimit}
+			if tc.timed {
+				cfg.TurnTimer = clock.after
+			}
 			got := make(chan *oprun.Operator, 1)
 			kindSlots := &engine.KindSlots{Dir: t.TempDir(), Limits: map[string]int{spec.KindAgent: 30}}
 			front := &slotFront{operatorFront: newOperatorFront(), now: map[string]engine.Usage{}, most: map[string]engine.Usage{}}
@@ -451,14 +507,16 @@ run = ["true"]
 			done := make(chan exit, 1)
 			go func() {
 				code, err := Run(context.Background(), Config{File: f, Static: map[string]any{}, Dir: r.dir, Mode: Fresh, Front: front, Output: io.Discard, KindSlots: kindSlots,
-					runners: map[string]engine.Runner{spec.KindShell: runner}, operator: seatOperator(tc.cfg, got)})
+					runners: map[string]engine.Runner{spec.KindShell: runner}, operator: seatOperator(cfg, got)})
 				done <- exit{code, err}
 			}()
-			if tc.slow {
+			if tc.timed {
 				waitfor.WaitFor(t, "the investigation to hold the operator's slot", func() bool { return front.inUse(oprun.LimitKey) == 1 })
 				if n := kindSlots.Running(spec.KindAgent, 30); n != 0 {
 					t.Errorf("the operator holds %d agent kind slots", n)
 				}
+				waitfor.WaitFor(t, "the investigation's script", func() bool { return journalHolds(r.dir, operator.EntryScriptWritten) })
+				clock.fire(t)
 			}
 			resp := <-responses
 			if got := <-done; got.err != nil || got.code != 0 {
