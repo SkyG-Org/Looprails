@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -130,7 +131,7 @@ var dataForTheTests = map[string]string{
 
 // The page's hooks and its scripts agree: every id a script looks up is
 // on the template, and every data- attribute the pages carry is read by a
-// script, a style or a browser test's script.
+// script, a style, or a browser test's script or check.
 func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
 	tmpl := templateText(t, "page.html.tmpl")
 	var scripts, styles strings.Builder
@@ -157,7 +158,11 @@ func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
 		}
 	}
 	read := scripts.String() + styles.String()
-	for _, test := range pageTestScripts(t) {
+	checks, err := filepath.Glob(filepath.Join(checksDir, "*.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range checks {
 		b, err := os.ReadFile(test)
 		if err != nil {
 			t.Fatal(err)

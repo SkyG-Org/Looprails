@@ -71,13 +71,13 @@ func fixture(t *testing.T, f any) string {
 	return meta(t, "looprail-test-fixture", f)
 }
 
-// prelude is render's testdata/live-prelude.ts, which stands in for the
+// prelude is render's testdata/checks/live-prelude.ts, which stands in for the
 // server of the Expert page's scripts, after testdata/design.ts, which
 // puts design, the looprail they are told of first, on window.testDesign.
 func prelude(t *testing.T, design json.RawMessage) string {
 	t.Helper()
 	return meta(t, "looprail-test-design", design) + checkts.Script(checkts.CompileChecks(t, "testdata", "design.ts")) +
-		checkts.Script(checkts.Compiled(t, filepath.Join("..", "..", "render", "testdata"), "live-search.ts", "live-prelude.ts"))
+		checkts.Script(checkts.Compiled(t, filepath.Join("..", "..", "render", "testdata", "checks"), "live-search.ts", "live-prelude.ts"))
 }
 
 // pageFile writes page with head first in its <head>, and gives its

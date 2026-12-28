@@ -20,10 +20,10 @@ namespace looprail.pageLine {
   // undefined on a page with no Line, and until looprail.kit is ready.
   export let line: LooprailLine | undefined;
 
-  // A Level is one looprail level drawn: its HTML, the width of its gutter,
-  // the on_fail paths the gutter holds, and the left of its rows.
+  // A Level is one looprail level drawn: its stops, the width of its
+  // gutter, the on_fail paths the gutter holds, and the left of its rows.
   interface Level {
-    html: string;
+    parts: HTMLElement[];
     gp: number;
     n: number;
     ll: number;
@@ -70,7 +70,7 @@ namespace looprail.pageLine {
     // looprail.live, and looprail.io, In and out, so both are checks at run
     // time.
     const page: { live?: unknown; io?: typeof looprail.io } = looprail;
-    const E = looprail.escape.esc;
+    const { el } = looprail.dom;
     // $ is the element the Line's template always puts there.
     const $ = (sel: string, el?: ParentNode | null): HTMLElement => (el || root).querySelector<HTMLElement>(sel)!;
     const $$ = (sel: string, el?: ParentNode | null): HTMLElement[] => Array.from((el || document).querySelectorAll<HTMLElement>(sel));
@@ -200,8 +200,8 @@ namespace looprail.pageLine {
       return out;
     }
 
-    function pill(kind: string): string {
-      return '<span class="pill k-' + E(kind) + '">' + Kit.icon(kind) + E(kind) + '</span>';
+    function pill(kind: string): HTMLElement {
+      return el('span', { class: 'pill k-' + kind }, Kit.iconEl(kind), kind);
     }
 
     // failText says where a failure sends the run: back up the line, or, for
@@ -209,40 +209,53 @@ namespace looprail.pageLine {
     function failText(fail: NonNullable<LooprailDesignStep['onFail']>, ahead: boolean | undefined): string {
       // A looprail that does not say its cap, as a run's design, says none.
       const loops = fail.loops;
-      const to = E(known(fail.to).name);
+      const to = known(fail.to).name;
       const cap = loops === undefined ? '' : loops === null ? ', with no cap' : ', up to ' + count(loops, 'time');
       return ahead ? 'If it is rejected: on to ' + to + ', then back here' + cap : 'If it fails: back to ' + to + cap;
+    }
+
+    function act(name: string, words: string, cls?: string, open?: boolean): HTMLButtonElement {
+      return el('button', { type: 'button', class: ['btn rl-act', cls], dataset: { act: name }, attrs: { 'aria-expanded': open === undefined ? undefined : String(open) } }, words);
     }
 
     // item draws one stop. o: { compact, lane, each (its split's caption
     // says every lane repeats per item), ll (left of the rows), d (depth
     // opened in place), also, ahead }.
-    function item(s: LooprailDesignStep, o: ItemOptions): string {
+    function item(s: LooprailDesignStep, o: ItemOptions): HTMLElement {
       const n = s.kind === 'looprail' ? inner(s).length : 0;
-      let h = '<div class="rl-item" data-id="' + E(s.id) + '"' + (s.path ? ' data-path="' + E(s.path) + '"' : '') + (s.onFail ? ' data-fail="' + E(s.onFail.to) + '"' : '') + (s.forEach ? ' data-foreach' : '') + '>';
-      // On the live page a stop opens nothing under it: its In and out
-      // button (live-io.js) opens its details in a modal.
-      h += '<div class="rl-row k-' + E(s.kind) + '"' + (page.live ? '' : ' role="button" tabindex="0" aria-expanded="false"') + '>' + Kit.mini(s.kind, o.lane ? 30 : 36);
-      h += '<div class="rl-tx"><div class="rl-l1"><span class="rl-name">' + E(s.name) + '</span>' + pill(s.kind) + '</div>';
-      if (!o.compact && s.desc) h += '<p class="rl-ds">' + E(first(s.desc)) + '</p>';
-      const tags = (s.when ? '<span class="rl-tag">may be skipped</span>' : '') + (s.forEach && !o.each ? '<span class="rl-tag">repeats per item</span>' : '');
-      if (tags) h += '<div class="rl-tags">' + tags + '</div>';
-      if (o.also && o.also.length) h += '<p class="rl-also">also waits for ' + E(o.also.join(', ')) + '</p>';
-      if (n && !o.lane) h += '<p class="rl-inner">runs ' + E(s.runs || s.name) + ', ' + count(n, 'step') + ' inside</p>';
-      if (s.onFail && step(s.onFail.to)) h += '<p class="rl-fail">' + failText(s.onFail, o.ahead) + '</p>';
-      let acts = '';
+      const tags = [s.when ? el('span', { class: 'rl-tag' }, 'may be skipped') : null, s.forEach && !o.each ? el('span', { class: 'rl-tag' }, 'repeats per item') : null].filter((t) => t !== null);
+      const acts: HTMLElement[] = [];
       if (n) {
         const here = !o.lane && W - (o.ll + 12) - TEXT_W - 6 * (o.d + 1) - PAD >= MIN_TEXT_W;
         // The live page shows a run's steps by going inside, never in place.
-        if (here && !page.live) acts += '<button type="button" class="btn rl-act" data-act="here" aria-expanded="false">Show ' + count(n, 'step') + ' here</button>';
-        acts += '<button type="button" class="btn rl-act" data-act="in">Go inside ›</button>';
+        if (here && !page.live) acts.push(act('here', 'Show ' + count(n, 'step') + ' here', undefined, false));
+        acts.push(act('in', 'Go inside \u203a'));
       }
       // On the live page the brief is in the modal of In and out.
-      if (s.brief && !page.live) acts += '<button type="button" class="btn rl-act rl-brief" data-act="brief">Show brief</button>';
-      if (acts) h += '<div class="rl-acts">' + acts + '</div>';
-      h += '</div></div>';
-      if (n && !o.lane) h += '<div class="rl-sub" hidden></div>';
-      return h + '</div>';
+      if (s.brief && !page.live) acts.push(act('brief', 'Show brief', 'rl-brief'));
+      return el(
+        'div',
+        { class: 'rl-item', dataset: { id: s.id, path: s.path || null, fail: s.onFail ? s.onFail.to : null, foreach: !!s.forEach } },
+        // On the live page a stop opens nothing under it: its In and out
+        // button (live-io.js) opens its details in a modal.
+        el(
+          'div',
+          { class: 'rl-row k-' + s.kind, attrs: page.live ? undefined : { role: 'button', tabindex: '0', 'aria-expanded': 'false' } },
+          Kit.miniEl(s.kind, o.lane ? 30 : 36),
+          el(
+            'div',
+            { class: 'rl-tx' },
+            el('div', { class: 'rl-l1' }, el('span', { class: 'rl-name' }, s.name), pill(s.kind)),
+            !o.compact && s.desc ? el('p', { class: 'rl-ds' }, first(s.desc) || null) : null,
+            tags.length ? el('div', { class: 'rl-tags' }, tags) : null,
+            o.also && o.also.length ? el('p', { class: 'rl-also' }, 'also waits for ' + o.also.join(', ')) : null,
+            n && !o.lane ? el('p', { class: 'rl-inner' }, 'runs ' + (s.runs || s.name) + ', ' + count(n, 'step') + ' inside') : null,
+            s.onFail && step(s.onFail.to) ? el('p', { class: 'rl-fail' }, failText(s.onFail, o.ahead)) : null,
+            acts.length ? el('div', { class: 'rl-acts' }, acts) : null,
+          ),
+        ),
+        n && !o.lane ? el('div', { class: 'rl-sub', hidden: true }) : null,
+      );
     }
 
     // level draws the stops of one looprail level, and the gutter its on_fail
@@ -254,40 +267,37 @@ namespace looprail.pageLine {
       const nf = steps.filter((s) => s.onFail).length;
       const gp = nf && fits(nf) ? 14 + nf * LANE_W : 0;
       const ll = ll0 + gp;
-      const html = m
-        .map((x, k) => {
-          if (x.step) return item(x.step, { compact: d >= 2, ll, d, also: x.also, ahead: !!x.step.onFail && order.indexOf(x.step.onFail.to) > order.indexOf(x.step.id) });
-          const lanes = x.lanes ?? [];
-          // A split that ends its level has no step after it to join it.
-          const last = k === m.length - 1;
-          const n = lanes.length;
-          const each = lanes.every((l) => l.every((s) => s.forEach));
-          return (
-            '<div class="rl-split' +
-            (k === 0 ? ' is-first' : '') +
-            (last ? ' is-last' : '') +
-            '">' +
-            '<p class="rl-cap">' +
-            n +
-            ' at once' +
-            (each ? ' · each repeats per item' : '') +
-            '</p>' +
-            lanes.map((l) => '<div class="rl-lane">' + l.map((s) => item(s, { compact: true, lane: true, each, ll, d })).join('') + '</div>').join('') +
-            (last ? '' : '<p class="rl-cap rl-joins">all ' + n + ' join</p>') +
-            '</div>'
-          );
-        })
-        .join('');
-      return { html, gp, n: gp ? nf : 0, ll };
+      const parts = m.map((x, k) => {
+        if (x.step) return item(x.step, { compact: d >= 2, ll, d, also: x.also, ahead: !!x.step.onFail && order.indexOf(x.step.onFail.to) > order.indexOf(x.step.id) });
+        const lanes = x.lanes ?? [];
+        // A split that ends its level has no step after it to join it.
+        const last = k === m.length - 1;
+        const n = lanes.length;
+        const each = lanes.every((l) => l.every((s) => s.forEach));
+        return el(
+          'div',
+          { class: ['rl-split', k === 0 && 'is-first', last && 'is-last'] },
+          el('p', { class: 'rl-cap' }, n + ' at once' + (each ? ' \u00b7 each repeats per item' : '')),
+          lanes.map((l) =>
+            el(
+              'div',
+              { class: 'rl-lane' },
+              l.map((s) => item(s, { compact: true, lane: true, each, ll, d })),
+            ),
+          ),
+          last ? null : el('p', { class: 'rl-cap rl-joins' }, 'all ' + n + ' join'),
+        );
+      });
+      return { parts, gp, n: gp ? nf : 0, ll };
     }
 
-    function fill(el: HTMLElement, r: Level, d: number): void {
-      el.dataset.gp = String(r.gp);
-      el.dataset.n = String(r.n);
-      el.dataset.ll = String(r.ll);
-      el.dataset.d = String(d);
-      el.style.paddingLeft = r.gp + 'px';
-      looprail.markup.put(el, r.html);
+    function fill(host: HTMLElement, r: Level, d: number): void {
+      host.dataset.gp = String(r.gp);
+      host.dataset.n = String(r.n);
+      host.dataset.ll = String(r.ll);
+      host.dataset.d = String(d);
+      host.style.paddingLeft = r.gp + 'px';
+      host.replaceChildren(...r.parts);
     }
 
     function render(dir: 'in' | 'back' | null, flashId?: string): void {
@@ -300,17 +310,19 @@ namespace looprail.pageLine {
       sum.hidden = !pid;
       trail.hidden = !path.length;
       if (path.length) {
-        let h = '<button type="button" class="btn rl-back" data-k="' + (path.length - 1) + '">‹ Back</button><div class="rl-crumbs">';
         const ids: (string | null)[] = [null, ...path];
-        ids.forEach((id, k) => {
+        const crumbs = ids.map((id, k) => {
           const s = id ? step(id) : undefined;
           const name = s ? s.name : now.name;
-          const at = s && s.path ? ' data-path="' + E(s.path) + '"' : '';
-          h +=
-            (k ? '<span class="rl-sep">›</span>' : '') +
-            (k === path.length ? '<span class="rl-crumb is-here" aria-current="page"' + at + '>' + E(name) + '</span>' : '<button type="button" class="rl-crumb" data-k="' + k + '"' + at + '>' + E(name) + '</button>');
+          const at = s && s.path ? s.path : null;
+          return [
+            k ? el('span', { class: 'rl-sep' }, '\u203a') : null,
+            k === path.length
+              ? el('span', { class: 'rl-crumb is-here', attrs: { 'aria-current': 'page' }, dataset: { path: at } }, name)
+              : el('button', { type: 'button', class: 'rl-crumb', dataset: { k, path: at } }, name),
+          ];
         });
-        looprail.markup.put(trail, h + '</div>');
+        trail.replaceChildren(el('button', { type: 'button', class: 'btn rl-back', dataset: { k: path.length - 1 } }, '\u2039 Back'), el('div', { class: 'rl-crumbs' }, crumbs));
         $('.rl-crumbs').scrollLeft = 9999;
       }
       closeBrief(false);
@@ -344,33 +356,51 @@ namespace looprail.pageLine {
       render('back', id);
     }
 
-    function labelled(label: string, content: string): string {
-      return '<div class="rl-lab">' + label + '</div>' + content;
+    function labelled(label: string, content: HTMLElement): HTMLElement[] {
+      return [el('div', { class: 'rl-lab' }, label), content];
     }
-    function chips(a: string[]): string {
-      return '<div class="rl-chips">' + a.map((n) => '<span class="rl-chip">' + E(n) + '</span>').join('') + '</div>';
-    }
-    function inputList(a: NonNullable<LooprailDesignStep['inputs']>): string {
-      if (!a.length) return '<p class="empty">Takes no inputs.</p>';
-      return (
-        '<ul class="rl-inp">' +
-        a.map((i) => '<li><b>' + E(i.name) + '</b><span class="t">' + E(i.type) + '</span>' + (i.required ? '<span class="rq">required</span>' : '') + '<div>' + E(i.desc) + '</div></li>').join('') +
-        '</ul>'
+    function chips(a: string[]): HTMLElement {
+      return el(
+        'div',
+        { class: 'rl-chips' },
+        a.map((n) => el('span', { class: 'rl-chip' }, n || null)),
       );
     }
-    function detail(s: LooprailDesignStep): string {
-      let h = '<div class="rl-det"><p>' + E(s.desc) + '</p>';
-      if (s.inputs) h += inputList(s.inputs);
+    function inputList(a: NonNullable<LooprailDesignStep['inputs']>): HTMLElement {
+      if (!a.length) return el('p', { class: 'empty' }, 'Takes no inputs.');
+      return el(
+        'ul',
+        { class: 'rl-inp' },
+        a.map((i) =>
+          el(
+            'li',
+            null,
+            el('b', null, i.name || null),
+            el('span', { class: 't' }, i.type || null),
+            i.required ? el('span', { class: 'rq' }, 'required') : null,
+            el('div', null, i.desc || null),
+          ),
+        ),
+      );
+    }
+    function code(words: string): HTMLElement {
+      return el('code', { class: 'rl-code' }, words);
+    }
+    function detail(s: LooprailDesignStep): HTMLElement {
+      const parts: looprail.dom.Child[] = [el('p', null, s.desc || null)];
+      if (s.inputs) parts.push(inputList(s.inputs));
       if (s.kind === 'looprail') {
         const door = kids(s.id).filter((t) => t.kind === 'inputs')[0];
-        if (door) h += labelled('Inputs inside', inputList(door.inputs ?? []));
-        if (s.view && s.view !== shown().id) h += labelled('Runs the looprail ' + E(s.runs), '<a class="btn rl-own" href="#' + encodeURIComponent(s.view) + '~line">Open ' + E(s.runs) + ' on its own ›</a>');
+        if (door) parts.push(labelled('Inputs inside', inputList(door.inputs ?? [])));
+        if (s.view && s.view !== shown().id)
+          parts.push(labelled('Runs the looprail ' + (s.runs ?? ''), el('a', { class: 'btn rl-own', href: '#' + encodeURIComponent(s.view) + '~line' }, 'Open ' + (s.runs ?? '') + ' on its own \u203a')));
       }
-      if (s.reads && s.reads.length) h += labelled('Takes', chips(s.reads));
-      if (s.writes && s.writes.length) h += labelled('Makes', chips(s.writes));
-      if (s.run) h += labelled('Command', '<code class="rl-code">' + E(s.run) + '</code>');
-      if (s.when) h += labelled('Runs only when', '<code class="rl-code">' + E(s.when) + '</code>');
-      return h + '<a class="rl-card" href="#' + encodeURIComponent(s.id) + '">Every detail of ' + E(s.name) + ' ›</a></div>';
+      if (s.reads && s.reads.length) parts.push(labelled('Takes', chips(s.reads)));
+      if (s.writes && s.writes.length) parts.push(labelled('Makes', chips(s.writes)));
+      if (s.run) parts.push(labelled('Command', code(s.run)));
+      if (s.when) parts.push(labelled('Runs only when', code(s.when)));
+      parts.push(el('a', { class: 'rl-card', href: '#' + encodeURIComponent(s.id) }, 'Every detail of ' + s.name + ' \u203a'));
+      return el('div', { class: 'rl-det' }, parts);
     }
 
     function closeDetail(): void {
@@ -385,7 +415,7 @@ namespace looprail.pageLine {
     function openDetail(it: HTMLElement): void {
       const row = $(':scope > .rl-row', it);
       const id = it.dataset.id ?? '';
-      looprail.markup.add(row, 'afterend', detail(known(id)));
+      row.after(detail(known(id)));
       row.classList.add('is-open');
       row.setAttribute('aria-expanded', 'true');
       openId = id;
@@ -636,7 +666,7 @@ namespace looprail.pageLine {
       looprail.markup.put(svg, Kit.defs('rail') + out.join(''));
     }
 
-    looprail.markup.add($('.rl-bh'), 'afterbegin', Kit.mini('agent', 28));
+    $('.rl-bh').prepend(Kit.miniEl('agent', 28));
     const sheet = $('.rl-ov');
     const sheetBody = $('.rl-bb');
     const closeButton = $('.rl-x');
@@ -645,7 +675,7 @@ namespace looprail.pageLine {
       const s = known(it.dataset.id ?? '');
       const brief = s.brief ?? { path: '', text: '' };
       opener = btn;
-      looprail.markup.put($('.rl-bt .t'), 'Brief for <b>' + E(s.name) + '</b>');
+      $('.rl-bt .t').replaceChildren('Brief for ', el('b', null, s.name));
       $('.rl-bt .p').textContent = brief.path;
       $('.rl-bnote').hidden = !looprail.markdown.hasPlaceholder(brief.text, s.path);
       sheetBody.replaceChildren(looprail.markdown.brief(brief.text, s.path));

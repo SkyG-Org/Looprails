@@ -102,6 +102,8 @@ func TestCheck(t *testing.T) {
 		{"served script protocol-relative fetch", "static/site.js", `fetch("//api.example.com/y");`, "//api.example.com/y"},
 		{"served script goes to a link a loading page shows", "static/site.js", `location = "https://github.com/SkyG-Org/Looprails";`, ""},
 		{"served script of a missing file", "index.html", `<script src="static/gone.js"></script>`, "static/gone.js"},
+		{"script names the SVG namespace", "index.html", `<script>document.createElementNS('http://www.w3.org/2000/svg', 'svg');</script>`, ""},
+		{"script fetches from the SVG namespace's host", "index.html", `<script>fetch('http://www.w3.org/2000/svg/x');</script>`, "http://www.w3.org/2000/svg/x"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

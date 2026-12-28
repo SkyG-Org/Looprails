@@ -194,7 +194,7 @@ func TestTheLivePreludeSearchesAsTheServerDoes(t *testing.T) {
 		queries = append(queries, c.query.Encode())
 	}
 
-	fake := checkts.Compiled(t, filepath.Join("..", "render", "testdata"), "live-search.ts")
+	fake := checkts.Compiled(t, filepath.Join("..", "render", "testdata", "checks"), "live-search.ts")
 	script := filepath.Join(t.TempDir(), "fakesearch.cjs")
 	if err := os.WriteFile(script, []byte(fake+fakeSearchDriver), 0o600); err != nil {
 		t.Fatal(err)

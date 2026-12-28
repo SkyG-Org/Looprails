@@ -11,7 +11,8 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/model"
 )
 
-// The Expert page's waitEnd, in ts/expert/core/live.ts, says how a wait
+// The Expert page's waitEnd, in ts/expert/core/live-format.ts, which
+// ts/expert/core/live.ts gives on, says how a wait
 // step ended in the words of model.WaitEnd, which the TUI, the Simple page
 // and MCP say it with, for each way a wait ends.
 func TestTheExpertPageSaysHowAWaitEndedAsTheModelDoes(t *testing.T) {
@@ -38,7 +39,7 @@ func TestTheExpertPageSaysHowAWaitEndedAsTheModelDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const script = `const { waitEnd } = require(process.argv[1]).load('common/format', 'expert/core/live').live;
+	const script = `const { waitEnd } = require(process.argv[1]).load('common/format', 'expert/core/live', 'expert/core/live-format').live;
 console.log(JSON.stringify(JSON.parse(process.argv[2]).map((e) => waitEnd('wait', e[0], e[1] || undefined, e[2] || undefined))));`
 	out, err := exec.Command(node, "-e", script, load, string(in)).Output()
 	if err != nil {

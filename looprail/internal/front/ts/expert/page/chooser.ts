@@ -18,7 +18,6 @@ namespace looprail.chooser {
     const found = document.getElementById('lrpick');
     if (!found || !looprail.kit) return;
     const sheet: HTMLElement = found;
-    const E = looprail.escape.esc;
     const foundList = looprail.dom.one(sheet, '.lrpick-list');
     const foundQ = looprail.dom.one(sheet, '.lrpick-q', HTMLInputElement);
     if (!foundList || !foundQ) return;
@@ -60,48 +59,46 @@ namespace looprail.chooser {
       return it.text.indexOf(f) >= 0 ? 3 : -1;
     }
 
-    function row(it: Item, here: boolean): string {
-      return (
-        '<a class="lrpick-row' +
-        (here ? ' is-here' : '') +
-        '" href="#' +
-        encodeURIComponent(it.id) +
-        '~line"' +
-        (here ? ' aria-current="page"' : '') +
-        '>' +
-        '<span class="lrpick-l1"><span class="lrpick-name">' +
-        E(it.name) +
-        '</span>' +
-        (here ? '<span class="lrpick-here">showing</span>' : '') +
-        '<span class="lrpick-n">' +
-        E(it.steps) +
-        '</span></span>' +
-        (it.sum ? '<span class="lrpick-sum">' + E(it.sum) + '</span>' : '') +
-        (it.by.length ? '<span class="lrpick-by">Used by ' + it.by.map((b) => '<b>' + E(b) + '</b>').join(', ') + '</span>' : '') +
-        '</a>'
+    const { el, frag } = looprail.dom;
+
+    function row(it: Item, here: boolean): HTMLAnchorElement {
+      return el(
+        'a',
+        { class: ['lrpick-row', here && 'is-here'], href: '#' + encodeURIComponent(it.id) + '~line', attrs: { 'aria-current': here && 'page' } },
+        el('span', { class: 'lrpick-l1' }, el('span', { class: 'lrpick-name' }, it.name), here && el('span', { class: 'lrpick-here' }, 'showing'), el('span', { class: 'lrpick-n' }, it.steps)),
+        it.sum ? el('span', { class: 'lrpick-sum' }, it.sum) : null,
+        it.by.length > 0 &&
+          el(
+            'span',
+            { class: 'lrpick-by' },
+            'Used by ',
+            it.by.map((b, i) => [i ? ', ' : '', el('b', null, b)]),
+          ),
       );
     }
 
     function show(): void {
       const f = q.value.trim().toLowerCase();
       const here = document.body.dataset.lr;
-      let h: string;
-      const rows = (a: Item[]): string => a.map((it) => row(it, it.id === here)).join('');
+      const rows = (a: Item[]): HTMLAnchorElement[] => a.map((it) => row(it, it.id === here));
       if (f) {
         const hits = items
           .map((it) => ({ it, r: rank(it, f) }))
           .filter((x) => x.r >= 0)
           .sort((x, y) => x.r - y.r || x.it.name.localeCompare(y.it.name))
           .map((x) => x.it);
-        h = hits.length ? rows(hits) : '<p class="lrpick-none">No looprail matches.</p>';
+        list.replaceChildren(frag(hits.length ? rows(hits) : el('p', { class: 'lrpick-none' }, 'No looprail matches.')));
       } else {
         const top = items.filter((it) => !it.by.length);
         const used = items.filter((it) => it.by.length);
-        h = '<a class="lrpick-row lrpick-home" href="#index">‹ All looprails, as cards</a>';
-        if (top.length) h += '<h3>Top level</h3>' + rows(top);
-        if (used.length) h += '<h3>Used inside other looprails</h3>' + rows(used);
+        list.replaceChildren(
+          frag(
+            el('a', { class: 'lrpick-row lrpick-home', href: '#index' }, '‹ All looprails, as cards'),
+            top.length > 0 && [el('h3', null, 'Top level'), rows(top)],
+            used.length > 0 && [el('h3', null, 'Used inside other looprails'), rows(used)],
+          ),
+        );
       }
-      looprail.markup.put(list, h);
     }
 
     function open(from: HTMLElement | null): void {

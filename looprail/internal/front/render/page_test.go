@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
@@ -261,17 +260,13 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 	}
 }
 
-// TestPageScriptsTypeCheck type-checks the scripts the page's browser tests
-// put on it with --checkJs, with the TypeScript compiler nix develop
-// provides, against the declarations of the page's own TypeScript, and also
-// type-checks the Node unit tests and load.ts via ../ts/tsconfig.test.json
-// against fresh page declarations and LOOPRAIL_NODE_TYPES. Each browser test
-// script is checked as the browser loads it: with the live prelude for a live
-// one, but never with another test's script, so each is a program of its own,
-// and the programs are checked side by side.
+// TestPageScriptsTypeCheck type-checks the Node unit tests, the component
+// tests and load.ts via ../ts/tsconfig.test.json against fresh page
+// declarations and LOOPRAIL_NODE_TYPES, with the TypeScript compiler nix
+// develop provides, and fails a check of the browser tests that is still
+// JavaScript.
 func TestPageScriptsTypeCheck(t *testing.T) {
 	tsc := lookTSC(t)
-	decls := declarations(t, tsc)
 	t.Run("tsconfig.test.json", func(t *testing.T) {
 		t.Parallel()
 		checkDeclarationFreshness(t)
@@ -282,41 +277,15 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 			t.Errorf("tsc on tsconfig.test.json: %v\n%s", err, out)
 		}
 	})
-	for _, test := range pageTestScripts(t) {
-		name := filepath.Base(test)
-		files := slices.Clone(decls)
-		if strings.HasPrefix(name, "live-") {
-			files = append(files, livePreludeSources...)
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if out, err := typeCheck(tsc, append(files, test)); err != nil {
-				t.Errorf("tsc on %s: %v\n%s", name, err, out)
-			}
-		})
-	}
-}
-
-// TestTheLiveChecksTypeCheck compiles every TypeScript check of testdata/,
-// the prelude among them, in strict mode against the page's declarations
-// and the shared testkit, even where no browser runs them.
-func TestTheLiveChecksTypeCheck(t *testing.T) {
-	t.Parallel()
-	if js := checkts.CompileChecks(t, "testdata"); !strings.Contains(js, "fakeSearch") {
-		t.Error("the checks of testdata compiled to no fake server")
-	}
-}
-
-// pageTestScripts are the scripts the page's browser tests put on it: every
-// testdata/*.js. The website's scripts and their tests are TypeScript, which
-// sitegen/sitetest checks.
-func pageTestScripts(t *testing.T) []string {
-	t.Helper()
-	all, err := filepath.Glob("testdata/*.js")
+	// The checks the browser tests put on a page are strict TypeScript,
+	// which TestTheLiveChecksTypeCheck compiles: none is JavaScript.
+	js, err := filepath.Glob("testdata/*.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return all
+	if len(js) > 0 {
+		t.Errorf("testdata holds checks in JavaScript, %v: write each as strict TypeScript in %s", js, checksDir)
+	}
 }
 
 // declarations are the files that declare what a test script may call:
@@ -326,11 +295,6 @@ func declarations(t *testing.T, tsc string) []string {
 	t.Helper()
 	return emitDeclarations(t, tsc)
 }
-
-// livePreludeSources are the TypeScript of the fake server a live check
-// runs after, which declares what it puts on window and the helpers it
-// gives the check.
-var livePreludeSources = []string{"testdata/live-search.ts", "testdata/live-prelude.ts"}
 
 // emitDeclarations has tsc build the Expert page's TypeScript as
 // declarations alone, in a temporary folder, with the paths the files have
@@ -472,39 +436,60 @@ func typeCheck(tsc string, files []string) ([]byte, error) {
 	return exec.Command(tsc, args...).CombinedOutput()
 }
 
-func TestPageInTheBrowser(t *testing.T) {
-	browsertest.Chromium(t)
-	t.Parallel()
-	script, err := os.ReadFile("testdata/page.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+// pageChecked writes the folder page and the file page with the check
+// testdata/checks/<check> first in their heads, and answers their files.
+func pageChecked(t *testing.T, check string) (folder, file string) {
+	t.Helper()
+	script := testScript(t, check)
 	dir := t.TempDir()
-	fixture := func(name, page string) string {
-		file := filepath.Join(dir, name)
-		page = strings.Replace(page, "<head>", "<head><script>"+string(script)+"</script>", 1)
-		if err := os.WriteFile(file, []byte(page), 0o600); err != nil {
+	write := func(name, page string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(strings.Replace(page, "<head>", "<head>"+script, 1)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return file
+		return path
 	}
-	folder, file := fixture("folder.html", folderPage(t)), fixture("file.html", filePage(t))
+	return write("folder.html", folderPage(t)), write("file.html", filePage(t))
+}
+
+// The page render writes, of a folder and of one looprail, draws no graph
+// and finds its elements by their data-el; its chooser lists and searches
+// the looprails, its Line opens a stop, a brief and a looprail step in
+// place or inside, its addresses open the Line or a step's details beside
+// the list of the steps, which the filter and j walk, and its Theme dialog
+// shows and saves each choice, as testdata/checks/page.ts checks, in jsdom
+// at a phone's width and a desktop's.
+func TestPageInTheBrowser(t *testing.T) {
+	folder, file := pageChecked(t, "page.ts")
+	t.Run("folder", func(t *testing.T) { liveComponent(t, folder, "", 390, 1440) })
+	t.Run("file", func(t *testing.T) { liveComponent(t, file, "?page=file", 390, 1440) })
+}
+
+// What only a layout shows of the folder's page,
+// testdata/checks/page-layout.ts checks in Chromium, at a phone's width
+// and a desktop's: the colours the look gives, the return paths in lanes
+// that do not cross, the panel of a looprail opened in place, the list of
+// the steps beside the details or over them, and the look chosen in the
+// Theme dialog applying before a fresh copy of the page paints.
+func TestPageLayoutInTheBrowser(t *testing.T) {
+	browsertest.Chromium(t)
+	t.Parallel()
+	folder, _ := pageChecked(t, "page-layout.ts")
 	for _, size := range []string{"390,844", "1440,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
 			browse(t, size, "file://"+folder)
-			browse(t, size, "file://"+file+"?page=file")
 		})
 	}
 }
 
-// The Line view draws the on_fail paths testdata/page.js does not meet: a gate that
+// The Line view draws the on_fail paths testdata/checks/page.ts does not meet: a gate that
 // sends its rejection on to a later step, and gates and on_fail steps
 // around and inside a split.
 func TestLineReturnPaths(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	script := checkts.Script(checkts.CompileChecks(t, "testdata", "returns.ts"))
+	script := testScript(t, "returns.ts")
 	dir := t.TempDir()
 	for _, name := range []string{"ahead", "lanes"} {
 		t.Run(name, func(t *testing.T) {
@@ -530,7 +515,7 @@ func TestLineReturnPaths(t *testing.T) {
 func TestLineSplits(t *testing.T) {
 	browsertest.Chromium(t)
 	t.Parallel()
-	script := checkts.Script(checkts.CompileChecks(t, "testdata", "splits.ts"))
+	script := testScript(t, "splits.ts")
 	page, err := HTML(loadFixture(t, "forks.toml"))
 	if err != nil {
 		t.Fatal(err)

@@ -12,24 +12,24 @@ import (
 // testkit's tick(40).
 var fixedSleep = regexp.MustCompile(`setTimeout\([^,]+,\s*[0-9]+\s*\)|\btick\(\s*[0-9]+\s*\)`)
 
-// The live page's scenarios wait on what a step causes, with until, never
-// with a fixed sleep, which fails on a loaded machine and hides a wait that
-// waits for nothing. Only testdata/live-prelude.ts holds timers with a
-// literal delay: until's poll and the requestAnimationFrame stub.
+// The live page's checks, in strict TypeScript, wait on what a step
+// causes, with until, never with a fixed sleep, which fails on a loaded
+// machine and hides a wait that waits for nothing. Only
+// testdata/checks/live-prelude.ts holds timers with a literal delay:
+// until's poll and the requestAnimationFrame stub, which page.ts,
+// page-layout.ts, setup.ts, returns.ts and splits.ts hold too, for the
+// static pages, which carry no prelude.
 func TestLiveScenariosUseNoFixedSleep(t *testing.T) {
-	var files []string
-	for _, ext := range []string{"js", "ts"} {
-		found, err := filepath.Glob(filepath.Join("testdata", "live-*."+ext))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, found...)
+	files, err := filepath.Glob(filepath.Join(checksDir, "*.ts"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(files) < 2 {
 		t.Fatalf("found %d live scenarios in testdata", len(files))
 	}
 	for _, f := range files {
-		if filepath.Base(f) == "live-prelude.ts" {
+		switch filepath.Base(f) {
+		case "live-prelude.ts", "page.ts", "page-layout.ts", "setup.ts", "returns.ts", "splits.ts":
 			continue
 		}
 		src, err := os.ReadFile(f)
@@ -41,14 +41,4 @@ func TestLiveScenariosUseNoFixedSleep(t *testing.T) {
 			t.Errorf("%s:%d: %s is a fixed sleep; wait with until on what the step causes", f, line, src[at[0]:at[1]])
 		}
 	}
-}
-
-// A wait step that waits shows the condition it waits on and its facts on
-// the Line view and in its details, with its settings; only a wait on
-// until.signal offers Release… and Fail…, which ask first and say what
-// became of the signal, as testdata/live-wait.js checks on
-// testdata/looprails/waits.toml.
-func TestLiveWaits(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "waits.toml", "live-wait.js")
 }

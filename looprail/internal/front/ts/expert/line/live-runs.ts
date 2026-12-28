@@ -22,7 +22,7 @@ namespace looprail.runs {
     if (!hasLine || !hasRoot) return;
     const line: LooprailLine = hasLine;
     const root: Element = hasRoot;
-    const E = looprail.escape.esc;
+    const el = looprail.dom.el;
     const MARK: Record<string, string> = { passed: '✓', failed: '✗', skipped: '–' };
     const data = looprail.dom.data;
 
@@ -83,38 +83,34 @@ namespace looprail.runs {
 
     // switcher is the switch of the runs of v, and a note of the runs the
     // server heard start that a send-back cut short, by their numbers.
-    function switcher(v: LooprailStepView, chosen: number | null): string {
+    function switcher(v: LooprailStepView, chosen: number | null): HTMLElement[] {
       const r = M.runs(v);
       const cut = v.cut || [];
       const note = cut.length
-        ? '<p class="rl-run-note">' + (cut.length === 1 ? 'Run ' + E(cut[0]) + ' is not kept: it was' : 'Runs ' + E(and(cut)) + ' are not kept: they were') + ' cut short when the run went back.</p>'
-        : '';
-      if (!r.length) return note;
-      let h = '<div class="rl-runs" role="group" aria-label="Runs of ' + E(v.name) + '">';
+        ? el('p', { class: 'rl-run-note' }, (cut.length === 1 ? 'Run ' + cut[0] + ' is not kept: it was' : 'Runs ' + and(cut) + ' are not kept: they were') + ' cut short when the run went back.')
+        : null;
+      if (!r.length) return note ? [note] : [];
+      const group = el('div', { class: 'rl-runs', attrs: { role: 'group', 'aria-label': 'Runs of ' + (v.name ?? '') } });
       r.forEach((x, i) => {
-        if (i === 1 && v.dropped) h += '<span class="rl-run-gap" title="The server keeps a step\'s first run and its latest only">' + E(v.dropped) + ' not kept</span>';
+        if (i === 1 && v.dropped) group.append(el('span', { class: 'rl-run-gap', title: "The server keeps a step's first run and its latest only" }, v.dropped + ' not kept'));
         const on = x.sel === chosen;
         // The server sends every run with its status.
         const st = x.status ?? '';
-        h +=
-          '<button type="button" class="rl-run st-' +
-          E(st) +
-          (on ? ' is-on' : '') +
-          '" data-run="' +
-          (x.sel === null ? '' : x.sel) +
-          '" aria-pressed="' +
-          on +
-          '" title="' +
-          E(cap(M.said(x))) +
-          ', ' +
-          E(L.says(st)) +
-          (x.sel === null ? ', the latest' : '') +
-          '">' +
-          E(M.said(x)) +
-          (MARK[st] ? ' ' + MARK[st] : st === 'running' ? ' …' : '') +
-          '</button>';
+        group.append(
+          el(
+            'button',
+            {
+              type: 'button',
+              class: ['rl-run', 'st-' + st, on && 'is-on'],
+              dataset: { run: x.sel === null ? '' : x.sel },
+              attrs: { 'aria-pressed': String(on) },
+              title: cap(M.said(x)) + ', ' + L.says(st) + (x.sel === null ? ', the latest' : ''),
+            },
+            M.said(x) + (MARK[st] ? ' ' + MARK[st] : st === 'running' ? ' …' : ''),
+          ),
+        );
       });
-      return h + '</div>' + note;
+      return note ? [group, note] : [group];
     }
 
     function was(it: HTMLElement, v: LooprailStepView, chosen: number | null, s: LooprailDesignStep): void {
@@ -184,9 +180,12 @@ namespace looprail.runs {
         }
         const pick = chosen === undefined ? null : chosen;
         const w = why(x, s);
-        const html = (v ? switcher(v, pick) : '') + (w ? '<p class="rl-why">' + E(w) + '</p>' : '');
+        const parts = (v ? switcher(v, pick) : []).concat(w ? [el('p', { class: 'rl-why' }, w)] : []);
+        // sig is what the box shows, written out, so a paint that shows
+        // the same leaves it as it is.
+        const sig = parts.map((p) => p.outerHTML).join('');
         let box = tx.querySelector<HTMLElement>(':scope > .rl-runbox');
-        if (!html) {
+        if (!sig) {
           if (box) {
             box.remove();
             redraw = true;
@@ -198,9 +197,9 @@ namespace looprail.runs {
             box.dataset.el = 'run-switcher';
             tx.querySelector('.rl-l1')!.after(box);
           }
-          if (box.dataset.sig !== html) {
-            box.dataset.sig = html;
-            looprail.markup.put(box, html);
+          if (box.dataset.sig !== sig) {
+            box.dataset.sig = sig;
+            box.replaceChildren(...parts);
             redraw = true;
           }
         }

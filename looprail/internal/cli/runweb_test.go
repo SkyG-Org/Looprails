@@ -518,7 +518,7 @@ func TestWebServesAWaitingRun(t *testing.T) {
 		}
 		page, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if !bytes.Contains(page, []byte(`class="runchips"`)) || !bytes.Contains(page, []byte(`chip('checkpoint', 'the checkpoint')`)) {
+		if !bytes.Contains(page, []byte(`class: 'runchips'`)) || !bytes.Contains(page, []byte(`chip('checkpoint', 'the checkpoint')`)) {
 			t.Errorf("the page has no chips for the run folder and checkpoint")
 		}
 		if !bytes.Contains(page, []byte("Served by looprail run --web from")) || !bytes.Contains(page, []byte(`id="theme-open"`)) {

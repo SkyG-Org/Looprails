@@ -73,101 +73,109 @@ namespace looprail.kit {
 
   const { esc } = looprail.escape;
 
-  // Shape is a part of the picture of a kind: its SVG tag and attributes,
-  // in order.
-  export type Shape = readonly [string, Readonly<Record<string, string>>];
+  // A Shape is one SVG element of a picture: its tag, its attributes in
+  // the order written, and what it holds. mini, icon and defs write their
+  // shapes as markup, every attribute escaped, and miniEl, iconEl and
+  // defsEl build the same shapes as nodes, with looprail.dom.svg, so both
+  // draw one picture.
+  type Shape = [keyof SVGElementTagNameMap, Record<string, string>, ...Shape[]];
 
-  // shapes is the picture of the kind, its fill the kind's colour.
-  function shapes(kind: string): Shape[] {
+  // markup is s as markup: each attribute escaped, each child after it.
+  function markup(s: Shape): string {
+    const [tag, attrs, ...kids] = s;
+    const a = Object.entries(attrs)
+      .map(([n, v]) => ' ' + n + '="' + esc(v) + '"')
+      .join('');
+    return kids.length ? '<' + tag + a + '>' + kids.map(markup).join('') + '</' + tag + '>' : tag === 'svg' ? '<svg' + a + '></svg>' : '<' + tag + a + '/>';
+  }
+
+  // node is s as an SVG element.
+  function node(s: Shape): SVGElement {
+    const [tag, attrs, ...kids] = s;
+    return looprail.dom.svg(tag, attrs, kids.map(node));
+  }
+
+  // miniShape is the picture mini draws of kind, px wide and high.
+  function miniShape(kind: string, px?: number): Shape {
     const f = 'var(--f-' + kind + ')';
+    let g: Shape[];
     if (kind === 'agent')
-      return [
+      g = [
         ['rect', { x: '3', y: '3', width: '26', height: '26', rx: '4', fill: f }],
         ['path', { d: 'M5 3H27Q29 3 29 5V10L3 7V5Q3 3 5 3z', fill: 'var(--f-cap)' }],
         ['circle', { cx: '20', cy: '20', r: '5', fill: 'var(--f-eye)' }],
         ['circle', { cx: '19.2', cy: '20.8', r: '2.1', fill: 'var(--f-pupil)' }],
       ];
-    if (kind === 'shell-gate' || kind === 'script-gate')
-      return [
-        [
-          'path',
-          {
-            d: 'M6 3H26Q29 3 29 6V16C29 23 21 26 16 29C11 26 3 23 3 16V6Q3 3 6 3z',
-            fill: f,
-            stroke: 'color-mix(in srgb, ' + f + ' 55%, var(--ink))',
-            'stroke-width': '1.5',
-            'stroke-linejoin': 'round',
-          },
-        ],
+    else if (kind === 'shell-gate' || kind === 'script-gate')
+      g = [
+        ['path', { d: 'M6 3H26Q29 3 29 6V16C29 23 21 26 16 29C11 26 3 23 3 16V6Q3 3 6 3z', fill: f, stroke: 'color-mix(in srgb, ' + f + ' 55%, var(--ink))', 'stroke-width': '1.5', 'stroke-linejoin': 'round' }],
         ['path', { d: 'M11 14.5l3.5 3.5 6.5-7', fill: 'none', stroke: 'var(--ink)', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
       ];
-    if (kind === 'inputs')
-      return [
+    else if (kind === 'inputs')
+      g = [
         ['rect', { x: '8', y: '2', width: '16', height: '26', rx: '3', fill: f }],
         ['rect', { x: '11', y: '6', width: '10', height: '7', rx: '1.5', fill: 'var(--ink)', opacity: '.16' }],
         ['rect', { x: '11', y: '17', width: '10', height: '8', rx: '1.5', fill: 'var(--ink)', opacity: '.16' }],
         ['circle', { cx: '21', cy: '15', r: '1.7', fill: 'var(--f-knob)', stroke: 'var(--ink)', 'stroke-width': '.8' }],
         ['rect', { x: '5', y: '28', width: '22', height: '2.5', rx: '1.25', fill: 'var(--wheel)' }],
       ];
-    if (kind === 'looprail')
-      return [
-        [
-          'rect',
-          {
-            x: '3',
-            y: '6',
-            width: '26',
-            height: '20',
-            rx: '9',
-            fill: 'color-mix(in srgb, ' + f + ' 16%, var(--panel))',
-            stroke: f,
-            'stroke-width': '2',
-            'stroke-dasharray': '2.5 4.5',
-            'stroke-linecap': 'round',
-          },
-        ],
+    else if (kind === 'looprail')
+      g = [
+        ['rect', { x: '3', y: '6', width: '26', height: '20', rx: '9', fill: 'color-mix(in srgb, ' + f + ' 16%, var(--panel))', stroke: f, 'stroke-width': '2', 'stroke-dasharray': '2.5 4.5', 'stroke-linecap': 'round' }],
         ['use', { class: 'ic', href: '#icon-looprail', x: '9', y: '9', width: '14', height: '14' }],
       ];
-    return [
-      ['rect', { x: '2', y: '7', width: '28', height: '18', rx: '9', fill: f }],
-      ['use', { class: 'ic', href: '#icon-' + kind, x: '9', y: '9', width: '14', height: '14' }],
+    else
+      g = [
+        ['rect', { x: '2', y: '7', width: '28', height: '18', rx: '9', fill: f }],
+        ['use', { class: 'ic', href: '#icon-' + kind, x: '9', y: '9', width: '14', height: '14' }],
+      ];
+    const side = String(px || 28);
+    return ['svg', { class: 'mini k-' + kind, width: side, height: side, viewBox: '0 0 32 32', 'aria-hidden': 'true' }, ...g];
+  }
+
+  // iconShape is the line icon of kind.
+  function iconShape(kind: string): Shape {
+    return ['svg', { class: 'ic', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, ['use', { href: '#icon-' + kind }]];
+  }
+
+  // defsShape is the arrowheads of one <svg>, by prefix.
+  function defsShape(prefix: string): Shape {
+    const m = (id: string, cls: string): Shape => [
+      'marker',
+      { id: prefix + id, viewBox: '0 0 8 8', refX: '7', refY: '4', markerWidth: '7', markerHeight: '7', markerUnits: 'userSpaceOnUse', orient: 'auto' },
+      ['path', { class: 'arrow' + cls, d: 'M0 0L8 4L0 8z' }],
     ];
-  }
-
-  // frame is the attributes of the <svg> of a kind's picture.
-  function frame(kind: string, px?: number): Record<string, string> {
-    return { class: 'mini k-' + kind, width: String(px || 28), height: String(px || 28), viewBox: '0 0 32 32', 'aria-hidden': 'true' };
-  }
-
-  // picture is what mini draws, as data, for a script that builds the
-  // <svg> as elements: its attributes and its shapes, each set as it is.
-  export function picture(kind: string, px?: number): { svg: Record<string, string>; shapes: Shape[] } {
-    return { svg: frame(kind, px), shapes: shapes(kind) };
+    return ['defs', {}, m('-arrow', ''), m('-arrow-fail', ' fail'), m('-arrow-hot', ' hot')];
   }
 
   // mini is a small square picture of the kind, for lists, stops and chips,
-  // in HTML or SVG, px wide and high, 28 by default. The kind is escaped
-  // wherever it is written, its fill too.
+  // in HTML or SVG, px wide and high, 28 by default, as markup. The kind is
+  // escaped wherever it is written, its fill too. miniEl is the same
+  // picture as an element.
   export function mini(kind: string, px?: number): string {
-    const at = (a: Readonly<Record<string, string>>): string =>
-      Object.entries(a)
-        .map(([k, v]) => ' ' + k + '="' + esc(v) + '"')
-        .join('');
-    const p = picture(kind, px);
-    return '<svg' + at(p.svg) + '>' + p.shapes.map(([t, a]) => '<' + t + at(a) + '/>').join('') + '</svg>';
+    return markup(miniShape(kind, px));
+  }
+  export function miniEl(kind: string, px?: number): SVGElement {
+    return node(miniShape(kind, px));
   }
 
-  // icon is the kind's line icon as inline HTML, in its colour.
+  // icon is the kind's line icon as inline HTML, in its colour, and iconEl
+  // the same icon as an element.
   export function icon(kind: string): string {
-    return '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#icon-' + esc(kind) + '"/></svg>';
+    return markup(iconShape(kind));
+  }
+  export function iconEl(kind: string): SVGElement {
+    return node(iconShape(kind));
   }
 
   // defs is the arrowheads of one <svg>: url(#PREFIX-arrow),
-  // url(#PREFIX-arrow-fail) and url(#PREFIX-arrow-hot).
+  // url(#PREFIX-arrow-fail) and url(#PREFIX-arrow-hot), as markup, and
+  // defsEl the same as an element.
   export function defs(prefix: string): string {
-    const m = (id: string, cls: string): string =>
-      '<marker id="' + prefix + id + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path class="arrow' + cls + '" d="M0 0L8 4L0 8z"/></marker>';
-    return '<defs>' + m('-arrow', '') + m('-arrow-fail', ' fail') + m('-arrow-hot', ' hot') + '</defs>';
+    return markup(defsShape(prefix));
+  }
+  export function defsEl(prefix: string): SVGElement {
+    return node(defsShape(prefix));
   }
 
   // short is a path as the page shows it short: its last two parts after

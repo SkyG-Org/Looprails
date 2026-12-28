@@ -4,7 +4,7 @@
 // so they may read it as they load. It is looprail.answer:
 //
 //   el(tag, cls, words)   An element of the tag, with the classes cls and
-//                         the text words.
+//                         the text words, made by looprail.dom.
 //   buttons(key, base)    A maker of buttons, button(words, cls, how,
 //                         value), whose data-<key> says how it answers, with
 //                         data-value, and whose classes are base and cls.
@@ -70,9 +70,8 @@ namespace looprail.answer {
   export type Button = (words: string, cls: string, how?: string, value?: string | boolean) => HTMLButtonElement;
 
   export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, words?: string | null): HTMLElementTagNameMap[K] {
-    const e = document.createElement(tag);
+    const e = looprail.dom.el(tag, null, words);
     if (cls) e.className = cls;
-    if (words !== undefined && words !== null) e.textContent = words;
     return e;
   }
 
@@ -94,8 +93,23 @@ namespace looprail.answer {
     const x = buttons(key)('', cls, 'dismiss');
     x.title = title;
     x.append(el('span', 'lrq-xt', words));
-    x.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14"/></svg>');
+    x.append(cross());
     return x;
+  }
+
+  // cross is the close button's mark, an SVG of two strokes. looprail.dom
+  // builds HTML elements only, by their tag names, so the SVG is made in its
+  // namespace here, as the state view's marks are, until common/dom.ts
+  // builds SVG too; like el, it parses no markup.
+  function cross(): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const path = document.createElementNS(ns, 'path');
+    svg.setAttribute('viewBox', '0 0 18 18');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', 'M4 4l10 10M14 4L4 14');
+    svg.append(path);
+    return svg;
   }
 
   export function later(key: string, ro: boolean): HTMLButtonElement {

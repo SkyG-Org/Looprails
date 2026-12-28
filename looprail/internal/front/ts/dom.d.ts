@@ -27,12 +27,12 @@ export interface Case {
   tick(ms: number): Promise<void>;
 }
 
-// page runs html, a generated page, in a fresh window width wide, and run
-// against it.
-export function page(html: string, run: (c: Case) => unknown, width?: number, definition?: unknown): Promise<void>;
+// page runs html, a generated page, in a fresh window width wide, at
+// query in its address, and run against it.
+export function page(html: string, run: (c: Case) => unknown, width?: number, definition?: unknown, query?: string): Promise<void>;
 
-// live runs the fixture file name as page does.
-export function live(name: string, run: (c: Case) => unknown, width?: number): Promise<void>;
+// live runs the fixture file name, at query when given, as page does.
+export function live(name: string, run: (c: Case) => unknown, width?: number, query?: string): Promise<void>;
 
 // fixtures are what the Go test drew, by name.
 export const fixtures: Record<string, unknown>;

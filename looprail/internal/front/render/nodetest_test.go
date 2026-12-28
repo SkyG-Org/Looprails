@@ -112,23 +112,29 @@ func TestLiveComponents(t *testing.T) {
 	fixtures := map[string]string{}
 	fixtures["ship"] = liveFile(t, "ship.toml")
 	fixtures["served"] = servedFile(t, "ship.toml")
-	fixtures["state"] = liveFile(t, "state.toml", "live-state-run.js")
+	fixtures["state"] = liveFile(t, "state.toml", "live-state-run.ts")
+	fixtures["waits"] = liveFile(t, "waits.toml")
+	fixtures["undesigned"] = undesignedFile(t, "ship.toml")
 	// notes is the live page of rows.toml, for the margin notes, and opctl
 	// the Expert page run --web serves for ship.toml, for its Ask Operator
 	// control.
 	fixtures["notes"] = liveFile(t, "rows.toml")
 	fixtures["opctl"] = servedFile(t, "ship.toml")
-	for name, c := range map[string]struct{ fixture, script string }{
-		"core":          {"ship.toml", "live-core.js"},
-		"records":       {"rows.toml", "live-records.js"},
-		"state-history": {"state.toml", "live-state-history.js"},
-		"keys":          {"rows.toml", "live-keys.ts"},
-		"trail":         {"rows.toml", "live-trail.ts"},
-		"flat":          {"rows.toml", "live-flat.ts"},
-		"link":          {"rows.toml", "live-link.ts"},
-	} {
-		fixtures[name] = liveFile(t, c.fixture, c.script)
+	for name, script := range map[string]string{"keys": "live-keys.ts", "trail": "live-trail.ts", "flat": "live-flat.ts", "link": "live-link.ts"} {
+		fixtures[name] = liveFile(t, "rows.toml", script)
 	}
 	t.Parallel()
 	browsertest.Components(t, "../ts", "expert/*", fixtures)
+}
+
+// undesignedFile is liveFile for a run that sends its design only once a
+// case sends it, as a run that offers to update its files does: the
+// prelude holds the design as window.heldDesign, and sends none.
+func undesignedFile(t *testing.T, fixture string) string {
+	t.Helper()
+	page, err := Live("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeLivePage(t, page, fixture, true, nil)
 }

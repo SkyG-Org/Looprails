@@ -111,14 +111,16 @@ func TestStaticPageIsNotLive(t *testing.T) {
 	}
 }
 
-// liveFixture is what a live page's test hands testdata/live-prelude.ts, in
+// liveFixture is what a live page's test hands testdata/checks/live-prelude.ts, in
 // <meta name="looprail-test-live">, as its LiveFixture: the design the
 // runner sends, the text of the briefs it names, the views part of a run
-// that keeps state, and whether a reduction replays its Chromium checks.
+// that keeps state, whether the prelude keeps the design back, and whether
+// a reduction replays its Chromium checks.
 type liveFixture struct {
 	Design any               `json:"design,omitempty"`
 	Briefs map[string]string `json:"briefs,omitempty"`
 	Views  string            `json:"views,omitempty"`
+	Held   bool              `json:"held,omitempty"`
 	Replay bool              `json:"replay,omitempty"`
 }
 
@@ -134,31 +136,26 @@ func liveMeta(t *testing.T, fixture any) string {
 }
 
 // livePrelude is the fake server a live check runs after, as one script
-// element: the testkit, testdata/live-search.ts and testdata/live-prelude.ts,
+// element: the testkit and checksDir's live-search.ts and live-prelude.ts,
 // compiled.
 func livePrelude(t *testing.T) string {
 	t.Helper()
-	return checkts.Script(checkts.CompileChecks(t, "testdata", "live-search.ts", "live-prelude.ts"))
+	return checkts.Script(checkts.CompileChecks(t, checksDir, "live-search.ts", "live-prelude.ts"))
 }
 
-// liveCheck is the script element of the check name of testdata, which runs
-// after livePrelude: strict TypeScript, compiled against the page's
-// declarations and the testkit, or a scenario still in JavaScript.
+// liveCheck is the script element of the check name of checksDir, which
+// runs after livePrelude: strict TypeScript, compiled against the page's
+// declarations and the testkit the prelude carries.
 func liveCheck(t *testing.T, name string) string {
 	t.Helper()
-	if strings.HasSuffix(name, ".ts") {
-		return checkts.Script(checkts.Compiled(t, "testdata", name))
-	}
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return checkts.Script(string(b))
+	return checkts.Script(checkts.Compiled(t, checksDir, name))
 }
 
 // liveFile writes the live page with the design the runner sends for
 // fixture, the text of the briefs it names, the prelude that fakes the
-// server and then each of scripts from testdata, and answers its path.
+// server and then each of scripts: a .js from testdata, or a check in
+// strict TypeScript from testdata/checks, compiled with the shared
+// testkit. It answers its path.
 func liveFile(t *testing.T, fixture string, scripts ...string) string {
 	t.Helper()
 	page, err := Live("")
@@ -183,6 +180,13 @@ func servedFile(t *testing.T, fixture string, scripts ...string) string {
 // livePageFile writes page, a live page, as liveFile does.
 func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) string {
 	t.Helper()
+	return writeLivePage(t, page, fixture, false, scripts)
+}
+
+// writeLivePage writes page as livePageFile does, and with held the
+// prelude keeps the design back for the case to send, as undesignedFile's.
+func writeLivePage(t *testing.T, page []byte, fixture string, held bool, scripts []string) string {
+	t.Helper()
 	ds := design.Of(loadFixture(t, fixture), fixtures)
 	briefs := map[string]string{}
 	for _, s := range ds.Steps {
@@ -206,7 +210,7 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 		replay = replay || browsertest.Replay(strings.TrimPrefix(strings.TrimSuffix(name, filepath.Ext(name)), "live-"))
 	}
 	var head strings.Builder
-	head.WriteString(liveMeta(t, liveFixture{Design: ds, Briefs: briefs, Views: string(views), Replay: replay}))
+	head.WriteString(liveMeta(t, liveFixture{Design: ds, Briefs: briefs, Views: string(views), Held: held, Replay: replay}))
 	head.WriteString(livePrelude(t))
 	for _, name := range scripts {
 		head.WriteString(liveCheck(t, name))
@@ -216,6 +220,36 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 		t.Fatal(err)
 	}
 	return file
+}
+
+// checksDir holds the strict TypeScript checks the page's tests put on it,
+// on the shared testkit, ts/testkit, after its live-prelude.ts on a
+// live page, whether they run in jsdom or in Chromium.
+// internal/browsertest compiles them once per test binary.
+const checksDir = "testdata/checks"
+
+// testScript is the script element of the check name of checksDir, with
+// the testkit before it, for a page that carries no prelude, as a static
+// page.
+func testScript(t *testing.T, name string) string {
+	t.Helper()
+	return checkts.Script(checkts.CompileChecks(t, checksDir, name))
+}
+
+// liveComponent runs file, a page with the checks of a scenario in its
+// head, in a jsdom window of Node at each of widths, 1440 with none, with
+// query in its address, as ts/expert/core/scenario/scenario.component.ts
+// does: the scenario passes once it marks the body data-test="passed",
+// and fails on a page error, data-failure, or after a minute of the
+// page's clock. A scenario that measures no layout runs here and not in
+// Chromium.
+func liveComponent(t *testing.T, file, query string, widths ...int) {
+	t.Helper()
+	if len(widths) == 0 {
+		widths = []int{1440}
+	}
+	t.Parallel()
+	browsertest.Components(t, "../ts", "expert/core/scenario", map[string]any{"scenario": file, "query": query, "widths": widths})
 }
 
 // liveScenario draws the live page of fixture, as liveFile does, with
@@ -237,9 +271,10 @@ func browserTest(t *testing.T) {
 	t.Parallel()
 }
 
+// The live page holds and shows the run as it goes, as
+// testdata/checks/live-core.ts checks, in jsdom.
 func TestLiveCore(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-core.js")
+	liveComponent(t, liveFile(t, "ship.toml", "live-core.ts"), "")
 }
 
 // The header of a busy run: the meters, saturated first and the idle
@@ -364,10 +399,9 @@ func TestLiveServedHeaderStaysWhileAModalScrolls(t *testing.T) {
 }
 
 // Every element of the web inventory on the live page is found by its
-// data-el, as testdata/live-elements.js checks.
+// data-el, as testdata/checks/live-elements.ts checks, in jsdom.
 func TestLiveElementsAreFoundByTheirName(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "rows.toml", "live-elements.js")
+	liveComponent(t, liveFile(t, "rows.toml", "live-elements.ts"), "")
 }
 
 // The Outputs modal of a run that is over, at a phone's size and a

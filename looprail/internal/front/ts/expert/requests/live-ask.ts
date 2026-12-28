@@ -34,8 +34,11 @@
 // open. What was picked or typed, and the errors that show, stay by
 // request id while the page is open: across a close, a reopen and a redraw.
 // Every answer goes through looprail.answer.send, every file through
-// looprail.live.upload, and clicks bind by delegation on document. It is
-// looprail.ask:
+// looprail.live.upload, and clicks bind by delegation on document. What it
+// decides with no page under it, the options under their groups, what a
+// form's field gives and the answer each kind posts, is live-ask-model.js's,
+// which loads before it. It builds its elements with looprail.dom, through
+// looprail.answer.el. It is looprail.ask:
 //
 //   is(r)          Whether r is a typed question, an agent's or a human
 //                  step's, to answer on this page.
@@ -59,23 +62,10 @@ namespace looprail.ask {
     err: HTMLElement;
   }
 
-  // FormValue is a form field's value as the answer gives it: a grid's
-  // list, true or false, or the text typed, which the server reads by the
-  // field's type.
-  type FormValue = unknown[] | boolean | string;
-
-  // The answers, in the shape of the question's kind, as serveAnswer in
-  // web/ask.go reads them: the text of a text question or the id of a
-  // choice, true or false for confirm, the ids picked for multi_choice, the
-  // values of a form by field, the operator's proposal with its note, or
-  // the action decline, which leaves the question to the agent.
-  type TextAnswer = { values: string };
-  type ConfirmAnswer = { values: boolean };
-  type MultiAnswer = { values: string[] };
-  type FormAnswer = { values: Record<string, FormValue> };
-  type ProposalAnswer = { values: unknown; text?: string };
-  type Decline = { action: 'decline' };
-  type Answer = TextAnswer | ConfirmAnswer | MultiAnswer | FormAnswer | ProposalAnswer | Decline;
+  type FormValue = looprail.askModel.FormValue;
+  type Answer = looprail.askModel.Answer;
+  const M = looprail.askModel;
+  const { agents, kindOf, given, optionWords } = M;
 
   // Entered is what a control holds, to draw it again as it was: the text
   // or the id picked, the ids checked, or a form's text and grids by field.
@@ -109,21 +99,7 @@ namespace looprail.ask {
   }
 
   export function is(r: LooprailRequestView | null | undefined): boolean {
-    return !!r && r.kind === 'question' && !r.failure && (r.source === 'agent' || !!r.question_kind) && !r.elsewhere;
-  }
-  // agents tells whether r is a step's agent's question, which alone takes
-  // files and decline; a human step's takes its value alone.
-  function agents(r: LooprailRequestView): boolean {
-    return r.source === 'agent';
-  }
-  function kindOf(r: LooprailRequestView): string {
-    return r.question_kind || 'text';
-  }
-  function given(v: unknown): boolean {
-    return v !== undefined && v !== null;
-  }
-  function optionWords(o: { id: string; label?: string }): string {
-    return o.label || o.id;
+    return M.is(r);
   }
   function keptOf(id: string): Kept {
     if (!kept[id]) kept[id] = { entered: null, errors: null, msg: '' };
@@ -138,53 +114,29 @@ namespace looprail.ask {
     return looprail.markdown.container(typeof r.prompt === 'string' && r.prompt ? r.prompt : r.ask || '', { cls: 'lra-prompt' });
   }
 
-  function size(n: number | undefined): string {
-    if (!(n !== undefined && n > 0)) return '';
-    if (n < 1024) return n + ' B';
-    if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
-    return (n / 1024 / 1024).toFixed(1) + ' MB';
-  }
-
-  function attachmentURL(r: LooprailRequestView, i: number): string {
-    return 'content?' + new URLSearchParams({ of: 'attachment', id: r.id, index: String(i) }).toString();
-  }
-
   // files lists the files the question shows: an image previewed, each a
   // link that downloads it.
   function files(r: LooprailRequestView): HTMLElement {
     const list = el('ul', 'lra-files');
-    list.setAttribute('aria-label', agents(r) ? 'Files the agent shows' : 'Files the question shows');
+    list.setAttribute('aria-label', M.filesLabel(r));
     (r.attachments || []).forEach((a, i) => {
       const li = el('li', 'lra-file');
       const link = el('a', 'lra-flink', a.label || a.name || 'file ' + (i + 1));
-      link.href = attachmentURL(r, i);
+      link.href = M.attachmentURL(r, i);
       link.setAttribute('download', a.name || '');
       if (a.image) {
         const img = el('img', 'lra-preview');
-        img.src = attachmentURL(r, i);
+        img.src = M.attachmentURL(r, i);
         img.alt = a.label || a.name || '';
         img.loading = 'lazy';
         li.append(img);
       }
       li.append(link);
-      const about = [a.label && a.name ? a.name : '', a.type ? a.type.split(';')[0] : '', size(a.size)].filter(Boolean).join(' · ');
+      const about = M.about(a);
       if (about) li.append(el('span', 'lra-fabout', about));
       list.append(li);
     });
     return list;
-  }
-
-  // valueWords is a value of the question's kind as a person reads it.
-  function valueWords(r: LooprailRequestView, v: unknown): string {
-    const k = kindOf(r);
-    const label = (id: unknown): string => {
-      const o = (r.options || []).filter((x) => x.id === id)[0];
-      return o ? optionWords(o) : String(id);
-    };
-    if (k === 'confirm') return v === true ? 'Yes' : v === false ? 'No' : String(v);
-    if (k === 'choice') return label(v);
-    if (k === 'multi_choice') return Array.isArray(v) ? (v.length ? v.map(label).join(', ') : 'None of them') : String(v);
-    return typeof v === 'string' ? v : JSON.stringify(v);
   }
 
   // valueShown is the proposal's value v: in words, or, an object or a
@@ -193,23 +145,15 @@ namespace looprail.ask {
   // masked: its line, or a chip that opens it whole in the viewer.
   function valueShown(r: LooprailRequestView, v: unknown): HTMLElement {
     const k = kindOf(r);
-    if (v === null || typeof v !== 'object' || (k === 'multi_choice' && Array.isArray(v))) return el('p', 'lra-pvalue', valueWords(r, v));
+    if (v === null || typeof v !== 'object' || (k === 'multi_choice' && Array.isArray(v))) return el('p', 'lra-pvalue', M.valueWords(r, v));
     const box = el('div', 'lra-pvalue');
     box.append(looprail.json.valueEl(v, { label: "the operator's proposal" }));
     return box;
   }
 
-  // proposalBody is what Use this answer posts: the proposal's value, or
-  // its text for a text question with none, and its text beside a value.
-  function proposalBody(r: LooprailRequestView): ProposalAnswer {
-    const p = r.proposal || {};
-    if (given(p.value)) return p.text ? { values: p.value, text: p.text } : { values: p.value };
-    return { values: p.text || '' };
-  }
-
   function proposal(r: LooprailRequestView): HTMLElement | null {
     const p = r.proposal;
-    if (!p || (!given(p.value) && !p.text)) return null;
+    if (!p || !M.proposed(r)) return null;
     const box = el('section', 'lra-proposal');
     box.setAttribute('aria-label', 'The operator proposes an answer');
     box.append(el('p', 'lra-plead', "The run's operator proposes"), valueShown(r, given(p.value) ? p.value : p.text));
@@ -219,27 +163,6 @@ namespace looprail.ask {
     return box;
   }
 
-  // groupsOf are the options of r by group: those with none first, then
-  // each group in the order its first option comes.
-  function groupsOf(r: LooprailRequestView): { name: string; options: NonNullable<LooprailRequestView['options']> }[] {
-    const out: { name: string; options: NonNullable<LooprailRequestView['options']> }[] = [{ name: '', options: [] }];
-    for (const o of r.options || []) {
-      const name = o.group || '';
-      let g = out.find((x) => x.name === name);
-      if (!g) out.push((g = { name: name, options: [] }));
-      g.options.push(o);
-    }
-    return out.filter((g) => g.options.length);
-  }
-
-  // picks are the ids the control starts with checked: the default's, or
-  // else those of the options that start selected.
-  function picks(r: LooprailRequestView): unknown[] {
-    const def = r.default;
-    if (given(def)) return Array.isArray(def) ? def : [def];
-    return (r.options || []).filter((o) => o.selected).map((o) => o.id);
-  }
-
   // choiceList is a fieldset of radio buttons or checkboxes, one per option,
   // each group's under its heading, with the ids in picked checked.
   function choiceList(r: LooprailRequestView, type: 'radio' | 'checkbox', picked: unknown[]): HTMLElement {
@@ -247,7 +170,7 @@ namespace looprail.ask {
     const name = 'lra-' + ++seq;
     let n = 0;
     set.append(el('legend', 'lrq-label', type === 'radio' ? 'Pick one' : 'Pick any'));
-    for (const g of groupsOf(r)) {
+    for (const g of M.groupsOf(r)) {
       let holder: HTMLElement = set;
       if (g.name) {
         holder = el('fieldset', 'lra-group');
@@ -351,10 +274,7 @@ namespace looprail.ask {
     const input = x.input;
     if (x.grid) return x.grid.result().value;
     if (!isLine(input)) return undefined;
-    if (f.type === 'boolean') return input.value === 'true' ? true : input.value === 'false' ? false : undefined;
-    const v = input.value;
-    if (f.type !== 'string' && !v.trim()) return undefined;
-    return v === '' ? undefined : v;
+    return M.formValue(f, input.value);
   }
 
   // entered is what the control holds now, to draw it again as it was.
@@ -419,8 +339,7 @@ namespace looprail.ask {
     }
     c.fields = null;
     c.yes = c.no = null;
-    const sub = agents(r) ? 'Its agent asks, and the run waits for your answer.' : 'The step asks, and the run waits for your answer.';
-    v.head.append(looprail.requests.head(r, [el('code', '', nameOf(r)), ' asks'], [sub]));
+    v.head.append(looprail.requests.head(r, [el('code', '', nameOf(r)), ' asks'], [M.sub(r)]));
     v.body.append(prompt(r));
     if ((r.attachments || []).length) v.body.append(files(r));
     const p = proposal(r);
@@ -431,10 +350,10 @@ namespace looprail.ask {
       c.no = button('No', def === false ? 'primary' : '', 'confirm', false);
       acts.append(c.yes, c.no);
     } else if (k === 'choice') {
-      answer.append(choiceList(r, 'radio', picks(r)));
+      answer.append(choiceList(r, 'radio', M.picks(r)));
       acts.append(button('Send the answer', 'primary', 'submit'));
     } else if (k === 'multi_choice') {
-      answer.append(choiceList(r, 'checkbox', picks(r)));
+      answer.append(choiceList(r, 'checkbox', M.picks(r)));
       acts.append(button('Send the answer', 'primary', 'submit'));
     } else if (k === 'form') {
       const values = def && typeof def === 'object' ? def : {};
@@ -557,38 +476,25 @@ namespace looprail.ask {
     if (!body) return;
     if (k === 'choice') {
       const picked = body.querySelector<HTMLInputElement>('.lra-choices input:checked');
-      if (!picked && !given(r.default)) {
-        say(c, 'Pick an option first.');
-        return;
-      }
-      post(c, { values: picked ? picked.value : '' }, 'your answer');
+      const a = M.choiceAnswer(r, picked ? picked.value : null);
+      if ('error' in a) say(c, a.error);
+      else post(c, a.answer, 'your answer');
     } else if (k === 'multi_choice') {
       post(c, { values: checked(body.querySelector('.lra-choices') || body) }, 'your answer');
     } else if (k === 'form') {
-      const values: Record<string, FormValue> = {};
-      const errs: LooprailFieldError[] = [];
-      for (const x of c.fields || []) {
-        // A grid with a problem flagged sends nothing until it is fixed.
-        const n = x.grid ? x.grid.result().problems.length : 0;
-        const v = valueOf(x);
-        if (n) errs.push({ field: x.f.name, msg: n === 1 ? 'has a problem to fix, listed under it' : 'has ' + n + ' problems to fix, listed under it' });
-        else if (v !== undefined) values[x.f.name] = v;
-        else if (x.f.required) errs.push({ field: x.f.name, msg: 'is required' });
-      }
-      if (errs.length) {
-        showErrors(c, errs, true);
+      // A grid with a problem flagged sends nothing until it is fixed.
+      const a = M.formAnswer((c.fields || []).map((x) => ({ f: x.f, value: valueOf(x), problems: x.grid ? x.grid.result().problems.length : 0 })));
+      if ('errors' in a) {
+        showErrors(c, a.errors, true);
         return;
       }
       showErrors(c, [], false);
-      post(c, { values: values }, 'your answer');
+      post(c, a.answer, 'your answer');
     } else if (k === 'text') {
       const ta = body.querySelector<HTMLTextAreaElement>('textarea.lra-text');
-      const text = ta ? ta.value : '';
-      if (!text.trim() && !given(r.default)) {
-        say(c, agents(r) ? 'Write an answer first, or let the agent decide.' : 'Write an answer first.');
-        return;
-      }
-      post(c, { values: text }, 'your answer');
+      const a = M.textAnswer(r, ta ? ta.value : '');
+      if ('error' in a) say(c, a.error);
+      else post(c, a.answer, 'your answer');
     }
   }
 
@@ -621,7 +527,7 @@ namespace looprail.ask {
     input.value = '';
     if (!picked.length || c.busy) return;
     req.setBusy(c, true);
-    say(c, 'Sending ' + picked.length + (picked.length === 1 ? ' file…' : ' files…'));
+    say(c, M.sending(picked.length));
     const errors: string[] = [];
     void picked
       .reduce(
@@ -643,16 +549,10 @@ namespace looprail.ask {
       });
   }
 
-  // shape says what the parts draw, so taking the request again with the
-  // same shape keeps the controls as they are.
-  function shape(r: LooprailRequestView): string {
-    return JSON.stringify([r.prompt, r.ask, r.step, r.item, r.question_kind, r.options, r.form, r.default, r.attachments]);
-  }
-
   export function update(c: Asked, r: LooprailRequestView): void {
     const before = c.r;
     c.r = r;
-    if (shape(before) !== shape(r)) {
+    if (M.shape(before) !== M.shape(r)) {
       keptOf(r.id).entered = entered(c);
       fill(c);
       if (c.busy && c.shows() && c.modal) c.modal.busy(true);
@@ -692,7 +592,7 @@ namespace looprail.ask {
     const how = b.dataset.lra;
     if (how === 'confirm') post(c, { values: b.dataset.value === 'true' }, b.textContent || '');
     else if (how === 'decline') post(c, { action: 'decline' }, 'Let the agent decide');
-    else if (how === 'proposal') post(c, proposalBody(c.r), "the operator's answer");
+    else if (how === 'proposal') post(c, M.proposalBody(c.r), "the operator's answer");
     else if (how === 'submit') submit(c);
   }
 

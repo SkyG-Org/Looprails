@@ -563,7 +563,7 @@ func statusFixture(t *testing.T, url, sub string, snap, states map[string]any) s
 	// The prelude reads the recorded run off its <meta>, and fakes the
 	// server; each check brings the testkit after it.
 	setup := `<meta name="looprail-test-live" content="` + html.EscapeString(string(fed)) + `">`
-	prelude := checkts.Script(checkts.Compiled(t, "../front/render/testdata", "live-search.ts", "live-prelude.ts"))
+	prelude := checkts.Script(checkts.Compiled(t, "../front/render/testdata/checks", "live-search.ts", "live-prelude.ts"))
 	return strings.Replace(page, "<head>", "<head>"+setup+prelude, 1)
 }
 
@@ -571,7 +571,14 @@ func statusCheck(t *testing.T, page, script string) string {
 	t.Helper()
 	var js string
 	if strings.HasSuffix(script, ".ts") {
-		js = checkts.CompileChecks(t, "testdata", script)
+		// A check with no folder is one of testdata's; one with a folder,
+		// such as render's testdata/checks, is compiled with the project
+		// of its folder.
+		dir, name := filepath.Split(script)
+		if dir == "" {
+			dir = "testdata"
+		}
+		js = checkts.CompileChecks(t, dir, name)
 	} else {
 		b, err := os.ReadFile(script)
 		if err != nil {

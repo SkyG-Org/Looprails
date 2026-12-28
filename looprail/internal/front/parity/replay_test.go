@@ -40,7 +40,7 @@ var factNames = []string{"run", "steps", "counts", "items", "children", "request
 // browser tests and live-parity.ts, compiled from checks.
 const (
 	fixtures = "testdata"
-	checks   = "../render/testdata"
+	checks   = "../render/testdata/checks"
 )
 
 // The size the TUI is drawn at: high enough that no pane cuts a row.

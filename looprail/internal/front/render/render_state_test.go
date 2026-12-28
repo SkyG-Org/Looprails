@@ -139,15 +139,14 @@ func stateFolder(t *testing.T) []byte {
 
 // The page of state.toml draws its chips, Its state buttons and State view
 // as the live page draws them for a run that changed none of its state, as
-// testdata/live-state-render.js checks on both, and on a folder that
-// holds it.
+// testdata/checks/live-state-render.ts checks on both, and on a folder that
+// holds it, in jsdom at a phone's width and a desktop's.
 func TestThePageDrawsTheStateAsTheLivePage(t *testing.T) {
-	browserTest(t)
 	file, err := HTML(loadFixture(t, "state.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := livePrelude(t) + liveCheck(t, "live-state-render.js")
+	head := livePrelude(t) + liveCheck(t, "live-state-render.ts")
 	dir := t.TempDir()
 	write := func(name string, page []byte) string {
 		path := filepath.Join(dir, name)
@@ -155,19 +154,16 @@ func TestThePageDrawsTheStateAsTheLivePage(t *testing.T) {
 		if err := os.WriteFile(path, page, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return "file://" + path
+		return path
 	}
-	pages := map[string]string{
-		"live":   "file://" + servedFile(t, "state.toml", "live-state-render.js"),
-		"file":   write("file.html", file),
-		"folder": write("folder.html", stateFolder(t)) + "?page=folder",
+	pages := []struct{ name, file, query string }{
+		{"live", servedFile(t, "state.toml", "live-state-render.ts"), ""},
+		{"file", write("file.html", file), ""},
+		{"folder", write("folder.html", stateFolder(t)), "?page=folder"},
 	}
-	for _, size := range []string{"390,844", "1440,1000"} {
-		for name, url := range pages {
-			t.Run(name+"-"+size, func(t *testing.T) {
-				t.Parallel()
-				browse(t, size, url)
-			})
-		}
+	for _, p := range pages {
+		t.Run(p.name, func(t *testing.T) {
+			liveComponent(t, p.file, p.query, 390, 1440)
+		})
 	}
 }

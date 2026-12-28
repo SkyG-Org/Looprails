@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const { Store, waitWords, waitLine, waitFacts, waitEnd, until } = load('common/format', 'expert/core/live').live;
+const { Store, waitWords, waitLine, waitFacts, waitEnd, until } = load('common/format', 'expert/core/live-format', 'expert/core/live').live;
 
 type Heard = {
   touched: Set<string>;
@@ -217,4 +217,8 @@ test('a snapshot replaces the views and hands on only the records it had not', (
   assert.equal(refs('steps.plan.outputs.plan'), 'p');
   assert.equal(refs('steps.plan.outputs.n'), '2');
   assert.equal(refs('steps.plan.outputs.missing'), undefined);
+  // A step with no outputs yet, and a reference the run has no value of,
+  // give nothing, which the brief marks.
+  assert.equal(refs('steps.code.outputs.x'), undefined);
+  assert.equal(refs('each.x'), undefined);
 });

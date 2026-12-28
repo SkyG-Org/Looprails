@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { loadWindow } from '../load.ts';
 
 const w = loadWindow('<!doctype html><body><div id="root"><p class="a">one</p><span class="a">two</span><svg class="a"></svg></div></body>', 'common/dom');
-const { el, frag, isRecord, asElement, asInput, target, closest, one, all, data, emit, on } = w.looprail.dom;
+const { el, frag, svg, isRecord, asElement, asInput, target, closest, one, all, data, emit, on } = w.looprail.dom;
 const root = w.document.getElementById('root')!;
 
 test('el sets the properties, classes, data, attributes and style it is given', () => {
@@ -55,6 +55,15 @@ test('frag holds its children in order, and leaves nothing behind once placed', 
   box.replaceChildren(f);
   assert.equal(box.innerHTML, 'a<b>b</b>c1');
   assert.equal(f.childNodes.length, 0);
+});
+
+test('svg makes SVG elements, its attributes in order and its text as text', () => {
+  const s = svg('svg', { class: 'ic', viewBox: '0 0 16 16', 'aria-hidden': true, hidden: false, gone: null, none: undefined }, svg('use', { href: '#icon-<x>' }), '<b>t</b>');
+  assert.equal(s.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.equal(s.firstElementChild?.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.equal(s.outerHTML, '<svg class="ic" viewBox="0 0 16 16" aria-hidden=""><use href="#icon-<x>"></use>&lt;b&gt;t&lt;/b&gt;</svg>');
+  assert.equal(s.firstElementChild?.getAttribute('href'), '#icon-<x>');
+  assert.equal(s.querySelector('b'), null);
 });
 
 test('isRecord is true for a plain object only', () => {

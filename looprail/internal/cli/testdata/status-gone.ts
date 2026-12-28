@@ -1,7 +1,7 @@
 // status-gone.ts feeds the live page status --web served for a run whose
 // looprail file was deleted the snapshot it gave, from window.statusFed,
 // and checks the page draws the run's Line and its Setup from the design
-// event. It runs after testdata/live-prelude.ts of the render package.
+// event. It runs after testdata/checks/live-prelude.ts of the render package.
 looprailTest.runCheck(async () => {
   const { $, $$, maybe, text, until } = looprailTest;
   const fed = window.statusFed;

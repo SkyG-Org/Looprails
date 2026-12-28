@@ -16,7 +16,7 @@ import (
 // ts/expert/shell/modal.component.ts's.
 func TestLiveModal(t *testing.T) {
 	browserTest(t)
-	liveScenarioWith(t, "state.toml", "live-state-run.js", "live-modal.ts")
+	liveScenarioWith(t, "state.toml", "live-state-run.ts", "live-modal.ts")
 }
 
 // modalTint is how modal.css tints a sheet's head: a part of its edge's

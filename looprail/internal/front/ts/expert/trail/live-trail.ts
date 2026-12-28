@@ -685,25 +685,9 @@ namespace looprail.trail {
   export function shape(kind: string | null | undefined, px?: number): string {
     return looprail.kit.mini(kind || 'shell', px || 20);
   }
-  const SVG = 'http://www.w3.org/2000/svg';
-
-  // shapeEl is shape as an element: the picture looprail.kit.picture
-  // gives, its attributes set as they are.
-  export function shapeEl(kind: string | null | undefined, px?: number): SVGSVGElement {
-    const p = looprail.kit.picture(kind || 'shell', px || 20);
-    const set = (e: Element, a: Readonly<Record<string, string>>): void => {
-      Object.entries(a).forEach(([k, v]) => {
-        e.setAttribute(k, v);
-      });
-    };
-    const svg = document.createElementNS(SVG, 'svg');
-    set(svg, p.svg);
-    p.shapes.forEach(([t, a]) => {
-      const e = document.createElementNS(SVG, t);
-      set(e, a);
-      svg.appendChild(e);
-    });
-    return svg;
+  // shapeEl is shape as an element, which looprail.kit draws alike.
+  export function shapeEl(kind: string | null | undefined, px?: number): SVGElement {
+    return looprail.kit.miniEl(kind || 'shell', px || 20);
   }
 
   // ---- the head ----

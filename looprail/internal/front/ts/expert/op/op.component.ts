@@ -17,7 +17,7 @@ const NOW = Date.UTC(2026, 10, 12, 1, 1, 5);
 const iso = (ms: number): string => new Date(NOW + ms).toISOString();
 
 // MARKDOWN is agent text with each block the page renders, as
-// render/testdata/live-prelude.ts writes it.
+// render/testdata/checks/live-prelude.ts writes it.
 const MARKDOWN =
   '**Found** two bugs.\n\n| file | bug |\n|---|---|\n| a.go | nil |\n\n- one\n  - nested\n\nfirst\nsecond ~~old~~\n\n```\nx := 1\n```\n\n' +
   '<b>raw</b> ![chart](http://example.invalid/c.png) [bad](javascript:alert(1)) [doc](https://example.com/doc)';
