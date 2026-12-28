@@ -232,6 +232,12 @@ func rowKey(row spec.LLM) string {
 	return strings.Join(append([]string{row.Provider, row.Model}, row.Command...), "\x00")
 }
 
+// SameRow says whether a and b run the same harness and model, which one
+// exhaustion holds both of.
+func SameRow(a, b spec.LLM) bool {
+	return rowKey(a) == rowKey(b)
+}
+
 // AgentScope names agent within the looprail steps above its run, so the
 // same-named agents of two looprails sharing a pool stay apart.
 func AgentScope(agent string, within []Place) string {
