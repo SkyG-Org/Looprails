@@ -235,6 +235,7 @@ export default Plugin.define({
 			resizeTuiPty: handle(async (i: { ptyId: string; cols: number; rows: number }) => embedded.resizeTuiPty(i.ptyId, i.cols, i.rows)),
 			sendTuiPtyInput: handle(async (i: { ptyId: string; data: string }) => embedded.sendTuiPtyInput(i.ptyId, i.data)),
 			closeTuiPty: handle((i: { ptyId: string }) => embedded.closeTuiPty(i.ptyId)),
+			keepViews: handle(async (i: { ids: string[] }) => embedded.keepViews(i.ids)),
 		});
 		emit = (name, data) => registered.events.emit(name, data);
 		disposers.push(() => registered.dispose());
