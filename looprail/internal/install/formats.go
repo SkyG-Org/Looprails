@@ -616,13 +616,16 @@ func OpenCodeJSONC(old []byte, e Entry) ([]byte, error) {
 	return keepLineEnding(old, e, openCodeJSONC)
 }
 
+// openCodeCommand is the command OpenCode runs: the program, then its
+// arguments, in one array.
+func openCodeCommand(e Entry) []string {
+	return append([]string{e.Command}, e.Args...)
+}
+
 func openCodeWant(e Entry) map[string]any {
-	cmd := make([]string, 0, 1+len(e.Args))
-	cmd = append(cmd, e.Command)
-	cmd = append(cmd, e.Args...)
 	return map[string]any{
 		"type":    "local",
-		"command": stringsAny(cmd),
+		"command": stringsAny(openCodeCommand(e)),
 	}
 }
 
@@ -660,9 +663,7 @@ func openCodePart(data []byte) (map[string]any, bool, error) {
 }
 
 func openCodeJSONC(old []byte, e Entry) ([]byte, error) {
-	cmd := make([]string, 0, 1+len(e.Args))
-	cmd = append(cmd, e.Command)
-	cmd = append(cmd, e.Args...)
+	cmd := openCodeCommand(e)
 	want := openCodeWant(e)
 
 	root, commentOnly, err := parseJSONCObject(old)

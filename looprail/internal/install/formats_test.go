@@ -249,8 +249,11 @@ func TestOpenCodeJSONCPreservesContentAndComments(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "/old/looprail") || strings.Contains(got, `"remote"`) && !strings.Contains(got, "\"other\": {\n        \"type\": \"remote\"") {
-		t.Errorf("old looprail fields remained:\n%s", got)
+	if strings.Contains(got, "/old/looprail") {
+		t.Errorf("the old command remained:\n%s", got)
+	}
+	if n := strings.Count(got, `"type": "remote"`); n != 1 {
+		t.Errorf(`"type": "remote" appears %d times, want once, on the other server:\n%s`, n, got)
 	}
 	mustBeStable(t, OpenCodeJSONC, out)
 
