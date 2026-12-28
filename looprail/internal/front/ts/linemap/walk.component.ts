@@ -14,9 +14,6 @@ type Walked = ComponentWindow & { afterAny(): Promise<void> };
 const page0 = fixtures.page as string;
 const html = page0.replace('<head>', () => '<head><script>' + (fixtures.keys as string) + '</script>');
 const definitions = fixtures.definitions as Record<string, Definition>;
-// full names, by looprail, the files its walk draws under every set of
-// layers, each distinct file in one looprail of all the batches.
-const full = fixtures.full as Record<string, string[]>;
 const layers = ['cond', 'state', 'life', 'facts'];
 
 // one is the element selector finds in root, and fails when there is none.
@@ -84,8 +81,7 @@ function lineInOrder(layout: Layout, f: FileDef, order: string[]): void {
 for (const size of fixtures.widths as string[]) {
   // A looprail with no step, which no file can be since spec refuses one,
   // still draws both termini, joined by one track, with no script error.
-  // One batch draws it: the file it empties has nothing left of its own.
-  if (fixtures.empty) test('a looprail with no step at ' + size, () => {
+  test('a looprail with no step at ' + size, () => {
     const [name, d] = Object.entries(definitions)[0];
     const empty = structuredClone(d);
     const key = empty.folder ? empty.folder.entries.find((e) => e.key && empty.files[e.key])?.key : empty.root;
@@ -109,14 +105,13 @@ for (const size of fixtures.widths as string[]) {
 
   // A shared child can occur at many nested paths and across documents.
   // Visit every route, but render the full 16-layer DOM matrix once per
-  // distinct file definition at each width, in the looprail full names
-  // for it, of whichever batch: the first whose walk reaches it.
+  // distinct file definition at each width in this batch.
+  const drawn = new Set<string>();
   for (const [name, d] of Object.entries(definitions)) {
     test(name + ' at ' + size, () =>
       page(
         html,
         async (c) => {
-          const mine = new Set(full[name] || []);
           const document = c.document;
           const w = c.w as Walked;
           const { address, app, data, layout } = w.looprail.linemap;
@@ -178,7 +173,9 @@ for (const size of fixtures.widths as string[]) {
               assert.equal(data.at(d, got.file, got.at), f);
               assert.equal(w.location.hash, address.write({ ...address.start(d), at, layers: selected }, d));
             };
-            const fullLayers = mine.delete(file);
+            const signature = JSON.stringify(f);
+            const fullLayers = !drawn.has(signature);
+            drawn.add(signature);
             if (fullLayers) {
               if (at.length) nestedToggled = true;
               // Gray code changes a single layer per redraw.

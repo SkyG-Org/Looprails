@@ -90,6 +90,14 @@ function routes(d: Definition): Route[] {
   return out;
 }
 
+// shared is the looprail whose walk reaches one leaf by two routes, which
+// both this file and walk.component.ts check by its name: it must be
+// among the definitions, or those checks would not run.
+const shared = 'testdata/nested/root.toml';
+test('the looprail that reaches one leaf by two routes is drawn', () => {
+  assert.ok(shared in definitions, shared + ' is not among the definitions');
+});
+
 for (const [name, d] of Object.entries(definitions)) {
   const lm = linemap(d);
   const { address, data, layout, marks, wide, narrow } = lm;
@@ -98,7 +106,7 @@ for (const [name, d] of Object.entries(definitions)) {
   test(name + ': a dive reaches every file of the document, and each route its file', () => {
     assert.deepEqual([...new Set(reached.map((r) => r.file))].sort(), Object.keys(d.files).sort());
     for (const r of reached) assert.equal(data.at(d, d.root, r.at), d.files[r.file], r.at.join('/'));
-    if (name === 'testdata/nested/root.toml') {
+    if (name === shared) {
       const at = reached.map((r) => r.at.join('/'));
       assert.ok(at.includes('one/down') && at.includes('two/down'), 'both routes to the shared leaf');
     }

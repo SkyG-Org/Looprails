@@ -1,7 +1,6 @@
 package linemap
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -304,7 +303,6 @@ func TestWalkSelection(t *testing.T) {
 func TestLineComponents(t *testing.T) {
 	all := looprails(t)
 	keys := checkScript(t, "keys.ts")
-	full := fullLayers(t, all)
 	// Keep the number of Node processes bounded even as the inventory
 	// grows. Each takes a batch of inputs and both viewport sizes.
 	t.Parallel()
@@ -320,7 +318,7 @@ func TestLineComponents(t *testing.T) {
 			t.Parallel()
 			browsertest.Components(t, "../ts", "linemap", map[string]any{
 				"definitions": componentDefinitions(t, batch), "page": string(batch[0].page),
-				"widths": widths, "keys": keys, "full": full, "empty": i == 0,
+				"widths": widths, "keys": keys,
 			})
 		})
 	}
@@ -337,35 +335,4 @@ func TestLineModels(t *testing.T) {
 	all := looprails(t)
 	t.Parallel()
 	browsertest.Components(t, "../ts", "linemap/line", map[string]any{"definitions": componentDefinitions(t, all)})
-}
-
-// fullLayers names, for each looprail of all, the files of its document
-// whose page the walk draws under every set of layers: each distinct file
-// once, in the first looprail of all whose walk reaches it. A file drawn
-// so in one looprail draws the same in any other, at any route.
-func fullLayers(t *testing.T, all []drawn) map[string][]string {
-	t.Helper()
-	owned := map[string]bool{}
-	out := map[string][]string{}
-	for _, p := range all {
-		d := pageDocument(t, p.page)
-		var visit func(key string)
-		visit = func(key string) {
-			b, err := json.Marshal(d.Files[key])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !owned[string(b)] {
-				owned[string(b)] = true
-				out[p.name] = append(out[p.name], key)
-			}
-			for _, s := range d.Files[key].Steps {
-				if s.Runs != nil && d.Files[s.Runs.File] != nil {
-					visit(s.Runs.File)
-				}
-			}
-		}
-		visit(d.Root)
-	}
-	return out
 }

@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import type * as vm from 'node:vm';
-import { loadPage } from './load.ts';
+import { prepare, runPrepared } from './load.ts';
 
 // Feed is a stand-in EventSource the page follows: the view stream of the
 // Simple page's changes, or the run's events render's live-prelude.ts
@@ -81,7 +81,10 @@ export const fixtures = JSON.parse(fs.readFileSync(fixturesFile, 'utf8')) as Rec
 // Run only inline classic scripts, in page order, in the window's realm.
 // No resource loading, stylesheets, layout, scrolling or native dialog
 // behaviour: stripping <style> blocks keeps jsdom from parsing sheets and
-// scanning hundreds of CSS rules on every getComputedStyle call.
+// scanning hundreds of CSS rules on every getComputedStyle call. The
+// scripts are cut out of the markup before the window parses it, compiled
+// once per page (prepare in load.ts), so each window parses only the rest
+// of the page, not its hundreds of kilobytes of script text.
 const headBlocks = /(<script\b[^>]*>[\s\S]*?<\/script>)|<style\b[^>]*>[\s\S]*?<\/style>/gi;
 
 // page runs html, a generated page, in a fresh window width wide, at
@@ -92,8 +95,10 @@ export async function page(html: string, run: (c: Case) => unknown, width = 1440
   const console = new VirtualConsole();
   console.on('jsdomError', (e) => errors.push(e.detail || e));
   console.on('error', (...args) => errors.push(new Error(args.join(' '))));
-  const headEnd = html.indexOf('</head>');
-  const markup = headEnd === -1 ? html : html.slice(0, headEnd).replace(headBlocks, (_, script: string | undefined) => script || '') + html.slice(headEnd);
+  const prepared = prepare(html);
+  const rest = prepared.markup;
+  const headEnd = rest.indexOf('</head>');
+  const markup = headEnd === -1 ? rest : rest.slice(0, headEnd).replace(headBlocks, (_, script: string | undefined) => script || '') + rest.slice(headEnd);
   const dom = new JSDOM(markup, { url: 'https://page.invalid/' + query, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console });
   const w = dom.window;
   w.document.documentElement.dataset.component = '';
@@ -146,7 +151,7 @@ export async function page(html: string, run: (c: Case) => unknown, width = 1440
     if (w.document.body.dataset.failure) throw Error(w.document.body.dataset.failure);
   };
   try {
-    loadPage(dom);
+    runPrepared(dom, prepared);
     await tick(32);
     await run({ w, document: w.document, tick });
     await tick(0);
