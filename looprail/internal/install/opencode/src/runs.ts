@@ -66,6 +66,9 @@ type Followed = {
 	// starts the run again, so a later start says that the run ran again
 	// since, even when it ended as it had.
 	started?: string;
+	// endedAt is when the entry heard the run end, in ms: a run that a list
+	// shows starting later ran again since.
+	endedAt?: number;
 };
 
 export type Options = {
@@ -151,15 +154,21 @@ export class Runs {
 				f.run.state = row.state;
 				f.run.startedAt = row.started;
 			}
-			if (f && ((!f.exited && LIVE_STATES.has(row.state)) || (f.exited && f.run.exit !== undefined && f.started === undefined))) {
-				// The run the entry follows, live, or the one it saw end when
-				// its record could not say when that run started.
+			let again = false;
+			if (f && !f.exited && LIVE_STATES.has(row.state)) {
+				// The run the entry follows, live.
 				f.started = row.started;
+			} else if (f?.exited && f.run.exit !== undefined && f.started === undefined) {
+				// Its record could not say when the run that ended started.
+				// The list's start is that run's, unless it came after the
+				// entry heard the run end: then the run ran again since.
+				if (f.endedAt !== undefined && Date.parse(row.started) > f.endedAt) again = true;
+				else f.started = row.started;
 			}
-			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || row.started !== f.started) && Date.now() >= f.recheckAt) {
+			if (f?.exited && (f.run.exit === undefined || LIVE_STATES.has(row.state) || again || row.started !== f.started) && Date.now() >= f.recheckAt) {
 				// It died, ended, or ran again since it ended, and the list
 				// may know better: what the check finds reaches the panels.
-				this.recheck(row.run, f, row.started).catch(() => {});
+				this.recheck(row.run, f, row.started, again).catch(() => {});
 			}
 			if (f) {
 				out.push(summarize(f.run));
@@ -339,9 +348,10 @@ export class Runs {
 	// wait on any more, and, when it ended since old's process died or ran
 	// again since old saw it end, that it ended. The run ran again when the
 	// probe's start is not old's: as the probe's record gives it, or else as
-	// started, the start that the list that asked for the check gives. It
-	// gives the entry that follows the run now.
-	private recheck(key: string, old: Followed, started?: string): Promise<Followed> {
+	// started, the start that the list that asked for the check gives, or
+	// when ranAgain says the list found it ran again. It gives the entry
+	// that follows the run now.
+	private recheck(key: string, old: Followed, started?: string, ranAgain = false): Promise<Followed> {
 		if (old.checking) return old.checking.done;
 		const probe = this.attach(key, true);
 		const done = (async () => {
@@ -359,7 +369,13 @@ export class Runs {
 			probe.recheckAt = old.recheckAt;
 			probe.started ??= started;
 			this.followed.set(key, probe);
-			const again = old.run.exit !== undefined && old.started !== undefined && probe.started !== undefined && probe.started !== old.started;
+			const again = old.run.exit !== undefined && (ranAgain || (old.started !== undefined && probe.started !== undefined && probe.started !== old.started));
+			if (old.run.exit !== undefined && !ranAgain && old.started === undefined) {
+				// Nothing says when the run old saw end started: the next list
+				// tells whether it ran again since old heard it end.
+				probe.started = undefined;
+				probe.endedAt = old.endedAt;
+			}
 			const was = new Set(old.run.pending.map((p) => p.id));
 			const is = new Set(probe.run.pending.map((p) => p.id));
 			const requests: Change[] = [
@@ -455,7 +471,10 @@ export class Runs {
 		}
 		// The record says when the run that ended started, for a resume
 		// elsewhere to be told from it.
-		if (changes.some((c) => c.type === "ended")) f.started = this.startOf(f.run.dir) ?? f.started;
+		if (changes.some((c) => c.type === "ended")) {
+			f.started = this.startOf(f.run.dir) ?? f.started;
+			f.endedAt = Date.now();
+		}
 		this.tell(f, changes);
 		for (const w of [...f.waiters]) if (w(e)) f.waiters.delete(w);
 	}

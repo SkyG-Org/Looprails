@@ -14,10 +14,11 @@ import (
 // wf-1, and three whose process died: wf-4 and wf-5 until the file resumed
 // in the project says another process resumed them, wf-4 asking its
 // question again under a new id and wf-5 under the same one, and wf-6
-// until the file finished says it passed since. wf-7 and wf-8 pass, with
+// until the file finished says it passed since. wf-7 to wf-10 pass, with
 // no list showing them live, until the file again says each was resumed
-// since and failed, which their records and the list show only by a later
-// start. runs status --std prints a run's events and answers each reply on
+// since and failed, which the list shows only by a later start: the time
+// the file again holds for wf-9 and wf-10, whose records cannot be read,
+// and a start their records hold for wf-7 and wf-8. runs status --std prints a run's events and answers each reply on
 // stdin as the run would, refusing a kill, or ends at once for a run that
 // is not live; run --std starts wf-2, which passes.
 const fakeLooprail = `import * as fs from "node:fs";
@@ -35,7 +36,8 @@ if (args[0] === "runs" && args[1] === "--json") {
 		{ run: "wf-5", loop: "wf", state: "unfinished", steps: "0/1", started: "2026-12-27T17:00:00Z" },
 		{ run: "wf-6", loop: "wf", state: finished ? "passed" : "unfinished", steps: finished ? "1/1" : "0/1", started: "2026-12-27T16:00:00Z" },
 	];
-	const ran = again ? ["wf-7", "wf-8"].map((run) => ({ run, loop: "wf", state: "failed", steps: "0/1", started: "2026-12-27T21:00:00Z" })) : [];
+	const resumedAt = again ? fs.readFileSync(path.join(args[3], "again"), "utf8") : "";
+	const ran = again ? ["wf-7", "wf-8", "wf-9", "wf-10"].map((run) => ({ run, loop: "wf", state: "failed", steps: "0/1", started: run === "wf-9" || run === "wf-10" ? resumedAt : "2026-12-27T21:00:00Z" })) : [];
 	out([...later, { run: "wf-1", loop: "wf", state: "running", steps: "0/1", started: "2026-12-27T19:00:00Z" }, ...dead, ...ran, { run: "old-1", loop: "old", state: "passed", steps: "1/1", started: "2026-12-26T19:00:00Z" }]);
 	process.exit(0);
 }
@@ -43,13 +45,16 @@ if (args[0] === "runs" && args[1] === "status" && args[2] === "--std") {
 	out({ event: "run", state: "starting" });
 	out({ event: "design", looprail: "wf", path: "/p/wf.toml", steps: [{ step: "ask", kind: "human" }] });
 	const id = args[args.length - 1];
-	if (id === "wf-7" || id === "wf-8") {
-		// Its record holds when it started: a resume starts it again.
+	if (["wf-7", "wf-8", "wf-9", "wf-10"].includes(id)) {
+		// wf-7's and wf-8's records hold when they started: a resume starts
+		// them again. wf-9's and wf-10's cannot be read.
 		const again = fs.existsSync(path.join(process.cwd(), "again"));
 		const dir = path.join(process.cwd(), "runs", id);
-		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ loop: "wf", started: again ? "2026-12-27T21:00:00Z" : "2026-12-27T15:00:00Z" }));
-		out({ event: "run", state: "running", dir: "runs/" + id, controls: true });
+		if (id === "wf-7" || id === "wf-8") {
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ loop: "wf", started: again ? "2026-12-27T21:00:00Z" : "2026-12-27T15:00:00Z" }));
+		}
+		out({ event: "run", state: "running", dir: id === "wf-7" || id === "wf-8" ? "runs/" + id : "/p/runs/" + id, controls: true });
 		out({ event: "step", step: "ask", status: again ? "failed" : "passed", loops: 1 });
 		out({ event: "done", exit: again ? 1 : 0, end: again ? "failed" : "passed" });
 		process.exit(again ? 1 : 0);
@@ -168,15 +173,21 @@ const fs = await import("node:fs");
 fs.writeFileSync(process.argv[4] + "/later", "");
 fs.writeFileSync(process.argv[4] + "/resumed", "");
 fs.writeFileSync(process.argv[4] + "/finished", "");
-// wf-7 and wf-8 end with no list showing them live, then are resumed
-// elsewhere and end again: a list finds wf-7 ran again, a pause wf-8.
-out.passed = [(await runs.getRun("wf-7")).run.state, (await runs.getRun("wf-8")).run.state];
-fs.writeFileSync(process.argv[4] + "/again", "");
-try {
-	await runs.controlRun("wf-8", "pause");
-	out.againPause = "taken";
-} catch (e) {
-	out.againPause = e instanceof RpcError ? e.code : String(e);
+// wf-7 to wf-10 end with no list showing them live, then are resumed
+// elsewhere, after they ended, and end again: a list finds wf-7 and wf-9
+// ran again, a pause wf-8, and a pause and then a list wf-10.
+const again = ["wf-7", "wf-8", "wf-9", "wf-10"];
+out.passed = [];
+for (const id of again) (out.passed as string[]).push((await runs.getRun(id)).run.state);
+fs.writeFileSync(process.argv[4] + "/again", new Date(Date.now() + 1).toISOString());
+out.againPause = [];
+for (const id of ["wf-8", "wf-10"]) {
+	try {
+		await runs.controlRun(id, "pause");
+		(out.againPause as string[]).push("taken");
+	} catch (e) {
+		(out.againPause as string[]).push(e instanceof RpcError ? e.code : String(e));
+	}
 }
 runs.discover(50);
 await new Promise((r) => setTimeout(r, 600));
@@ -185,9 +196,9 @@ out.resumed = runs.followed.get("wf-4")?.run.state;
 out.resumedPause = (await runs.controlRun("wf-4", "pause")).run.state;
 out.resumedSame = runs.followed.get("wf-5")?.run.state;
 out.finished = runs.followed.get("wf-6")?.run.state;
-out.again = [runs.followed.get("wf-7")?.run.state, runs.followed.get("wf-8")?.run.state];
-for (const id of ["wf-4", "wf-5", "wf-6", "wf-7", "wf-8"]) out[id] = heard.filter((h) => h.includes(" " + id + " "));
-out.heard = heard.filter((h) => !/ wf-[45678] /.test(h));
+out.again = again.map((id) => runs.followed.get(id)?.run.state);
+for (const id of ["wf-4", "wf-5", "wf-6", ...again]) out[id] = heard.filter((h) => h.includes(" " + id + " "));
+out.heard = heard.filter((h) => !/ wf-([4-9]|10) /.test(h));
 runs.close();
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -213,7 +224,7 @@ process.exit(0);
 		"answered":     0.0,
 		"started":      "wf-2 ses_1",
 		"ended":        "passed",
-		"keys":         []any{"wf-1", "wf-2", "wf-3", "wf-4", "wf-5", "wf-6", "wf-7", "wf-8"},
+		"keys":         []any{"wf-1", "wf-10", "wf-2", "wf-3", "wf-4", "wf-5", "wf-6", "wf-7", "wf-8", "wf-9"},
 		"dead":         "interrupted",
 		"deadPause":    "refused",
 		"resumed":      "running",
@@ -229,14 +240,16 @@ process.exit(0);
 		// panels hear it ended once.
 		"finished": "passed",
 		"wf-6":     []any{"opened wf-6 q1", "closed wf-6 q1", "ended wf-6 passed 0"},
-		// wf-7 and wf-8 passed before any list showed them live, then were
+		// wf-7 to wf-10 passed before any list showed them live, then were
 		// resumed elsewhere and failed before a list or the pause looked:
 		// the panels hear each end once.
-		"passed":     []any{"passed", "passed"},
-		"againPause": "refused",
-		"again":      []any{"failed", "failed"},
+		"passed":     []any{"passed", "passed", "passed", "passed"},
+		"againPause": []any{"refused", "refused"},
+		"again":      []any{"failed", "failed", "failed", "failed"},
 		"wf-7":       []any{"ended wf-7 passed 0", "ended wf-7 failed 1"},
 		"wf-8":       []any{"ended wf-8 passed 0", "ended wf-8 failed 1"},
+		"wf-9":       []any{"ended wf-9 passed 0", "ended wf-9 failed 1"},
+		"wf-10":      []any{"ended wf-10 passed 0", "ended wf-10 failed 1"},
 		"path":       "not_found",
 		"heard":      []any{"opened wf-1 q1", "closed wf-1 q1", "ended wf-2 passed 0", "opened wf-3 q1"},
 	}
