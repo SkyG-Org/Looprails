@@ -331,6 +331,15 @@ namespace looprail.state {
     value?: unknown;
   }
 
+  // stateOf is the data d of a state record, each field of the type it
+  // should be, else absent.
+  function stateOf(d: unknown): StateRecord {
+    if (typeof d !== 'object' || d === null) return {};
+    const name: unknown = Reflect.get(d, 'name');
+    const op: unknown = Reflect.get(d, 'op');
+    return { name: typeof name === 'string' ? name : undefined, op: typeof op === 'string' ? op : undefined, value: Reflect.get(d, 'value') };
+  }
+
   // source is the run, from live.js on the live page or state-file.js on
   // a page looprail render wrote. A page carries one of them, never both,
   // so which is a check at run time.
@@ -520,7 +529,8 @@ namespace looprail.state {
   export function itemLabel(raw: string | null, i: number): string {
     // looprail.items is the live page's: a page looprail render wrote
     // carries none, so it is a check at run time.
-    const M = (looprail as { items?: typeof looprail.items }).items;
+    const page: looprail.Hooks = looprail;
+    const M = page.items;
     return M && M.label ? M.label(raw, i) : 'item ' + (i + 1);
   }
 
@@ -827,7 +837,7 @@ namespace looprail.state {
   // own are the records c holds of the entry name of the run key, oldest
   // first.
   function own(c: Kept, key: string, name: string): LooprailRecord[] {
-    return c.records.filter((r) => r.kind === 'state' && !!r.data && (r.data as StateRecord).name === name && recordKey(r) === (key || ''));
+    return c.records.filter((r) => r.kind === 'state' && !!r.data && stateOf(r.data).name === name && recordKey(r) === (key || ''));
   }
 
   // counted is how many of mine, the records of an entry oldest first, the
@@ -894,7 +904,7 @@ namespace looprail.state {
       let sure = !truncated;
       let now = sure ? copy(start) : null;
       const changes = mine.map((r): Change => {
-        const d = r.data as StateRecord;
+        const d = stateOf(r.data);
         const was = now;
         const knew = sure;
         if (d.op === 'append') now = sure ? (Array.isArray(was) ? was : []).concat(d.value || []) : null;
@@ -1054,7 +1064,7 @@ namespace looprail.state {
     wanted = { key: k, entry: name || '' };
     const hash = '#' + viewId() + '~state~' + encodeURIComponent(k);
     if (location.hash !== hash) location.hash = hash;
-    document.dispatchEvent(new CustomEvent('looprail-state-open', { detail: { key: k, entry: name || '' } }));
+    looprail.dom.emit('looprail-state-open', { key: k, entry: name || '' });
   }
 
   export function target(): Target | null {
@@ -1065,7 +1075,7 @@ namespace looprail.state {
 
   export function trace(key: string | null | undefined, name: string | null | undefined): void {
     trail = name ? { key: key || '', entry: name, path: pathOf(key), touches: touches(key || '', name) } : null;
-    document.dispatchEvent(new CustomEvent('looprail-state-trace', { detail: trail }));
+    looprail.dom.emit('looprail-state-trace', trail);
     lit();
   }
 
@@ -1078,8 +1088,7 @@ namespace looprail.state {
   }
 
   document.addEventListener('click', (e) => {
-    const t = e.target as Element | null;
-    const b = t && t.closest ? t.closest<HTMLElement>('.lst-chip[aria-pressed]') : null;
+    const b = looprail.dom.closest(e.target, '.lst-chip[aria-pressed]');
     if (!b || e.defaultPrevented) return;
     if (pressed(b)) trace(null, '');
     else trace(b.dataset.key || '', b.dataset.entry);

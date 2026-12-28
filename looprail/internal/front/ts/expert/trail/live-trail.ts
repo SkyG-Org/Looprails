@@ -250,6 +250,26 @@ namespace looprail.trail {
     rec: Run;
   }
 
+  // Shown is what the trail shows and how: S holds it.
+  interface Shown {
+    follow: boolean;
+    scope: string;
+    sel: Sel | null;
+    focus: string | null;
+    opened: Map<string, boolean>;
+    quiet: Set<string>;
+    more: Set<string>;
+    windows: Map<string, number>;
+    expanded: Set<string>;
+    all: Set<string>;
+    frozen: Map<string, number> | null;
+    fresh: number;
+    lastBlock: Map<string, string>;
+    index: boolean;
+    shut: Set<string>;
+    flash: { id: string; until: number } | null;
+  }
+
   const L = looprail.live;
   const M = looprail.items;
   const R = looprail.records;
@@ -277,23 +297,23 @@ namespace looprail.trail {
   const dropped = new Set<string>();
   const calls = new Map<string, number>();
   const activity = new Map<string, number>();
-  const S = {
+  const S: Shown = {
     follow: true,
     scope: '',
-    sel: null as Sel | null,
-    focus: null as string | null,
+    sel: null,
+    focus: null,
     opened: new Map<string, boolean>(),
     quiet: new Set<string>(),
     more: new Set<string>(),
     windows: new Map<string, number>(),
     expanded: new Set<string>(),
     all: new Set<string>(),
-    frozen: null as Map<string, number> | null,
+    frozen: null,
     fresh: 0,
     lastBlock: new Map<string, string>(),
     index: false,
     shut: new Set<string>(),
-    flash: null as { id: string; until: number } | null,
+    flash: null,
   };
   let ui: Ui | null = null;
   let drawn: Model = { roots: [], list: [], byId: new Map(), all: [] };
@@ -314,7 +334,7 @@ namespace looprail.trail {
     return t ? Date.parse(t) : NaN;
   }
   function lineApi(): LooprailLine | null {
-    return looprail.line || null;
+    return looprail.pageLine.line || null;
   }
   function stepView(name: string): NamedStep | null {
     const v = L.step(name);
@@ -392,7 +412,9 @@ namespace looprail.trail {
   // quiet first, once the trail holds more than CAP records.
   function prune(seen: Set<string>): void {
     if (total() <= CAP) return;
-    const gone = Array.from(kept.keys()).filter((id) => !seen.has(id) && !(kept.get(id) as Hold).loading);
+    const gone = Array.from(kept)
+      .filter(([id, h]) => !seen.has(id) && !h.loading)
+      .map(([id]) => id);
     gone.sort((a, b) => (activity.get(a) || 0) - (activity.get(b) || 0));
     for (let i = 0; i < gone.length && total() > CAP * 0.8; i++) {
       kept.delete(gone[i]);
@@ -529,7 +551,8 @@ namespace looprail.trail {
     const out: RunIn[] = [];
     rs.forEach((r) => {
       // A step view always has a record of each of its runs.
-      const rec = M.record(v, r.sel) as Run;
+      const rec = M.record(v, r.sel);
+      if (!rec) return;
       const s = time(rec.started);
       if (isNaN(s)) return;
       if (prec && !((isNaN(from) || s >= from - 1000) && (prec.cur || isNaN(to) || s <= to + 1000))) return;
@@ -1084,7 +1107,7 @@ namespace looprail.trail {
   function paintJumps(u: Ui, m: Model): void {
     let ix = u.jumps.querySelector('.tr-jidx');
     const top = ix ? ix.scrollTop : 0;
-    const a = document.activeElement as HTMLElement | null;
+    const a = looprail.dom.asElement(document.activeElement);
     const focus = a && a !== document.body && u.jumps.contains(a) ? keyOf(a) : '';
     set(u.jumps, jumpHTML(m));
     ix = u.jumps.querySelector('.tr-jidx');
@@ -1231,7 +1254,7 @@ namespace looprail.trail {
     }
     paintHead(u, m);
     peek(m);
-    document.dispatchEvent(new CustomEvent<Detail>('looprail-trail', { detail: { view: v.name } }));
+    looprail.dom.emit('looprail-trail', { view: v.name });
   }
 
   function queue(): void {
@@ -1492,7 +1515,8 @@ namespace looprail.trail {
 
   function click(ev: MouseEvent): void {
     if (!ui) return;
-    const t = ev.target as Element;
+    const t = looprail.dom.asElement(ev.target, Element);
+    if (!t) return;
     // A value chip opens the value viewer and leaves the row, the follow and
     // the Line as they are.
     if (t.closest('.jv-chip')) return;
@@ -1626,7 +1650,12 @@ namespace looprail.trail {
       '<div class="tr-slot"></div><div class="tr-jumps"></div>',
     );
     body.innerHTML = '<div class="tr-host"></div><button type="button" class="tr-pill" data-act="pill" hidden></button>';
-    const part = (root: HTMLElement, sel: string): HTMLElement => root.querySelector(sel) as HTMLElement;
+    // The HTML just set holds every part, so none is missing.
+    const part = (root: HTMLElement, sel: string): HTMLElement => {
+      const p = root.querySelector<HTMLElement>(sel);
+      if (!p) throw new Error('looprail.trail: no ' + sel);
+      return p;
+    };
     ui = {
       head,
       body,
@@ -1684,7 +1713,7 @@ namespace looprail.trail {
     const by = new Map<string, Map<string, Row>>();
     return Array.from(ui.host.querySelectorAll<HTMLElement>('[data-key][data-id]:not([data-ep])'), (el) => {
       const d = el.dataset;
-      const id = d.id as string;
+      const id = looprail.dom.data(el, 'id');
       const run = idOf(d.key, d.loop);
       let m = by.get(run);
       if (!m) {
@@ -1696,7 +1725,7 @@ namespace looprail.trail {
         m = ws;
       }
       const w = m.get(id);
-      return { id, ids: w ? w.ids.slice() : [id], key: d.key as string, loop: +(d.loop as string), el };
+      return { id, ids: w ? w.ids.slice() : [id], key: looprail.dom.data(el, 'key'), loop: Number(d.loop), el };
     });
   }
   export function held(id: string): Row[] {
@@ -1758,7 +1787,7 @@ namespace looprail.trail {
   // The rows of a step that moved to an earlier loop are that loop's:
   // its episode under the old name starts again.
   document.addEventListener('looprail-moved', (e) => {
-    const k = (e as CustomEvent<{ from: string }>).detail.from;
+    const k = e.detail.from;
     Array.from(kept.keys()).forEach((id) => {
       if (id.indexOf(k + '~') === 0 || id.indexOf(k + '[') === 0) kept.delete(id);
     });

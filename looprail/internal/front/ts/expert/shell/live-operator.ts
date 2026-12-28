@@ -4,7 +4,7 @@
 // characters; a tap opens the whole note and the issues it saw, read from
 // the run folder through looprail.live.note. Everything the operator wrote
 // is marked as its. live-opview.js shows the rest of what it does.
-namespace looprail.liveOperator {
+namespace looprail.operator {
   // Noted is a step view with a note.
   type Noted = LooprailStepView & { note: string };
 

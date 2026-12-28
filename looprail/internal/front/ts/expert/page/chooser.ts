@@ -18,9 +18,12 @@ namespace looprail.chooser {
     const found = document.getElementById('lrpick');
     if (!found || !looprail.kit) return;
     const sheet: HTMLElement = found;
-    const E = looprail.kit.esc;
-    const list = sheet.querySelector('.lrpick-list') as HTMLElement;
-    const q = sheet.querySelector('.lrpick-q') as HTMLInputElement;
+    const E = looprail.escape.esc;
+    const foundList = looprail.dom.one(sheet, '.lrpick-list');
+    const foundQ = looprail.dom.one(sheet, '.lrpick-q', HTMLInputElement);
+    if (!foundList || !foundQ) return;
+    const list: HTMLElement = foundList;
+    const q: HTMLInputElement = foundQ;
     let opener: HTMLElement | null = null;
     function txt(el: Element | null): string {
       return el ? (el.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
@@ -110,7 +113,7 @@ namespace looprail.chooser {
       const here = list.querySelector('.is-here');
       if (here) here.scrollIntoView({ block: 'nearest' });
       if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) q.focus();
-      else (sheet.querySelector('.lrpick-x') as HTMLElement).focus({ preventScroll: true });
+      else sheet.querySelector<HTMLElement>('.lrpick-x')?.focus({ preventScroll: true });
     }
     function close(back: boolean): void {
       if (sheet.hidden) return;
@@ -120,7 +123,8 @@ namespace looprail.chooser {
     }
 
     document.addEventListener('click', (e) => {
-      const t = e.target as HTMLElement;
+      const t = looprail.dom.asElement(e.target, Element);
+      if (!t) return;
       const o = t.closest<HTMLElement>('.lrpick-open');
       if (o) {
         e.preventDefault();

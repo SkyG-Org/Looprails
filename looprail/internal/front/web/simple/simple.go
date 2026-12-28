@@ -125,7 +125,7 @@ var assets = packfs.Open(builtPack)
 // builtDir: the shared modules, then the Expert page's scripts that
 // draw its modals, render.SimpleScript, then its own.
 var (
-	common  = []string{"common/escape.js", "common/markup.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
+	common  = []string{"common/escape.js", "common/markup.js", "common/dom.js", "common/format.js", "common/kit.js", "common/values.js", "common/json.js", "common/content.js", "common/authorize.js", "common/markdown.js", "common/live-chips.js", "common/live-header.js", "common/live-modal.js", "common/live-opctl.js", "common/theme.js"}
 	scripts = []string{"simple/page.js"}
 )
 

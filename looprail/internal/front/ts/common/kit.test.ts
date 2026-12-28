@@ -8,8 +8,8 @@ import { load } from '../load.ts';
 const lr = load('common/escape', 'common/kit');
 const { mini, short, count, schema } = lr.kit;
 
-test('kit escapes with the one esc', () => {
-  assert.equal(lr.kit.esc, lr.escape.esc);
+test('kit leaves the escape to looprail.escape', () => {
+  assert.equal('esc' in lr.kit, false);
 });
 
 test('mini draws each kind in a square of its own class, 28 px by default', () => {

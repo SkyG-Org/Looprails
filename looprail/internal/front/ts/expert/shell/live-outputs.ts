@@ -23,7 +23,7 @@
 // data-el run-outputs: the shell gives the overlay, the dialog, the focus
 // trap, Esc and the scrim's click, and this script draws inside its head,
 // body and foot.
-namespace looprail.liveOutputs {
+namespace looprail.outputs {
   const live = looprail.live;
   const KEY = 'run-outputs';
 

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { load } from '../../load.ts';
 
 const lr = load('common/escape', 'common/kit', 'common/authorize', 'expert/requests/live-answer');
-const req = lr.requests;
+const req = lr.answer;
 
 type AnswerStubRoot = {
   live?: {

@@ -387,7 +387,8 @@ namespace looprail.grid {
       case 'json': {
         const p = looprail.jsonedit.check(t);
         if (p) return { err: 'is not valid JSON: line ' + p.line + ', column ' + p.col + ': ' + p.msg };
-        return { v: JSON.parse(t) as unknown };
+        const v: unknown = JSON.parse(t);
+        return { v };
       }
       case 'auto':
         if (numberRe.test(t) && isFinite(Number(t))) return { v: Number(t) };
@@ -613,8 +614,8 @@ namespace looprail.grid {
       if (!v.every((item) => fits(item, col))) return null;
       return { cols: [col], rows: v.map((item) => [text(item, col)]) };
     }
-    if (!v.every(isObject)) return null;
-    const items = v as Record<string, unknown>[];
+    const items: unknown[] = v;
+    if (!items.every(isObject)) return null;
     const cols = (spec.columns || []).map((c) => ({ ...c }));
     // The keys no property names, in the order they first appear.
     const keys: string[] = [];
@@ -876,7 +877,7 @@ namespace looprail.grid {
         if (!t.trim()) return { value: undefined, problems: [] };
         const p = editor.problem();
         if (p) return { value: undefined, problems: [{ row: -1, col: -1, msg: 'is not valid JSON: line ' + p.line + ', column ' + p.col + ': ' + p.msg }] };
-        const v = JSON.parse(t) as unknown;
+        const v: unknown = JSON.parse(t);
         const problems = checkList(spec, v);
         return { value: Array.isArray(v) && v.length ? v : undefined, problems };
       }
@@ -1129,7 +1130,7 @@ namespace looprail.grid {
 
     function showActive(): void {
       if (!open) return;
-      const opts = Array.from(pop.children) as HTMLElement[];
+      const opts = Array.from(pop.children);
       opts.forEach((o, i) => o.setAttribute('aria-selected', i === open?.at ? 'true' : 'false'));
       const active = opts[open.at];
       if (active) {
@@ -1326,7 +1327,7 @@ namespace looprail.grid {
       e.preventDefault();
       const [r, c] = where(input);
       let block = pasted(t);
-      if (spec.type !== 'object') block = ([] as string[][]).concat(...block.map((row) => row.map((x) => [x])));
+      if (spec.type !== 'object') block = block.flatMap((row) => row.map((x) => [x]));
       block.forEach((cells, i) => {
         const at = r + i;
         while (rows.length <= at) rows.push(blank());

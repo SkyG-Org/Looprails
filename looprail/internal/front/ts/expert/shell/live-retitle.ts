@@ -6,7 +6,7 @@
 // Escape cancels; a refusal shows beside the field, which stays open.
 // Once looprail stopped serving the page, the title no longer opens, and
 // the pencil is greyed out with a tooltip that says why.
-namespace looprail.liveRetitle {
+namespace looprail.retitle {
   // Parts are a header's field, its note and its pencil.
   interface Parts {
     form: HTMLFormElement;
