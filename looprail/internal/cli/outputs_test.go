@@ -56,6 +56,7 @@ from = "{{ steps.ship.outputs.url }}"
 // with no value is absent. A run with --stop-with-parent that ends on its
 // own, its parent still there, ends as one without it does.
 func TestStdDoneCarriesTheDeclaredOutputs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, ship string
 		flags      []string
@@ -66,6 +67,7 @@ func TestStdDoneCarriesTheDeclaredOutputs(t *testing.T) {
 		{"failed", "exit 1", nil, 1, map[string]any{"artifact": "out/app", "files": []any{map[string]any{"name": "a"}, map[string]any{"name": "b"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			wf := writeLooprail(t, strings.Replace(outputsLooprail, "%s", tc.ship, 1))
 			dir := filepath.Join(t.TempDir(), "run")
 			s := start(t, nil, append(append([]string{"run", "--std"}, tc.flags...), "--dir", dir, wf)...)

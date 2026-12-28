@@ -2,9 +2,10 @@
 // from the repository the test binary was started in.
 //
 // A test that runs git, itself or through the code it tests, calls Isolate
-// first. Otherwise, run from a Git hook, it inherits GIT_DIR,
-// GIT_INDEX_FILE and the other variables that point git at the outer
-// repository, and writes to that repository's index.
+// first, or its package's TestMain calls IsolateMain. Otherwise, run from a
+// Git hook, it inherits GIT_DIR, GIT_INDEX_FILE and the other variables
+// that point git at the outer repository, and writes to that repository's
+// index.
 package gittest
 
 import (
@@ -35,14 +36,33 @@ var locating = []string{
 // Isolate unsets, until t ends, the variables through which git finds a
 // repository, so every git the test runs, its own or the code's under test,
 // finds the repository of the folder it runs in. Like t.Setenv, it must not
-// be called from a parallel test.
+// be called from a parallel test: a package whose tests run git in parallel
+// calls IsolateMain instead.
 func Isolate(t testing.TB) {
 	t.Helper()
 	for _, name := range locating {
 		// t.Setenv restores the value when t ends, and refuses a parallel test.
 		t.Setenv(name, "")
+	}
+	if err := unset(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// IsolateMain unsets, for the whole test binary, the variables Isolate
+// unsets, and restores none of them. A package whose tests run git in
+// parallel calls it from TestMain before m.Run, and its tests then call no
+// Isolate.
+func IsolateMain() error {
+	return unset()
+}
+
+// unset unsets every variable of locating.
+func unset() error {
+	for _, name := range locating {
 		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
+	return nil
 }

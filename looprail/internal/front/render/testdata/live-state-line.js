@@ -14,13 +14,8 @@
 // asked for from another view showing the Line; the chips of the line
 // opened with Go inside and a trace on it; and the keyboard, the dark
 // theme and the width.
-//
-// On the recorded run status --web serves (window.statusFed, from
-// internal/cli's statusweb_state_pages_test.go): the chips the recorded run
-// gives plan and ticket, the same kinds on the inner line, the pips, and
-// the trace of errors of single-ticket.
 document.addEventListener('DOMContentLoaded', async function () {
- const S = looprail.state, run = window.testStateRun, fed = window.statusFed;
+ const S = looprail.state, run = window.testStateRun;
  const line = () => $('.railhost .line');
  const stop = path => $(`.railhost .rl-item[data-path="${path}"]`);
  const chips = path => $$(':scope > .rl-row .lsl-chips .lst-chip', stop(path)).map(b => b.dataset.kind + ':' + b.textContent);
@@ -63,7 +58,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
  await until(() => document.body.dataset.rail === 'on' && stop('plan'), 'the Line view');
 
- if (!run && !fed) {
+ if (!run) {
   check(S && !S.any(), 'rows.toml declares state');
   const at = s => new Date(Date.UTC(2026, 10, 25, 1, 0, s)).toISOString();
   const view = (name, kind, status, more) => Object.assign({ name, path: name.replace(/\[\d+\]/g, ''), kind, status, loops: 1, started: at(0) }, status === 'passed' ? { finished: at(4) } : {}, more);
@@ -76,32 +71,6 @@ document.addEventListener('DOMContentLoaded', async function () {
   await until(() => $('.railhost .rl-r.is-rail .rl-ms'), 'the rows of region');
   await frame();
   check(ours().length === 0, 'a run with no state shows ' + ours().map(e => e.className).join());
-  pass();
-  return;
- }
-
- if (fed) {
-  // The recorded run.
-  window.searchRecords = fed.records;
-  await send(fed.snapshot);
-  await until(() => chips('plan').length, 'the chips of plan');
-  ['write:open_tickets', 'write:blocked', 'write:phase'].forEach(c => check(chips('plan').includes(c), 'plan has no ' + c + ': ' + said('plan')));
-  ['read:open_tickets', 'back:errors', 'back:pr_url', 'back:passes'].forEach(c => check(chips('ticket').includes(c), 'ticket has no ' + c + ': ' + said('ticket')));
-  await openRows();
-  check(rows().every(r => $('.lsl-open', r)) && $$('.rl-r.is-rail .lsl-pip.is-w').length > 0, 'the rows have no Its state or pips');
-  await traceErrors();
-  click(chip('ticket', 'back', 'errors'));
-  cleared('the same chip');
-  await traceErrors();
-  click($('.lsl-bar-clear'));
-  cleared('Clear');
-  await traceErrors();
-  esc();
-  cleared('Esc');
-  click($('.rl-act[data-act="in"]', stop('ticket')));
-  await until(() => stop('ticket/pass') && chips('ticket/pass').length, 'the line of single-ticket');
-  check(chips('ticket/pass').some(c => c.startsWith('write:')) && chips('ticket/code').includes('read:mode') && chips('ticket/clean').includes('file:state file'), 'the inner line has ' + said('ticket/pass') + ' | ' + said('ticket/code'));
-  check(chips('ticket/checks').includes('back:failures') && chips('ticket/collect').includes('back:checks.failures'), 'the inner line hands back ' + said('ticket/checks') + ' | ' + said('ticket/collect'));
   pass();
   return;
  }

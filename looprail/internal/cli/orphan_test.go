@@ -23,6 +23,24 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
 )
 
+// Only the step's harness should hang and write its pid. The sign-in
+// probe must exit on EOF or the runner waits for its shutdown timeout.
+func hangingHarness(t *testing.T, pidFile, runDir string) string {
+	t.Helper()
+	script := `if [ "$` + kinds.CurrentRunDirEnv + `" = "$1" ]; then
+  echo $$ > "$0"
+  set -- "$@" -hang
+fi
+shift
+exec "$@"`
+	harness := append([]string{"sh", "-c", script, pidFile, runDir}, acptest.Command(t, "TestFakeAgent")...)
+	vector, err := json.Marshal(harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(vector)
+}
+
 // A run killed with SIGKILL, as the OOM killer or a bridge kills it, takes
 // its step processes with it: a shell step's background child, an agent's
 // harness, which hangs in its turn until killed, and an mcp step's stdio
@@ -30,16 +48,11 @@ import (
 // is killed as well as the process that started it, so the groups' guards
 // kill the steps, not a runner that stops them.
 func TestAKilledRunLeavesNoStepProcessBehind(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	bg, harnessPID, serverPID := filepath.Join(work, "bg.pid"), filepath.Join(work, "harness.pid"), filepath.Join(work, "server.pid")
 	runDir := filepath.Join(t.TempDir(), "run")
-	// Only the step's own harness, the one started with the run's folder in its
-	// env, writes its pid.
-	harness := append([]string{"sh", "-c", `[ "$` + kinds.CurrentRunDirEnv + `" = "$1" ] && echo $$ > "$0"; shift; exec "$@"`, harnessPID, runDir}, acptest.Command(t, "TestFakeAgent", "-hang")...)
-	vector, err := json.Marshal(harness)
-	if err != nil {
-		t.Fatal(err)
-	}
+	vector := hangingHarness(t, harnessPID, runDir)
 	server, err := json.Marshal([]string{"sh", "-c", `echo $$ > "$0"; exec sleep 600`, serverPID})
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +78,7 @@ kind = "mcp"
 description = "Starts a server that never answers."
 command = %s
 tool = "ping"
-%s`, bg, server, namedAgent("hanger", string(vector), "")))
+%s`, bg, server, namedAgent("hanger", vector, "")))
 	writeFile(t, filepath.Join(filepath.Dir(path), "brief.md"), "Change it.\n")
 
 	argv := append(selfCommand(t), "run", "--tui", "--yes", "--dir", runDir, path)
@@ -142,6 +155,7 @@ func pidIn(t *testing.T, path string) int {
 // --std and the runner, within the grace period and 2 seconds, and the
 // run's record and events end as interrupted.
 func TestStopWithParentEndsTheRunWithItsParent(t *testing.T) {
+	t.Parallel()
 	const grace = 2 * time.Second
 	endpoint, asked := silentEndpoint(t)
 	for _, c := range []struct {
@@ -162,20 +176,14 @@ run = ["echo $$ > %s; exec sleep 600"]
 `, pidFile)
 		}, true},
 		{"agent", func(t *testing.T, pidFile, runDir string) string {
-			// Only the step's own harness, the one started with the run's
-			// folder in its env, writes its pid.
-			harness := append([]string{"sh", "-c", `[ "$` + kinds.CurrentRunDirEnv + `" = "$1" ] && echo $$ > "$0"; shift; exec "$@"`, pidFile, runDir}, acptest.Command(t, "TestFakeAgent", "-hang")...)
-			vector, err := json.Marshal(harness)
-			if err != nil {
-				t.Fatal(err)
-			}
+			vector := hangingHarness(t, pidFile, runDir)
 			return `
 [[step.code]]
 kind = "agent"
 description = "Hangs in its turn."
 brief = "brief.md"
 agent = { name = "hanger" }
-` + namedAgent("hanger", string(vector), "")
+` + namedAgent("hanger", vector, "")
 		}, true},
 		{"decision-model", func(*testing.T, string, string) string {
 			return fmt.Sprintf(`
@@ -201,6 +209,7 @@ auth_env = "LOCAL_KEY"
 		}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			work := t.TempDir()
 			pidFile := filepath.Join(work, "step.pid")
 			runDir := filepath.Join(t.TempDir(), "run")
@@ -244,6 +253,7 @@ auth_env = "LOCAL_KEY"
 // sleep is stopped, run --std exits, and the run's record and events end as
 // interrupted.
 func TestStopWithParentInterruptsTheRunWhenStdinEnds(t *testing.T) {
+	t.Parallel()
 	sleepPID := filepath.Join(t.TempDir(), "sleep.pid")
 	runDir := filepath.Join(t.TempDir(), "run")
 	path := writeLooprail(t, fmt.Sprintf(`

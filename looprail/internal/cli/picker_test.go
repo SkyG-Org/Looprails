@@ -18,6 +18,7 @@ func press(p picker, keys ...tea.KeyType) picker {
 }
 
 func TestPickerMovesAndPicks(t *testing.T) {
+	t.Parallel()
 	runs := []runInfo{
 		{Run: "x-aa", Looprail: "x", Inputs: map[string]any{"a": 1, "b": 2}},
 		{Run: "x-bb", Looprail: "x"},
@@ -43,6 +44,7 @@ func TestPickerMovesAndPicks(t *testing.T) {
 }
 
 func TestPickerScrollsToTheSelectedRun(t *testing.T) {
+	t.Parallel()
 	var runs []runInfo
 	for _, n := range []string{"x-1", "x-2", "x-3", "x-4", "x-5"} {
 		runs = append(runs, runInfo{Run: n, Looprail: "x", Inputs: map[string]any{"a": 1, "b": 2}})

@@ -149,6 +149,7 @@ func pauseResumeKill(t *testing.T, page, dir, work string) *pageEvents {
 }
 
 func TestWebPausesResumesAndKillsTheRun(t *testing.T) {
+	t.Parallel()
 	wf, work := controlled(t)
 	dir := filepath.Join(t.TempDir(), "run")
 	r := startWeb(t, context.Background(), "--dir", dir, wf)
@@ -167,6 +168,7 @@ func TestWebPausesResumesAndKillsTheRun(t *testing.T) {
 // which a runner runs, from status --web, and checks each went to the
 // run's replies.jsonl as a control reply.
 func TestStatusWebControlsARunner(t *testing.T) {
+	t.Parallel()
 	wf, work := controlled(t)
 	dir := filepath.Join(t.TempDir(), "run")
 	self, err := os.Executable()

@@ -235,6 +235,7 @@ run = ["echo hello"]
 // A script-gate that rejects writes a failed step event with accepted
 // false and the outcome rejected, which match the --std protocol's schema.
 func TestStdEventsOfARejectedScriptGateMatchTheSchema(t *testing.T) {
+	t.Parallel()
 	root, err := events.Schema()
 	if err != nil {
 		t.Fatal(err)

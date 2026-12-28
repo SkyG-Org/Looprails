@@ -6,7 +6,7 @@
 stage=$1
 shift
 ms=$(( $(od -An -N2 -tu2 /dev/urandom) % 3001 + 1000 ))
-sleep "$(awk -v ms="$ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
+[ -n "$FOREACH_DEMO_FAST" ] || sleep "$(awk -v ms="$ms" 'BEGIN { printf "%.3f", ms / 1000 }')"
 out() { printf '%s' "$1" > "$LOOPRAIL_OUTPUTS"; }
 
 case $stage in

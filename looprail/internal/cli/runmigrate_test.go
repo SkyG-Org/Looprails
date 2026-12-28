@@ -140,6 +140,7 @@ func TestContinueAcrossAMajorChangesNothing(t *testing.T) {
 // A run nobody is asked in leaves the file's bytes as they are, and its
 // error names looprail migrate; one that continues names run --fresh.
 func TestRunWithNoOneToAskRewritesNothing(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "hello.toml")
 	writeFile(t, path, oldHello)
 	for _, c := range []struct {
@@ -168,6 +169,7 @@ func TestRunWithNoOneToAskRewritesNothing(t *testing.T) {
 // --migrate updates unasked and runs, and writes nothing when a step is
 // left by hand.
 func TestRunMigrateUpdatesUnasked(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hello.toml")
 	writeFile(t, path, oldHello)
@@ -241,6 +243,7 @@ func TestWebOfferStopsOnAStepByHand(t *testing.T) {
 // run --web --migrate with a step left by hand opens no page: it writes
 // nothing and is exit 2, naming each place, as run --migrate is.
 func TestWebMigrateByHandOpensNoPage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	child, main := filepath.Join(dir, "local.toml"), filepath.Join(dir, "main.toml")
 	writeFile(t, child, oldOllama)
@@ -264,6 +267,7 @@ func TestWebMigrateByHandOpensNoPage(t *testing.T) {
 // run --web --migrate on a file of an older major opens the page, updates
 // the file unasked, and starts the run after the confirmation.
 func TestWebMigrateUpdatesUnaskedAndStarts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hello.toml")
 	writeFile(t, path, oldHello)
@@ -286,6 +290,7 @@ func TestWebMigrateUpdatesUnaskedAndStarts(t *testing.T) {
 // 130, and a step left by hand writes the automatic steps and ends it with
 // exit 2, naming each place.
 func TestStdOfferMigrate(t *testing.T) {
+	t.Parallel()
 	// offered starts the run on path, checks its first event is the offer
 	// of n files, and answers it with update.
 	offered := func(path string, n int, update bool) *session {
@@ -375,6 +380,7 @@ func TestStdOfferMigrateWithNobodyToAsk(t *testing.T) {
 // --offer-migrate goes with --std alone, and not with a flag with which the
 // run never asks.
 func TestOfferMigrateConflicts(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args []string
 		want string

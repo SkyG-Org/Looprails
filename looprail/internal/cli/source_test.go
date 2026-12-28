@@ -15,6 +15,7 @@ import (
 // lipgloss, or, outside help.go, writes a usage line of its own. It reads
 // the files themselves, so it holds in a staged copy with no .git too.
 func TestSourceDrawsOnTheOutputPackage(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

@@ -306,6 +306,7 @@ func runIsDone(m map[string]any) bool {
 }
 
 func TestWebRunShowsProgressAndTakesTheAnswers(t *testing.T) {
+	t.Parallel()
 	wf := writeWebLooprail(t)
 	r := startWeb(t, context.Background(), "--dir", filepath.Join(t.TempDir(), "run"), wf)
 	if !strings.HasPrefix(r.url, "http://127.0.0.1:") {
@@ -447,6 +448,7 @@ ask = "Go on?"
 // TestWebServesAWaitingRun starts one run that waits at its question and
 // checks what run --web serves while it waits, then answers it.
 func TestWebServesAWaitingRun(t *testing.T) {
+	t.Parallel()
 	r, q := waitingRun(t, context.Background())
 	t.Run("it refuses posts from elsewhere", func(t *testing.T) {
 		body := `{"reply":"answer","id":"` + q["id"].(string) + `","text":"yes"}`
@@ -545,6 +547,7 @@ func TestWebServesAWaitingRun(t *testing.T) {
 }
 
 func TestWebCtrlCKeepsTheCheckpoint(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r, _ := waitingRun(t, ctx)
@@ -565,6 +568,7 @@ func TestWebCtrlCKeepsTheCheckpoint(t *testing.T) {
 }
 
 func TestWebUsage(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args []string
 		want string
@@ -582,6 +586,7 @@ func TestWebUsage(t *testing.T) {
 }
 
 func TestWebAddr(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"": "127.0.0.1:0", "8080": "127.0.0.1:8080", ":9000": "127.0.0.1:9000", "localhost:7000": "localhost:7000", "[::1]:7000": "[::1]:7000"} {
 		if got, err := webAddr(in); err != nil || got != want {
 			t.Errorf("webAddr(%q) = %q, %v; want %q", in, got, err, want)
@@ -598,6 +603,7 @@ func TestWebAddr(t *testing.T) {
 // resolved from the files, the home's kind limits, and each key's slots,
 // --limit's cap first.
 func TestWebSetupShowsTheLimitsTheRunUses(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -640,6 +646,7 @@ ask = "Go on?"
 }
 
 func TestWebServesOnTheAddrGiven(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -680,6 +687,7 @@ run = ["true"]
 }
 
 func TestPrintOutputsWritesTheOutputsOnlyWhenThereAreSome(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	printOutputs(&b, nil)
 	if b.Len() != 0 {

@@ -9,6 +9,7 @@ import (
 // A run sends one design event before its first step, and a looprail step's
 // looprail's steps are in it.
 func TestStdSendsTheDesignBeforeTheFirstStep(t *testing.T) {
+	t.Parallel()
 	child := writeChild(t, t.TempDir(), `
 [metadata]
 spec_version = "1.0.0"
@@ -74,6 +75,7 @@ looprail = %q
 // A continued run whose brief changed asks with proceed, and goes on when
 // told to.
 func TestStdProceedContinuesWhenTold(t *testing.T) {
+	t.Parallel()
 	wf, brief := briefLooprail(t)
 	sp := stopFileMidway(t, wf)
 	writeBrief(t, brief, "Change it differently.\n")

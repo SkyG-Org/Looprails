@@ -333,6 +333,7 @@ func TestTelemetryCommandSwitches(t *testing.T) {
 }
 
 func TestTelemetryCommandUsage(t *testing.T) {
+	t.Parallel()
 	for args, usage := range map[string]string{
 		"telemetry":          "looprail telemetry off | on | status | show",
 		"telemetry nope":     "looprail telemetry off | on | status | show",

@@ -13,6 +13,7 @@ import (
 // hidden node as help does, with its own entry, though the listing leaves
 // it out.
 func TestHiddenNodesAgreeAcrossHelpForms(t *testing.T) {
+	t.Parallel()
 	listed := commandNames()
 	hidden := 0
 	for _, n := range allNodes() {
@@ -101,6 +102,7 @@ func nodeProblems(n *node) []string {
 // TestEveryNodeIsComplete checks every node of the tree, hidden ones
 // included, for what it declares.
 func TestEveryNodeIsComplete(t *testing.T) {
+	t.Parallel()
 	for _, n := range allNodes() {
 		for _, p := range nodeProblems(n) {
 			t.Error(p)
@@ -125,6 +127,7 @@ func TestEveryNodeIsComplete(t *testing.T) {
 
 // A node a new file declares with no summary fails the completeness check.
 func TestANodeWithNoSummaryIsIncomplete(t *testing.T) {
+	t.Parallel()
 	n := &node{name: "made-up", path: "made-up", group: "Setup", position: 1, details: []string{"x"}, example: "looprail made-up", exits: exitsDone}
 	if got := nodeProblems(n); !slices.Equal(got, []string{"made-up: no summary"}) {
 		t.Errorf("problems %q", got)
@@ -135,6 +138,7 @@ func TestANodeWithNoSummaryIsIncomplete(t *testing.T) {
 // tree's: every node's path calls that node, and a word that is no
 // top-level node is no command.
 func TestDispatchAcceptsOnlyNodes(t *testing.T) {
+	t.Parallel()
 	for _, n := range allNodes() {
 		words := strings.Fields(n.path)
 		got, depth, typed := lookup(append(slices.Clone(words), "x"))
@@ -166,6 +170,7 @@ func TestDispatchAcceptsOnlyNodes(t *testing.T) {
 // help prints for it, on stdout with no escape codes, and with a flag it
 // does not have, which exits 2 and says why on stderr.
 func TestEveryNodeHelpBehaves(t *testing.T) {
+	t.Parallel()
 	for _, n := range allNodes() {
 		words := strings.Fields(n.path)
 		code, help, errOut := runCLI(t, append([]string{"help"}, words...)...)

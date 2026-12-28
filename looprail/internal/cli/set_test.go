@@ -19,6 +19,7 @@ import (
 )
 
 func TestPairSets(t *testing.T) {
+	t.Parallel()
 	got, err := pairSets([]string{"--set", "code", "model=opus", "-set=*", "command=codex-acp", "--std", "--", "--set"})
 	want := []string{"--set=code\x00model=opus", "--set=*\x00command=codex-acp", "--std", "--", "--set"}
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -32,6 +33,7 @@ func TestPairSets(t *testing.T) {
 }
 
 func TestParseRunArgsSets(t *testing.T) {
+	t.Parallel()
 	opts, err := parseRunArgs([]string{"--set", "*", "idle_limit=5m", "wf.toml", "--set", "@coder", "command=codex-acp", "--set", "@coder", "model=opus", "--set", "code", "idle_limit=unlimited"}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +61,7 @@ func TestParseRunArgsSets(t *testing.T) {
 // the arguments of looprail or of the harness, which other users can read in
 // /proc/<pid>/cmdline, nor the run folder.
 func TestRunSetReachesTheHarness(t *testing.T) {
+	t.Parallel()
 	const token = "token-from-the-set-file"
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "brief.md"), []byte("x"), 0o644)
@@ -140,6 +143,7 @@ run = ["true"]
 }
 
 func TestRunSetBadKey(t *testing.T) {
+	t.Parallel()
 	var errOut strings.Builder
 	code := Run(context.Background(), []string{"run", "--std", "--set", "code", "size=big", "wf.toml"}, strings.NewReader(""), io.Discard, &errOut)
 	if code != 2 || !strings.Contains(errOut.String(), `--set code size=big: "size" is not a key; use idle_limit or env.<NAME>`) {
@@ -148,6 +152,7 @@ func TestRunSetBadKey(t *testing.T) {
 }
 
 func TestParseSetEnv(t *testing.T) {
+	t.Parallel()
 	ten := "10m"
 	for _, tt := range []struct {
 		text string
@@ -196,6 +201,7 @@ func readEnv(t *testing.T, path string) []string {
 // out again on each resume, so the values may differ from the run being
 // continued. No value reaches the run folder.
 func TestContinueWithOtherEnvValues(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "brief.md"), []byte("x"), 0o644)
 	envDir := t.TempDir()
@@ -276,6 +282,7 @@ brief = "brief.md"
 }
 
 func TestSetEnvErrorsLeaveTheValueOut(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"env.PATH=secret-value", "env.1A=secret-value", "env.A=secret-value\x00"} {
 		_, err := spec.ParseSet("code", text)
 		if err == nil || strings.Contains(err.Error(), "secret-value") {
@@ -285,6 +292,7 @@ func TestSetEnvErrorsLeaveTheValueOut(t *testing.T) {
 }
 
 func TestASetErrorNeverPrintsAnEnvValue(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"run", "--std", "--set", "code", "env.PATH=SECRET-VALUE", "wf.toml"},
 		{"run", "--std", "--set", "code", "env.1A=SECRET-VALUE", "wf.toml"},
@@ -304,6 +312,7 @@ func TestASetErrorNeverPrintsAnEnvValue(t *testing.T) {
 // the idle_limit --set gives it, naming the task, and says what it waits for
 // while it waits.
 func TestRunSetIdleLimit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "brief.md"), []byte("x"), 0o644)
 	wf := filepath.Join(dir, "wf.toml")
@@ -363,6 +372,7 @@ func writeSetFile(t *testing.T, text string) string {
 
 // --set-file and --set apply in the order given, a later one winning.
 func TestSetFileTakesItsPlaceAmongTheSets(t *testing.T) {
+	t.Parallel()
 	sets := writeSetFile(t, `{"code": ["env.A=file", "idle_limit=5m"]}`)
 	for _, tt := range []struct {
 		args []string
@@ -415,6 +425,7 @@ env = { KEPT = "file" }
 }
 
 func TestASetFileErrorNeverPrintsAnEnvValue(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{
 		`{"code": ["env.PATH=SECRET-VALUE"]}`,
 		`{"code": ["bogus=1,env.A=SECRET-VALUE"]}`,
@@ -443,6 +454,7 @@ func TestASetFileErrorNeverPrintsAnEnvValue(t *testing.T) {
 // it and is read all the same; one readable only by its owner, or a pipe,
 // whose mode says nothing about who reads it, gets none.
 func TestASetFileOthersCanReadWarns(t *testing.T) {
+	t.Parallel()
 	open := writeSetFile(t, `{"code": ["env.A=x"]}`)
 	if err := os.Chmod(open, 0o644); err != nil {
 		t.Fatal(err)

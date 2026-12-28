@@ -42,6 +42,7 @@ var (
 // A live run waits on its step's question and its operator's. Once its
 // exit is recorded it waits only on the operator's, about no step.
 func TestWaitingOnDropsStepQuestionsOnceTheRunExited(t *testing.T) {
+	t.Parallel()
 	dir, rec := liveRun(t)
 	step, op := rec.Question(stepQuestion), rec.Question(operatorQuestion)
 	st, err := rundir.Read(dir)
@@ -63,6 +64,7 @@ func TestWaitingOnDropsStepQuestionsOnceTheRunExited(t *testing.T) {
 
 // pickQuestion refuses an answer the run cannot take, and says why.
 func TestPickQuestionRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// setup asks in the run and returns the answer to pick for.
@@ -92,6 +94,7 @@ func TestPickQuestionRefuses(t *testing.T) {
 		}, "is not open"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir, rec := liveRun(t)
 			a := tc.setup(rec)
 			var stderr strings.Builder

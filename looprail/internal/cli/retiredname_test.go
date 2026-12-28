@@ -13,6 +13,7 @@ import (
 // skips nix/dev/schemas/, the SchemaStore copies kept as SchemaStore serves
 // them, where an escaped newline before "both" matches.
 func TestNoTrackedFileHoldsTheRetiredName(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..")
 	args := []string{"-C", root, "grep"}
 	// A staged check runs in a copy of the tree with no .git, where every file

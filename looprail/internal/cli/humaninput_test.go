@@ -28,6 +28,7 @@ func (s *session) stepOutputs(name string) map[string]any {
 // options whole, in the order of the list, and the looprail step runs once
 // per pick with the fields its looprail takes.
 func TestAStepPicksFromAListAndRunsALooprailPerPick(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	child := filepath.Join(dir, "ticket.toml")
 	os.WriteFile(child, []byte(`
@@ -117,6 +118,7 @@ looprail = "`+child+`"
 // so a for_each over it is skipped; a choice over one fails, and its
 // failover applies. A confirm answer drives a when with no comparison.
 func TestAnEmptyListAndAConfirm(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wf := writeLooprail(t, `
 [metadata]
@@ -198,6 +200,7 @@ run = ["echo shipped"]
 // run another process runs; status shows its kind, its options and the
 // command, and text beside the value is refused.
 func TestAnswerAStepsTypedQuestionWithAValue(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	dir, stdout, wait := runInAnother(t, `
 [metadata]

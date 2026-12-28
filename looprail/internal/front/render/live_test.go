@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/design"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
@@ -232,6 +233,7 @@ func TestLiveHeader(t *testing.T) {
 func TestLiveEnd(t *testing.T) {
 	browserTest(t)
 	file := liveFile(t, "ship.toml", "live-end.js")
+	tab := browsertest.NewTab(t)
 	for _, c := range []struct {
 		name, size, query string
 		opts              []browsertest.Option
@@ -241,8 +243,7 @@ func TestLiveEnd(t *testing.T) {
 		{"still", "1400,1000", "?still", []browsertest.Option{browsertest.ReducedMotion}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			browse(t, c.size, "file://"+file+c.query, c.opts...)
+			tab.Browse(t, 20*time.Second, c.size, "file://"+file+c.query, c.opts...)
 		})
 	}
 }

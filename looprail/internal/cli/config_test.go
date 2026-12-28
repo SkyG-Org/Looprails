@@ -289,6 +289,7 @@ func TestConfigFlagBeforeTheAction(t *testing.T) {
 
 // Each action is a command of its own, with its own help.
 func TestConfigActionsAreCommands(t *testing.T) {
+	t.Parallel()
 	doc := helpJSONDoc(t, "--json")
 	for _, action := range configSubcommands {
 		code, help, errOut := runCLI(t, "help", "config", action)
@@ -572,6 +573,7 @@ func completionScript(t *testing.T, shell string) string {
 }
 
 func TestBashCompletion(t *testing.T) {
+	t.Parallel()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
@@ -602,6 +604,7 @@ func TestBashCompletion(t *testing.T) {
 // TestZshCompletion and TestFishCompletion check the words each script
 // hands looprail __complete, and, with the shell installed, that it loads.
 func TestZshCompletion(t *testing.T) {
+	t.Parallel()
 	script := completionScript(t, "zsh")
 	if !strings.Contains(script, `looprail __complete "${(@)words[2,CURRENT]}"`) || !strings.Contains(script, "#compdef looprail") {
 		t.Errorf("the zsh script does not pass the words after looprail:\n%s", script)
@@ -615,6 +618,7 @@ func TestZshCompletion(t *testing.T) {
 }
 
 func TestFishCompletion(t *testing.T) {
+	t.Parallel()
 	script := completionScript(t, "fish")
 	if !strings.Contains(script, "looprail __complete $words[2..-1]") {
 		t.Errorf("the fish script does not pass the words after looprail:\n%s", script)
