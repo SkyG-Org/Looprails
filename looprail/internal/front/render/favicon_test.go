@@ -3,6 +3,7 @@ package render
 import (
 	"html"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -12,8 +13,8 @@ import (
 )
 
 // TestFaviconIsTheAgentBot checks favicon.svg draws the agent the way
-// mini does, in the compiled kit.js of ../ts/common/kit.ts, with the
-// colours of tokens.css.
+// mini of ../ts/common/kit.ts does, as its compiled kit.js draws it in
+// Node, with the colours of tokens.css.
 func TestFaviconIsTheAgentBot(t *testing.T) {
 	read := func(name string) string {
 		b, err := assetFiles.ReadFile("assets/" + name)
@@ -22,11 +23,27 @@ func TestFaviconIsTheAgentBot(t *testing.T) {
 		}
 		return string(b)
 	}
-	glyph := regexp.MustCompile(`if \(kind === 'agent'\)\s+g = '(.+?)';\n`).FindStringSubmatch(read("gen/common/kit.js"))
-	if glyph == nil {
-		t.Fatal("kit.js draws no agent")
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("node not found; nix develop provides it")
+		}
+		t.Skip("node not found; run the test in nix develop")
 	}
-	want := strings.ReplaceAll(glyph[1], "' + f + '", "var(--f-agent)")
+	load, err := filepath.Abs(filepath.Join("..", "ts", "load.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const script = `console.log(require(process.argv[1]).load('common/escape', 'common/markup', 'common/dom', 'common/kit').kit.mini('agent'));`
+	out, err := exec.Command(node, "-e", script, load).Output()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	glyph := regexp.MustCompile(`^<svg[^>]*>(.+)</svg>$`).FindStringSubmatch(strings.TrimSpace(string(out)))
+	if glyph == nil {
+		t.Fatalf("kit.mini draws no agent: %s", out)
+	}
+	want := glyph[1]
 	theme := read("css/tokens.css")
 	want = regexp.MustCompile(`var\((--f-[a-z-]+)\)`).ReplaceAllStringFunc(want, func(v string) string {
 		name := strings.TrimSuffix(strings.TrimPrefix(v, "var("), ")")
@@ -54,10 +71,10 @@ func TestEveryPageHasTheFavicon(t *testing.T) {
 }
 
 // The live page's tab shows the bot while it connects, then the run
-// icon of what the run does, as testdata/live-favicon.js checks.
+// icon of what the run does, as testdata/checks/live-favicon.ts checks,
+// in jsdom.
 func TestLiveFaviconFollowsTheRun(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-favicon.js")
+	liveComponent(t, liveFile(t, "ship.toml", "live-favicon.ts"), "")
 }
 
 // TestRunIconsAreTheBot checks each run icon is a small SVG of its own,

@@ -9,7 +9,7 @@
 // scenario that fakes more of the server reads what the page asks with
 // route. A scenario runs on DOMContentLoaded and calls pass() when every
 // check holds; a thrown error marks the body data-failure, as
-// testdata/page.js does. It waits with until, never with a fixed sleep.
+// testdata/checks/page.ts does. It waits with until, never with a fixed sleep.
 window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
 const failed = message => { if (document.body && !document.body.dataset.failure) document.body.dataset.failure = message; };
 window.addEventListener('error', e => failed(e.message + ' at ' + e.lineno));

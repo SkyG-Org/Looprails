@@ -1,5 +1,5 @@
 // returns.js drives the Line view of a looprail whose on_fail paths
-// are not the plain ones testdata/page.js checks, and marks the body
+// are not the plain ones testdata/checks/page.ts checks, and marks the body
 // data-test="passed" when every check holds. With ?page=ahead the page is
 // ahead.toml, whose gate sends its rejection on to a later step; with
 // ?page=lanes it is lanes.toml, with a gate after one split and a gate

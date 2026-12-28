@@ -152,6 +152,8 @@
 //                         page's one, or the looprail of a folder's page
 //                         looprail render wrote.
 //
+// The rules it reads the design, the views and the records by are
+// live-state-model.ts's, looprail.stateModel, which it reads as it loads.
 // It holds the small helpers the other State scripts share too, which
 // they look up as they call them, never as they load, for live-state.js
 // is carried after them:
@@ -170,20 +172,18 @@
 //                         path's own step name.
 //   time(t)               The milliseconds of a timestamp, NaN for none.
 namespace looprail.state {
-  // DesignStep is a step of the design as the State scripts read it: the
-  // fields of the design event's step that a page looprail render wrote
-  // carries too.
-  export type DesignStep = Pick<LooprailDesignEventStep, 'step' | 'state' | 'state_file' | 'takes' | 'runs'>;
+  const M = looprail.stateModel;
 
-  // Design is the state part of the design event: the whole event on the
-  // live page, and what render carries in a view's statedata on a page it
-  // wrote.
-  export interface Design {
-    looprail: string;
-    path: string;
-    state?: LooprailDesignState[];
-    steps: DesignStep[];
-  }
+  export type DesignStep = looprail.stateModel.DesignStep;
+  export type Design = looprail.stateModel.Design;
+  export type Declared = looprail.stateModel.Declared;
+  export type Node = looprail.stateModel.Node;
+  export type Take = looprail.stateModel.Take;
+  export type Back = looprail.stateModel.Back;
+  export type StepUse = looprail.stateModel.StepUse;
+  export type Touches = looprail.stateModel.Touches;
+  export type Change = looprail.stateModel.Change;
+  export type History = looprail.stateModel.History;
 
   // Source is the part of the run the State scripts read. looprail.live
   // answers it on the live page, and looprail.stateFile, which stands in
@@ -198,100 +198,6 @@ namespace looprail.state {
     elapsed(from: string | number | null | undefined, to?: string | null): string;
     onState(fn: (view: LooprailStateView, fresh: boolean) => void): void;
     onPaint(fn: () => void): void;
-  }
-
-  // Declared is what a run declares, as declared gives it.
-  export interface Declared {
-    looprail: string;
-    path: string;
-    step: string;
-    state: LooprailDesignState[];
-    outputs: Record<string, string>;
-  }
-
-  // Node is a run with state in the tree, as tree gives it.
-  export interface Node {
-    key: string;
-    prefix: string;
-    path: string;
-    step: string;
-    item: number | null;
-    loop: number;
-    name: string;
-    label: string | null;
-    looprail: string;
-    file: string;
-    changes: number;
-    view: LooprailStateView | null;
-    parent: Node | null;
-    children: Node[];
-    runs: Node[];
-    depth: number;
-  }
-
-  // Take is an output of a looprail step a step takes that is handed back
-  // from a state.
-  export interface Take {
-    step: string;
-    output: string;
-    looprail: string;
-    entry: string;
-    run: string;
-  }
-
-  // Back is an output a looprail step hands back from its state.
-  export interface Back {
-    output: string;
-    entry: string;
-  }
-
-  // StepUse is what a step of the design does with state, as step gives it.
-  export interface StepUse {
-    run: string;
-    refs: string[];
-    file: boolean;
-    takes: Take[];
-    back: Back[];
-    wrote: string[];
-  }
-
-  // Touches are the steps of a run that touch an entry, as touches gives
-  // them.
-  export interface Touches {
-    wrote: string[];
-    refs: string[];
-    file: string[];
-    back: string[];
-    takes: string[];
-  }
-
-  // Change is one change of an entry in its history: knew says whether
-  // before is known and known whether after is, which they are not before
-  // the first set of a truncated history.
-  export interface Change {
-    id: string;
-    at: string;
-    step: string;
-    loop: number;
-    item: number | null;
-    op: string;
-    value: unknown;
-    before: unknown;
-    after: unknown;
-    knew: boolean;
-    known: boolean;
-  }
-
-  // History is what history resolves to: truncated when it lacks the
-  // missing oldest changes of the entry, or may lack some it cannot count
-  // (missing null), and then start is unknown.
-  export interface History {
-    status: number;
-    error: string;
-    start: unknown;
-    changes: Change[];
-    truncated: boolean;
-    missing: number | null;
   }
 
   // Saw is what saw resolves to.
@@ -322,22 +228,6 @@ namespace looprail.state {
     entry: string;
     path: string;
     touches: Touches;
-  }
-
-  // StateRecord is the data of a record of the kind state.
-  interface StateRecord {
-    name?: string;
-    op?: string;
-    value?: unknown;
-  }
-
-  // stateOf is the data d of a state record, each field of the type it
-  // should be, else absent.
-  function stateOf(d: unknown): StateRecord {
-    if (typeof d !== 'object' || d === null) return {};
-    const name: unknown = Reflect.get(d, 'name');
-    const op: unknown = Reflect.get(d, 'op');
-    return { name: typeof name === 'string' ? name : undefined, op: typeof op === 'string' ? op : undefined, value: Reflect.get(d, 'value') };
   }
 
   // source is the run, from live.js on the live page or state-file.js on
@@ -375,7 +265,7 @@ namespace looprail.state {
   // ---- the helpers the State scripts share ----
 
   export function given<T>(x: T | null | undefined): x is T {
-    return x !== undefined && x !== null;
+    return M.given(x);
   }
   export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, words?: string | null): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
@@ -386,25 +276,11 @@ namespace looprail.state {
   export function code(words: string): HTMLElement {
     return el('code', '', words);
   }
-  export function noLoops(name: string | null | undefined): string {
-    return String(name || '').replace(/@\d+/g, '');
-  }
-  export function pathOf(name: string | null | undefined): string {
-    return noLoops(name)
-      .replace(/\[\d+\]/g, '')
-      .replace(/\/$/, '');
-  }
-  export function parentPath(path: string): string {
-    const i = path.lastIndexOf('/');
-    return i < 0 ? '' : path.slice(0, i);
-  }
-  export function local(name: string | null | undefined): string {
-    const s = String(name || '');
-    return s.slice(s.lastIndexOf('/') + 1);
-  }
-  export function time(t: string | null | undefined): number {
-    return t ? new Date(t).getTime() : NaN;
-  }
+  export const noLoops = M.noLoops;
+  export const pathOf = M.pathOf;
+  export const parentPath = M.parentPath;
+  export const local = M.local;
+  export const time = M.time;
 
   function design(): Design {
     return (L && L.design()) || { looprail: '', path: '', steps: [] };
@@ -412,54 +288,11 @@ namespace looprail.state {
   function steps(): DesignStep[] {
     return design().steps || [];
   }
-  function designStep(path: string): DesignStep | null {
-    return steps().filter((s) => s.step === path)[0] || null;
-  }
-
-  // A Segment is a looprail step of a key.
-  interface Segment {
-    name: string;
-    loop: number;
-    item: number | null;
-  }
-
-  // segments are the looprail steps of a key, from the top.
-  function segments(key: string | null | undefined): Segment[] {
-    return String(key || '')
-      .split('/')
-      .filter(Boolean)
-      .map((s) => {
-        const m = /^(.*?)(?:@(\d+))?(?:\[(\d+)\])?$/.exec(s);
-        if (!m) return { name: s, loop: 0, item: null };
-        return { name: m[1], loop: given(m[2]) ? +m[2] : 0, item: given(m[3]) ? +m[3] : null };
-      });
-  }
-  function parentKey(key: string | null | undefined): string | null {
-    const segs = String(key || '')
-      .split('/')
-      .filter(Boolean);
-    return segs.length
-      ? segs
-          .slice(0, -1)
-          .map((s) => s + '/')
-          .join('')
-      : null;
-  }
-  function prefixOf(key: string): string {
-    return segments(key)
-      .map((s) => s.name + (given(s.item) ? '[' + s.item + ']' : '') + '/')
-      .join('');
-  }
 
   // ---- what the design declares ----
 
   export function declared(run: string | null | undefined): Declared | null {
-    const path = pathOf(run);
-    const d = design();
-    if (!path) return d.state && d.state.length ? { looprail: d.looprail || '', path: d.path || '', step: '', state: d.state, outputs: {} } : null;
-    const s = designStep(path);
-    if (!s || !s.runs || !s.runs.state || !s.runs.state.length) return null;
-    return { looprail: s.runs.looprail || '', path: s.runs.path || '', step: path, state: s.runs.state, outputs: s.runs.state_outputs || {} };
+    return M.declared(design(), run);
   }
 
   export function entry(run: string | null | undefined, name: string): LooprailDesignState | null {
@@ -467,21 +300,16 @@ namespace looprail.state {
     return dc ? dc.state.filter((e) => e.name === name)[0] || null : null;
   }
 
-  function copy(v: unknown): unknown {
-    return given(v) ? JSON.parse(JSON.stringify(v)) : v;
-  }
-
   // initial is as the runner's: the default, else false, 0, an empty list
   // or an empty string.
   export function initial(decl: LooprailDesignState | null | undefined): unknown {
     if (!decl) return null;
-    if (given(decl.default)) return copy(decl.default);
+    if (given(decl.default)) return M.copy(decl.default);
     return looprail.kit.schema.empty(decl.schema);
   }
 
   export function any(): boolean {
-    const d = design();
-    return !!(d.state && d.state.length) || steps().some((s) => !!(s.runs && s.runs.state && s.runs.state.length));
+    return M.anyState(design());
   }
 
   // ---- the runs ----
@@ -511,19 +339,7 @@ namespace looprail.state {
   // value across the loops of its step.
   function labelOf(name: string, loopName: string, loop: number, i: number): string {
     const v = L ? L.step(name) || L.step(loopName) : null;
-    let raw: string | null = null;
-    let runs: (LooprailStepView | LooprailAttemptView)[] = v ? (v.attempts || []).filter((a) => a.loop === loop) : [];
-    if (v && (!v.loops || v.loops === loop)) runs.unshift(v);
-    if (v) runs = runs.concat([v], v.attempts || []);
-    runs.forEach((r) => {
-      if (raw !== null) return;
-      if (r.labels && given(r.labels[i])) raw = r.labels[i];
-      else
-        (r.items || []).forEach((it) => {
-          if (it.index === i && it.label) raw = it.label;
-        });
-    });
-    return itemLabel(raw, i);
+    return itemLabel(M.rawLabel(v, loop, i, true), i);
   }
 
   export function itemLabel(raw: string | null, i: number): string {
@@ -534,31 +350,16 @@ namespace looprail.state {
     return M && M.label ? M.label(raw, i) : 'item ' + (i + 1);
   }
 
-  // order is where a node sorts among its siblings: its step's place in
-  // the design, then its item, then its loop.
-  function order(n: Node): number[] {
-    const i = steps()
-      .map((s) => s.step)
-      .indexOf(n.path);
-    return [i, given(n.item) ? n.item : -1, n.loop];
-  }
-  function before(a: Node, b: Node): number {
-    const x = order(a);
-    const y = order(b);
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-  }
-
   function makeNode(key: string, v: LooprailStateView | null): Node {
-    const segs = segments(key);
+    const segs = M.segments(key);
     const last = segs[segs.length - 1];
     const path = pathOf(key);
     const dc = declared(key);
-    const pk = parentKey(key);
-    const pp = prefixOf(pk || '');
+    const pk = M.parentKey(key);
+    const pp = M.prefixOf(pk || '');
     const n: Node = {
       key: key,
-      prefix: v && typeof v.prefix === 'string' ? v.prefix : prefixOf(key),
+      prefix: v && typeof v.prefix === 'string' ? v.prefix : M.prefixOf(key),
       path: path,
       step: last ? last.name : '',
       item: last ? last.item : null,
@@ -588,24 +389,10 @@ namespace looprail.state {
     views().forEach((v) => {
       if (!byKey.has(v.key)) byKey.set(v.key, makeNode(v.key, v));
     });
-    const roots: Node[] = [];
-    byKey.forEach((n) => {
-      let up = n.key ? parentKey(n.key) : null;
-      while (up !== null && !byKey.has(up)) up = up ? parentKey(up) : null;
-      n.parent = up !== null ? byKey.get(up) || null : null;
-      (n.parent ? n.parent.children : roots).push(n);
-    });
-    function settle(list: Node[], depth: number): void {
-      list.sort(before);
-      list.forEach((n) => {
-        n.depth = depth;
-        const same = list.filter((o) => o.path === n.path && o.item === n.item && parentKey(o.key) === parentKey(n.key));
-        n.runs = same.length > 1 ? same : [];
-        settle(n.children, depth + 1);
-      });
-    }
-    settle(roots, 0);
-    return roots;
+    return M.nest(
+      byKey,
+      steps().map((s) => s.step),
+    );
   }
 
   export function node(key: string): Node | null {
@@ -622,115 +409,51 @@ namespace looprail.state {
   // keyOf is the key of the run a step view's step runs in: from its loop
   // path, else from its name, which names the run's latest loop.
   export function keyOf(name: string): string | null {
-    const v = L ? L.step(name) : null;
-    const lp = v && v.loop_path ? v.loop_path : name.indexOf('@') >= 0 ? name : '';
-    if (lp) return lp.slice(0, lp.lastIndexOf('/') + 1);
-    const i = name.lastIndexOf('/');
-    if (i < 0) return '';
-    const prefix = name.slice(0, i + 1);
-    let best: { key: string; at: number } | null = null;
-    for (const x of views()) {
-      if (x.prefix !== prefix) continue;
-      const segs = segments(x.key);
-      const at = segs.length ? segs[segs.length - 1].loop : 0;
-      if (!best || at > best.at) best = { key: x.key, at: at };
-    }
-    return best ? best.key : null;
+    return M.keyFrom(name, L ? L.step(name) : null, views());
   }
 
   // ---- what each step does with state ----
-
-  function writes(path: string, v: LooprailStateView): string[] {
-    const out: string[] = [];
-    const entries = v.entries || {};
-    Object.keys(entries).forEach((e) => {
-      if ((entries[e].writers || []).some((w) => pathOf(w) === path)) out.push(e);
-    });
-    return out;
-  }
 
   // inFileOrder sorts entries of the run of a page path as it declares
   // them.
   function inFileOrder(run: string, names: string[]): string[] {
     const dc = declared(run);
-    const all = dc ? dc.state.map((e) => e.name) : [];
-    return all.filter((n) => names.indexOf(n) >= 0).concat(names.filter((n) => all.indexOf(n) < 0));
+    return M.inFileOrder(
+      names,
+      dc ? dc.state.map((e) => e.name) : [],
+    );
   }
 
   export function wrote(path: string, key?: string | null): string[] {
     const seen: string[] = [];
     (given(key) ? [view(key)] : views()).forEach((v) => {
       if (!v) return;
-      writes(path, v).forEach((e) => {
+      M.writes(path, v).forEach((e) => {
         if (seen.indexOf(e) < 0) seen.push(e);
       });
     });
     return inFileOrder(parentPath(path), seen);
   }
 
-  function takesOf(s: DesignStep): Take[] {
-    const out: Take[] = [];
-    (s.takes || []).forEach((t) => {
-      const src = designStep(t.step);
-      const runs = src && src.runs;
-      const outs = runs && runs.state_outputs;
-      if (runs && outs && outs[t.output]) out.push({ step: t.step, output: t.output, looprail: runs.looprail || '', entry: outs[t.output], run: t.step });
-    });
-    return out;
-  }
-
-  function backOf(s: DesignStep): Back[] {
-    const outs = (s.runs && s.runs.state_outputs) || {};
-    return Object.keys(outs).map((o) => ({ output: o, entry: outs[o] }));
-  }
-
   export function step(path: string): StepUse | null {
-    const s = designStep(path);
+    const d = design();
+    const s = M.designStep(d, path);
     if (!s) return null;
-    return { run: parentPath(path), refs: (s.state || []).slice(), file: !!s.state_file, takes: takesOf(s), back: backOf(s), wrote: wrote(path) };
-  }
-
-  // stepsOf are the steps of the design that are steps of the run at the
-  // page path run.
-  function stepsOf(run: string): DesignStep[] {
-    return steps().filter((s) => parentPath(s.step) === run);
+    return { run: parentPath(path), refs: (s.state || []).slice(), file: !!s.state_file, takes: M.takesOf(d, s), back: M.backOf(s), wrote: wrote(path) };
   }
 
   export function touches(run: string, name: string): Touches {
-    const path = pathOf(run);
-    const out: Touches = { wrote: [], refs: [], file: [], back: [], takes: [] };
-    stepsOf(path).forEach((s) => {
-      if (wrote(s.step).indexOf(name) >= 0) out.wrote.push(s.step);
-      if ((s.state || []).indexOf(name) >= 0) out.refs.push(s.step);
-      if (s.state_file) out.file.push(s.step);
-    });
-    const dc = declared(path);
-    if (dc && path) {
-      out.back = Object.keys(dc.outputs).filter((o) => dc.outputs[o] === name);
-      stepsOf(parentPath(path)).forEach((s) => {
-        if (takesOf(s).some((t) => t.step === path && t.entry === name)) out.takes.push(s.step);
-      });
-    }
-    return out;
+    return M.touches(design(), run, name, (path) => wrote(path));
   }
 
   export function made(name: string, loop?: number | null, item?: number | null, key?: string | null): Record<string, number> | null {
     const k = given(key) ? key : keyOf(name);
     const v = given(k) ? view(k) : null;
     if (!v) return null;
-    const me = noLoops(name);
-    const it = given(item) ? item : null;
-    const u = (v.units || []).filter((x) => noLoops(x.step) === me && (x.loop || 0) === (loop || 0) && (given(x.item) ? x.item : null) === it)[0];
-    return u && u.changes && Object.keys(u.changes).length ? u.changes : null;
+    return M.made(v, name, loop, item);
   }
 
   // ---- what the records and content say ----
-
-  // recordKey is the key of the run a record of a step is of.
-  function recordKey(r: LooprailRecord): string {
-    const lp = r.loop_path || '';
-    return lp ? lp.slice(0, lp.lastIndexOf('/') + 1) : '';
-  }
 
   // content reads what the run's content says, and answers that there is
   // no run to read when there is none.
@@ -769,12 +492,7 @@ namespace looprail.state {
     // keep adds page, the records of one page newest first, to those kept,
     // and forgets the oldest down to WINDOW once they pass it by a page.
     function keep(page: LooprailRecord[]): void {
-      for (let i = page.length - 1; i >= 0; i--) c.records.push(page[i]);
-      if (c.records.length) c.newest = c.records[c.records.length - 1].id;
-      if (c.records.length > WINDOW + PAGE) {
-        c.records.splice(0, c.records.length - WINDOW);
-        c.cut = true;
-      }
+      M.keep(c, page, WINDOW, PAGE);
     }
     // pages are the pages the first read found, newest first, the records
     // of each newest first too: PAGES of them at most, the window.
@@ -837,31 +555,7 @@ namespace looprail.state {
   // own are the records c holds of the entry name of the run key, oldest
   // first.
   function own(c: Kept, key: string, name: string): LooprailRecord[] {
-    return c.records.filter((r) => r.kind === 'state' && !!r.data && stateOf(r.data).name === name && recordKey(r) === (key || ''));
-  }
-
-  // counted is how many of mine, the records of an entry oldest first, the
-  // view counts, as last, the view's last change of the entry, says: those
-  // up to the record of last. A change's record is written after the
-  // change is told, and the changes a step makes at once are all told
-  // before the first of their records is written, so their records share
-  // a tick no older than last: the record of last is the newest of those
-  // that share the tick of the first record of the entry no older than
-  // last, and the records after it are of changes the view has not counted
-  // yet. With none of mine that new, the records lag the view, and it is
-  // null, unless last is older than oldest, the oldest record read, and the
-  // view counts none of mine.
-  function counted(last: { at: string } | null | undefined, mine: LooprailRecord[], oldest: LooprailRecord | undefined): number | null {
-    const at = time(last && last.at);
-    if (isNaN(at)) return null;
-    let i = mine.length;
-    while (i > 0 && time(mine[i - 1].at) >= at) i--;
-    if (i < mine.length) {
-      const tick = time(mine[i].at);
-      while (i + 1 < mine.length && time(mine[i + 1].at) === tick) i++;
-      return i + 1;
-    }
-    return !mine.length && oldest && at < time(oldest.at) ? 0 : null;
+    return c.records.filter((r) => r.kind === 'state' && !!r.data && M.stateOf(r.data).name === name && M.recordKey(r) === (key || ''));
   }
 
   // entryView is the run key's view of the entry name, null when it counts
@@ -879,7 +573,7 @@ namespace looprail.state {
   function settled(key: string, name: string, tries: number): Promise<{ c: Kept; res: LooprailReply }> {
     return caught(key).then((got) => {
       const e = entryView(key, name);
-      if (got.res.status !== 200 || !got.c.cut || !e || tries >= RETRIES || counted(e.last, own(got.c, key, name), got.c.records[0]) !== null) return got;
+      if (got.res.status !== 200 || !got.c.cut || !e || tries >= RETRIES || M.counted(e.last, own(got.c, key, name), got.c.records[0]) !== null) return got;
       return new Promise<void>((ok) => setTimeout(ok, WAIT * Math.pow(2, tries))).then(() => settled(key, name, tries + 1));
     });
   }
@@ -896,24 +590,12 @@ namespace looprail.state {
       // view. How many is unknown (null) with no view of the run, or while
       // the records still lag the view.
       const e = entryView(key, name);
-      const n = e ? counted(e.last, mine, c.records[0]) : view(key) ? 0 : null;
+      const n = e ? M.counted(e.last, mine, c.records[0]) : view(key) ? 0 : null;
       const all = e ? e.changes : 0;
-      const missing = !c.cut ? 0 : n !== null && all >= n ? all - n : null;
+      const missing = M.lacking(c.cut, n, all);
       const truncated = missing !== 0;
       // A truncated history knows no value until its first set.
-      let sure = !truncated;
-      let now = sure ? copy(start) : null;
-      const changes = mine.map((r): Change => {
-        const d = stateOf(r.data);
-        const was = now;
-        const knew = sure;
-        if (d.op === 'append') now = sure ? (Array.isArray(was) ? was : []).concat(d.value || []) : null;
-        else {
-          now = copy(d.value);
-          sure = true;
-        }
-        return { id: r.id, at: r.at, step: r.step, loop: r.loop, item: given(r.item) ? r.item : null, op: d.op || '', value: d.value, before: was, after: now, knew: knew, known: sure };
-      });
+      const changes = M.told(mine, start, !truncated);
       return { status: 200, error: '', start: truncated ? null : start, changes: changes, truncated: truncated, missing: missing };
     });
   }

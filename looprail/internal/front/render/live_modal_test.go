@@ -8,8 +8,9 @@ import "testing"
 // toast, the queue once a modal or another dialog closes, the free
 // callback, make with no data-el refused, and the trail's keys, Esc on a
 // trace and a new failure standing down while a modal is open, as
-// testdata/live-modal.js checks.
+// testdata/checks/live-modal.ts checks, in Chromium, since real focus,
+// inert and sizes need a page laid out.
 func TestLiveModal(t *testing.T) {
 	browserTest(t)
-	liveScenarioWith(t, "state.toml", "live-state-run.js", "live-modal.js")
+	liveScenarioWith(t, "state.toml", "live-state-run.ts", "live-modal.ts")
 }

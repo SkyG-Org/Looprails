@@ -1,5 +1,5 @@
-// The recorded run's chips and trace. Render's live-state-line.js covers
-// the trace's opacity and position in a browser.
+// The recorded run's chips and trace. Render's checks/live-state-line.ts
+// covers the trace's opacity and position in a browser.
 document.addEventListener('DOMContentLoaded', async () => {
   const S = looprail.state;
   const stop = path => $(`.railhost .rl-item[data-path="${path}"]`);

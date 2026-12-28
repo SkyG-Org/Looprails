@@ -13,10 +13,6 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
 
-// checksDir holds the live page's checks in strict TypeScript, which run
-// in Chromium after testdata/live-prelude.js.
-const checksDir = "testdata/checks"
-
 // builtScript is the compiled script of the base name name, as the pages
 // carry it.
 func builtScript(t *testing.T, name string) string {
@@ -176,28 +172,53 @@ func livePageFile(t *testing.T, page []byte, fixture string, scripts ...string) 
 	var head strings.Builder
 	head.WriteString("<script>window.testDesign = " + string(d) + "; window.testBriefs = " + string(b) + "; window.testViews = " + string(v) + ";</script>")
 	for _, name := range append([]string{"live-prelude.js"}, scripts...) {
-		// A check in strict TypeScript, testdata/checks/<name>.ts, runs
-		// compiled with the shared testkit.
-		if strings.HasSuffix(name, ".ts") {
-			head.WriteString(checkts.Script(checkts.CompileChecks(t, checksDir, name)))
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join("testdata", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if browsertest.Replay(strings.TrimSuffix(strings.TrimPrefix(name, "live-"), ".js")) {
+		if browsertest.Replay(strings.TrimPrefix(strings.TrimSuffix(name, filepath.Ext(name)), "live-")) {
 			head.WriteString(`<script>document.documentElement.dataset.replay = '';</script>`)
 		}
-		head.WriteString("<script>")
-		head.Write(b)
-		head.WriteString("</script>")
+		head.WriteString(testScript(t, name))
 	}
 	file := filepath.Join(t.TempDir(), "live.html")
 	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+head.String(), 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return file
+}
+
+// checksDir holds the strict TypeScript checks the page's tests put on it,
+// on the shared testkit, ts/testkit, after testdata/live-prelude.js on a
+// live page, whether they run in jsdom or in Chromium.
+// internal/browsertest compiles them once per test binary.
+const checksDir = "testdata/checks"
+
+// testScript is the test script name as an inline script element: a
+// check of checksDir, with the testkit before it, when name ends in .ts,
+// else testdata/name as it is.
+func testScript(t *testing.T, name string) string {
+	t.Helper()
+	if strings.HasSuffix(name, ".ts") {
+		return checkts.Script(checkts.CompileChecks(t, checksDir, name))
+	}
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "<script>" + string(b) + "</script>"
+}
+
+// liveComponent runs file, a page with the checks of a scenario in its
+// head, in a jsdom window of Node at each of widths, 1440 with none, with
+// query in its address, as ts/expert/core/scenario/scenario.component.ts
+// does: the scenario passes once it marks the body data-test="passed",
+// and fails on a page error, data-failure, or after a minute of the
+// page's clock. A scenario that measures no layout runs here and not in
+// Chromium.
+func liveComponent(t *testing.T, file, query string, widths ...int) {
+	t.Helper()
+	if len(widths) == 0 {
+		widths = []int{1440}
+	}
+	t.Parallel()
+	browsertest.Components(t, "../ts", "expert/core/scenario", map[string]any{"scenario": file, "query": query, "widths": widths})
 }
 
 // liveScenario draws the live page of fixture, as liveFile does, with
@@ -219,9 +240,10 @@ func browserTest(t *testing.T) {
 	t.Parallel()
 }
 
+// The live page holds and shows the run as it goes, as
+// testdata/checks/live-core.ts checks, in jsdom.
 func TestLiveCore(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "ship.toml", "live-core.js")
+	liveComponent(t, liveFile(t, "ship.toml", "live-core.ts"), "")
 }
 
 // The header of a busy run: the meters, saturated first and the idle
@@ -330,10 +352,9 @@ func TestLiveServedHeaderStaysWhileAModalScrolls(t *testing.T) {
 }
 
 // Every element of the web inventory on the live page is found by its
-// data-el, as testdata/live-elements.js checks.
+// data-el, as testdata/checks/live-elements.ts checks, in jsdom.
 func TestLiveElementsAreFoundByTheirName(t *testing.T) {
-	browserTest(t)
-	liveScenario(t, "rows.toml", "live-elements.js")
+	liveComponent(t, liveFile(t, "rows.toml", "live-elements.ts"), "")
 }
 
 // What the run produced shows once it is over, and not while it goes: the

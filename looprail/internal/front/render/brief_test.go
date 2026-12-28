@@ -127,7 +127,7 @@ func cardID(t *testing.T, page, step string) string {
 
 // The filter finds a step by a word only its brief has: the step's card
 // carries the brief, which the filter reads with the step list's text.
-// testdata/page.js filters on the same word in the browser.
+// testdata/checks/page.ts filters on the same word on the page.
 func TestCardCarriesTheBriefTheFilterReads(t *testing.T) {
 	page := body(folderPage(t))
 	li := page[strings.Index(page, `<li data-id="ship~code" `):]

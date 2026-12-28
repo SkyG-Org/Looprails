@@ -460,33 +460,54 @@ func typeCheck(tsc string, files []string) ([]byte, error) {
 	return exec.Command(tsc, args...).CombinedOutput()
 }
 
-func TestPageInTheBrowser(t *testing.T) {
-	browsertest.Chromium(t)
-	t.Parallel()
-	script, err := os.ReadFile("testdata/page.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+// pageChecked writes the folder page and the file page with the check
+// testdata/checks/<check> first in their heads, and answers their files.
+func pageChecked(t *testing.T, check string) (folder, file string) {
+	t.Helper()
+	script := testScript(t, check)
 	dir := t.TempDir()
-	fixture := func(name, page string) string {
-		file := filepath.Join(dir, name)
-		page = strings.Replace(page, "<head>", "<head><script>"+string(script)+"</script>", 1)
-		if err := os.WriteFile(file, []byte(page), 0o600); err != nil {
+	write := func(name, page string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(strings.Replace(page, "<head>", "<head>"+script, 1)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return file
+		return path
 	}
-	folder, file := fixture("folder.html", folderPage(t)), fixture("file.html", filePage(t))
+	return write("folder.html", folderPage(t)), write("file.html", filePage(t))
+}
+
+// The page render writes, of a folder and of one looprail, draws no graph
+// and finds its elements by their data-el; its chooser lists and searches
+// the looprails, its Line opens a stop, a brief and a looprail step in
+// place or inside, its addresses open the Line or a step's details beside
+// the list of the steps, which the filter and j walk, and its Theme dialog
+// shows and saves each choice, as testdata/checks/page.ts checks, in jsdom
+// at a phone's width and a desktop's.
+func TestPageInTheBrowser(t *testing.T) {
+	folder, file := pageChecked(t, "page.ts")
+	t.Run("folder", func(t *testing.T) { liveComponent(t, folder, "", 390, 1440) })
+	t.Run("file", func(t *testing.T) { liveComponent(t, file, "?page=file", 390, 1440) })
+}
+
+// What only a layout shows of the folder's page,
+// testdata/checks/page-layout.ts checks in Chromium, at a phone's width
+// and a desktop's: the colours the look gives, the return paths in lanes
+// that do not cross, the panel of a looprail opened in place, the list of
+// the steps beside the details or over them, and the look chosen in the
+// Theme dialog applying before a fresh copy of the page paints.
+func TestPageLayoutInTheBrowser(t *testing.T) {
+	browsertest.Chromium(t)
+	t.Parallel()
+	folder, _ := pageChecked(t, "page-layout.ts")
 	for _, size := range []string{"390,844", "1440,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
 			browse(t, size, "file://"+folder)
-			browse(t, size, "file://"+file+"?page=file")
 		})
 	}
 }
 
-// The Line view draws the on_fail paths testdata/page.js does not meet: a gate that
+// The Line view draws the on_fail paths testdata/checks/page.ts does not meet: a gate that
 // sends its rejection on to a later step, and gates and on_fail steps
 // around and inside a split.
 func TestLineReturnPaths(t *testing.T) {

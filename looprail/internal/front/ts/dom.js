@@ -19,14 +19,14 @@ const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES, 'utf8
 // scanning hundreds of CSS rules on every getComputedStyle call.
 const headBlocks = /(<script\b[^>]*>[\s\S]*?<\/script>)|<style\b[^>]*>[\s\S]*?<\/style>/gi;
 
-async function page(html, run, width = 1440, definition) {
+async function page(html, run, width = 1440, definition, query = '') {
   const errors = [];
   const console = new VirtualConsole();
   console.on('jsdomError', e => errors.push(e.detail || e));
   console.on('error', (...args) => errors.push(new Error(args.join(' '))));
   const headEnd = html.indexOf('</head>');
   const markup = headEnd === -1 ? html : html.slice(0, headEnd).replace(headBlocks, (_, script) => script || '') + html.slice(headEnd);
-  const dom = new JSDOM(markup, { url: 'https://page.invalid/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console });
+  const dom = new JSDOM(markup, { url: 'https://page.invalid/' + query, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console });
   const w = dom.window;
   w.document.documentElement.dataset.component = '';
   const clock = timers.withGlobal(w).install({ now: Date.UTC(2026, 10, 12, 1, 1, 5) });
@@ -65,8 +65,9 @@ async function page(html, run, width = 1440, definition) {
   }
 }
 
-function live(name, run, width) {
-  return page(fs.readFileSync(fixtures[name], 'utf8'), run, width);
+// live runs the fixture file name, at query when given, as page does.
+function live(name, run, width, query = '') {
+  return page(fs.readFileSync(fixtures[name], 'utf8'), run, width, undefined, query);
 }
 
 // Hold reply posts until the test supplies the server response. The

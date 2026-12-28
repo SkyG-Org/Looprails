@@ -113,7 +113,7 @@ func TestLiveComponents(t *testing.T) {
 	fixtures["ship"] = liveFile(t, "ship.toml")
 	fixtures["waits"] = liveFile(t, "waits.toml")
 	fixtures["undesigned"] = undesignedFile(t, "ship.toml")
-	for name, fixture := range map[string]string{"core": "ship", "records": "rows", "state-history": "state", "keys": "rows", "trail": "rows"} {
+	for name, fixture := range map[string]string{"keys": "rows", "trail": "rows"} {
 		fixtures[name] = liveFile(t, fixture+".toml", "live-"+name+".js")
 	}
 	t.Parallel()

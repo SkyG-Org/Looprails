@@ -20,18 +20,13 @@
 // helpers too, read only once the page started, for live-state.js is
 // carried after this file. A page looprail render
 // wrote carries it too, under its header, for a looprail that keeps state:
-// every run there is one that changed none of it.
+// every run there is one that changed none of it. The lines of its list,
+// its words and its marks are live-state-model.ts's, looprail.stateModel,
+// carried before it.
 namespace looprail.stateView {
   type StateNode = looprail.state.Node;
 
-  // A Line is a line of the list: the runs of one looprail step, of one
-  // item, under the same run.
-  interface Line {
-    id: string;
-    runs: StateNode[];
-    depth: number;
-    changes: number;
-  }
+  type Line = looprail.stateModel.Line;
 
   // A Row is the drawn row of an entry of the run shown, and its history
   // when it is open.
@@ -94,8 +89,11 @@ namespace looprail.stateView {
     b.dataset.focus = focus;
     return b;
   }
+  function M(): typeof looprail.stateModel {
+    return looprail.stateModel;
+  }
   function plural(n: number, one: string, many?: string): string {
-    return n + ' ' + (n === 1 ? one : many || one + 's');
+    return M().plural(n, one, many);
   }
   // unknown is a value a truncated history does not know.
   function unknown(): HTMLElement {
@@ -104,7 +102,7 @@ namespace looprail.stateView {
     return u;
   }
   function base(file: string | null | undefined): string {
-    return String(file || '').replace(/^.*[\\/]/, '');
+    return M().base(file);
   }
   // codes puts names in into as code, as a, b and c.
   function codes(into: HTMLElement, names: string[]): HTMLElement {
@@ -116,49 +114,6 @@ namespace looprail.stateView {
   }
 
   // ---- what the list shows ----
-
-  // lines folds the tree of the runs into the lines of the list: the runs
-  // of one looprail step, of one item, under the same line, oldest first,
-  // each line before the lines of the runs under it.
-  function lines(nodes: StateNode[], depth: number, out: Line[], up: string): Line[] {
-    const byId = new Map<string, Line>();
-    const here: Line[] = [];
-    nodes.forEach((n) => {
-      const id = (up ? up + '>' : '') + n.path + '|' + (S().given(n.item) ? n.item : '');
-      let g = byId.get(id);
-      if (!g) {
-        g = { id: id, runs: [], depth: depth, changes: 0 };
-        byId.set(id, g);
-        here.push(g);
-      }
-      g.runs.push(n);
-      g.changes += n.changes || 0;
-    });
-    here.forEach((g) => {
-      out.push(g);
-      lines(
-        g.runs.flatMap((n) => n.children),
-        depth + 1,
-        out,
-        g.id,
-      );
-    });
-    return out;
-  }
-
-  // find is the node of the run key in tree, or null.
-  function find(tree: StateNode[], key: string): StateNode | null {
-    for (const n of tree) {
-      if (n.key === key) return n;
-      const got = find(n.children, key);
-      if (got) return got;
-    }
-    return null;
-  }
-
-  function lineOf(all: Line[], node: StateNode): Line | null {
-    return all.filter((g) => g.runs.indexOf(node) >= 0)[0] || null;
-  }
 
   // ---- the times a change shows ----
 
@@ -184,21 +139,7 @@ namespace looprail.stateView {
 
   // itemOf names item i of a run of the step a change names, by its label.
   function itemOf(step: string, loop: number, i: number): string {
-    const v = L ? L.step(step) : null;
-    let raw: string | null = null;
-    if (v) {
-      const runs: (LooprailStepView | LooprailAttemptView)[] = (v.attempts || []).filter((a) => a.loop === loop);
-      if (!v.loops || v.loops === loop) runs.unshift(v);
-      for (const r of runs.concat([v])) {
-        if (r.labels && S().given(r.labels[i])) raw = r.labels[i];
-        else
-          (r.items || []).forEach((it) => {
-            if (it.index === i && it.label) raw = it.label;
-          });
-        if (raw !== null) break;
-      }
-    }
-    return S().itemLabel(raw, i);
+    return S().itemLabel(M().rawLabel(L ? L.step(step) : null, loop, i, false), i);
   }
 
   // who is the step a change names, with its run when it ran more than
@@ -277,25 +218,16 @@ namespace looprail.stateView {
 
   // spark is the step line of a number's values, oldest first.
   function spark(nums: number[]): SVGSVGElement | null {
-    if (nums.length < 2) return null;
-    const max = Math.max(...nums);
-    const min = Math.min(...nums);
-    const w = 64;
-    const h = 18;
-    const dx = w / (nums.length - 1);
-    const y = (n: number): string => (max === min ? h / 2 : h - 2 - ((n - min) / (max - min)) * (h - 4)).toFixed(1);
-    let d = 'M0 ' + y(nums[0]);
-    nums.forEach((n, i) => {
-      if (i) d += 'H' + (i * dx).toFixed(1) + 'V' + y(n);
-    });
+    const line = M().spark(nums);
+    if (!line) return null;
     const svg = document.createElementNS(NS, 'svg');
     const p = document.createElementNS(NS, 'path');
     svg.setAttribute('class', 'stv-spark');
-    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-    svg.setAttribute('width', String(w));
-    svg.setAttribute('height', String(h));
+    svg.setAttribute('viewBox', '0 0 ' + line.w + ' ' + line.h);
+    svg.setAttribute('width', String(line.w));
+    svg.setAttribute('height', String(line.h));
     svg.setAttribute('aria-hidden', 'true');
-    p.setAttribute('d', d);
+    p.setAttribute('d', line.d);
     svg.append(p);
     return svg;
   }
@@ -411,17 +343,12 @@ namespace looprail.stateView {
     if (Array.isArray(c.after)) {
       const was: unknown[] = Array.isArray(c.before) ? c.before : [];
       const now: unknown[] = c.after;
-      const a = was.map((x) => JSON.stringify(x));
-      const b = now.map((x) => JSON.stringify(x));
       const arrow = S().el('span', 'stv-arrow');
       arrow.append(s.whole(was, decl), ' → ', s.whole(now, decl));
       out.append(arrow);
-      was.forEach((x, i) => {
-        if (b.indexOf(a[i]) < 0) out.append(item('stv-del', '−', x));
-      });
-      now.forEach((x, i) => {
-        if (a.indexOf(b[i]) < 0) out.append(item('stv-add', '+', x));
-      });
+      const d = M().diff(was, now);
+      d.gone.forEach((x) => out.append(item('stv-del', '−', x)));
+      d.came.forEach((x) => out.append(item('stv-add', '+', x)));
       return out;
     }
     const arrow = S().el('span', 'stv-arrow');
@@ -653,7 +580,7 @@ namespace looprail.stateView {
   }
 
   function paintLines(list: HTMLElement, all: Line[], node: StateNode): void {
-    const cur = lineOf(all, node);
+    const cur = M().lineOf(all, node);
     const sig = JSON.stringify(
       all.map((g) => {
         const n = g.runs[g.runs.length - 1];
@@ -688,12 +615,6 @@ namespace looprail.stateView {
     );
   }
 
-  function chain(node: StateNode): StateNode[] {
-    const out: StateNode[] = [];
-    for (let n: StateNode | null = node; n; n = n.parent) out.unshift(n);
-    return out;
-  }
-
   function paintHead(head: HTMLElement, node: StateNode, line: Line | null): void {
     const s = S();
     const dc = s.declared(node.key) || { state: [], outputs: {}, path: '' };
@@ -701,7 +622,7 @@ namespace looprail.stateView {
     const runs = line ? line.runs : [node];
     const sig = JSON.stringify([
       node.key,
-      chain(node).map((n) => n.name),
+      M().chain(node).map((n) => n.name),
       node.file,
       outs,
       runs.map((n) => n.key),
@@ -710,7 +631,7 @@ namespace looprail.stateView {
     headSig = sig;
     const crumb = S().el('p', 'stv-crumb');
     crumb.setAttribute('aria-label', 'Where this run is');
-    chain(node).forEach((n, i) => {
+    M().chain(node).forEach((n, i) => {
       if (i) {
         const sep = S().el('span', 'stv-sep', '›');
         sep.setAttribute('aria-hidden', 'true');
@@ -807,7 +728,7 @@ namespace looprail.stateView {
       return;
     }
     const tree = s.tree();
-    const all = lines(tree, 0, [], '');
+    const all = M().lines(tree);
     if (!all.length) {
       shown = null;
       lineSig = headSig = '';
@@ -818,12 +739,12 @@ namespace looprail.stateView {
       return;
     }
     const t = s.target();
-    const node = (t && find(tree, t.key)) || tree[0];
+    const node = (t && M().find(tree, t.key)) || tree[0];
     const f = focusOf(view);
     if (!shown || shown.key !== node.key) lit.clear();
     shown = node;
     paintLines(list, all, node);
-    paintHead(head, node, lineOf(all, node));
+    paintHead(head, node, M().lineOf(all, node));
     paintRows(body, node);
     flash(node);
     refocus(view, f);

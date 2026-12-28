@@ -571,7 +571,14 @@ func statusCheck(t *testing.T, page, script string) string {
 	t.Helper()
 	var js string
 	if strings.HasSuffix(script, ".ts") {
-		js = checkts.CompileChecks(t, "testdata", script)
+		// A check with no folder is one of testdata's; one with a folder,
+		// such as render's testdata/checks, is compiled with the project
+		// of its folder.
+		dir, name := filepath.Split(script)
+		if dir == "" {
+			dir = "testdata"
+		}
+		js = checkts.CompileChecks(t, dir, name)
 	} else {
 		b, err := os.ReadFile(script)
 		if err != nil {
