@@ -1,5 +1,5 @@
 // Package install writes the looprail skill and MCP registration for each
-// harness it knows, and the pi extension, into a project folder or the home
+// harness it knows, the pi extension and the OpenCode plugin, into a project folder or the home
 // directory, and, when a project opts in, the looprail schema's entry into
 // its tombi.toml.
 package install
@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/fsx"
+	"github.com/SkyG-Org/Looprail/looprail/internal/install/opencode"
 	"github.com/SkyG-Org/Looprail/looprail/internal/install/pi"
 	"github.com/SkyG-Org/Looprail/looprail/internal/userconfig"
 )
@@ -27,8 +28,9 @@ const ServerName = "looprail"
 
 // The integration mode IDs harnesses offer.
 const (
-	ModeFull = "full"
-	ModeMCP  = "mcp"
+	ModeFull   = "full"
+	ModeMCP    = "mcp"
+	ModeNative = "native"
 )
 
 // Mode is one integration tier a harness offers.
@@ -66,8 +68,10 @@ type Harness struct {
 	// home directory: it moves with HomeEnv.
 	GlobalSkills string
 	// Extension is an extension install writes into a folder named
-	// looprail under ProjectExtensions or GlobalExtensions; nil for none.
+	// looprail under ProjectExtensions or GlobalExtensions, in the mode
+	// ExtensionMode; nil for none.
 	Extension         fs.FS
+	ExtensionMode     string
 	ProjectExtensions string
 	GlobalExtensions  string
 	// Settings is a settings file, relative to the project folder or the
@@ -165,15 +169,17 @@ var Harnesses = []Harness{
 			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill"},
 		},
 		ProjectConfig: ".pi/mcp.json", GlobalDir: ".pi/agent", HomeEnv: "PI_CODING_AGENT_DIR", GlobalConfig: "mcp.json", Format: piMCPFormat, Skills: ".agents/skills",
-		Extension: pi.Files, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi"),
+		Extension: pi.Files, ExtensionMode: ModeFull, ProjectExtensions: ".pi/extensions", GlobalExtensions: "extensions", Found: foundAs("pi"),
 	},
 	{
 		ID: "opencode", Name: "OpenCode",
 		Modes: []Mode{
 			{ID: ModeMCP, Label: "mcp", Description: "MCP, skill", Default: true},
+			{ID: ModeNative, Label: "native", Description: "MCP, skill, plugin"},
 		},
 		ProjectConfig: "opencode.jsonc", GlobalDir: ".config/opencode", HomeEnv: "XDG_CONFIG_HOME", HomeEnvSubdir: "opencode", GlobalConfig: "opencode.jsonc", AltConfigs: []string{"opencode.json"},
 		Format: openCodeFormat, Skills: ".agents/skills", Found: foundAs("opencode"), ReloadsLive: true,
+		Extension: opencode.Files, ExtensionMode: ModeNative, ProjectExtensions: ".opencode/plugins", GlobalExtensions: "plugins",
 	},
 }
 
@@ -679,7 +685,7 @@ func newPlan(o Options) *plan {
 	}
 	for _, c := range chosen {
 		h := c.harness
-		if h.Extension == nil || c.mode != ModeFull {
+		if h.Extension == nil || c.mode != h.ExtensionMode {
 			continue
 		}
 		dir := filepath.Join(o.globalDir(h), h.GlobalExtensions)

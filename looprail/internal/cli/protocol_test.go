@@ -14,6 +14,7 @@ import (
 )
 
 func TestStdForEachQuestionsAnsweredByID(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -125,6 +126,7 @@ func agentKey(limits map[string]any) string {
 }
 
 func TestStdLimitsEvent(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	s := start(t, nil, "run", "--std", "--dir", filepath.Join(t.TempDir(), "run"), limitsLooprail(t, true), fmt.Sprintf(`{"work":%q}`, work))
 	s.untilLimits(func(l map[string]any) bool {
@@ -148,6 +150,7 @@ func TestStdLimitsEvent(t *testing.T) {
 }
 
 func TestStdLimitsAfterCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := startCtx(t, ctx, nil, "run", "--std", "--dir", filepath.Join(t.TempDir(), "run"), limitsLooprail(t, false), fmt.Sprintf(`{"work":%q}`, t.TempDir()))
@@ -163,6 +166,7 @@ func TestStdLimitsAfterCancel(t *testing.T) {
 }
 
 func TestStdChanges(t *testing.T) {
+	t.Parallel()
 	edit := `raw:{"sessionUpdate":"tool_call","toolCallId":"e1","title":"Edit f.go","kind":"edit","status":"pending","content":[{"type":"diff","path":"/w/f.go","oldText":"x\ny\nv\n","newText":"x\nz\nw\nv\n"}]}`
 	editDone := `raw:{"sessionUpdate":"tool_call_update","toolCallId":"e1","status":"completed"}`
 	readF := `raw:{"sessionUpdate":"tool_call","toolCallId":"r1","title":"Read f.go","kind":"read","status":"completed","locations":[{"path":"/w/f.go"}]}`

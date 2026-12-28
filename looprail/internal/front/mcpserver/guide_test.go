@@ -15,6 +15,7 @@ import (
 var fence = regexp.MustCompile("(?s)```(toml|json)\n(.*?)```")
 
 func TestGuideExamplesLoad(t *testing.T) {
+	t.Parallel()
 	blocks := fence.FindAllStringSubmatch(Guide(), -1)
 	if len(blocks) < 5 {
 		t.Fatalf("the guide has %d examples", len(blocks))
@@ -43,6 +44,7 @@ func TestGuideExamplesLoad(t *testing.T) {
 // sentence names wait_seconds beside a number, and the prose lists no run
 // state and no answer action.
 func TestGuideLeavesValuesToTheTools(t *testing.T) {
+	t.Parallel()
 	named := regexp.MustCompile("`(awaiting_inputs|needs_input|running|passed|failed|cancelled|interrupted|retry|skip|feedback|ask|decline)`")
 	digit := regexp.MustCompile(`\d`)
 	for name, text := range map[string]string{"the guide": Guide(), "the skill": install.Skill} {

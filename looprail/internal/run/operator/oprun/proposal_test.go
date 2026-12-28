@@ -28,6 +28,7 @@ func (r *fakeRun) proposeValue(v any) acptest.PlayCall {
 // on an agent's question that proposes a value of its kind, and one that
 // proposes a value of another shape, which is dropped.
 func TestAProposalTurnProposesAValueThatFitsTheQuestion(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: "## Agent's question: code", Calls: []acptest.PlayCall{r.proposeValue([]any{"a", "b"})}},
@@ -76,6 +77,7 @@ func TestAProposalTurnProposesAValueThatFitsTheQuestion(t *testing.T) {
 // running unit while its question waits for a person, a human step's as
 // well as an agent's, and one is once the question is answered.
 func TestNoStuckCheckWhileAQuestionWaits(t *testing.T) {
+	t.Parallel()
 	o := blank(Config{StuckAfter: time.Hour})
 	o.status["code"] = engine.Running
 	defer func() {

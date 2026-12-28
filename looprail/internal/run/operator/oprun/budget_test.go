@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,29 +52,92 @@ func (r *fakeRun) transcript(n int) string {
 
 const wrapUpLine = "the turn passed 3/4 of its token budget"
 
+// turnLimit is the time limit of a turn on a turnClock: long, so that only
+// the clock ends the turn, even the start of its session on a slow machine.
+const turnLimit = time.Minute
+
+// turnClock stands in for the timers of an operator's turns: a turn's time
+// limit, and its wrap-up at 3/4 of it, fire only when the test fires them.
+type turnClock struct {
+	mu     sync.Mutex
+	timers []*clockTimer
+}
+
+// clockTimer is a timer of turn, armed until it fires or is stopped.
+type clockTimer struct {
+	turn  *turnState
+	d     time.Duration
+	f     func()
+	armed bool
+}
+
+func (c *turnClock) after(t *turnState, d time.Duration, f func()) func() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tm := &clockTimer{turn: t, d: d, f: f, armed: true}
+	c.timers = append(c.timers, tm)
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		armed := tm.armed
+		tm.armed = false
+		return armed
+	}
+}
+
+// take takes the timer of d of a turn of kind that is armed, with ready,
+// when not nil, holding of its turn, and returns what it runs, nil when no
+// such timer is armed.
+func (c *turnClock) take(kind operator.TurnKind, d time.Duration, ready func(*turnState) bool) func() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, tm := range c.timers {
+		if tm.armed && tm.d == d && tm.turn.j.kind == kind && (ready == nil || ready(tm.turn)) {
+			tm.armed = false
+			return tm.f
+		}
+	}
+	return nil
+}
+
+// fire waits for an investigation's timer of d to be armed, with ready, when
+// not nil, holding of its turn, and fires it as if d had passed. It says
+// whether one was, in time.
+func (c *turnClock) fire(d time.Duration, ready func(*turnState) bool) bool {
+	var f func()
+	if !waitfor.Until(func() bool {
+		f = c.take(operator.TurnInvestigation, d, ready)
+		return f != nil
+	}) {
+		return false
+	}
+	f()
+	return true
+}
+
+// concludedTurn says turn t read the entry that concludes it.
+func concludedTurn(t *turnState) bool { return concluded(t.all()) }
+
 // TestAnInvestigationPastThreeQuartersOfItsBudgetIsAskedToRespond plays a
 // context of 800 against a cap of 1000, and finds the turn's marker says
 // wrap_up while it runs and its transcript says why; a context of 700 sets
 // nothing.
 func TestAnInvestigationPastThreeQuartersOfItsBudgetIsAskedToRespond(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Context: 800, Hang: true})
-	o := r.start(Config{TokenCap: 1000, TurnLimit: 2 * time.Second})
+	clock := &turnClock{}
+	o := r.start(Config{TokenCap: 1000, TurnLimit: turnLimit, turnTimer: clock.after})
 	ctx := context.Background()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		o.Investigate(ctx, engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}})
 	}()
-	waitfor.WaitFor(t, "the turn's marker to say wrap_up", func() bool {
-		markers, _ := filepath.Glob(filepath.Join(r.dir, operator.Dir, "turns", "current-*.json"))
-		for _, m := range markers {
-			if b, err := os.ReadFile(m); err == nil && strings.Contains(string(b), `"wrap_up":true`) {
-				return true
-			}
-		}
-		return false
-	})
+	waitfor.WaitFor(t, "the turn's marker to say wrap_up", r.wrappedUp)
+	if !clock.fire(turnLimit, nil) {
+		t.Fatal("the investigation armed no time limit")
+	}
 	<-done
 	o.End(ctx, 1)
 	var inv operator.TurnRecord
@@ -98,11 +162,28 @@ func TestAnInvestigationPastThreeQuartersOfItsBudgetIsAskedToRespond(t *testing.
 // then reports a context over the cap, and once more then hangs past
 // max_turn_seconds: both keep their answer, as done turns.
 func TestAConcludedInvestigationKeepsItsResponsePastTheBudget(t *testing.T) {
+	t.Parallel()
 	for name, hang := range map[string]bool{"over the token cap": false, "over max_turn_seconds": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newFakeRun(t)
 			r.play(acptest.Play{When: "## Failure: ci", Calls: []acptest.PlayCall{r.respond("ci could not find its fixture.")}, Context: 5000, Window: 10000, Hang: hang})
-			resp, inv := investigateWith(t, r, Config{TokenCap: 1000, TurnLimit: 2 * time.Second})
+			clock := &turnClock{}
+			fired := make(chan bool, 1)
+			if hang {
+				// The turn passes its time limit once it read its response.
+				go func() {
+					ok := clock.fire(turnLimit, concludedTurn)
+					if !ok {
+						clock.fire(turnLimit, nil)
+					}
+					fired <- ok
+				}()
+			}
+			resp, inv := investigateWith(t, r, Config{TokenCap: 1000, TurnLimit: turnLimit, turnTimer: clock.after})
+			if hang && !<-fired {
+				t.Error("the turn read no response before its time limit")
+			}
 			if resp == nil || resp.Verdict != engine.VerdictAnswer || resp.WhatHappened != "ci could not find its fixture." {
 				t.Errorf("the investigation answered %+v", resp)
 			}
@@ -120,6 +201,7 @@ func TestAConcludedInvestigationKeepsItsResponsePastTheBudget(t *testing.T) {
 // tokens of input and output against a cap of 10, with no context reported
 // and no response: it ended without a response, and did not run out.
 func TestTheEndOfTurnCheckCountsContextNotInputPlusOutput(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Reply: "Looking."})
 	resp, inv := investigateWith(t, r, Config{TokenCap: 10})
@@ -138,6 +220,7 @@ func TestTheEndOfTurnCheckCountsContextNotInputPlusOutput(t *testing.T) {
 // 1000 against a cap of 100000: 3/4 of the window is the limit, so the turn
 // runs out.
 func TestTheBudgetIsCappedByTheWindow(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Context: 800, Window: 1000, Hang: true})
 	resp, inv := investigateWith(t, r, Config{TokenCap: 100000})
@@ -153,6 +236,7 @@ func TestTheBudgetIsCappedByTheWindow(t *testing.T) {
 // passes the cap: the end of the message is in the response and in the
 // give-up event.
 func TestARanOutInvestigationKeepsItsLastWords(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	said := strings.Repeat("x", 3000) + " The cause: check.nu differs from looprail-dev on PATH."
 	r.play(acptest.Play{When: "## Failure: ci", Say: said, Context: 5000, Hang: true})
@@ -176,9 +260,16 @@ func TestARanOutInvestigationKeepsItsLastWords(t *testing.T) {
 // max_turn_seconds: the harness reports nothing of a cancelled turn, so its
 // give-up and investigation events say its tokens are unknown.
 func TestARanOutTurnRecordsUnknownTokens(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Hang: true})
-	resp, inv := investigateWith(t, r, Config{TurnLimit: 2 * time.Second})
+	clock := &turnClock{}
+	fired := make(chan bool, 1)
+	go func() { fired <- clock.fire(turnLimit, nil) }()
+	resp, inv := investigateWith(t, r, Config{TurnLimit: turnLimit, turnTimer: clock.after})
+	if !<-fired {
+		t.Fatal("the investigation armed no time limit")
+	}
 	if resp == nil || resp.Verdict != engine.VerdictGiveUp || inv.Outcome != operator.OutcomeRanOut {
 		t.Fatalf("the investigation answered %+v, its turn %+v", resp, inv)
 	}
@@ -220,33 +311,52 @@ func (r *fakeRun) investigation() operator.TurnRecord {
 }
 
 // TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond hangs an
-// investigation with a max_turn_seconds of 2: at 1.5s its marker says
-// wrap_up and its transcript says why. One that responded at once gets
-// neither.
+// investigation with a limit of 60s: at 45s its marker says wrap_up and its
+// transcript says why. One that responded first gets neither.
 func TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond(t *testing.T) {
+	t.Parallel()
+	const wrapUp = turnLimit * 3 / 4
+	ctx := context.Background()
+	q := engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}}
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Hang: true})
-	o := r.start(Config{TurnLimit: 2 * time.Second})
-	ctx := context.Background()
+	clock := &turnClock{}
+	o := r.start(Config{TurnLimit: turnLimit, turnTimer: clock.after})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o.Investigate(ctx, engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}})
+		o.Investigate(ctx, q)
 	}()
-	waitfor.WaitFor(t, "the turn's marker to say wrap_up", r.wrappedUp)
+	if !clock.fire(wrapUp, nil) {
+		t.Fatal("the investigation armed no wrap-up")
+	}
+	if !r.wrappedUp() {
+		t.Error("the turn's marker does not say wrap_up")
+	}
+	clock.fire(turnLimit, nil)
 	<-done
 	o.End(ctx, 1)
-	if text := r.transcript(r.investigation().N); !strings.Contains(text, timeWrapUpLine+" (1.5s of 2s): its tools now ask it to respond") {
+	if text := r.transcript(r.investigation().N); !strings.Contains(text, timeWrapUpLine+" (45s of 60s): its tools now ask it to respond") {
 		t.Errorf("the transcript:\n%s", text)
 	}
 
 	r = newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Calls: []acptest.PlayCall{r.respond("ci could not find its fixture.")}, Hang: true})
-	o = r.start(Config{TurnLimit: 2 * time.Second})
-	o.Investigate(ctx, engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}})
+	clock = &turnClock{}
+	o = r.start(Config{TurnLimit: turnLimit, turnTimer: clock.after})
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		o.Investigate(ctx, q)
+	}()
+	if !clock.fire(wrapUp, concludedTurn) {
+		t.Error("the turn read no response before its wrap-up")
+	}
 	if r.wrappedUp() {
 		t.Error("a concluded turn's marker says wrap_up")
 	}
+	clock.fire(turnLimit, nil)
+	<-done
 	o.End(ctx, 1)
 	if text := r.transcript(r.investigation().N); strings.Contains(text, timeWrapUpLine) {
 		t.Errorf("a concluded turn wrapped up:\n%s", text)
@@ -257,16 +367,23 @@ func TestATurnPastThreeQuartersOfItsTimeIsAskedToRespond(t *testing.T) {
 // wrap-up and then responds: the turn ends done, with the tokens its
 // harness reported.
 func TestATurnThatRespondsAfterTheTimeWrapUpKeepsItsTokens(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Failure: ci", Wait: r.gate, Calls: []acptest.PlayCall{r.respond("ci could not find its fixture.")}, Reply: "Found it."})
-	o := r.start(Config{TurnLimit: 6 * time.Second})
+	clock := &turnClock{}
+	o := r.start(Config{TurnLimit: turnLimit, turnTimer: clock.after})
 	ctx := context.Background()
 	responses := make(chan *engine.OperatorResponse, 1)
 	go func() {
 		resp, _ := o.Investigate(ctx, engine.Question{Step: "ci", Ask: "ci failed", Choices: engine.FailureChoices, Failure: &engine.Failure{Error: "exit 1"}})
 		responses <- resp
 	}()
-	waitfor.WaitFor(t, "the turn's marker to say wrap_up", r.wrappedUp)
+	if !clock.fire(turnLimit*3/4, nil) {
+		t.Fatal("the investigation armed no wrap-up")
+	}
+	if !r.wrappedUp() {
+		t.Error("the turn's marker does not say wrap_up")
+	}
 	r.open()
 	resp := <-responses
 	o.End(ctx, 1)
@@ -288,6 +405,7 @@ func TestATurnThatRespondsAfterTheTimeWrapUpKeepsItsTokens(t *testing.T) {
 // says the failure once, and the armed retry then marks the turn. Once the
 // turn finished, a late retry marks nothing.
 func TestAFailedWrapUpMarkerWriteIsRetried(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	f, err := operator.Open(dir)
 	if err != nil {

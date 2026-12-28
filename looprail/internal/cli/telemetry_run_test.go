@@ -525,6 +525,7 @@ ask = "Go on?"
 var stamp = regexp.MustCompile(`"\d{4}-\d\d-\d\dT[0-9:.]+Z"`)
 
 func TestVia(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		opts runOptions
 		want telemetry.Via

@@ -209,6 +209,7 @@ func TestOfferNamesUncommittedAndUnwritableFiles(t *testing.T) {
 // The text offer and the runner's offer agree on which file cannot be
 // written: a locked file, and a writable file in a locked folder.
 func TestOfferWritableMatchesRunner(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes any file")
 	}
@@ -343,6 +344,7 @@ func TestRenderAndDoctorOfferUpdates(t *testing.T) {
 
 // The error of a file the offer cannot write is on stderr, not stdout.
 func TestOfferWriteErrorOnStderr(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes any file")
 	}
@@ -372,6 +374,7 @@ func TestOfferWriteErrorOnStderr(t *testing.T) {
 // The offer's line for a file above the target or that could not be
 // planned is the line of the warning the runner sends for it.
 func TestPlanLineIsTheWarningLine(t *testing.T) {
+	t.Parallel()
 	for _, f := range []migrate.File{
 		{Path: "newer.toml", Status: migrate.Newer, From: "9.0.0"},
 		{Path: "gone.toml", Status: migrate.Failed, Error: "no such file"},

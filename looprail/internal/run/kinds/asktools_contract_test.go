@@ -49,6 +49,7 @@ func TestAskToolsServe(t *testing.T) {
 // claude-agent-acp, against the fake Anthropic API, whose model calls
 // ask_human: the person's answer must reach the model as the tool's result.
 func TestACPContractClaudeAskHuman(t *testing.T) {
+	t.Parallel()
 	bin := acptest.ClaudeACP(t)
 	api := &acptest.Claude{Answer: "{}"}
 	srv := httptest.NewServer(api)

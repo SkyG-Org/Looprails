@@ -101,6 +101,7 @@ func TestACompactionCallIsALineOfItsTurn(t *testing.T) {
 // that carries them among the turn's looprail lines and in its transcript,
 // and in harness.log one completed line and one figures line for each.
 func TestACompactionsLateFiguresAreOneLineOfItsTurn(t *testing.T) {
+	t.Parallel()
 	air := func(kind, status, figures string) string {
 		u := `{"sessionUpdate":"` + kind + `","toolCallId":"c1"`
 		if kind == "tool_call" {
@@ -154,6 +155,7 @@ func TestACompactionsLateFiguresAreOneLineOfItsTurn(t *testing.T) {
 // falls from 50000 tokens in its first turn to 10000 in its second, and
 // finds the compaction inferred from it among the second turn's lines.
 func TestAFallingContextIsALineOfItsTurn(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: "## Run started", Context: 50000, Window: 200000, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
@@ -188,6 +190,7 @@ func TestAFallingContextIsALineOfItsTurn(t *testing.T) {
 // a session with no turn in progress, and finds them the first lines of
 // its next turn, before the lines its turn hears, and in no later turn.
 func TestACompactionBetweenTurnsStartsTheNextTurn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	newTurn := func(name string) (*turnState, *[]operator.TurnLine) {
 		tr, err := newTranscript(filepath.Join(dir, name), func(s string) string { return s }, 0)
@@ -230,6 +233,7 @@ func TestACompactionBetweenTurnsStartsTheNextTurn(t *testing.T) {
 // and finds one line for it that gains them while the turn that shows it
 // is in progress, and none added once that turn ended.
 func TestACompactionsFiguresReplaceItsEnd(t *testing.T) {
+	t.Parallel()
 	bare := harness.Compaction{ID: "c-1", Status: harness.CompactionCompleted}
 	update := harness.Compaction{ID: "c-1", Status: harness.CompactionCompleted, Trigger: "manual", Before: 15, After: 2903, Update: true}
 	type turn struct {
@@ -262,6 +266,7 @@ func TestACompactionsFiguresReplaceItsEnd(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			s := &session{}
 			var got []turn
@@ -316,6 +321,7 @@ func TestACompactionsFiguresReplaceItsEnd(t *testing.T) {
 // blocks with a shorter one, then a longer one with a secret, and finds the transcript
 // holds each block once, in order, hidden.
 func TestReplacingABlockKeepsTheOnesAfterIt(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "t.md")
 	tr, err := newTranscript(path, func(s string) string { return strings.ReplaceAll(s, "s3cret", "[hidden]") }, 0)
 	if err != nil {
@@ -346,6 +352,7 @@ func TestReplacingABlockKeepsTheOnesAfterIt(t *testing.T) {
 // where its blocks are stay as they were, and live still hears every line,
 // the replaced one under its own number.
 func TestATranscriptWhoseWriteFailsStopsWritingIt(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "t.md")
 	tr, err := newTranscript(path, func(s string) string { return s }, 0)
 	if err != nil {

@@ -88,6 +88,7 @@ func TestAStarlarkScriptCountsTheIssues(t *testing.T) {
 // past its timeout or its step budget, fails, returns a value that is not
 // JSON-safe, or returns a result that does not match its outputs.
 func TestAStarlarkScriptFailsSayingWhy(t *testing.T) {
+	t.Parallel()
 	loop := "def main(input):\n    for i in range(1 << 62):\n        pass\n"
 	for _, c := range []struct {
 		name, script, timeout string
@@ -101,6 +102,7 @@ func TestAStarlarkScriptFailsSayingWhy(t *testing.T) {
 		{"outputs", "def main(input):\n    return [1]\n", "", 0, "the starlark script returned an array, not an object holding the outputs total"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			text := "[metadata]\nspec_version = \"" + spec.Version + "\"\nname = \"t\"\n\n[[step.s]]\nkind = \"script\"\ndescription = \"Runs s.\"\nruntime = \"starlark\"\nscript = '''\n" + c.script + "'''\n"
 			if c.timeout != "" {
 				text += "timeout = \"" + c.timeout + "\"\n"
@@ -129,6 +131,7 @@ func TestAStarlarkScriptFailsSayingWhy(t *testing.T) {
 // A for_each step on the starlark runtime runs no more items at once than
 // [limits.script] lets it.
 func TestStarlarkItemsKeepToTheLimit(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
 name = "t"

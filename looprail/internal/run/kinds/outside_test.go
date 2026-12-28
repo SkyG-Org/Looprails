@@ -78,6 +78,7 @@ headers = { Authorization = "Bearer {{ env.OUTSIDE_TOKEN }} {{ env.OUTSIDE_UNSET
 // A value given after the step started, as a token renewed mid-step, is
 // hidden from then on, and a variable's value stays hidden as the variable.
 func TestSecretsHideTheValuesGivenWhileTheStepRuns(t *testing.T) {
+	t.Parallel()
 	more := map[string]string{"t0ken-1": "oauth.tracker.access_token", "env-value": "oauth.tracker.client_secret"}
 	sec := newSecrets(map[string]string{"SECRET": "env-value"}).and(func() map[string]string { return maps.Clone(more) })
 	if got := sec.Hide("t0ken-1 t0ken-2 env-value"); got != "[oauth.tracker.access_token] t0ken-2 [env.SECRET]" {
@@ -93,6 +94,7 @@ func TestSecretsHideTheValuesGivenWhileTheStepRuns(t *testing.T) {
 // pieces and a last line with no line end, and finds both hidden once the
 // writer is closed.
 func TestHidingWriterHidesASecretSplitAcrossWrites(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	w := HidingWriter(&b, func(s string) string { return strings.ReplaceAll(s, "s3cret", "[env.T]") })
 	for _, p := range []string{"token s3", "cret\nand s3cret"} {

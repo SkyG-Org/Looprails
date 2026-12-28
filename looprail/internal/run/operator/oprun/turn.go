@@ -79,6 +79,18 @@ type turnResult struct {
 	result string
 }
 
+// armTurn runs f once d passed in turn t, unless the stop it returns ran
+// first.
+func (o *Operator) armTurn(t *turnState, d time.Duration, f func()) (stop func() bool) {
+	if o.cfg.turnTimer != nil {
+		return o.cfg.turnTimer(t, d, f)
+	}
+	if o.cfg.TurnTimer != nil {
+		return o.cfg.TurnTimer(t.j.kind, d, f)
+	}
+	return time.AfterFunc(d, f).Stop
+}
+
 // setCurrent marks t as j's turn, current in its session, for the hooks
 // and the watcher. A status turn notes what changed in the run by then.
 func (o *Operator) setCurrent(s *session, j *job, t *turnState) {
@@ -200,14 +212,14 @@ func (o *Operator) take(ctx context.Context, s *session, j *job) turnResult {
 	}
 	o.setCurrent(s, j, t)
 	defer s.setCurrent(nil)
-	limit := time.AfterFunc(j.limit, func() { cancel(errTurnTime) })
-	nearLimit := time.AfterFunc(j.limit*3/4, t.timeWindUp)
+	stopLimit := o.armTurn(t, j.limit, func() { cancel(errTurnTime) })
+	stopNearLimit := o.armTurn(t, j.limit*3/4, t.timeWindUp)
 	start := time.Now()
 	s.briefed = true
 	s.turns++
 	reply, err := s.out.Prompt(tctx, prompt)
-	limit.Stop()
-	nearLimit.Stop()
+	stopLimit()
+	stopNearLimit()
 	t.finish()
 	for _, r := range reply.Refused {
 		tr.add("looprail", "refused "+r.Tool+": "+r.Why, false)

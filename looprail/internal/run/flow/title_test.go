@@ -54,6 +54,7 @@ func newPersonFront() *personFront {
 // to leave the title alone, and the operator's own title, emitted again
 // from its folder, does not replace the person's in state.json.
 func TestAResumeKeepsAPersonsTitleOverTheOperator(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	const title = "Fix flaky trail test"
 	r.play(acptest.Play{When: "## Run started", Calls: []acptest.PlayCall{
@@ -151,8 +152,10 @@ headers = { Authorization = "Bearer {{ env.FLOW_TITLE_TOKEN }}" }
 // refused, since the secrets of the file cannot be hidden in it, and the
 // run folder keeps what it had.
 func TestATitleOnAnEndedRunWhoseLooprailNoLongerLoadsIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, text := range map[string]string{"gone": "", "broken": "[metadata\n"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			work, dir := t.TempDir(), t.TempDir()
 			if text != "" {
 				if err := os.WriteFile(filepath.Join(work, "w.toml"), []byte(text), 0o644); err != nil {
@@ -185,6 +188,7 @@ func TestATitleOnAnEndedRunWhoseLooprailNoLongerLoadsIsRefused(t *testing.T) {
 // The run's record keeps the @<agent> sets it was given, for ask and
 // reflect once it ended, and no step's set, whose env may hold a secret.
 func TestTheRecordKeepsOnlyTheAgentSets(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	f := r.file("\n[[step.ci]]\nkind = \"shell\"\ndescription = \"Passes.\"\nrun = [\"true\"]\n")
 	model := "big"
@@ -212,6 +216,7 @@ func TestTheRecordKeepsOnlyTheAgentSets(t *testing.T) {
 // the previous record's, which it never applied: one given no --set records
 // none, so the record names no model the run did not use.
 func TestAContinueRecordsOnlyTheSetsItApplied(t *testing.T) {
+	t.Parallel()
 	r := newOpRun(t)
 	f := r.file("\n[[step.ci]]\nkind = \"shell\"\ndescription = \"Fails, so the checkpoint stays.\"\nrun = [\"false\"]\n")
 	model := "big"
@@ -248,6 +253,7 @@ func (h *heard) Changed(ev engine.Event, _ []engine.StepState) { h.evs = append(
 // from that run's folder in the step's loop, and none while it has none;
 // an item of any other step carries none.
 func TestALooprailItemsEventCarriesItsRunsTitle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := &heard{}
 	obs := titled{observers: observers{h}, dir: dir}

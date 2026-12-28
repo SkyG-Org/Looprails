@@ -211,6 +211,7 @@ func answerSize(res *mcp.CallToolResult) int {
 // while it is live, each stay under maxAnswer: what grows with the run's
 // depth and length is left to the parts that read it.
 func TestAStatusOfALongNestedRunStaysSmall(t *testing.T) {
+	t.Parallel()
 	tr, rv, first := nestedRun(t)
 	_, changes, ok, err := tr.since("nested", first)
 	if err != nil || !ok || len(changes) <= maxChanges {
@@ -237,6 +238,7 @@ func TestAStatusOfALongNestedRunStaysSmall(t *testing.T) {
 // A since status gives the newest changes, counts the others and names the
 // call that gives every step that changed.
 func TestASinceStatusCapsItsChanges(t *testing.T) {
+	t.Parallel()
 	tr, rv, first := nestedRun(t)
 	_, changes, _, err := tr.since("nested", first)
 	if err != nil {
@@ -255,6 +257,7 @@ func TestASinceStatusCapsItsChanges(t *testing.T) {
 // without outputs, with how many there are, and get_looprail_steps with
 // step gives every item.
 func TestAShortStatusGivesTheItemsAtWork(t *testing.T) {
+	t.Parallel()
 	_, rv, _ := nestedRun(t)
 	each := "batch[0]/run-waves[0]/single-ticket"
 	out := runStatus(rv, view{detail: DetailBrief})
@@ -285,6 +288,7 @@ func TestAShortStatusGivesTheItemsAtWork(t *testing.T) {
 // the steps a brief one does, counts the others and names the call that
 // gives them.
 func TestAFullStatusOfALongLiveRunListsTheStepsAtWork(t *testing.T) {
+	t.Parallel()
 	_, rv, _ := nestedRun(t)
 	out := runStatus(rv, view{})
 	run := out.Runs[0]
@@ -301,6 +305,7 @@ func TestAFullStatusOfALongLiveRunListsTheStepsAtWork(t *testing.T) {
 // run's values whole by its prefix, so no value a status leaves out is
 // lost.
 func TestTheInputsPartGivesEveryRunsInputs(t *testing.T) {
+	t.Parallel()
 	_, rv, _ := nestedRun(t)
 	index := inputsOutput(rv)
 	if len(index.Runs) != len(rv.m.Inputs) || index.Runs[0].Prefix != "" {
@@ -336,6 +341,7 @@ func TestTheInputsPartGivesEveryRunsInputs(t *testing.T) {
 // pieces: every page holds one record at least, no more than its limit,
 // and no more than maxPage bytes.
 func TestEveryPageOfADeepRunsStepsStaysSmall(t *testing.T) {
+	t.Parallel()
 	_, rv := deepRun(t)
 	now := time.Now()
 	each := "batch[0]/run-waves[0]/single-ticket"
@@ -487,6 +493,7 @@ func followParts(t *testing.T, name string, whole StepPartOutput, limit int, pag
 // names, keeping its name, status and dropped_attempts, and with step in
 // pages that give every field, a field over a page in pieces.
 func TestAStepLargeForOtherReasonsStaysSmall(t *testing.T) {
+	t.Parallel()
 	text := func(what string, kib int) string { return strings.Repeat(what+" ", kib<<10/(len(what)+1)) }
 	step := StepOutput{Name: "review", Kind: "agent", Status: "failed", Output: text("output", 2), Error: text("error", 20),
 		Retries: []string{text("feedback 1", 8), text("feedback 2", 8), text("feedback 3", 8)}, Outputs: map[string]any{"a": text("a", 3), "b": text("b", 3)}}
@@ -542,6 +549,7 @@ func checkPage(t *testing.T, what, body string, n, limit int) {
 // large for a page alone comes with its largest fields left out, which
 // left_out names, and the run comes in short.
 func TestEveryPageOfADeepRunsEventsStaysSmall(t *testing.T) {
+	t.Parallel()
 	tr, _ := deepRun(t)
 	zero := 0
 	_, all, err := tr.events("nested", &zero, maxRecords)
@@ -600,6 +608,7 @@ func TestEveryPageOfADeepRunsEventsStaysSmall(t *testing.T) {
 // under gives the step or item it names and the steps below it, as many as
 // the run has, and no other; a path the run has not is an error.
 func TestStepsUnderAPathAreThoseBelowIt(t *testing.T) {
+	t.Parallel()
 	_, rv, _ := nestedRun(t)
 	each := "batch[0]/run-waves[0]/single-ticket"
 	for under, want := range map[string]int{each + "[2]": 1 + 9, each: 1 + 9*nestedTickets, "batch[0]/run-waves": 1 + 1 + 9*nestedTickets} {
@@ -632,6 +641,7 @@ func TestStepsUnderAPathAreThoseBelowIt(t *testing.T) {
 // an events page without them, which its left_out names and next says
 // where to get, and the page still stays small and holds its events.
 func TestAnEventsPageLeavesOutARunTooLargeForIt(t *testing.T) {
+	t.Parallel()
 	var lines [][]byte
 	add := func(ev any) {
 		lines = append(lines, []byte(compact(t, ev)+"\n"))
@@ -658,6 +668,7 @@ func TestAnEventsPageLeavesOutARunTooLargeForIt(t *testing.T) {
 // A step whose page alone fits in maxPage, however close to it, comes
 // whole: only a step over a page comes short.
 func TestAStepThatFitsAPageComesWhole(t *testing.T) {
+	t.Parallel()
 	big := map[string]any{"report": strings.Repeat("what the step found. ", 15200/21)}
 	tr, _, _ := followRun(t, [][]byte{
 		[]byte(compact(t, events.Run{Event: "run", State: events.RunRunning, Controls: true})),
@@ -740,6 +751,7 @@ func toolError(t *testing.T, cs *mcp.ClientSession, name string, args map[string
 // answer that follows once the cursor expired lists every step from the
 // first, with expired, and its pages then give every step.
 func TestTheStepsToolPagesUnderSinceAndLimit(t *testing.T) {
+	t.Parallel()
 	lines := nestedEvents(t)
 	dir, w, _ := liveFolder(t)
 	s, cs := resourceSession(t, newFakeRuns(Facts{ID: "nested", Dir: dir, Events: dir, Started: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC), Live: true, Gen: 1}), 0)
@@ -832,6 +844,7 @@ func TestTheStepsToolPagesUnderSinceAndLimit(t *testing.T) {
 // get_looprail_events of an ended run carries the run as a brief status of
 // it gives it: every step, its outputs, tokens and changes.
 func TestTheEventsOfAnEndedRunCarryItsBriefStatus(t *testing.T) {
+	t.Parallel()
 	_, cs := resourceSession(t, newFakeRuns(recordedRuns(t)...), 0)
 	for _, id := range []string{"passed", "failure", "foreach"} {
 		evs := toolJSON(t, cs, "get_looprail_events", map[string]any{"run_id": id})

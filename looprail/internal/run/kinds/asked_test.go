@@ -47,6 +47,7 @@ func agentQ(id, kind string, options ...engine.Option) logs.QuestionData {
 }
 
 func TestAContinuedRunTellsTheStepTheQuestionsAlreadyAnswered(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	one := 1
 	base := agentQ("1-1", "choice", engine.Option{ID: "main"}, engine.Option{ID: "dev"})
@@ -107,6 +108,7 @@ func TestAContinuedRunTellsTheStepTheQuestionsAlreadyAnswered(t *testing.T) {
 }
 
 func TestAStepWithNoAnsweredQuestionGetsNoSection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	tk := &engine.Task{Step: &spec.Step{Name: "fix", Kind: spec.KindAgent}, Attention: &person{}, RunDir: dir}
 	if got, err := AnsweredPrompt(tk); err != nil || got != "" {

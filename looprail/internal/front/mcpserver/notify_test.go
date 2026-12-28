@@ -22,6 +22,7 @@ import (
 // mapping does not handle fails here, as does a row that touches only the
 // events, which every event touches.
 func TestEachFieldOfAChangeHasItsResources(t *testing.T) {
+	t.Parallel()
 	const run = RunURI + "r-1"
 	tc := touch{requests: []string{"q1"}, turns: []string{"3", "t3"}, items: map[string][]string{"each": {"each[0]"}}, inputs: []string{"", "w[0]/"}}
 	step := func(name string) []string {
@@ -72,6 +73,7 @@ func TestEachFieldOfAChangeHasItsResources(t *testing.T) {
 
 // An operator's status update touches the operator, never the steps.
 func TestAnOperatorUpdateTouchesNoStep(t *testing.T) {
+	t.Parallel()
 	m := model.New()
 	m.Apply(&events.Run{State: events.RunRunning, Operator: true})
 	m.Apply(&events.Step{Step: "a", Status: "running"})
@@ -88,6 +90,7 @@ func TestAnOperatorUpdateTouchesNoStep(t *testing.T) {
 // by their folder's number and id, the items of a step that changed, and
 // the prefixes of the runs whose inputs changed.
 func TestTouchNamesWhatAFlagCovers(t *testing.T) {
+	t.Parallel()
 	m := model.New()
 	m.Apply(&events.Run{State: events.RunRunning, Operator: true})
 	apply := func(ev any) touch {
@@ -162,6 +165,7 @@ func (c *fakeClock) advance(d time.Duration) {
 // settle; a change right after it waits a second from it, and the last
 // change always goes out. Each resource keeps its own pace.
 func TestUpdatesOfAResourceComeAtMostOnceASecond(t *testing.T) {
+	t.Parallel()
 	clock := &fakeClock{now: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	var sent []string
 	c := newCoalescer(time.Second, 100*time.Millisecond, func(uri string) { sent = append(sent, fmt.Sprintf("%s@%s", uri, clock.now.Format("05.000"))) })
@@ -248,8 +252,10 @@ func notesClient(t *testing.T, s *Server, version string) (*mcp.ClientSession, *
 // says. A client that subscribed to nothing gets
 // no update, and both are told when a run joins the list, and not before.
 func TestSubscribedClientsAreToldWhatChanged(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"2025-11-25", ""} {
 		t.Run(cmp.Or(version, "latest"), func(t *testing.T) {
+			t.Parallel()
 			dir, w, claim := liveFolder(t)
 			runs := newFakeRuns(Facts{ID: "r-1", Dir: dir, Events: dir, Live: true, Gen: 1})
 			s := New(Options{Version: "test", Dir: t.TempDir(), Home: t.TempDir(), Runs: runs, Log: &syncBuffer{}, DefaultWait: time.Millisecond, CLI: stubCLI})

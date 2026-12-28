@@ -62,6 +62,7 @@ func readCommand(t *testing.T, o *Operator, n int) operator.Command {
 // output with the run's secret hidden. Nothing has run when the person is
 // asked.
 func TestACommandRunsOnlyOnAPersonsRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, command string
 		answer        engine.Answer
@@ -73,6 +74,7 @@ func TestACommandRunsOnlyOnAPersonsRun(t *testing.T) {
 		{"run", "touch ran; printf 'out run-secret-%s\\n' value-123; exit 3", engine.Answer{Action: engine.CommandRun}, operator.CommandRan, "ran", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ranEarly := false
 			var o *Operator
 			a := &asker{answer: func(q engine.Question) (engine.Answer, error) {
@@ -125,6 +127,7 @@ func TestACommandRunsOnlyOnAPersonsRun(t *testing.T) {
 // TestACommandsQuestionClosesWhenTheRunEnds asks a person who never
 // answers, ends the run, and finds the command closed with nothing run.
 func TestACommandsQuestionClosesWhenTheRunEnds(t *testing.T) {
+	t.Parallel()
 	a := &asker{}
 	o, _ := commandOperator(t, a)
 	c := askFor(t, o, "touch ran")
@@ -145,6 +148,7 @@ func TestACommandsQuestionClosesWhenTheRunEnds(t *testing.T) {
 }
 
 func TestACommandsAnswerIsOneOfItsChoices(t *testing.T) {
+	t.Parallel()
 	for _, a := range []engine.Answer{{Action: engine.CommandRunEdited, Text: " "}, {Text: "ls"}, {Action: "retry"}} {
 		var bad *engine.BadAnswer
 		if err := checkCommandAnswer(a); !errors.As(err, &bad) {

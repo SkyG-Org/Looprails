@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +29,7 @@ const shRuntime = "\n[runtimes.sh]\ncommand = [\"sh\", \"-eu\"]\n"
 // runs with the rendered input on stdin, a reference alone keeping its
 // type; its result sets the outputs it declares, which state_update puts.
 func TestAScriptRunsItsTextWithTheInputAndSetsItsOutputs(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	text := "# {{ state.x }}\ninput=$(cat)\nprintf '{\"got\": %s, \"cwd\": \"%s\"}' \"$input\" \"$(pwd)\"\necho to-stderr >&2\n"
 	r := runLooprail(t, `
@@ -83,6 +84,7 @@ cwd = { description = "Where it ran.", schema = { type = "string" } }
 // killed by its timeout, prints two JSON values or prints text that is not
 // JSON, and when its result does not match the outputs it declares.
 func TestAScriptStepFailsSayingWhy(t *testing.T) {
+	t.Parallel()
 	outputs := "\n[step.s.outputs]\nn = { description = \"A number.\", schema = { type = \"integer\", minimum = 0 } }\n"
 	for _, c := range []struct {
 		name, script, timeout string
@@ -101,6 +103,7 @@ func TestAScriptStepFailsSayingWhy(t *testing.T) {
 		{"not an object", "echo '[1]'", "", true, "printed an array, not an object holding the outputs n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			text := shRuntime + "\n[[step.s]]\nkind = \"script\"\ndescription = \"Runs s.\"\nruntime = \"sh\"\nscript = \"" + strings.ReplaceAll(c.script, "\"", "\\\"") + "\"\n"
 			if c.timeout != "" {
 				text += "timeout = \"" + c.timeout + "\"\n"
@@ -128,11 +131,13 @@ func TestAScriptStepFailsSayingWhy(t *testing.T) {
 // of what its command printed, and a command that prints past the cap fails
 // saying so.
 func TestAScriptsRejectedOutputIsInItsLog(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, script, want, log string }{
 		{"not JSON", "echo hello world", "printed text that is not JSON", "looprail: the command printed:\nhello world\nlooprail: "},
 		{"too much", "yes a | head -c 17825792", "printed more than 16 MiB", "looprail: the rest of what it printed is cut, after 64 KiB\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r := runLooprail(t, shRuntime+"\n[[step.s]]\nkind = \"script\"\ndescription = \"Runs s.\"\nruntime = \"sh\"\nscript = \""+c.script+"\"\n", nil)
 			if r.code != 1 || !strings.Contains(r.st.get("s").Error, c.want) {
 				t.Fatalf("exit %d, error %q; want it to fail holding %q", r.code, r.st.get("s").Error, c.want)
@@ -200,6 +205,7 @@ script = '''
 // A script step that declares no outputs ignores its result, which must
 // still be one JSON value.
 func TestAScriptWithNoOutputsIgnoresItsResult(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, shRuntime+`
 [[step.s]]
 kind = "script"
@@ -215,6 +221,7 @@ script = "echo '[1, 2]'"
 // The items of a for_each script step take a slot each of [limits.script],
 // and of the home's script kind limit.
 func TestScriptItemsKeepToTheLimits(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		limits map[string]int
@@ -225,6 +232,7 @@ func TestScriptItemsKeepToTheLimits(t *testing.T) {
 		{"kind limit", nil, 1, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			work := t.TempDir()
 			f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
@@ -243,10 +251,6 @@ for_each = "{{ state.items }}"
 cwd = "`+work+`"
 input = "{{ each }}"
 script = '''
-mkdir "run.$$"
-ls | grep -c '^run\.' >> counts
-sleep 0.1
-rmdir "run.$$"
 echo '{}'
 '''
 `), spec.Source{Dir: work})
@@ -257,21 +261,39 @@ echo '{}'
 			if c.kind > 0 {
 				limits := spec.DefaultKindLimits(1)
 				limits[spec.KindLimitScript] = c.kind
-				kind = &engine.KindSlots{Dir: t.TempDir(), Limits: limits}
+				kind = &engine.KindSlots{Dir: t.TempDir(), Limits: limits, Poll: time.Millisecond}
 			}
+			slots := engine.NewSlots(c.limits)
+			// Hold the first items until all available slots are in use.
+			full := make(chan struct{})
+			var started atomic.Int32
+			scripts := &concurrent{Runner: runnerFunc(func(ctx context.Context, task *engine.Task) engine.Result {
+				held := slots.Usage()["script"].InUse
+				if kind != nil {
+					held = kind.Running(spec.KindLimitScript, c.kind)
+				}
+				if held < 1 || held > c.max {
+					return engine.Result{Err: fmt.Errorf("%d script slots held, want 1 to %d", held, c.max)}
+				}
+				if int(started.Add(1)) == c.max {
+					close(full)
+				}
+				select {
+				case <-full:
+					return Script{}.Run(ctx, task)
+				case <-ctx.Done():
+					return engine.Result{Err: ctx.Err()}
+				}
+			})}
 			st := &states{}
-			e := &engine.Engine{File: f, Runners: Runners(), Observer: st, RunDir: t.TempDir(), Output: io.Discard, Limits: c.limits, KindSlots: kind}
-			if code := e.Run(context.Background()); code != 0 {
+			e := &engine.Engine{File: f, Runners: map[string]engine.Runner{spec.KindScript: scripts}, Observer: st, RunDir: t.TempDir(), Output: io.Discard, Slots: slots, KindSlots: kind}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			if code := e.Run(ctx); code != 0 {
 				t.Fatalf("exit %d: %+v", code, st.get("s"))
 			}
-			lines := strings.Fields(readFile(t, filepath.Join(work, "counts")))
-			if len(lines) != 10 {
-				t.Fatalf("%d items ran, want 10", len(lines))
-			}
-			for _, l := range lines {
-				if n, _ := strconv.Atoi(l); n > c.max {
-					t.Fatalf("%d commands ran at once, over %d: %v", n, c.max, lines)
-				}
+			if scripts.runs != 10 || scripts.most != c.max {
+				t.Errorf("%d items ran, peak concurrency %d, want 10 items and a peak of %d", scripts.runs, scripts.most, c.max)
 			}
 		})
 	}
@@ -280,6 +302,7 @@ echo '{}'
 // A script file is saved under its own name, so a runtime that goes by the
 // extension still knows it.
 func TestAScriptFileKeepsItsName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "count.sh"), []byte("echo '{\"n\": 1}'\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -315,6 +338,7 @@ n = { description = "A number.", schema = { type = "integer" } }
 // saved in its own folder, so the step's start-state.json still holds the
 // start state.
 func TestAScriptFileNamedAsAFileOfTheStepsFolderMeetsNone(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	script := "echo '{}'\n"
 	if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {

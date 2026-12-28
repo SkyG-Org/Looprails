@@ -132,9 +132,9 @@ A contract test checks that an outside tool still behaves as looprail expects. `
 - Whether `authenticate` returns once the sign-in completes needs a person, so no test proves it. The fake of `internal/agent/acptest` stands in for each shape, and `internal/harnessauth`'s tests drive the form through it.
 - A harness that is not on `PATH` skips its case, as above.
 
-### pi extension and page module tests
+### pi extension, OpenCode plugin and page module tests
 
-`looprail/internal/install/pi` tests and lints the pi extension that `looprail install` writes, with the `node`, `tsc`, `biome` and `pi` of `nix develop`. `TestPageModulesInNode` runs `node --test` on every `*.test.ts` under `looprail/internal/front/ts/`, so a new module's test needs no change to it. A missing tool skips either, or fails it when `CI` is set.
+`looprail/internal/install/pi` tests and lints the pi extension that `looprail install` writes, and `looprail/internal/install/opencode` the OpenCode plugin, with the `node`, `tsc`, `biome` and `pi` of `nix develop`. The OpenCode plugin's type check takes `@types/node` from the `pi` on `PATH`. `TestPageModulesInNode` runs `node --test` on every `*.test.ts` under `looprail/internal/front/ts/`, so a new module's test needs no change to it. A missing tool skips either, or fails it when `CI` is set.
 
 ### System One live tests
 

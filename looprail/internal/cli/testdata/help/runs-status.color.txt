@@ -17,14 +17,15 @@ if it failed, as get_looprail_status does. --watch and the web pages get them at
 the end, and a --detach run keeps them.
 
 --watch follows the run until it ends: at a terminal it redraws the steps and
-the questions waiting, otherwise it prints a line per step change. --web follows
-it on the pages run --web serves.
+questions, else it prints a line per step change. --web follows it on run
+--web's pages. Both say how to continue it.
 
---watch and --web exit 0 when the run passed and 1 when it failed or its process
-died, and then print how to continue it. Ctrl-C stops watching, never the run.
+--std prints the run's events.jsonl as run --std does, and appends stdin's JSON
+lines to its replies; the end of stdin detaches. All three exit 0 when the run
+passed, 1 when it failed or died.
 
 \e[1mUsage\e[0m
-  \e[36mlooprail\e[0m \e[36mruns\e[0m \e[36mstatus\e[0m \e[2m[flags]\e[0m \e[36m[--watch\e[0m \e[2m|\e[0m \e[36m--web]\e[0m \e[2m<run\e[0m \e[2mfolder\e[0m \e[2m|\e[0m \e[2mrun\e[0m \e[2mid>\e[0m
+  \e[36mlooprail\e[0m \e[36mruns\e[0m \e[36mstatus\e[0m \e[2m[flags]\e[0m \e[36m[--watch\e[0m \e[2m|\e[0m \e[36m--web\e[0m \e[2m|\e[0m \e[36m--std]\e[0m \e[2m<run\e[0m \e[2mfolder\e[0m \e[2m|\e[0m \e[2mrun\e[0m \e[2mid>\e[0m
 
 \e[1mExample\e[0m
   \e[36mlooprail\e[0m \e[36mruns\e[0m \e[36mstatus\e[0m \e[36m--watch\e[0m \e[36ma-028aac4ddb2f\e[0m
@@ -40,6 +41,9 @@ died, and then print how to continue it. Ctrl-C stops watching, never the run.
                   state.outputs
   \e[36m--project\e[0m \e[2mpath\e[0m  the project, whose runs folder (.tmp/agents/looprail/runs, or
                   LOOPRAIL_RUN_DIR) holds the runs \e[2m(default\e[0m \e[2m.)\e[0m
+  \e[36m--std\e[0m           attach to the run over the --std protocol: print its events as
+                  JSON lines, append the JSON lines of stdin to its replies,
+                  detach at the end of stdin, and exit as --watch does
   \e[36m--watch\e[0m         follow the run until it ends, with each typed question's kind,
                   options under their groups, proposal and answer command, and
                   exit 0 when it passed or 1 when it failed
@@ -48,6 +52,6 @@ died, and then print how to continue it. Ctrl-C stops watching, never the run.
 
 \e[1mExit codes\e[0m
   0    Printed the run, or with --watch or --web, the run passed.
-  1    With --watch or --web, the run failed or its process died.
+  1    With --watch, --web or --std, the run failed or its process died.
   2    The invocation was wrong, or the run folder could not be read.
-  130  Ctrl-C stopped watching. The run goes on.
+  130  Ctrl-C stopped watching, or with --std stdin ended. The run goes on.

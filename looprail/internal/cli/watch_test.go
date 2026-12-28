@@ -160,12 +160,14 @@ func (r *eventRun) done(exit int, end string) {
 }
 
 func TestWatchPrintsALinePerChange(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		exit int
 		want int
 	}{{"passed", 0, 0}, {"failed", 3, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "run")
 			run := startEvents(t, dir, "wf", "build", "test")
 			w := startWatch(t, dir)
@@ -203,6 +205,7 @@ func TestWatchPrintsALinePerChange(t *testing.T) {
 }
 
 func TestWatchAtATerminalShowsTheLastRecords(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startEvents(t, dir, "wf", "build")
 	run.step("build", engine.Running)
@@ -249,6 +252,7 @@ func TestWatchAtATerminalShowsTheLastRecords(t *testing.T) {
 // A record written while the live screen is up shows under the steps
 // before the run's next event.
 func TestWatchAtATerminalFollowsTheRecords(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startEvents(t, dir, "wf", "build")
 	run.step("build", engine.Running)
@@ -310,6 +314,7 @@ func TestWatchExitsOnARunnerThatDied(t *testing.T) {
 // A run folder an older looprail wrote, with a state.json and no
 // events.jsonl, is refused at once, with what wrote it.
 func TestWatchRefusesARunFolderWithNoEvents(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	rec, err := rundir.Open(dir, rundir.State{Looprail: "wf", Started: time.Now().UTC()}, false)
 	if err != nil {
@@ -330,6 +335,7 @@ func TestWatchRefusesARunFolderWithNoEvents(t *testing.T) {
 // TestWatchFollowsAStdRun watches a run run --std started, in a runner of
 // its own, to its end.
 func TestWatchFollowsAStdRun(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, askingLooprail)
 	dir := filepath.Join(t.TempDir(), "run")
 	p := startStdProcess(t, "--dir", dir, wf, "{}")
@@ -403,6 +409,7 @@ func TestStatusTakesARunID(t *testing.T) {
 
 // A pause shows as a line when it comes and when it goes, and in the header.
 func TestWatchShowsAPausedRun(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startEvents(t, dir, "wf")
 	w := startWatch(t, dir)
@@ -519,6 +526,7 @@ func operatorRun(t *testing.T) (string, *eventRun) {
 }
 
 func TestWatchShowsTheOperatorsNotesAndResponse(t *testing.T) {
+	t.Parallel()
 	dir, _ := operatorRun(t)
 	var out lockedBuffer
 	ctx, cancel := context.WithCancel(context.Background())
@@ -540,6 +548,7 @@ func TestWatchShowsTheOperatorsNotesAndResponse(t *testing.T) {
 }
 
 func TestWatchPrintsALineForANoteAndAResponse(t *testing.T) {
+	t.Parallel()
 	dir, run := operatorRun(t)
 	w := startWatch(t, dir)
 	waitfor.WaitFor(t, "the note and the response", func() bool {
@@ -574,6 +583,7 @@ func TestWatchPrintsALineForANoteAndAResponse(t *testing.T) {
 // A step's agent's question shows its kind, its options, the operator's
 // proposal and the looprail runs answer command, on the screen and as lines.
 func TestWatchShowsAnAgentsQuestion(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startEvents(t, dir, "wf", "code")
 	run.step("code", engine.Running)
@@ -611,6 +621,7 @@ func TestWatchShowsAnAgentsQuestion(t *testing.T) {
 // groups with the selected ones marked and the looprail runs answer command,
 // with no decline, on the screen and as lines.
 func TestWatchShowsAStepsTypedQuestion(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startEvents(t, dir, "wf", "pick")
 	run.step("pick", engine.Running)
@@ -656,6 +667,7 @@ func TestWatchShowsAStepsTypedQuestion(t *testing.T) {
 // its answer command, never cut to the width. A screen too small for the
 // command keeps its start, and what is drawn always fits the screen.
 func TestWatchKeepsTheAnswerOnASmallScreen(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startEvents(t, dir, "wf", "build", "code")
 	run.step("code", engine.Running)

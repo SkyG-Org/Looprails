@@ -99,6 +99,7 @@ func (p *parentRun) want(step string, item *int, status, msg string) {
 func one(i int) *int { return &i }
 
 func TestAFailedChildFailsItsStepWithTheChildsRecord(t *testing.T) {
+	t.Parallel()
 	p := newParent(t, fmt.Sprintf(listStep, "[1,2]")+eachTicket, `
 [[step.probe]]
 kind = "shell"
@@ -122,6 +123,7 @@ run = ["exit 3"]
 // A failed item cancels its siblings, so which of them passed first is a
 // race; the item that failed is the one its step names.
 func TestAFailedItemIsTheOneItsStepNames(t *testing.T) {
+	t.Parallel()
 	p := newParent(t, fmt.Sprintf(listStep, `[{\"ticket\":7},{\"ticket\":8}]`)+eachTicket, `
 [inputs.static]
 ticket = { description = "The ticket.", schema = { type = "integer" } }
@@ -139,6 +141,7 @@ run = ["test {{ inputs.ticket }} != 8"]
 }
 
 func TestAChildWithoutItsInputsDoesNotStart(t *testing.T) {
+	t.Parallel()
 	child := `
 [inputs.static]
 ticket = { description = "The ticket.", schema = { type = "integer" } }
@@ -148,6 +151,7 @@ description = "Probes."
 run = ["true"]
 `
 	t.Run("missing", func(t *testing.T) {
+		t.Parallel()
 		p := newParent(t, "\n[[step.w]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n", child, true)
 		if code, _ := p.run(context.Background(), Fresh); code != 1 {
 			t.Fatalf("exit %d", code)
@@ -159,6 +163,7 @@ run = ["true"]
 		}
 	})
 	t.Run("mistyped", func(t *testing.T) {
+		t.Parallel()
 		p := newParent(t, fmt.Sprintf(listStep, `[{\"ticket\":\"seven\"},{\"ticket\":8}]`)+eachTicket, child, true)
 		if code, _ := p.run(context.Background(), Fresh); code != 1 {
 			t.Fatalf("exit %d", code)
@@ -172,6 +177,7 @@ run = ["true"]
 }
 
 func TestAChildThatWasNotLoadedFailsItsStep(t *testing.T) {
+	t.Parallel()
 	p := newParent(t, "\n[[step.w]]\nkind = \"looprail\"\ndescription = \"Runs the child.\"\nlooprail = \"child.toml\"\n", "\n[[step.probe]]\nkind = \"shell\"\ndescription = \"Probes.\"\nrun = [\"true\"]\n", false)
 	if code, _ := p.run(context.Background(), Fresh); code != 1 {
 		t.Fatalf("exit %d", code)
@@ -180,6 +186,7 @@ func TestAChildThatWasNotLoadedFailsItsStep(t *testing.T) {
 }
 
 func TestAChildWhoseRunFolderCannotBeMadeFailsItsStep(t *testing.T) {
+	t.Parallel()
 	// A file takes the child's run folder, which no permission bits let a
 	// test that runs as root write through.
 	p := newParent(t, `
@@ -203,6 +210,7 @@ needs = ["block"]
 }
 
 func TestAStopInsideAChildStopsTheParent(t *testing.T) {
+	t.Parallel()
 	p := newParent(t, fmt.Sprintf(listStep, "[1]")+eachTicket, `
 [[step.decide]]
 kind = "human"
@@ -223,6 +231,7 @@ ask = "Go on?"
 }
 
 func TestACancelledChildContinuesFromItsCheckpoint(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	child := fmt.Sprintf(`
 [[step.first]]
@@ -271,6 +280,7 @@ run = ["echo slow >> %[1]s/log; if [ ! -f %[1]s/flag ]; then touch %[1]s/flag %[
 }
 
 func TestAChildRunIsNeverAskedToContinue(t *testing.T) {
+	t.Parallel()
 	ok, err := prefixed{prefix: "w/"}.Resume(context.Background(), CheckpointInfo{})
 	if ok || err == nil || !strings.Contains(err.Error(), "never asked whether to continue") {
 		t.Errorf("Resume = %v, %v; want a refusal", ok, err)
@@ -318,6 +328,7 @@ func exists(path string) bool {
 }
 
 func TestAFailedChildContinuesFromItsCheckpoint(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	p := newParent(t, oneChild, countedChild(work, 2), true)
 	if code, _ := p.run(context.Background(), Fresh); code != 1 {
@@ -350,6 +361,7 @@ func TestAFailedChildContinuesFromItsCheckpoint(t *testing.T) {
 }
 
 func TestAFailedItemContinuesFromItsCheckpoint(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	// Item 1 fails once item 0 is in the parent's checkpoint, six folders
 	// above the child's run folder, so its failure cancels nothing.
@@ -381,6 +393,7 @@ run = ["echo b{{ inputs.ticket }} >> %[1]s/log; test {{ inputs.ticket }} = 7 || 
 }
 
 func TestARedoneChildStartsAfresh(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	p := newParent(t, oneChild, countedChild(work, 2), true)
 	if code, _ := p.run(context.Background(), Fresh); code != 1 {
@@ -397,6 +410,7 @@ func TestARedoneChildStartsAfresh(t *testing.T) {
 }
 
 func TestARetriedChildContinuesFromItsCheckpoint(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	p := newParent(t, oneChild, countedChild(work, 3), true)
 	retried := false

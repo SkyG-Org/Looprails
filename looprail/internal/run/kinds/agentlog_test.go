@@ -52,6 +52,7 @@ const editEnd = `raw:{"sessionUpdate":"tool_call_update","toolCallId":"e-1","sta
 	`"content":[{"type":"diff","path":"/work/main.go","oldText":"a\nb\n","newText":"a\nc\nd\n"}]}`
 
 func TestAgentStepKeepsWhatItsAgentDoesAsRecords(t *testing.T) {
+	t.Parallel()
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "big",
 		"-think", "I should edit main.go and check it.",
 		"-before", acptest.Script("say:Let me ", "say:edit ", "say:main.go ", "say:now.\n", editStart, editEnd, "say:Edited.\n"),
@@ -232,6 +233,7 @@ func TestAFailedToolCallsResultHoldsItsErrorWithTheSecretsHidden(t *testing.T) {
 }
 
 func TestASummarySessionIsKeptInTheLogOfTheAgentStepWhoseSessionAnswers(t *testing.T) {
+	t.Parallel()
 	calls := filepath.Join(t.TempDir(), "calls")
 	replies := strings.Join([]string{`{"message": "done"}`, "TestLogin fails because the change dropped a nil check."}, acptest.ReplySeparator)
 	r := runSessions(t, fmt.Sprintf(coder, "run")+namedCodeThenCI,

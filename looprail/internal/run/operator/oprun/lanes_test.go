@@ -172,6 +172,7 @@ func (r *fakeRun) journalOf(n int) []operator.Entry {
 // status turn, and the brief is in the first prompt of each session and in
 // no other.
 func TestTwentyStepsTakeTwoNoteTurnsAndEachSessionOneBrief(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	var first, second []acptest.PlayCall
 	for i := 1; i <= 20; i++ {
@@ -284,6 +285,7 @@ func TestTwentyStepsTakeTwoNoteTurnsAndEachSessionOneBrief(t *testing.T) {
 // finds each answered while the note waits and each turn's journal holds
 // only what its own session journalled.
 func TestTwoTurnsAtOnceJournalToTheirOwnFolders(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: "## Run started", Wait: r.gate, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
@@ -327,6 +329,7 @@ func TestTwoTurnsAtOnceJournalToTheirOwnFolders(t *testing.T) {
 // a harness error once, and finds a new session takes it, the replaced
 // session recorded, and the operator answering after it.
 func TestATurnThatFailsIsTakenAgainInANewSession(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Question", FailOnce: filepath.Join(r.work, "failed"), Calls: []acptest.PlayCall{r.respond("It answers.")}})
 	o := r.start(Config{})
@@ -362,6 +365,7 @@ func TestATurnThatFailsIsTakenAgainInANewSession(t *testing.T) {
 // session, the replacement recorded, and an investigation, in a session of
 // its own, not cut by a token cap below that context.
 func TestASessionPastHalfItsWindowIsReplaced(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(
 		acptest.Play{When: "## Run started", Context: 6000, Window: 10000, Calls: []acptest.PlayCall{r.note("", "The run started.")}},
@@ -389,6 +393,7 @@ func TestASessionPastHalfItsWindowIsReplaced(t *testing.T) {
 }
 
 func TestASessionIsSpentByItsTurnsOrItsContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		turns, used, size int
 		want              string
@@ -409,6 +414,7 @@ func TestASessionIsSpentByItsTurnsOrItsContext(t *testing.T) {
 // steps wait for their notes behind its start, and finds one turn takes
 // ten of them beside the final note, whose prompt names the five dropped.
 func TestTheRunsEndDropsTheNotesItHasNoTimeFor(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Run started", Wait: r.gate})
 	o := r.start(Config{})
@@ -519,6 +525,7 @@ func (r *fakeRun) finalAndBatches() (final string, batches [][]string, last stri
 // choices, while no queued turn starts and the running one ends; finish
 // then writes every note and the final note last, naming no dropped step.
 func TestARunThatEndsWithTurnsQueuedAsksAndFinishesThem(t *testing.T) {
+	t.Parallel()
 	var r *fakeRun
 	var o *Operator
 	a := &asker{}
@@ -569,6 +576,7 @@ func TestARunThatEndsWithTurnsQueuedAsksAndFinishesThem(t *testing.T) {
 // TestCloseDropsTheQueuedNotesAsARunDidBefore answers close, and finds one
 // turn of notes beside the final note, whose prompt names the five dropped.
 func TestCloseDropsTheQueuedNotesAsARunDidBefore(t *testing.T) {
+	t.Parallel()
 	var r *fakeRun
 	a := &asker{answer: func(engine.Question) (engine.Answer, error) {
 		r.open()
@@ -591,6 +599,7 @@ func TestCloseDropsTheQueuedNotesAsARunDidBefore(t *testing.T) {
 // TestNoAnswerInTimeCloses leaves the question unanswered, and finds the
 // operator closes once it times out.
 func TestNoAnswerInTimeCloses(t *testing.T) {
+	t.Parallel()
 	a := &asker{}
 	r, o := endWithFifteenNotes(t, a, 50*time.Millisecond)
 	r.open()
@@ -609,6 +618,7 @@ func TestNoAnswerInTimeCloses(t *testing.T) {
 // TestAnEmptyQueueAsksNothing ends a run once its start note was written,
 // and finds no one asked and the final note written.
 func TestAnEmptyQueueAsksNothing(t *testing.T) {
+	t.Parallel()
 	r := newFakeRun(t)
 	r.play(acptest.Play{When: "## Run ended", Calls: []acptest.PlayCall{r.note("", "The run passed.")}})
 	a := &asker{answer: func(engine.Question) (engine.Answer, error) { return engine.Answer{Action: engine.OperatorClose}, nil }}
@@ -629,6 +639,7 @@ func TestAnEmptyQueueAsksNothing(t *testing.T) {
 // TestAKilledRunAsksNothing ends a run whose context is cancelled while
 // notes wait, and finds no one asked and no final note.
 func TestAKilledRunAsksNothing(t *testing.T) {
+	t.Parallel()
 	a := &asker{answer: func(engine.Question) (engine.Answer, error) { return engine.Answer{Action: engine.OperatorFinish}, nil }}
 	r, o := endWithFifteenNotes(t, a, time.Minute)
 	ctx, cancel := context.WithCancel(context.Background())

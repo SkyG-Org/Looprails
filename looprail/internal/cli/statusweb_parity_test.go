@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -194,6 +193,7 @@ func jsonOf(v any) any {
 // answer. The status page answers the question, which closes on the run
 // page, and the run goes on to its end.
 func TestStatusWebShowsWhatRunWebShows(t *testing.T) {
+	t.Parallel()
 	p := startParity(t)
 	records := searchRecords(t, p.run.url)
 	if got := searchRecords(t, p.status.url); !jsonEqual(got, records) {
@@ -214,7 +214,7 @@ func TestStatusWebShowsWhatRunWebShows(t *testing.T) {
 	if run, _ := statusSnap["run"].(map[string]any); run["controls"] != true {
 		t.Errorf("the status page offers no controls: %v", run)
 	}
-	drawStatusIn(t, p.status.url, "status.ts")
+	drawStatus(t, p.status.url, statusSnap, "status.ts")
 
 	if code, body := (&webRun{t: t, url: p.status.url}).post(map[string]any{"id": reqs[0].(map[string]any)["id"], "text": "yes"}); code != http.StatusOK {
 		t.Fatalf("an answer posted to the status page: %d %v", code, body)
@@ -521,6 +521,7 @@ func differ(path string, a, b any, diffs *[]string) {
 // that answer it, which the step's button opens too, and the status page
 // answers it.
 func TestStatusWebShowsAFailureAsRunWebDoes(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	run := startWeb(t, context.Background(), "--dir", dir, writeLooprail(t, failingLooprail))
 	follow(t, run.url).findRequest(t, "question")
@@ -531,8 +532,8 @@ func TestStatusWebShowsAFailureAsRunWebDoes(t *testing.T) {
 		!strings.Contains(fmt.Sprint(f["error"]), "exited 1") || len(got["choices"].([]any)) != 3 {
 		t.Errorf("the status page's failure question %v", got)
 	}
-	agreed(t, "while the run asks", run.url, status.url, keptLines(searchRecords(t, run.url)))
-	drawStatusIn(t, status.url, "status-failure.ts")
+	_, statusSnap := agreed(t, "while the run asks", run.url, status.url, keptLines(searchRecords(t, run.url)))
+	drawStatus(t, status.url, statusSnap, "status-failure.ts")
 	if code, body := (&webRun{t: t, url: status.url}).post(map[string]any{"id": got["id"], "action": "skip"}); code != http.StatusOK {
 		t.Fatalf("the status page's skip: %d %v", code, body)
 	}
@@ -544,63 +545,57 @@ func TestStatusWebShowsAFailureAsRunWebDoes(t *testing.T) {
 	}
 }
 
-// drawStatusIn is drawStatus in a subtest that skips without Chromium.
-func drawStatusIn(t *testing.T, url, script string) {
+// statusFixture feeds the served page the same snapshot and records in
+// each scenario, with the oldest record first as the fake search expects.
+func statusFixture(t *testing.T, url, sub string, snap, states map[string]any) string {
 	t.Helper()
-	t.Run("the page draws it", func(t *testing.T) {
-		browsertest.Chromium(t)
-		drawStatus(t, url, script)
-	})
-}
-
-// drawStatus loads the page status --web serves at url in the test
-// binary's headless browser, fed its
-// snapshot as window.statusFed.snapshot and its records, oldest first, as
-// window.statusFed.records, and fails unless script's checks pass.
-func drawStatus(t *testing.T, url, script string) {
-	t.Helper()
-	drawStatusAt(t, url, "expert", "1440,1000", script)
-}
-
-// drawStatusAt is drawStatus for the page at sub beside url, such as
-// expert, in a window of size, with opts.
-func drawStatusAt(t *testing.T, url, sub, size, script string, opts ...browsertest.Option) {
-	t.Helper()
-	snap := snapshotOf(t, url)
+	code, page := fetch(t, url+sub)
+	if code != http.StatusOK {
+		t.Fatalf("GET %s: %d", sub, code)
+	}
 	records := searchRecords(t, url)
 	slices.Reverse(records)
-	resp, err := http.Get(url + sub)
+	fed, err := json.Marshal(map[string]any{"snapshot": snap, "records": records, "views": viewsNow(t, url), "states": states})
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET the page: %s, %v", resp.Status, err)
-	}
-	fed, _ := json.Marshal(map[string]any{"snapshot": snap, "records": records, "views": viewsNow(t, url)})
 	prelude, err := os.ReadFile("../front/render/testdata/live-prelude.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var checkJS string
+	setup := "<script>window.statusFed = " + string(fed) + "; window.testDesign = window.statusFed.snapshot.design; window.testStates = window.statusFed.states;</script>"
+	return strings.Replace(page, "<head>", "<head>"+setup+"<script>"+string(prelude)+"</script>", 1)
+}
+
+func statusCheck(t *testing.T, page, script string) string {
+	t.Helper()
+	var js string
 	if strings.HasSuffix(script, ".ts") {
-		checkJS = checkts.CompileChecks(t, "testdata", script)
+		js = checkts.CompileChecks(t, "testdata", script)
 	} else {
 		b, err := os.ReadFile(script)
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkJS = string(b)
+		js = string(b)
 	}
-	scripts := "<script>window.statusFed = " + string(fed) + "; window.testDesign = window.statusFed.snapshot.design;</script>" +
-		"<script>" + string(prelude) + "</script>" +
-		"<script>" + checkJS + "</script>"
-	file := filepath.Join(t.TempDir(), "status.html")
-	if err := os.WriteFile(file, []byte(strings.Replace(string(page), "<head>", "<head>"+scripts, 1)), 0o600); err != nil {
-		t.Fatal(err)
+	return strings.Replace(page, "</head>", "<script>"+js+"</script></head>", 1)
+}
+
+func statusComponents(t *testing.T, pages map[string]string) {
+	t.Helper()
+	fixtures := map[string]string{}
+	for script, page := range pages {
+		fixtures[filepath.Base(script)] = statusCheck(t, page, script)
 	}
-	browsertest.Browse(t, 20*time.Second, size, "file://"+file, opts...)
+	browsertest.Components(t, "../front/ts", "../../cli/testdata", fixtures)
+}
+
+func drawStatus(t *testing.T, url string, snap map[string]any, script string) {
+	t.Helper()
+	t.Run("the page draws it", func(t *testing.T) {
+		statusComponents(t, map[string]string{script: statusFixture(t, url, "expert", snap, nil)})
+	})
 }
 
 // TestStatusWebCheckScriptsTypeCheck verifies that all TypeScript check
@@ -608,7 +603,7 @@ func drawStatusAt(t *testing.T, url, sub, size, script string, opts ...browserte
 // testkit, even when Chromium tests are skipped.
 func TestStatusWebCheckScriptsTypeCheck(t *testing.T) {
 	t.Parallel()
-	for _, script := range []string{"status.ts", "status-simple-switch.ts", "status-failure.ts", "status-gone.ts"} {
+	for _, script := range []string{"status.ts", "status-simple-switch.ts", "status-header.ts", "status-failure.ts", "status-gone.ts"} {
 		if js := checkts.CompileChecks(t, "testdata", script); js == "" {
 			t.Errorf("%s compiled to empty output", script)
 		}
@@ -620,10 +615,10 @@ func TestStatusWebCheckScriptsTypeCheck(t *testing.T) {
 // status --web serves still draws the Line and the Setup, from the run's
 // design event. The Expert page it serves beside the Simple page, which
 // opens first, switches to the Simple page, as
-// testdata/status-simple-switch.ts checks, from a header that fits a
-// 390px window, light and dark.
+// testdata/status-simple-switch.ts checks. status-header.ts checks the
+// header fits a 390px window in both themes.
 func TestStatusWebPageDrawsARunWhoseFileIsGone(t *testing.T) {
-	browsertest.Chromium(t)
+	t.Parallel()
 	wf := writeLooprail(t, `
 [metadata]
 spec_version = "1.0.0"
@@ -652,15 +647,25 @@ ask = "Go on?"
 	}
 	status := startStatusWeb(t, nil, dir)
 	follow(t, status.url).findRequest(t, "question")
-	drawStatus(t, status.url, "status-gone.ts")
+	snap := snapshotNow(t, status.url)
 	if _, page := fetch(t, status.url); !strings.Contains(page, `href="expert#overview~line"`) {
 		t.Error("the status --web page does not open on the Simple page, with its selector's Expert")
 	}
-	for name, opts := range map[string][]browsertest.Option{"light": nil, "dark": {browsertest.Dark}} {
-		t.Run("the Expert page switches to the Simple page at 390px, "+name, func(t *testing.T) {
-			drawStatusAt(t, status.url, "expert?node=ask", "390,844", "status-simple-switch.ts", opts...)
+	page := statusFixture(t, status.url, "expert?node=ask", snap, nil)
+	t.Run("the Expert page switches views", func(t *testing.T) {
+		statusComponents(t, map[string]string{
+			"status-gone.ts":          statusFixture(t, status.url, "expert", snap, nil),
+			"status-simple-switch.ts": page,
 		})
-	}
+	})
+	t.Run("the header fits at 390px", func(t *testing.T) {
+		browsertest.Chromium(t)
+		file := filepath.Join(t.TempDir(), "status.html")
+		if err := os.WriteFile(file, []byte(statusCheck(t, page, "status-header.ts")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		browsertest.Shared(t).Browse(t, 20*time.Second, "390,844", "file://"+file)
+	})
 	run.post(map[string]any{"id": asked["id"], "text": "yes"})
 	if res := run.exit(); res.code != 0 {
 		t.Fatalf("run exit %d: %s", res.code, res.stderr)

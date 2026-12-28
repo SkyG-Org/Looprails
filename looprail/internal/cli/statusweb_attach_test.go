@@ -20,6 +20,7 @@ import (
 // question from one page: the question closes on the other, the answer
 // went to the run's replies, and the run goes on to its end.
 func TestStatusWebAnswersARunStdRun(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	self, err := os.Executable()
 	if err != nil {
@@ -77,6 +78,7 @@ func TestStatusWebAnswersARunStdRun(t *testing.T) {
 // runner holds run.lock, and the page takes its answer through the run's
 // replies.
 func TestWebRunGoesInARunner(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "run")
 	r, q := waitingRunIn(t, context.Background(), dir)
 	pid, err := rundir.Owner(dir)

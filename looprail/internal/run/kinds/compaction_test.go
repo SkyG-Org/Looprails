@@ -38,6 +38,7 @@ func (l *lockedBuilder) String() string {
 // finds OnCompaction hears each, as it starts and as it ends, while Stderr
 // holds their lines.
 func TestAnOutsideSessionHearsEachCompaction(t *testing.T) {
+	t.Parallel()
 	f := parseFile(t, "\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"true\"]\n"+operatorAgent(t, "-reply", "ok",
 		"-before", acptest.Script("compact:claude:c1", `compacted:c1:completed:{"trigger":"auto","preTokens":182000,"postTokens":41000,"durationMs":12300}`),
 		"-after", acptest.Script("compact:codex:c2", `compacted:c2:completed:{"trigger":"auto","preTokens":90000,"postTokens":20000}`)))

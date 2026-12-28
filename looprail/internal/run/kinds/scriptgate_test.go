@@ -59,6 +59,7 @@ func gateMessage(runtime, what string) string {
 // upstream; any other value is an error, which names it, and no
 // rejection. Every builtin runtime looprail registers has its cases.
 func TestAScriptGateGivesItsVerdictOnEveryRuntime(t *testing.T) {
+	t.Parallel()
 	runtimes := []string{"sh"}
 	for _, name := range spec.BuiltinRuntimes() {
 		if _, ok := gateRuntimes[name]; !ok {
@@ -72,6 +73,7 @@ func TestAScriptGateGivesItsVerdictOnEveryRuntime(t *testing.T) {
 	for _, name := range runtimes {
 		rt := gateRuntimes[name]
 		t.Run(name+"/true", func(t *testing.T) {
+			t.Parallel()
 			r := runLooprailWith(t, gateText(name, rt.gives("true", "True"), "")+"\n[[step.after]]\nkind = \"shell\"\ndescription = \"Runs when g accepted.\"\nneeds = [\"g\"]\nwhen = \"{{ steps.g.accepted }}\"\nrun = [\"true\"]\n", nil, nil, runners)
 			g := r.st.get("g")
 			if r.code != 0 || g.Status != engine.Passed || !g.Accepted || r.st.get("after").Status != engine.Passed {
@@ -88,6 +90,7 @@ func TestAScriptGateGivesItsVerdictOnEveryRuntime(t *testing.T) {
 			}
 		})
 		t.Run(name+"/false", func(t *testing.T) {
+			t.Parallel()
 			r := runLooprailWith(t, "\n[[step.trim]]\nkind = \"shell\"\ndescription = \"Trims.\"\nrun = [\"true\"]\n"+gateText(name, rt.gives("false", "False"), "needs = [\"trim\"]\non_fail = \"trim\"\nmax_loops = 1\n"), nil, nil, runners)
 			g := r.st.get("g")
 			if r.code != 1 || g.Status != engine.Failed || g.Outcome != engine.Rejected || g.Accepted {
@@ -111,6 +114,7 @@ func TestAScriptGateGivesItsVerdictOnEveryRuntime(t *testing.T) {
 			{"null", "None", "null"}, {"1", "1", "a number"}, {`"true"`, `"true"`, "a string"}, {"[]", "[]", "an array"}, {"{}", "{}", "an object"},
 		} {
 			t.Run(name+"/"+v.json, func(t *testing.T) {
+				t.Parallel()
 				r := runLooprailWith(t, gateText(name, rt.gives(v.json, v.star), ""), nil, nil, runners)
 				g := r.st.get("g")
 				if r.code != 1 || g.Status != engine.Failed || g.Outcome == engine.Rejected {
@@ -130,10 +134,12 @@ func TestAScriptGateGivesItsVerdictOnEveryRuntime(t *testing.T) {
 // attempts in a file, two rejections then true pass, and two rejections
 // then an error is an error.
 func TestAScriptGateRetriesAndTheLastAttemptDecides(t *testing.T) {
+	t.Parallel()
 	runners := Runners()
 	runners[spec.KindScriptGate] = Script{grace: 10 * time.Millisecond}
 	for _, name := range spec.BuiltinRuntimes() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := runLooprailWith(t, gateText(name, gateRuntimes[name].gives("false", "False"), "retries = 2\n"), nil, nil, runners)
 			if g := r.st.get("g"); r.code != 1 || g.Outcome != engine.Rejected {
 				t.Fatalf("exit %d, g %+v; want it rejected", r.code, g)
@@ -159,6 +165,7 @@ func TestAScriptGateRetriesAndTheLastAttemptDecides(t *testing.T) {
 		{"then an error", "exit 1", 1, ""},
 	} {
 		t.Run("sh/"+c.name, func(t *testing.T) {
+			t.Parallel()
 			work := t.TempDir()
 			script := "n=$(cat n 2>/dev/null || echo 0); n=$((n + 1)); echo $n > n\nif [ $n -lt 3 ]; then echo false; exit 0; fi\n" + c.last
 			r := runLooprailWith(t, gateText("sh", script, "retries = 2\ncwd = \""+work+"\"\n"), nil, nil, runners)
@@ -176,6 +183,7 @@ func TestAScriptGateRetriesAndTheLastAttemptDecides(t *testing.T) {
 // A script-gate's timeout, and the failures particular to its runtime, are
 // errors, not rejections.
 func TestAScriptGateErrsOnEachRuntimesFailures(t *testing.T) {
+	t.Parallel()
 	runners := Runners()
 	runners[spec.KindScriptGate] = Script{grace: 10 * time.Millisecond, maxSteps: 10_000}
 	for _, c := range []struct {
@@ -191,6 +199,7 @@ func TestAScriptGateErrsOnEachRuntimesFailures(t *testing.T) {
 		{"sh two values", "sh", "echo 'true false'", "", "printed more than one JSON value"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r := runLooprailWith(t, gateText(c.runtime, c.source, c.more), nil, nil, runners)
 			g := r.st.get("g")
 			if r.code != 1 || g.Status != engine.Failed || g.Outcome == engine.Rejected || g.Accepted {
@@ -207,6 +216,7 @@ func TestAScriptGateErrsOnEachRuntimesFailures(t *testing.T) {
 // and the gate is rejected when its failing item, the last, was, and errs
 // when that item erred.
 func TestAScriptGatesItemsKeepToTheLimitAndTheFirstFailureDecides(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, filter, outcome, want string
 	}{
@@ -214,6 +224,7 @@ func TestAScriptGatesItemsKeepToTheLimitAndTheFirstFailureDecides(t *testing.T) 
 		{"erred", `if . == 10 then error("ten") else true end`, "", "the jq filter failed: error: ten"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
 name = "t"
@@ -258,6 +269,7 @@ script = '`+c.filter+`'
 // rejection first rejects the gate. One slot runs the items in order, so
 // the first is the first to fail, and its failure stops the other.
 func TestAScriptGatesFirstFailingItemDecidesBetweenAnErrorAndARejection(t *testing.T) {
+	t.Parallel()
 	const filter = `if . == "err" then error("no") else . == "ok" end`
 	for _, c := range []struct {
 		name, items, outcome, want string
@@ -266,6 +278,7 @@ func TestAScriptGatesFirstFailingItemDecidesBetweenAnErrorAndARejection(t *testi
 		{"rejection first", `["reject", "err"]`, engine.Rejected, "the jq filter gave false"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f, err := spec.Parse([]byte(`[metadata]
 spec_version = "`+spec.Version+`"
 name = "t"
@@ -305,6 +318,7 @@ script = '`+filter+`'
 // on_fail and asks a person at once, while its rejection sends the run back
 // to trim until max_loops runs out, and only then asks (LRP-0048).
 func TestAScriptGatesErrorAsksAndItsRejectionLoopsBack(t *testing.T) {
+	t.Parallel()
 	runners := Runners()
 	runners[spec.KindScriptGate] = Script{grace: 10 * time.Millisecond}
 	for _, c := range []struct {
@@ -316,6 +330,7 @@ func TestAScriptGatesErrorAsksAndItsRejectionLoopsBack(t *testing.T) {
 		{"rejection", "false", "", "the jq filter gave false", 3, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			p := &person{answer: func(context.Context, engine.Question) (engine.Answer, error) {
 				return engine.Answer{Action: "stop"}, nil
 			}}

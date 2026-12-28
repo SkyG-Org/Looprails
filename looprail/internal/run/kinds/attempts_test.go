@@ -41,6 +41,7 @@ func shellLines(t *testing.T, r runResult, producer string) []string {
 }
 
 func TestShellRetriesAFailedAttemptUntilOnePasses(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprail(t, `
 [[step.a]]
@@ -80,6 +81,7 @@ retries = 3
 }
 
 func TestShellFailsAsItsLastAttemptFailedOnceTheRetriesRunOut(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprail(t, `
 [[step.a]]
@@ -102,6 +104,7 @@ retries = 2
 }
 
 func TestAStepWithoutRetriesRunsOnceAndLogsNoAttempt(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -120,6 +123,7 @@ run = ["exit 4"]
 }
 
 func TestShellGateRetriesARejectionAndKeepsTheLastAttempts(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	r := runLooprail(t, `
 [[step.g]]
@@ -140,6 +144,7 @@ ok = { description = "Whether it passed.", schema = { type = "string" } }
 }
 
 func TestShellGateRejectsWhenItsLastAttemptIsRejected(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.g]]
 kind = "shell-gate"
@@ -154,6 +159,7 @@ retries = 1
 }
 
 func TestRetryDelayPausesBeforeEachRetry(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.a]]
 kind = "shell"
@@ -214,6 +220,7 @@ func afterReady(path string) timeLimit {
 }
 
 func TestATimedOutCommandsGroupGetsSIGTERM(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	runners := Runners()
 	runners[spec.KindShell] = Shell{within: afterReady(filepath.Join(work, "ready"))}
@@ -247,6 +254,7 @@ timeout = "300ms"
 }
 
 func TestATimedOutGroupThatIgnoresSIGTERMGetsSIGKILLAfterTheGrace(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	runners := Runners()
 	runners[spec.KindShell] = Shell{grace: 300 * time.Millisecond, within: afterReady(filepath.Join(work, "ready"))}
@@ -273,6 +281,7 @@ timeout = "200ms"
 }
 
 func TestAStopDuringTheGraceKillsTheGroupAtOnce(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	runners := Runners()
 	runners[spec.KindShell] = Shell{grace: 2 * time.Minute, within: afterReady(filepath.Join(work, "ready"))}
@@ -318,6 +327,7 @@ timeout = "200ms"
 }
 
 func TestATimedOutGateFailsAndIsNotAcceptedByItsExit(t *testing.T) {
+	t.Parallel()
 	r := runLooprail(t, `
 [[step.g]]
 kind = "shell-gate"
@@ -337,6 +347,7 @@ retries = 1
 }
 
 func TestAPIStepRetriesAFailedRequest(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) < 3 {
@@ -376,6 +387,7 @@ id = { description = "The id.", schema = { type = "string" } }
 }
 
 func TestAPIStepTimesOut(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -404,6 +416,7 @@ retries = 1
 }
 
 func TestAStopDuringTheRetryDelayStopsAtOnce(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"false\"]\nretries = 5\nretry_delay = \"1h\"\n"), spec.Source{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -429,6 +442,7 @@ func TestAStopDuringTheRetryDelayStopsAtOnce(t *testing.T) {
 }
 
 func TestATimedOutAttemptIsRetriedWithATimeoutOfItsOwn(t *testing.T) {
+	t.Parallel()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n\n[[step.a]]\nkind = \"shell\"\ndescription = \"Runs a.\"\nrun = [\"false\"]\ntimeout = \"100ms\"\nretries = 1\n"), spec.Source{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -464,6 +478,7 @@ func (u *unitSaves) Save(cp engine.Checkpoint) error {
 }
 
 func TestARetryHasTheCheckpointForgetTheCommandsOfEarlierAttempts(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	f, err := spec.Parse([]byte("[metadata]\nspec_version = \""+spec.Version+"\"\nname = \"t\"\n"+`
 [[step.a]]

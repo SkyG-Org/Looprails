@@ -145,6 +145,7 @@ func pendingIDs(run RunOutput) string {
 // of its kind, as its events type, and answers once the run took it. Each
 // tool sends the replies its Answer names, and no other.
 func TestEachReplyGoesToALiveRunAsItsType(t *testing.T) {
+	t.Parallel()
 	queued := `"queued":"2026-12-01T10:00:00Z"`
 	run := newScriptedRun(t, func(r *scriptedRun, l events.Line) {
 		switch v := l.Value.(type) {
@@ -391,6 +392,7 @@ func sentProblems(answers []Answer, sent map[string][]string) []string {
 // A tool that sends a reply its Answer does not name fails, and so does an
 // Answer that names a reply its tool did not send.
 func TestAToolWhoseRepliesDifferFromItsAnswerFails(t *testing.T) {
+	t.Parallel()
 	sent := map[string][]string{"set_looprail_title": {"title", "control"}, "control_looprail_run": nil}
 	answers := slices.DeleteFunc(Answers(), func(a Answer) bool {
 		return a.Name != "set_looprail_title" && a.Name != "control_looprail_run"
@@ -407,6 +409,7 @@ func TestAToolWhoseRepliesDifferFromItsAnswerFails(t *testing.T) {
 // A run event that shows an earlier person's title, such as one a pause
 // sends before the run reads the title reply, does not end the wait.
 func TestTitleWaitEndsOnlyOnTheTitleAsked(t *testing.T) {
+	t.Parallel()
 	run := func(title, by string) *events.Run {
 		return &events.Run{Event: "run", Title: title, TitleBy: by}
 	}

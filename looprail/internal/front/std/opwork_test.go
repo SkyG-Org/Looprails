@@ -163,7 +163,7 @@ func TestAnAskedTurnIsReadFromItsFolder(t *testing.T) {
 	a := newAttached(t)
 	s := a.s
 	s.Begin(f, ".")
-	if _, err := flow.Run(context.Background(), flow.Config{File: f, Static: map[string]any{}, Dir: dir, Mode: flow.Fresh, Front: s, Output: io.Discard}); err != nil {
+	if _, err := flow.Run(context.Background(), flow.Config{File: f, AuthDir: t.TempDir(), Static: map[string]any{}, Dir: dir, Mode: flow.Fresh, Front: s, Output: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 	for {

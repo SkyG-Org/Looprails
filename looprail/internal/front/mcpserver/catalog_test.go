@@ -5,6 +5,7 @@ import (
 )
 
 func TestCatalogMatchesTheStatesAndTheTools(t *testing.T) {
+	t.Parallel()
 	tools, err := Catalog()
 	if err != nil {
 		t.Fatal(err)

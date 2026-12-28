@@ -145,6 +145,7 @@ run = ["echo shipped"]
 // given another front function gets other bytes: the comparison says
 // where.
 func TestRunAndStatusReachTheirFrontEndsThroughTheSameCall(t *testing.T) {
+	t.Parallel()
 	rec := newReceived()
 	wrap := rec.recorder(nil)
 	project := t.TempDir()

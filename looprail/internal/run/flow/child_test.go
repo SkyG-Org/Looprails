@@ -64,6 +64,7 @@ func (f *childFront) RunInputs(prefix string, inputs map[string]any) {
 }
 
 func TestChildRunsShowTheirOutputsAndInputs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		path := filepath.Join(dir, name)
@@ -185,6 +186,7 @@ func (a *poolAgent) Run(ctx context.Context, t *engine.Task) engine.Result {
 }
 
 func TestNestedLooprailsShareTheItemsSessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		path := filepath.Join(dir, name)
@@ -301,6 +303,7 @@ func (f *recordFront) Record(r logs.Record) {
 }
 
 func TestARecordObserverHearsTheChildRunsWithTheirPrefix(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		path := filepath.Join(dir, name)
@@ -380,6 +383,7 @@ for_each = "{{ steps.list.outputs.items }}"
 // again, and the steps of each loop's run carry that loop in their loop
 // path, so a front end keeps the loops apart.
 func TestEachLoopOfALooprailStepCarriesItsLoop(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, text string) string {
 		path := filepath.Join(dir, name)
@@ -1044,6 +1048,7 @@ func childArgs(issue, parent int64, create bool, base string) map[string]any {
 // caller's inputs by name, and with input = {} none. Its outputs are the
 // child's, one by one.
 func TestAnExplicitInputPassesItsArguments(t *testing.T) {
+	t.Parallel()
 	mapping := map[string]string{
 		"toml": `input = { issue = "{{ inputs.issue }}", parent = "{{ inputs.issue }}", create_issue = true }`,
 		"json": `"input": {"issue": "{{ inputs.issue }}", "parent": "{{ inputs.issue }}", "create_issue": true}`,
@@ -1060,6 +1065,7 @@ func TestAnExplicitInputPassesItsArguments(t *testing.T) {
 	} {
 		for _, form := range []string{"toml", "json"} {
 			t.Run(c.name+"/"+form, func(t *testing.T) {
+				t.Parallel()
 				work := t.TempDir()
 				name, parent := "batch.toml", callHead+"[[step.plan]]\nkind = \"looprail\"\ndescription = \"Plans.\"\nlooprail = \"child.toml\"\n"+c.input["toml"]+"\n"
 				if form == "json" {
@@ -1118,6 +1124,7 @@ for_each = "{{ steps.list.outputs.items }}"
 // never its fields of the same names, and the step's entries keep each item
 // as it was, in order, with the child's outputs.
 func TestAnExplicitInputMapsEachItem(t *testing.T) {
+	t.Parallel()
 	items := `[{\"number\":123,\"issue\":999,\"base\":\"release\"},{\"number\":456,\"issue\":998,\"base\":\"release\"}]`
 	for _, c := range []struct {
 		name, input string
@@ -1128,6 +1135,7 @@ func TestAnExplicitInputMapsEachItem(t *testing.T) {
 		{"unset", "", [2]map[string]any{childArgs(999, 0, false, "release"), childArgs(998, 0, false, "release")}, [2]int64{999, 998}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			p := newCall(t, "batch.toml", callHead+listOf(items)+eachPlan+c.input+entriesOutput, callChildAt(t.TempDir()))
 			if code, err := p.runCall(context.Background(), Fresh); code != 0 || err != nil {
 				t.Fatalf("run: exit %d, %v", code, err)
@@ -1153,6 +1161,7 @@ func TestAnExplicitInputMapsEachItem(t *testing.T) {
 // item before that item's child starts, naming the step, the argument and
 // the item; the item it needs, which passed first, keeps its run.
 func TestAnInvalidArgumentFailsItsItemBeforeTheChildStarts(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	items := `[{\"number\":1,\"after\":[]},{\"number\":-1,\"after\":[1]}]`
 	p := newCall(t, "batch.toml", callHead+listOf(items)+eachPlan+ordered+"input = { issue = \"{{ each.number }}\" }\n", callChildAt(work))
@@ -1173,6 +1182,7 @@ func TestAnInvalidArgumentFailsItsItemBeforeTheChildStarts(t *testing.T) {
 // An item its when skips never renders its arguments: the argument -1,
 // below the child's minimum, does not fail it, and its child never starts.
 func TestASkippedItemDoesNotRenderItsArguments(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	list := `
 [[step.list]]
@@ -1196,6 +1206,7 @@ items = { description = "The tickets.", schema = { type = "array", items = { typ
 // A retried item renders its arguments again, from the caller's state as
 // it is, and the item that passed before it does not run again.
 func TestARetriedItemRendersItsArgumentsAgain(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	if err := os.WriteFile(filepath.Join(work, "fail-123"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -1224,6 +1235,7 @@ func TestARetriedItemRendersItsArgumentsAgain(t *testing.T) {
 // A looprail step an on_fail edge sends the run back to renders its
 // arguments from the state as the loop left it.
 func TestALoopRendersTheArgumentsFromTheNewState(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	marker := filepath.Join(work, "marker")
 	parent := callHead + `
@@ -1268,6 +1280,7 @@ max_loops = 2
 // passed item's output without running it again, and lists the entries in
 // item order.
 func TestAContinuedRunMapsThePendingItem(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	if err := os.WriteFile(filepath.Join(work, "hold-456"), nil, 0o600); err != nil {
 		t.Fatal(err)

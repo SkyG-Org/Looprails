@@ -34,6 +34,7 @@ func TestValidateWarnsOfDeprecatedFields(t *testing.T) {
 }
 
 func TestValidateWithNoDeprecatedFieldsIsUnchanged(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, goodLooprail)
 	if code, out, errOut := runCLI(t, "validate", wf); code != 0 || out != wf+" is valid\n" || errOut != "" {
 		t.Errorf("exit %d, out %q, err %q", code, out, errOut)
@@ -133,6 +134,7 @@ brief = "brief.md"
 // agent and a backend looprail called itself, no longer loads, so validate,
 // doctor and run refuse it instead of warning.
 func TestValidateRefusesAnInlineAgent(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, inlineOperatorLooprail)
 	code, out, errOut := runCLI(t, "validate", wf)
 	if code != 2 || out != "" || !strings.Contains(errOut, "looprail: "+wf+" is not valid:\n") || !strings.Contains(errOut, inlineRemoved) || strings.Contains(errOut, "warning") {
@@ -141,6 +143,7 @@ func TestValidateRefusesAnInlineAgent(t *testing.T) {
 }
 
 func TestValidateRefusesARemovedProvider(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, removedProviderLooprail)
 	writeFile(t, filepath.Join(filepath.Dir(wf), "brief.md"), "Say hello.")
 	code, out, errOut := runCLI(t, "validate", wf)
@@ -162,6 +165,7 @@ func TestDoctorRefusesAnInlineAgentAndTheProjectGivesNoWarning(t *testing.T) {
 }
 
 func TestRunRefusesAnInlineAgent(t *testing.T) {
+	t.Parallel()
 	wf := writeLooprail(t, inlineOperatorLooprail)
 	s := start(t, nil, "run", "--std", "--dir", filepath.Join(t.TempDir(), "run"), wf, "{}")
 	if code := s.exit(); code != 2 {

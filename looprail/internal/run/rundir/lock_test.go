@@ -235,3 +235,41 @@ func TestStopRefusesWhatRunLockCannotProve(t *testing.T) {
 		}
 	}
 }
+
+// A lock given back while a child forked at that moment still shares its
+// file, which a second descriptor of the file stands in for, is free to
+// take again: a claim, and a record that finished.
+func TestAGivenBackLockIsFreeWhileAForkSharesItsFile(t *testing.T) {
+	t.Parallel()
+	forked := func(f *os.File) {
+		t.Helper()
+		fd, err := syscall.Dup(int(f.Fd()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Close(fd) })
+	}
+	dir := t.TempDir()
+	claim, err := ClaimRun(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forked(claim.lock)
+	if err := claim.Release(); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := Open(dir, State{Looprail: "wf", Started: time.Now().UTC()}, false)
+	if err != nil {
+		t.Fatalf("a released claim: %v", err)
+	}
+	forked(rec.lock)
+	if err := rec.Finish(0, EndPassed); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := Read(dir)
+	rec, err = Open(dir, st, true)
+	if err != nil {
+		t.Fatalf("a finished record: %v", err)
+	}
+	rec.Finish(0, EndPassed)
+}

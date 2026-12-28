@@ -165,12 +165,12 @@ func Open(dir string, st State, cont bool) (*Record, error) {
 		return nil, err
 	}
 	if err := recordPID(lock); err != nil {
-		lock.Close()
+		Unhold(lock)
 		return nil, err
 	}
 	r, err := open(dir, st, cont)
 	if err != nil {
-		lock.Close()
+		Unhold(lock)
 		return nil, err
 	}
 	r.lock = lock
@@ -523,7 +523,7 @@ func (r *Record) Finish(exit int, end string) error {
 	r.keep(r.log.Close())
 	if r.lock != nil {
 		r.lock.Truncate(0)
-		r.lock.Close()
+		Unhold(r.lock)
 	}
 	return r.err
 }

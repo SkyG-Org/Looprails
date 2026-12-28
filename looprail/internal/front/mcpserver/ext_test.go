@@ -10,6 +10,7 @@ import (
 // or deeper in it is another answer, whose JSON copy only a text-only
 // client loses.
 func TestToolResultCarriesTheDataOnce(t *testing.T) {
+	t.Parallel()
 	copied := `{"content":[{"type":"text","text":"\"structuredContent\""},{"type":"text","text":"{\"a\":1}"}],"_meta":{"x":{"structuredContent":1}}}`
 	status := `{"content":[{"type":"text","text":"{\"a\":1}"},{"type":"text","text":"looprail-run: r running 0/1\n"}],"structuredContent":{"a":1}}`
 	for _, tc := range []struct {
@@ -53,6 +54,7 @@ func TestToolResultCarriesTheDataOnce(t *testing.T) {
 // logging/setLevel, then at the level it set and above. A level the MCP
 // spec does not name changes nothing.
 func TestRunLogsFollowTheLevelTheClientSet(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		set            []string
 		warning, error bool

@@ -18,6 +18,7 @@ import (
 // summary back: the real session is prompted with "This step failed: " after
 // its turns, and its reply is the summary in the run folder.
 func TestAFailedAgentStepIsSummarisedByItsOwnSession(t *testing.T) {
+	t.Parallel()
 	calls := filepath.Join(t.TempDir(), "calls")
 	replies := strings.Join([]string{"not json", "still not json", "no json again", "I never wrote the final JSON: the brief's output was unclear."}, acptest.ReplySeparator)
 	r := runAgents(t, codeStep, map[string][]string{"CODE": {"-models", "big", "-calls", calls, "-replies", replies}})
@@ -50,6 +51,7 @@ run = ["echo FAIL TestLogin; exit 1"]
 // whose fake session answers anything: the real session gets the summary
 // prompt, whose text it checks, and the reply lands in the run folder.
 func TestAFailedShellStepIsSummarisedInTheLiveSessionOfTheAgentItNeeds(t *testing.T) {
+	t.Parallel()
 	calls := filepath.Join(t.TempDir(), "calls")
 	replies := strings.Join([]string{`{"message": "done"}`, "TestLogin fails because the change dropped a nil check."}, acptest.ReplySeparator)
 	r := runSessions(t, fmt.Sprintf(coder, "run")+namedCodeThenCI, map[string][]string{"CODE": {"-calls", calls, "-replies", replies}}, nil)
@@ -90,6 +92,7 @@ func TestAFailedShellStepIsSummarisedInTheLiveSessionOfTheAgentItNeeds(t *testin
 // any fix: the real session gets the fix prompt, whose text it checks, and
 // the shell step runs again.
 func TestAFailedShellStepIsFixedBeforeItsRetry(t *testing.T) {
+	t.Parallel()
 	calls := filepath.Join(t.TempDir(), "calls")
 	replies := strings.Join([]string{`{"message": "done"}`, "the first summary", "I fixed the clock.", "the second summary"}, acptest.ReplySeparator)
 	r := runSessions(t, fmt.Sprintf(coder, "run")+namedCodeThenCI+"max_retries = 1\n",

@@ -10,6 +10,7 @@ import (
 )
 
 func TestFsTreeAndRead(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	writeFile(t, filepath.Join(f.project, "bin.dat"), "\x00\x01ABC")
 	c := connect(t, f.runDir)
@@ -63,6 +64,7 @@ func TestFsTreeAndRead(t *testing.T) {
 }
 
 func TestFsStat(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := connect(t, f.runDir)
 	for _, tc := range []struct {
@@ -86,6 +88,7 @@ func TestFsStat(t *testing.T) {
 }
 
 func TestFsGlob(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i, rel := range []string{"src/sub/b.go", "src/sub/b_test.go", "src/a.go"} {
@@ -121,6 +124,7 @@ func TestFsGlob(t *testing.T) {
 }
 
 func TestFsGrep(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	writeFile(t, filepath.Join(f.project, ".gitignore"), ".looprail/\n*.log\n")
 	writeFile(t, filepath.Join(f.project, "src", "app.log"), "main log\n")

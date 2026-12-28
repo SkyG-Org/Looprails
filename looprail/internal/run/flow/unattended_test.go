@@ -31,6 +31,7 @@ func (nobodyAgent) Run(ctx context.Context, t *engine.Task) engine.Result {
 // in a looprail step's run too. Its record keeps the question and the
 // command that continues it, and continuing it attended asks a person.
 func TestAnUnattendedRunStopsWhereItWouldAskAPerson(t *testing.T) {
+	t.Parallel()
 	const (
 		probe   = "\n[[step.probe]]\nkind = \"shell\"\ndescription = \"Probes.\"\nrun = [\"exit 3\"]\n"
 		approve = "\n[[step.approve]]\nkind = \"human\"\ndescription = \"Asks.\"\nask = \"Go on?\"\n"
@@ -49,6 +50,7 @@ func TestAnUnattendedRunStopsWhereItWouldAskAPerson(t *testing.T) {
 		{name: "child", parent: w, child: approve, step: "w/approve", ask: "Go on?", err: "child.toml exited 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			child := tc.child
 			if child == "" {
 				child = code

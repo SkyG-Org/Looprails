@@ -73,6 +73,7 @@ from = "{{ steps.never.outputs.note }}"
 `
 
 func TestALooprailStepHandsBackItsOutputs(t *testing.T) {
+	t.Parallel()
 	code, steps := runOutputs(t, outputsChild, `[metadata]
 spec_version = "1.0.0"
 name = "parent"
@@ -100,6 +101,7 @@ got = { description = "What it read.", schema = { type = "string" } }
 }
 
 func TestAFailedLooprailStepKeepsTheOutputsThatResolved(t *testing.T) {
+	t.Parallel()
 	child := outputsChild + `[[step.fail]]
 kind = "shell"
 description = "Fails."
@@ -124,6 +126,7 @@ looprail = "child.toml"
 }
 
 func TestALooprailStepWithForEachHandsBackOutputsPerItem(t *testing.T) {
+	t.Parallel()
 	child := `[metadata]
 spec_version = "1.0.0"
 name = "child"
@@ -182,6 +185,7 @@ run = ["T={{ each.twice }}; N={{ each.n }}; test \"$T\" -eq $((N * 2))"]
 }
 
 func TestALooprailStepRunsOrderedItemsWhoseChildTakesNeitherKeyNorNeeds(t *testing.T) {
+	t.Parallel()
 	child := `[metadata]
 spec_version = "1.0.0"
 name = "child"
