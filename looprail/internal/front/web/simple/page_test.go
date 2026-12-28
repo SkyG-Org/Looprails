@@ -2,6 +2,7 @@ package simple
 
 import (
 	"encoding/json"
+	"html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,30 +50,37 @@ func runningUpdate(t *testing.T) ([]byte, map[string]any) {
 // head, where it runs before the page's own scripts.
 func checks(t *testing.T, scripts ...string) string {
 	t.Helper()
-	return "<script>" + checkts.CompileChecks(t, "testdata", append([]string{"kit.ts"}, scripts...)...) + "</script>"
+	return checkts.Script(checkts.CompileChecks(t, "testdata", append([]string{"kit.ts"}, scripts...)...))
 }
 
-// fixture is what a test drew on the server for its check, as
-// window.simpleFixture, which testdata/globals.d.ts declares.
-func fixture(t *testing.T, f any) string {
+// meta is v as JSON in a <meta> of the page's head named name, which a
+// check reads: data, not code.
+func meta(t *testing.T, name string, v any) string {
 	t.Helper()
-	b, err := json.Marshal(f)
+	b, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "<script>window.simpleFixture = " + string(b) + ";</script>"
+	return `<meta name="` + name + `" content="` + html.EscapeString(string(b)) + `">`
+}
+
+// fixture is what a test drew on the server for its check, which
+// testdata/kit.ts reads as simpleTest.fixture().
+func fixture(t *testing.T, f any) string {
+	t.Helper()
+	return meta(t, "looprail-test-fixture", f)
 }
 
 // prelude is render's testdata/live-prelude.js, which stands in for the
-// server of the Expert page's scripts, after window.testDesign, the
-// looprail they are told of first.
-func prelude(t *testing.T, design string) string {
+// server of the Expert page's scripts, after testdata/design.ts, which
+// puts design, the looprail they are told of first, on window.testDesign.
+func prelude(t *testing.T, design json.RawMessage) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "render", "testdata", "live-prelude.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "<script>window.testDesign = " + design + ";</script><script>" + string(b) + "</script>"
+	return meta(t, "looprail-test-design", design) + checkts.Script(checkts.CompileChecks(t, "testdata", "design.ts")) + checkts.Script(string(b))
 }
 
 // pageFile writes page with head first in its <head>, and gives its
@@ -113,7 +121,7 @@ func modalsPage(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := prelude(t, `{"looprail":"demo","steps":[{"step":"build","kind":"shell"},{"step":"ask","kind":"agent","needs":["build"]}]}`)
+	head := prelude(t, json.RawMessage(`{"looprail":"demo","steps":[{"step":"build","kind":"shell"},{"step":"ask","kind":"agent","needs":["build"]}]}`))
 	return []byte(strings.Replace(string(page), "<head>", "<head>"+head, 1))
 }
 
@@ -133,7 +141,7 @@ func signalPage(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := prelude(t, `{"looprail":"demo","steps":[{"step":"go","kind":"wait"}]}`)
+	head := prelude(t, json.RawMessage(`{"looprail":"demo","steps":[{"step":"go","kind":"wait"}]}`))
 	return []byte(strings.Replace(string(page), "<head>", "<head>"+head, 1))
 }
 

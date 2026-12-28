@@ -18,7 +18,9 @@
   },
   "include": [
     "load.ts",
+    "dom.d.ts",
     "**/*.test.ts",
+    "**/*.component.ts",
     "common/**/*.d.ts",
     "expert/**/*.d.ts",
     "../render/assets/gen/common/**/*.d.ts",

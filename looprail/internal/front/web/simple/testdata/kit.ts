@@ -2,11 +2,17 @@
 // testkit: the data a test drew for its check, the page's streams, which it
 // keeps as they open, and a box's place in the window.
 namespace simpleTest {
-  // fixture is what the test drew on the server, window.simpleFixture.
+  let drawn: SimpleFixture | undefined;
+
+  // fixture is what the test drew on the server, as JSON in the page's
+  // <meta name="looprail-test-fixture">.
   export function fixture(): SimpleFixture {
-    const f = window.simpleFixture;
-    if (!f) throw new Error('the test put no window.simpleFixture on the page');
-    return f;
+    if (!drawn) {
+      const m = document.querySelector<HTMLMetaElement>('meta[name="looprail-test-fixture"]');
+      if (!m) throw new Error('the test put no <meta name="looprail-test-fixture"> on the page');
+      drawn = JSON.parse(m.content) as SimpleFixture;
+    }
+    return drawn;
   }
 
   // need is a part of the fixture the check cannot go without.

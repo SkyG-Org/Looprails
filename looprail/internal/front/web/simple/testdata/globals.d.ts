@@ -1,5 +1,6 @@
 // Declarations for what web/simple's browser tests put on the Simple page
-// before its scripts, window.simpleFixture, for render's live-prelude.js,
+// before its scripts, the fixture kit.ts reads and the looprail design.ts
+// puts on window.testDesign, for render's live-prelude.js,
 // which the checks of the Expert page's modals and of the Expert page
 // served beside it run after, and for the parts of the page's own looprail
 // namespace the checks call.
@@ -39,7 +40,6 @@ interface SimpleFixture {
 }
 
 interface Window {
-  simpleFixture?: SimpleFixture;
   testDesign?: unknown;
   testBriefs?: Record<string, string>;
   // went is whether a click on the selector's Expert went on to the

@@ -98,7 +98,7 @@ func TestSetupAndStateFromTheSimplePageOpenTheExpertPage(t *testing.T) {
 			// testdata/views.ts checks the Expert page it opens.
 			f := fixture(t, map[string]any{"to": c.to, "title": c.title, "views": u.Parts["views"]})
 			press := f + checks(t, "press.ts")
-			check := prelude(t, string(design)) + f + checks(t, "views.ts")
+			check := prelude(t, design) + f + checks(t, "views.ts")
 			mux := http.NewServeMux()
 			serve := func(page []byte, head string) http.HandlerFunc {
 				return func(w http.ResponseWriter, _ *http.Request) {
