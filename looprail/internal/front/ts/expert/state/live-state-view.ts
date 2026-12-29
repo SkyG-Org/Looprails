@@ -2,8 +2,7 @@
 // State entry of the header's selector of the views opens (page.js routes
 // #<view>~state~<key> to it). The entry shows only when the looprail, or
 // one it runs, declares [state], and counts the changes the run made to
-// it: the server draws it on a live page, and count on a page looprail
-// render wrote. The view (.stview) holds, on the
+// it, which the server draws. The view (.stview) holds, on the
 // left, Runs with state: the run, each run of a looprail step under the run
 // it ran in, and each for_each item by its label, the runs of one step
 // under one line that says how many; and on the right, for the run chosen,
@@ -18,9 +17,7 @@
 // before its first set. A value updates as its change arrives and its row
 // flashes once. Everything it shows comes from looprail.state, its
 // helpers too, read only once the page started, for live-state.js is
-// carried after this file. A page looprail render
-// wrote carries it too, under its header, for a looprail that keeps state:
-// every run there is one that changed none of it. The lines of its list,
+// carried after this file. The lines of its list,
 // its words and its marks are live-state-model.ts's, looprail.stateModel,
 // carried before it.
 namespace looprail.stateView {
@@ -545,25 +542,6 @@ namespace looprail.stateView {
     }
   }
 
-  // count puts how many changes the run made in the State entry of the
-  // selectors of a page looprail render wrote. A live page's is the
-  // server's, which draws the count itself.
-  function count(): void {
-    const page: looprail.Hooks = looprail;
-    if (page.live) return;
-    let n = 0;
-    S()
-      .views()
-      .forEach((v) => {
-        n += v.changes || 0;
-      });
-    document.querySelectorAll('.top .pageswitch a[data-to="state"]').forEach((a) => {
-      const c = a.querySelector('.stcount');
-      if (c && c.textContent !== String(n)) c.textContent = String(n);
-      a.setAttribute('aria-label', 'State, ' + plural(n, 'change'));
-    });
-  }
-
   // shown is the node of the run the view shows, null while it is shut.
   let shown: StateNode | null = null;
 
@@ -677,8 +655,8 @@ namespace looprail.stateView {
   function paintRows(body: HTMLElement, node: StateNode): void {
     const s = S();
     const dc = s.declared(node.key);
-    // A folder's page looprail render wrote shows the state of each of its
-    // looprails, so a run is its key in the file that declares it.
+    // A run is its key in the file that declares it, so rows of the same
+    // key in two files are kept apart.
     const of = node.file + '\n' + node.key;
     if (rowsOf !== of) {
       rows.clear();
@@ -721,7 +699,6 @@ namespace looprail.stateView {
       view.hidden = true;
       return;
     }
-    count();
     view.hidden = false;
     if (document.body.dataset.mode !== 'state') {
       shown = null;
@@ -793,7 +770,6 @@ namespace looprail.stateView {
     s.onChange(heard);
     src.onPaint(() => {
       if (shown || document.body.dataset.mode === 'state') later();
-      else count();
     });
     document.addEventListener('looprail-navigation', later);
     document.addEventListener('looprail-state-open', (e) => {

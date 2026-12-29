@@ -50,9 +50,8 @@ namespace looprail.stateModel {
   // fields of the design event's step that hold its state.
   export type DesignStep = Pick<LooprailDesignEventStep, 'step' | 'state' | 'state_file' | 'takes' | 'runs'>;
 
-  // Design is the state part of the design event: the whole event on the
-  // live page, and what render carries in a view's statedata on a page it
-  // wrote.
+  // Design is the state part of the design event, which the live page
+  // gets whole.
   export interface Design {
     looprail: string;
     path: string;

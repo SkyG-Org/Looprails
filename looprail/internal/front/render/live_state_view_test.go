@@ -50,14 +50,22 @@ func TestLiveStateViewOfALooprailWithNone(t *testing.T) {
 }
 
 // The page carries the State view's script and styles, and its selector
-// has no State entry before the run's design says the run keeps state.
+// has no State entry before the run's design says the run keeps state,
+// when the server draws the selector with one.
 func TestLivePageCarriesTheStateView(t *testing.T) {
-	for name, want := range map[string]string{"live-state-view.js": builtScript(t, "live-state-view.js"), ".stview": ".stview", "the State entry": "data-to=\"state\""} {
+	for name, want := range map[string]string{"live-state-view.js": builtScript(t, "live-state-view.js"), ".stview": ".stview"} {
 		if !strings.Contains(pageAssets().LiveJS+pageAssets().LiveCSS, want) {
 			t.Errorf("the live assets have no %s", name)
 		}
 	}
 	if page := livePage(t); strings.Contains(body(page), `data-to="state"`) {
 		t.Error("the live page draws a State link before the design came")
+	}
+	views, err := ViewSelector(Selector{Simple: "simple", Expert: "expert", View: overviewID, Label: runViews, State: true, Changes: 2, Here: "simple"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(views), `<a href="expert#overview~state" data-to="state"`) {
+		t.Errorf("the selector of a run that keeps state has no State entry: %s", views)
 	}
 }

@@ -1,7 +1,7 @@
 // kit draws the step kinds, so the Line view, lists and chips all draw a
 // kind the same way. It also starts the page's scripts: each waits with
-// ready(fn) for the page's looprail to be drawn, which on a page looprail
-// render wrote is as the document loads, and on the live page once live.js
+// ready(fn) for the page's looprail to be drawn, which on the line map
+// looprail render writes is as the document loads, and on the live page once live.js
 // drew the run's design and called start().
 namespace looprail.kit {
   const waiting: (() => void)[] = [];

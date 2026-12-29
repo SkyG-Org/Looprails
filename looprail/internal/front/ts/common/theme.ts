@@ -3,8 +3,8 @@
 // the kinds and states are moved apart for. A change shows at once, as the
 // three attributes of <html> theme.css reads, and is saved at once, with no
 // Apply: on a page the server serves, which prints the attributes itself,
-// to ~/.looprail/config.toml through a theme reply; on any other, such as a
-// page looprail render wrote, in the browser's localStorage, which
+// to ~/.looprail/config.toml through a theme reply; on any other, such as
+// the line map looprail render writes, in the browser's localStorage, which
 // theme-head.js applies before the next load paints.
 namespace looprail.theme {
   export interface Look {

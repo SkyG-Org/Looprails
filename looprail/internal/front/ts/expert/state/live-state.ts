@@ -728,7 +728,7 @@ namespace looprail.state {
   function viewId(): string {
     const lr = document.body.dataset.lr;
     const v = document.querySelector<HTMLElement>('.view[data-view]');
-    if (lr && lr !== 'index') return lr;
+    if (lr) return lr;
     return v ? v.dataset.view || '' : 'overview';
   }
   export const here = viewId;

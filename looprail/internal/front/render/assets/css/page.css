@@ -258,8 +258,7 @@ button.schip.more:hover { border-color: var(--accent) }
 
 /* start: pageswitch (also carried by render.HeaderStyle) */
 /* The selector of the views, which the run's two pages carry in their
-   title row and a page looprail render wrote in its header, once per
-   view: two to four joined links, Simple, Expert, Setup and State with
+   title row: two to four joined links, Simple, Expert, Setup and State with
    the count of its changes, with the one current marked by aria-current.
    While the Operator view shows, none is marked. */
 .pageswitch { flex: none; display: inline-flex }

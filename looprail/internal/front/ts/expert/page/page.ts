@@ -224,21 +224,11 @@ namespace looprail.page {
       views.forEach((o) => {
         o.el.hidden = o !== v;
       });
-      const key = v ? v.id : 'index';
       titles.forEach((t) => {
-        t.hidden = t.dataset.view !== key;
+        t.hidden = !v || t.dataset.view !== v.id;
       });
       paint(user);
     }
-
-    // The modes an address can name. Graph, and Steps before it folded into
-    // Graph, were views of their own, and Overview came before the Line view:
-    // an address that names one of them opens the Line, as the selector's
-    // Expert does. Setup opens the agents, decision models and limits the
-    // looprail runs with, State, where the view offers it, the state the run
-    // keeps or the looprail declares, and, on a live page that offers it,
-    // Operator the Ask Operator view.
-    const modes = ['line', 'setup', 'state', 'operator', 'graph', 'steps', 'overview'];
 
     // offers is whether the view v has a view of mode: Operator on the live
     // page, whose header's Ask Operator control opens it; State for a run
@@ -253,13 +243,16 @@ namespace looprail.page {
       return $$('.top .pageswitch[data-view]').some((n) => n.dataset.view === v.id && !!$('[data-to="' + mode + '"]', n));
     }
 
+    // route shows what the address names. Setup opens the agents, decision
+    // models and limits the looprail runs with, State, where the view offers
+    // it, the state the run keeps or the looprail declares, and, on a live
+    // page that offers it, Operator the Ask Operator view. Any other mode
+    // opens the Line, as the selector's Expert does: Graph, and Steps before
+    // it folded into Graph, were views of their own, and Overview came
+    // before the Line view.
     function route(user: boolean): void {
       const parts = hash();
-      const whole = parts.id + '~' + parts.mode;
-      let id = parts.id;
-      // A folder's step ids hold a ~ themselves, as checks~list, so an
-      // address that is not a view's mode names a step when the whole of it is one.
-      if (parts.mode && modes.indexOf(parts.mode) < 0 && owner.has(whole)) id = whole;
+      const id = parts.id;
       const v = owner.get(id) || only;
       const prevMode = mode;
       const prevView = cur.view;
@@ -305,8 +298,8 @@ namespace looprail.page {
     function paint(user: boolean): void {
       const v = cur.view;
       if (!v) {
-        document.body.dataset.mode = 'index';
-        if (line) line.sync(null, 'index');
+        delete document.body.dataset.mode;
+        if (line) line.sync(null);
         paintTab();
         return;
       }

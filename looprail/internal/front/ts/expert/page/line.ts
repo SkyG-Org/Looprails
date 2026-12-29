@@ -777,7 +777,8 @@ namespace looprail.pageLine {
 
     const api: LooprailLine = {
       sync: (id, key) => {
-        document.body.dataset.lr = key || 'index';
+        if (key) document.body.dataset.lr = key;
+        else delete document.body.dataset.lr;
         document.body.dataset.rail = id ? 'on' : 'off';
         if (!id) {
           closeBrief(false);
