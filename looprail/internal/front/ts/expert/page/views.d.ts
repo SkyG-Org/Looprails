@@ -1,11 +1,10 @@
-// The views of the page's own scripts, which a page looprail render wrote
-// and the live page both carry: the steps design.ts holds and the Line view
-// draws, and the shapes page.ts and line.ts give the other scripts.
+// The views of the live page's own scripts: the steps design.ts holds and
+// the Line view draws, and the shapes page.ts and line.ts give the other
+// scripts.
 
 // LooprailDesignStep is a step as design.ts holds it, in the shape the Line
-// view draws it: on a page looprail render wrote, from its step data and
-// cards, and on the live page from the run's design event. Its ids are
-// those of the page's cards, and what a looprail does not say is left out.
+// view draws it, from the run's design event. Its ids are those of the
+// page's cards, and what a looprail does not say is left out.
 interface LooprailDesignStep {
   id: string;
   name: string;

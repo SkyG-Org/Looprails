@@ -12,7 +12,7 @@ import (
 
 // Value draws a value on the server as looprail.json.value, of
 // ../ts/common/json.ts, draws it on a page: the one value component of the
-// Expert page, the Simple page and a page looprail render wrote. Each
+// Expert page and the Simple page. Each
 // value gets a line of at most ValueLine characters, as ValueLineOf says
 // it. A value its line holds whole shows inline, as that line; any other
 // is a chip, a button that shows the line and opens the whole value in

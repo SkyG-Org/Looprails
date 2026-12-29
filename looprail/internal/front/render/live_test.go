@@ -101,16 +101,6 @@ func TestLiveServedPageSwitchesToTheSimplePage(t *testing.T) {
 	}
 }
 
-func TestStaticPageIsNotLive(t *testing.T) {
-	for name, page := range map[string]string{"file": filePage(t), "folder": folderPage(t)} {
-		for _, gone := range []string{pageAssets().LiveJS, pageAssets().LiveCSS, `id="runbar"`, `id="requests"`, "runchips", "runtitle", "EventSource", "--web", `data-to="simple"`, `data-part=`} {
-			if strings.Contains(page, gone) {
-				t.Errorf("the static %s page has %.80s", name, gone)
-			}
-		}
-	}
-}
-
 // liveFixture is what a live page's test hands testdata/checks/live-prelude.ts, in
 // <meta name="looprail-test-live">, as its LiveFixture: the design the
 // runner sends, the text of the briefs it names, the views part of a run
@@ -227,14 +217,6 @@ func writeLivePage(t *testing.T, page []byte, fixture string, held bool, scripts
 // live page, whether they run in jsdom or in Chromium.
 // internal/browsertest compiles them once per test binary.
 const checksDir = "testdata/checks"
-
-// testScript is the script element of the check name of checksDir, with
-// the testkit before it, for a page that carries no prelude, as a static
-// page.
-func testScript(t *testing.T, name string) string {
-	t.Helper()
-	return checkts.Script(checkts.CompileChecks(t, checksDir, name))
-}
 
 // liveComponent runs file, a page with the checks of a scenario in its
 // head, in a jsdom window of Node at each of widths, 1440 with none, with

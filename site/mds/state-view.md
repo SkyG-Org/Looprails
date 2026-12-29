@@ -1,12 +1,13 @@
 # The State view
 
-This page covers what the live page, `run --web` and `runs status --web`, shows of a run's [run state](glossary.md#run-state): the State view, the chips on the Line and the State part of In and out. [`render`](../../docs/reference/cli/render.md)'s page shows the same of a file's state, as a run that has not changed it yet. The state itself is in [State](../../docs/LRPS/state.md), the page in [In a browser](running.md#in-a-browser), and the files and events that carry it in [The run folder](run-folder.md) and [the `state` event](../../docs/reference/protocol/events/state.md).
+This page covers what the live page, `run --web` and `runs status --web`, shows of a run's [run state](glossary.md#run-state): the State view, the chips on the Line and the State part of In and out. The state itself is in [State](../../docs/LRPS/state.md), the page in [In a browser](running.md#in-a-browser), and the files and events that carry it in [The run folder](run-folder.md) and [the `state` event](../../docs/reference/protocol/events/state.md).
+
+The line map [`render`](../../docs/reference/cli/render.md) draws shows a file's state on a State page of its own, as [The line map](looprail-page.md#the-line-map) says.
 
 ## Where it shows
 
 - Only a looprail that declares a `[state]` table, or runs one that does, has any of it. Any other run shows none of these.
 - The page draws it from the run's `state` events and from each step's `start-state.json`, which the step's event names with `start_state`. A reloaded page gets the same, so a run that ended shows its state as well.
-- `render`'s page draws the declarations from the file's `design` event, the same part the live page gets: the State view, the chips and Its state, with each entry at its default and no change. It has no run, so it shows no write chip, pip, change or In and out, and the State view lists each looprail step's run once, with no item or second run.
 - The TUI and the MCP status show no state.
 
 ## The State view

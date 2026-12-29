@@ -3,7 +3,7 @@
 // the run bar, header, controls, line, run switcher, rows, detail,
 // outline, requests, failure view, operator status, operator view, notes,
 // margin notes, trail, setup, State view, selector of the views and
-// version. The chooser is a folder's, which checks/page.ts finds. rows.toml
+// version. rows.toml
 // keeps no state, so the State view is there but hidden, with no entry for
 // it: live-state-view checks it shown. TestLiveElementsAreFoundByTheirName
 // runs it in jsdom.

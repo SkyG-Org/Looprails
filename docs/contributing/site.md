@@ -155,7 +155,7 @@ One rail runs down the page, and the one-eyed robot rides it. In the hero it rid
 | Hero | The pitch, and the `change` looprail as a rail. |
 | Start | Installing, an agent starting a run through [MCP](../../site/mds/glossary.md#mcp), and `looprail run --web`. |
 | Watch | The [operator](../../site/mds/glossary.md#operator), in a disclosure open by default, and a mock of the run page that loops: a failed check sends the run back, with the Trail and working Pause, Resume and Kill. Its parts keep their size as their text changes, so the page keeps its height. |
-| Read | The `change` looprail as the Line, with eleven callouts that highlight the TOML they come from: the steps, then its named agents, a timeout and retry, its [run state](../../site/mds/glossary.md#run-state) and its operator, which sit in a panel below the track. The TOML is coloured by token. |
+| Read | The `change` looprail as the line map, top to bottom. Eleven callouts highlight the TOML they come from: the steps, its named agents, a timeout and retry, its [run state](../../site/mds/glossary.md#run-state) and its operator, in a panel below the track. The TOML is coloured by token. |
 | Why | Why a looprail beats a skill, a card per feature. |
 | Spec | A card per part of the spec, each a link into the guide. |
 

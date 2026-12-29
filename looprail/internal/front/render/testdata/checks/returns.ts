@@ -1,10 +1,10 @@
-// returns.ts drives the Line view of a looprail whose on_fail paths
-// are not the plain ones page.ts checks, and marks the body
+// returns.ts drives the Line view of the live page of a looprail whose
+// on_fail paths are not the plain ones, and marks the body
 // data-test="passed" when every check holds. With ?page=ahead the page is
-// ahead.toml, whose gate sends its rejection on to a later step; with
-// ?page=lanes it is lanes.toml, with a gate after one split and a gate
-// that would sit in a lane of the other. It runs on a static page, after
-// the testkit alone: it uses nothing of live-prelude.ts.
+// ahead.toml's, whose gate sends its rejection on to a later step; with
+// ?page=lanes it is lanes.toml's, with a gate after one split and a gate
+// that would sit in a lane of the other. It runs after live-prelude.ts,
+// which sends the design, and reads nothing else of it.
 {
   const { $, $$, until } = looprailTest;
   const check: typeof looprailTest.check = looprailTest.check;
@@ -22,11 +22,10 @@
     );
 
   looprailTest.runCheck(async () => {
-    // The page draws its Line on its own DOMContentLoaded, after this one:
-    // until waits for it.
+    // The page draws its Line once the design comes: until waits for it.
     await until(() => document.body.dataset.rail === 'on' && paths().length > 0, 'the line and its return paths');
     if (page === 'ahead') {
-      check(items().join(' ') === 'inputs code review push-fix ship', `the line reads ${items().join(' ')}`);
+      check(items().join(' ') === 'code review push-fix ship', `the line reads ${items().join(' ')}`);
       check(
         fails().join('; ') === 'If it is rejected: on to push-fix, then back here, up to 2 times',
         `the ahead path reads ${fails().join('; ')}`,

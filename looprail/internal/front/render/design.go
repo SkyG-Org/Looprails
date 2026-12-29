@@ -50,22 +50,12 @@ var vendorScripts = []string{"markdown-it.min.js"}
 // it routes to are ready when it routes the first time. liveStyles are the
 // sheets carried by the live page alone; a script whose name starts with
 // live is a live script, live.js then live-answer.js (liveHead), then the
-// rest by name, and by no other but the ones stateScripts names.
+// rest by name.
 // A script is named by the base name of its compiled TypeScript.
 var (
 	pageStyles  = []string{"tokens.css", "base.css", "theme-dialog.css", "page.css", "line.css", "json.css"}
 	liveStyles  = []string{"shell.css", "modal.css", "detail.css", "requests.css", "state.css", "trail.css"}
-	pageScripts = []string{"escape.js", "markup.js", "dom.js", "format.js", "kit.js", "values.js", "json.js", "content.js", "authorize.js", "markdown.js", "theme.js", "design.js", "line-fit.js", "line.js", "chooser.js", "page.js"}
-)
-
-// stateStyles and stateScripts are what a page looprail render wrote
-// carries after its own, when a looprail it shows keeps state: the live
-// assets that draw a run's [state], in the order the live page carries
-// them, after state-file.js, which answers them for the file in place of
-// a run.
-var (
-	stateStyles  = []string{"state.css"}
-	stateScripts = []string{"state-file.js", "live-state-line.js", "live-state-model.js", "live-state-view.js", "live-state.js"}
+	pageScripts = []string{"escape.js", "markup.js", "dom.js", "format.js", "kit.js", "values.js", "json.js", "content.js", "authorize.js", "markdown.js", "theme.js", "design.js", "line-fit.js", "line.js", "page.js"}
 )
 
 type assets struct {
@@ -80,10 +70,6 @@ type assets struct {
 	LiveCSS string
 	// LiveJS starts with the run icons, as runIconsJS hands them on.
 	LiveJS string
-	// StateCSS and StateJS draw the [state] on a page looprail render
-	// wrote.
-	StateCSS string
-	StateJS  string
 	// TokensCSS, BaseCSS, ThemeDialogCSS, DetailCSS and HeaderCSS are the
 	// shared stylesheets exported to other front ends.
 	TokensCSS      string
@@ -174,8 +160,6 @@ func loadAssets() assets {
 		ThemeJS:        read(js([]string{"theme-head.js"})[0]),
 		LiveCSS:        join(in("css", liveStyles)),
 		LiveJS:         runIconsJS() + join(js(liveNames(slices.Collect(maps.Keys(scripts)), liveHead...))),
-		StateCSS:       join(in("css", stateStyles)),
-		StateJS:        join(js(stateScripts)),
 		TokensCSS:      read("assets/css/tokens.css"),
 		BaseCSS:        read("assets/css/base.css"),
 		ThemeDialogCSS: read("assets/css/theme-dialog.css"),

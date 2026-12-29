@@ -107,14 +107,12 @@ func TestUnbalancedFindsAMismatch(t *testing.T) {
 	}
 }
 
-// Every tag the folder, file and live pages open is closed, in order.
+// Every tag the live page opens is closed, in order.
 func TestPageIsBalanced(t *testing.T) {
-	for name, page := range map[string]string{"folder": folderPage(t), "file": filePage(t), "live": livePage(t)} {
-		b := body(page)
-		b = b[:strings.LastIndex(b, "</html>")]
-		if why := unbalanced(b); why != "" {
-			t.Errorf("the %s page is not balanced: %s", name, why)
-		}
+	b := body(livePage(t))
+	b = b[:strings.LastIndex(b, "</html>")]
+	if why := unbalanced(b); why != "" {
+		t.Errorf("the live page is not balanced: %s", why)
 	}
 }
 
@@ -124,13 +122,8 @@ var (
 	scriptTag = regexp.MustCompile(`(?s)<script>.*?</script>|<style>.*?</style>`)
 )
 
-// dataForTheTests are the data- attributes only the Go tests read.
-var dataForTheTests = map[string]string{
-	"model": "names a decision model's row in Setup, as data-agent names an agent's",
-}
-
 // The page's hooks and its scripts agree: every id a script looks up is
-// on the template, and every data- attribute the pages carry is read by a
+// on the template, and every data- attribute the page carries is read by a
 // script, a style, or a browser test's script or check.
 func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
 	tmpl := templateText(t, "page.html.tmpl")
@@ -170,16 +163,14 @@ func TestPageCarriesWhatTheScriptsReach(t *testing.T) {
 		read += string(b)
 	}
 	seen := map[string]bool{}
-	for _, page := range []string{folderPage(t), filePage(t), livePage(t), setupPage(t, nil)} {
-		for _, m := range dataAttr.FindAllStringSubmatch(scriptTag.ReplaceAllString(body(page), ""), -1) {
-			name := m[1]
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			if _, ok := dataForTheTests[name]; !ok && !readsData(read, name) {
-				t.Errorf("the page carries data-%s, which no script or style reads", name)
-			}
+	for _, m := range dataAttr.FindAllStringSubmatch(scriptTag.ReplaceAllString(body(livePage(t)), ""), -1) {
+		name := m[1]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if !readsData(read, name) {
+			t.Errorf("the page carries data-%s, which no script or style reads", name)
 		}
 	}
 }

@@ -5,40 +5,27 @@ package render
 import (
 	"bytes"
 	"html/template"
-	"path/filepath"
 	"testing"
 )
 
 // The generated renderers write what html/template writes of the page's
-// templates, byte for byte: for a file, a folder with a file that does not
-// load, every fixture, the live pages, and values a page must escape.
+// templates, byte for byte: for the live pages, and values a page must
+// escape.
 func TestTheRenderersMatchTheTemplates(t *testing.T) {
 	tmpl := template.Must(template.New("page.html.tmpl").Parse(templateText(t, "page.html.tmpl")))
 	template.Must(tmpl.New("selector.html.tmpl").Parse(templateText(t, "selector.html.tmpl")))
 	docs := map[string]*doc{}
-	names, err := filepath.Glob(filepath.Join(fixtures, "*.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range names {
-		docs[filepath.Base(p)] = newDoc(loadFixture(t, filepath.Base(p)))
-	}
-	entries := append(fixtureEntries(t), Entry{Path: "broken.toml", Errors: "line 1: <bad> & \"worse\""})
-	docs["folder"] = newFolderDoc(fixtures, fixtures, entries)
-	docs["empty folder"] = newFolderDoc("an <empty> folder", fixtures, nil)
 	docs["live"] = newLiveDoc()
 	served := newLiveDoc()
 	served.UpdateURL, served.SimpleURL = "https://looprails.io/?a=1&b=<2>", "simple"
 	docs["served"] = served
-	unsafe := newDoc(loadFixture(t, "ship.toml"))
+	unsafe := newLiveDoc()
 	unsafe.Title = `</title><script>alert("x")</script>`
 	unsafe.UpdateURL = "javascript:alert('x')"
-	unsafe.Views[0].Root.Name = `"><script>alert(1)</script>`
-	unsafe.Views[0].Root.Description = "it's <b>bold</b> & \"quoted\""
-	unsafe.Views[0].Root.Path = "</script><!--"
+	unsafe.SimpleURL = `"><script>alert(1)</script>`
 	docs["unsafe"] = unsafe
 	for name, d := range docs {
-		prepare(d)
+		d.Version = Version
 		var want, got bytes.Buffer
 		if err := tmpl.Execute(&want, d); err != nil {
 			t.Fatalf("%s: %v", name, err)

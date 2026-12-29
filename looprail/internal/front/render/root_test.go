@@ -17,15 +17,15 @@ var ownGlobal = regexp.MustCompile(`(?m)\b(?:window|globalThis|self)\s*(?:\.\s*|
 // as its step data, whose script tag has a type.
 var inlineScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 
-// The pages looprail render writes, with and without state, and the live
-// page define no global of the page's own but the root, looprail: every
-// script puts what it shares in a namespace under it.
+// The live page, alone and as run --web serves it, defines no global of
+// the page's own but the root, looprail: every script puts what it shares
+// in a namespace under it.
 func TestPagesDefineNoGlobalButTheRoot(t *testing.T) {
-	stated, err := HTML(loadFixture(t, "state.toml"))
+	served, err := LiveServed("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pages := map[string]string{"file": filePage(t), "folder": folderPage(t), "state": string(stated), "live": livePage(t)}
+	pages := map[string]string{"live": livePage(t), "served": string(served)}
 	for name, page := range pages {
 		scripts := inlineScript.FindAllStringSubmatch(page, -1)
 		if len(scripts) == 0 {

@@ -1,8 +1,6 @@
 package render
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -10,6 +8,35 @@ import (
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
+
+// pageIDs are the ids the page's own elements take, in page.html.tmpl and
+// in the elements its scripts add, which no step the live page draws may
+// take. The live page's scripts keep the same list, without the icons, as
+// TAKEN in live-design.ts, which gives a step another id, and
+// TestPageIDsAreReserved checks the two agree.
+var pageIDs = append([]string{overviewID, "prev", "next", "counter", "picker", "arrow", "arrow-fail", "arrow-hot",
+	"runbar", "requests", "theme-open", "theme-dialog", "thm-title", "thm-mode", "thm-mode-hint", "thm-style", "thm-vision", "thm-vision-hint",
+	"lrq-title", "lrq-panel", "lrq-error", "lrq-text", "lrq-fix", "lrc-title", "lrc-sub", "lrm-title", "lrm-sub", "lio-title", "lop-box",
+	"rout-title", "runkill-title", "runkill-words", "signal-title", "signal-words"}, iconIDs()...)
+
+// inputsKind is the kind of the node that holds a looprail's inputs, which
+// is not a step.
+const inputsKind = "inputs"
+
+// forEachIcon is the symbol that marks a step that runs once per item.
+const forEachIcon = "foreach"
+
+// iconID is the sprite symbol of a step kind's icon, which the page draws
+// beside the kind's name.
+func iconID(kind string) string { return "icon-" + kind }
+
+func iconIDs() []string {
+	ids := []string{iconID(inputsKind), iconID(forEachIcon)}
+	for _, k := range spec.Kinds {
+		ids = append(ids, iconID(k))
+	}
+	return ids
+}
 
 var (
 	// markupID is an id written out in markup, in the template or in a
@@ -32,7 +59,7 @@ func TestPageIDsAreReserved(t *testing.T) {
 		"selector.html.tmpl": templateText(t, "selector.html.tmpl"),
 		"sprite.svg":         a.Sprite,
 		"the live page":      scripts.ReplaceAllString(livePage(t), ""),
-		"the page's scripts": a.JS + "\n" + a.ThemeJS + "\n" + a.StateJS + "\n" + a.LiveJS + "\n" + a.JSONJS + "\n" + a.SimpleJS,
+		"the page's scripts": a.JS + "\n" + a.ThemeJS + "\n" + a.LiveJS + "\n" + a.JSONJS + "\n" + a.SimpleJS,
 	}
 	for name, src := range sources {
 		seen := map[string]bool{}
@@ -56,7 +83,7 @@ func TestPageIDsAreReserved(t *testing.T) {
 			t.Errorf("TAKEN in live-design.ts reserves %q, which pageIDs does not", id)
 		}
 	}
-	for _, id := range []string{"lrpick", "theme-open", "theme-dialog", "thm-title", "runbar", "requests"} {
+	for _, id := range []string{"theme-open", "theme-dialog", "thm-title", "runbar", "requests"} {
 		// A script sets an id as an attribute, a property, or in the attrs of
 		// looprail.dom.el.
 		if !strings.Contains(page+a.JS+a.ThemeJS, `id="`+id+`"`) && !strings.Contains(a.JS, `.id = '`+id+`';`) && !strings.Contains(a.JS, `id: '`+id+`'`) {
@@ -87,55 +114,4 @@ func takenIDs(t *testing.T, js string) []string {
 		}
 	}
 	return ids
-}
-
-// A looprail named after one of the page's own ids takes the next free
-// one, and every id on the folder page occurs once.
-func TestFolderLooprailNamedAfterAPageID(t *testing.T) {
-	dir := t.TempDir()
-	var entries []Entry
-	for _, name := range []string{"ok", "lrpick", "theme-open"} {
-		file := filepath.Join(dir, name+".toml")
-		err := os.WriteFile(file, []byte(`[metadata]
-spec_version = "1.0.0"
-name = "`+name+`"
-
-[[step.go]]
-kind = "shell"
-description = "Goes."
-run = ["true"]
-`), 0o600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f, err := spec.Load(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		entries = append(entries, Entry{Path: file, File: f})
-	}
-	out, err := Folder(dir, dir, entries)
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := string(out)
-	count := map[string]int{}
-	for _, m := range markupID.FindAllStringSubmatch(page, -1) {
-		count[m[1]]++
-	}
-	for id, n := range count {
-		if n > 1 {
-			t.Errorf("the page holds id=%q %d times", id, n)
-		}
-	}
-	for _, id := range []string{"lrpick", "lrpick-2", "theme-open", "theme-open-2"} {
-		if count[id] != 1 {
-			t.Errorf("the page holds id=%q %d times, not once", id, count[id])
-		}
-	}
-	for _, link := range []string{`href="#lrpick-2"`, `href="#theme-open-2"`} {
-		if !strings.Contains(page, link) {
-			t.Errorf("the index has no %s", link)
-		}
-	}
 }

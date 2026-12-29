@@ -43,3 +43,17 @@ func TestLiveLineLanes(t *testing.T) {
 		browse(t, "1440,1000", "file://"+file+"?phase=still", browsertest.ReducedMotion)
 	})
 }
+
+// The live page draws the on_fail paths the plain ones leave out: a gate
+// that sends its rejection on to a later step, of ahead.toml, and gates
+// and on_fail steps around and inside a split, of lanes.toml, as
+// testdata/checks/returns.ts checks.
+func TestLiveLineReturnPaths(t *testing.T) {
+	browserTest(t)
+	for _, name := range []string{"ahead", "lanes"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			browse(t, "1440,1000", "file://"+liveFile(t, name+".toml", "returns.ts")+"?page="+name)
+		})
+	}
+}

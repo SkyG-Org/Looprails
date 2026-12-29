@@ -1,8 +1,8 @@
 // The landing page's own script: the ride of the robot down the page, the
 // hero's tour, the mock of the run page, the Line figure's callouts and the
 // install command that names the host. render's kit draws the step kinds,
-// as on a page looprail render wrote, and its theme.js gives the Theme
-// button and its dialog.
+// as on the Expert page, and its theme.js gives the Theme button and its
+// dialog.
 namespace looprail.site.landing {
   const esc = looprail.escape.esc;
   const mini = looprail.kit.mini;

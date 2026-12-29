@@ -27,9 +27,7 @@
 //              another view shows the Line.
 //
 // A looprail whose run, and every looprail it runs, declares no state
-// shows none of it. A page looprail render wrote shows the same for a
-// looprail that keeps state, as for a run that changed none of it: no
-// write chip and no pip. live-state.js is carried after this script, so
+// shows none of it. live-state.js is carried after this script, so
 // looprail.state and looprail.modal are read at ready time or later,
 // never as this script loads.
 namespace looprail.stateLine {
@@ -406,8 +404,8 @@ namespace looprail.stateLine {
     // looprail.modal, In and out among them, read as the key comes.
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented || !S.tracing()) return;
-      // looprail.modal is the live page's: a page looprail render wrote
-      // carries none, so it is a check at run time.
+      // looprail.modal is the live page's, read through looprail.Hooks, so
+      // it is a check at run time.
       const page: looprail.Hooks = looprail;
       const M = page.modal;
       if (M && M.openName()) return;

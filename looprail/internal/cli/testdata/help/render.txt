@@ -1,12 +1,12 @@
 looprail render - Draw a looprail, or a folder's looprails, as one HTML page
 
 Draws a looprail, and every looprail it runs, as one HTML page that needs no
-network, to read it without running it: a Line view of each looprail top to
-bottom, each step's details, and Setup.
+network, to read it without running it: a line map of its steps, with the
+looprails it runs to dive into, State and Setup.
 
-A folder's page draws its .toml and .json looprails, not its subfolders', with
-an index and a chooser, and lists the files that do not load with their errors,
-which also go to stderr.
+A folder's page draws its .toml and .json looprails, not its subfolders', with a
+switch between them in the header, and lists the files that do not load with
+their errors, which also go to stderr.
 
 With no argument, renders the project's .agents/looprails folder in the current
 directory, and fails when there is none.
@@ -16,8 +16,7 @@ $BROWSER, or xdg-open or open. When none opens it, serves it on 127.0.0.1 until
 Ctrl-C.
 
 A looprail that does not load prints validate's errors on stderr and exits 2,
-before anything is written. With the flag features.enable_new_render on, it
-writes the new line map page instead.
+before anything is written.
 
 At a terminal, without --raw or --out, a looprail, or one it runs, of an older
 spec major, or loading only once moved to the current spec, is offered migrate

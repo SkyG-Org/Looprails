@@ -1,41 +1,13 @@
 # The looprail page
 
-This page covers the page [`looprail render`](../../docs/reference/cli/render.md) draws of a looprail, and what the live pages of `run --web` and `runs status --web` add to it: the Line, Setup and State views, a step's details, its JSON values, the chooser, the theme and the header both live pages share. [See the looprail](../docs/#see) opens it and shows the shape of each kind of step, such as a shield for a [gate](glossary.md#gate); the inputs are a door. The rest of the live page is in [In a browser](running.md#in-a-browser).
+This page covers the line map, the page [`looprail render`](../../docs/reference/cli/render.md) draws of a looprail or a folder of looprails. It covers the views of the live pages of `run --web` and `runs status --web` too: the Line, Setup and State views, a step's details, its JSON values, the theme and the header both live pages share. [See the looprail](../docs/#see) opens it and shows the shape of each kind of step, such as a shield for a [gate](glossary.md#gate); the inputs are a door. The rest of the live page is in [In a browser](running.md#in-a-browser).
 
-## The views
+## The line map
 
-The Line view shows how the steps run. The Setup view shows their configuration.
+`looprail render` writes the looprail's definition, for a file and for a folder, as a line map, with the looprails it runs to dive into. The page shows the file, never a run.
 
-- **Picking a step.** It shows what the step reads and writes, its [`needs`](glossary.md#needs), [`when`](glossary.md#when), [`for_each`](glossary.md#for_each) and [`on_fail`](glossary.md#on_fail), a script or script-gate step's runtime, and its [brief](glossary.md#brief) with `{{ }}` references as written. The address names the step, so you can link to it.
-- **Line.** A looprail opens on its Line view (`#<looprail>~line`), drawn top to bottom as a rail. An address of the old Graph view, `#<looprail>~graph` or `#<looprail>~steps`, opens the Line.
-  - Steps that each need only one step, or that start a looprail and need no step, run at once, the next step joining them again if there is one. A step with an `on_fail` path stays on the main line, so its path has the gutter.
-  - Steps that run at once stack top to bottom as lanes beside the rail, each a card the full width of the line on a spur off the rail. A caption above them says how many run, as `5 at once`, and `all 5 join` under them says the next step joins them. A lane of several steps holds them in order in its card.
-  - A stop in a lane is one line: its shape, name, kind or state, tags and actions, which wraps when the line is too narrow. Its details open under it, inside its card.
-  - `on_fail` paths run in a gutter on the left, one lane each, the shortest innermost, so nested paths never cross.
-  - A looprail step opens in place, or is gone into, with crumbs back up. An agent's `brief` file opens in a sheet. A `brief_text` is not in the design, so it opens on `render`'s page only.
-  - A `for_each` step is tagged "repeats per item". When every step of a split repeats, its caption says `each repeats per item` instead.
-- **The selector.** The header's selector of the views reads Expert, Setup and, for a looprail that keeps state, State. Expert opens the Line, `#<looprail>~line`, and is marked on the Line and on a step's details. On a folder's page each looprail has its own.
-- **Setup.** The selector's Setup opens `#<looprail>~setup`: what the looprail, and each looprail it runs, runs with. Each entry names the file that defines it and links to the steps that use it. Without JavaScript it is part of the plain page.
-  - Named agents: the [`lifetime`](glossary.md#lifetime), each `llm` row in order with its provider, model, command, `config` and the harness it starts, the [limit](glossary.md#limits) key the agent counts against, and what `--set @<name>` pins.
-  - Decision models: the `llm` rows, and the limit key `decision-model.<provider>` of each row's provider.
-  - Limits: each key the run uses, its `max_parallel`, and where it comes from: `--limit`, the file, or the looprail step whose looprail sets the largest. A key a step counts against that nothing sets shows as no cap.
-- **State.** A looprail that declares [run state](glossary.md#run-state), or runs one that does, shows it as the live pages do, from the same part of the [`design`](../../docs/reference/protocol/events/design.md) event: state chips on the Line's stops, Its state on a looprail stop, and the selector's State after Setup, `#<looprail>~state`. [The State view](state-view.md) says what each shows. A file with no `[state]` draws none of it.
-- **Step details.** A stop's link to every detail opens the step's card (`#<step>`) beside a searchable list of the steps. `j` and `k` move between steps, and `Esc` or Back returns to the Line.
-- **Chooser.** On a folder's page, the page is named after the folder, and the looprail's name in the header opens a list of every looprail, with a search box. Names that match come first, then descriptions, then what the steps and their briefs say.
-- **Theme.** The Theme button, a half-filled circle, opens a small dialog with three choices. A change shows at once and is saved at once, and Reset returns all three to their defaults. Escape, Done, the close button or a click outside closes it.
-  - **Mode** is Auto, which follows the device and changes with it, Light or Dark.
-  - **Style** is Autumn, the default, Hearth, Oat, Ink & Cream, Clay, Moss, Plum, Harbour, Tidewater, Kingfisher or Letterpress. A strip under it shows the style's colours.
-  - **Colour vision** is Standard colours, Protanopia, Deuteranopia or Tritanopia. Each moves the step-kind and state colours further apart, and leaves the page, text and buttons as the style has them.
-  - On the live pages of `run --web` and `runs status --web`, each change is saved to `~/.looprail/config.toml` as [`web.theme_mode`, `web.theme_style` and `web.color_vision`](configuration.md#every-setting), so every later run opens both pages in that look, from the first paint and with scripts off. A choice the file refuses, such as a managed file, says "Not saved" and why, and the tab keeps it until it reloads. The old button's choice in the browser is not carried over.
-  - A page `looprail render` wrote, or a page saved to a file, keeps the three choices in the browser's `localStorage`, as `looprail-theme` (the mode, as the old button kept it), `looprail-theme-style` and `looprail-color-vision`.
+<img src="../../assets/diagrams/line-map.svg" alt="The line map of the implement-review example: its Line map with Conditions and Facts on, each way back labelled with its max_loops and each stop with its number and short facts, and checks in the spotlight, its card open under the line.">
 
-## The new render
-
-The feature flag [`features.enable_new_render`](configuration.md#feature-flags), off by default, switches the page `looprail render` writes, for a file and for a folder. On, it writes the new page, the looprail's definition as a line map, with the looprails it runs to dive into. Off, it writes the page this guide describes.
-
-<img src="../../assets/diagrams/line-map.svg" alt="The new page of the implement-review example: its Line map with Conditions and Facts on, each way back labelled with its max_loops and each stop with its number and short facts, and checks in the spotlight, its card open under the line.">
-
-- Turn it on with `looprail config set features.enable_new_render true`, or for one command with `LOOPRAIL_FEATURE_ENABLE_NEW_RENDER=on`.
 - It draws its header, with the looprail's name, path and description, the menu of its three pages, Line map, State and Setup, the Theme button, the bar of a dive, below, and a footer that names the file. The address names the page shown, as `#map`, `#state` or `#setup`, so Back, Forward and a reload come back to it.
 - When a folder has more than one looprail that loads, select the name in the header to switch files. Search by name or description. A check marks the current file, and paths distinguish looprails with the same name.
   - Switching keeps you on Line map, State or Setup and clears the selected step. Back and Forward restore the file and page together.
@@ -61,14 +33,39 @@ The feature flag [`features.enable_new_render`](configuration.md#feature-flags),
   - A variable that a command's text reads is marked as found in the text, since the file declares none of them.
   - A step on either page is a link to the Line map with that step in the spotlight. A table is a link to its block, which the address keeps as `block`.
   - On a folder's page, Setup starts with a list of the folder's looprails, each a link to its own Setup page.
-- It changes nothing on the live pages of `run --web` and `runs status --web`.
+
+## The views
+
+The live pages draw a run's looprail from its design as these views. The Line view shows how the steps run. The Setup view shows their configuration.
+
+- **Picking a step.** It shows the state entries the step reads and writes, its [`needs`](glossary.md#needs), [`when`](glossary.md#when), [`for_each`](glossary.md#for_each) and [`on_fail`](glossary.md#on_fail), a script or script-gate step's runtime, and its [brief](glossary.md#brief) with `{{ }}` references as written. The address names the step, so you can link to it.
+- **Line.** A looprail opens on its Line view (`#<looprail>~line`), drawn top to bottom as a rail. An address of the old Graph view, `#<looprail>~graph` or `#<looprail>~steps`, opens the Line.
+  - Steps that each need only one step, or that start a looprail and need no step, run at once, the next step joining them again if there is one. A step with an `on_fail` path stays on the main line, so its path has the gutter.
+  - Steps that run at once stack top to bottom as lanes beside the rail, each a card the full width of the line on a spur off the rail. A caption above them says how many run, as `5 at once`, and `all 5 join` under them says the next step joins them. A lane of several steps holds them in order in its card.
+  - A stop in a lane is one line: its shape, name, kind or state, tags and actions, which wraps when the line is too narrow. Its details open under it, inside its card.
+  - `on_fail` paths run in a gutter on the left, one lane each, the shortest innermost, so nested paths never cross.
+  - A looprail step opens in place, or is gone into, with crumbs back up. An agent's `brief` file opens in a sheet. A `brief_text` is not in the design, so only the line map shows it.
+  - A `for_each` step is tagged "repeats per item". When every step of a split repeats, its caption says `each repeats per item` instead.
+- **The selector.** The header's selector of the views reads Expert, Setup and, for a looprail that keeps state, State. Expert opens the Line, `#<looprail>~line`, and is marked on the Line and on a step's details. [The header, live](#the-header-live) says what else it holds.
+- **Setup.** The selector's Setup opens `#<looprail>~setup`: what the looprail, and each looprail it runs, runs with. Each entry names the file that defines it and links to the steps that use it.
+  - Named agents: the [`lifetime`](glossary.md#lifetime), each `llm` row in order with its provider, model, command, `config` and the harness it starts, the [limit](glossary.md#limits) key the agent counts against, and what `--set @<name>` pins.
+  - Decision models: the `llm` rows, and the limit key `decision-model.<provider>` of each row's provider.
+  - Limits: each key the run uses, its `max_parallel`, and where it comes from: `--limit`, the file, or the looprail step whose looprail sets the largest. A key a step counts against that nothing sets shows as no cap.
+- **State.** A run whose looprail declares [run state](glossary.md#run-state), or runs one that does, shows it from that part of the [`design`](../../docs/reference/protocol/events/design.md) event: state chips on the Line's stops, Its state on a looprail stop, and the selector's State after Setup, `#<looprail>~state`. [The State view](state-view.md) says what each shows. A looprail with no `[state]` draws none of it.
+- **Step details.** A stop's link to every detail opens the step's card (`#<step>`) beside a searchable list of the steps. `j` and `k` move between steps, and `Esc` or Back returns to the Line.
+- **Theme.** The Theme button, a half-filled circle, opens a small dialog with three choices. A change shows at once and is saved at once, and Reset returns all three to their defaults. Escape, Done, the close button or a click outside closes it.
+  - **Mode** is Auto, which follows the device and changes with it, Light or Dark.
+  - **Style** is Autumn, the default, Hearth, Oat, Ink & Cream, Clay, Moss, Plum, Harbour, Tidewater, Kingfisher or Letterpress. A strip under it shows the style's colours.
+  - **Colour vision** is Standard colours, Protanopia, Deuteranopia or Tritanopia. Each moves the step-kind and state colours further apart, and leaves the page, text and buttons as the style has them.
+  - On the live pages of `run --web` and `runs status --web`, each change is saved to `~/.looprail/config.toml` as [`web.theme_mode`, `web.theme_style` and `web.color_vision`](configuration.md#every-setting), so every later run opens both pages in that look, from the first paint and with scripts off. A choice the file refuses, such as a managed file, says "Not saved" and why, and the tab keeps it until it reloads. The old button's choice in the browser is not carried over.
+  - The line map `looprail render` wrote, or a page saved to a file, keeps the three choices in the browser's `localStorage`, as `looprail-theme` (the mode, as the old button kept it), `looprail-theme-style` and `looprail-color-vision`.
 
 ## The live pages
 
 `run --web` and `runs status --web` draw the Line, the step list, the step details and Setup from the run's [`design`](../../docs/reference/protocol/events/design.md) event, not the file, so a file changed or deleted since the run started changes nothing.
 
 - The design holds each step's kind, needs, `on_fail`, `for_each`, `brief` file, named agents and a script or script-gate step's runtime, the [run state](glossary.md#run-state) entries a step references and the outputs it takes, each looprail's `[state]` and the outputs it hands back from it, the named agents and the limits.
-- So the live pages show which state entries a step reads and writes, and a script or script-gate step's runtime. Nothing else of its work is there: the inputs and outputs a step reads and writes, its script text, decision models and a looprail's inputs show on `render`'s page only.
+- So the live pages show which state entries a step reads and writes, and a script or script-gate step's runtime. Nothing else of its work is there: the inputs and outputs a step reads and writes, its script text, decision models and a looprail's inputs show on the line map `looprail render` draws only.
 - **Title, live.** While the run goes or once it ended, a click on the header's title, or on the pencil beside it, sets the [run's title](operator.md#the-runs-title), as [The header, live](#the-header-live) says.
 - **Operator, live.** For a run with an [operator](glossary.md#operator), the Ask Operator view, which the header's Ask Operator control opens, shows its latest [status update](glossary.md#status-update), with its estimate and confidence, and the earlier updates folded under it. [In a browser](running.md#in-a-browser) says what the view holds, and [The operator](simple-page.md#the-operator) where the Simple page shows the update.
 - **State, live.** The run's values and changes fill in the state chips, the State view and Its state, and the small nodes of a looprail step's item rows get pips. [The State view](state-view.md) says what each shows.
@@ -146,7 +143,7 @@ On `run --web` and `runs status --web` the Line also shows the run.
 
 ## JSON values
 
-Every value is one component on the Expert page, the [Simple page](simple-page.md) and a page `looprail render` wrote. That holds for an input, an output, a step's or an item's outputs, the value an item ran with, a state entry or its change, what a trail row was given, a step's `body` or `arguments`, a declared default and the operator's proposal.
+Every value is one component on the Expert page and the [Simple page](simple-page.md). That holds for an input, an output, a step's or an item's outputs, the value an item ran with, a state entry or its change, what a trail row was given, a step's `body` or `arguments`, a declared default and the operator's proposal.
 
 - Each value gets a line of at most 80 characters: a list as `N items: first, second, …`, anything else as its text, JSON with its keys sorted for a value that is not a string, cut at a word. The value under a secret's key is masked in the line first.
 - A value its line holds whole shows inline, as that line. Any other is a chip, a button that shows the line and opens the whole value in the value viewer. A trail row's raw value is a chip that shows `{…}`. In a Trail episode's header and the Trail table's inputs column a line that does not fit its place is cut short; elsewhere it wraps.

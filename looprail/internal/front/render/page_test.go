@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,51 +16,24 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
-func folderPage(t *testing.T) string {
-	t.Helper()
-	page, err := Folder(fixtures, fixtures, fixtureEntries(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(page)
-}
-
-func filePage(t *testing.T) string {
-	t.Helper()
-	page, err := HTML(loadFixture(t, "ship.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(page)
-}
-
 // body is the page after its styles and scripts.
 func body(page string) string { return page[strings.Index(page, "<body"):] }
 
 // The page draws no graph: no picture of the steps, no Graph view and
-// no switch between views, only the Line and a step's details beside the
-// list of the steps.
+// no switch between views, only the Line, which its scripts draw from the
+// run's design.
 func TestPageDrawsNoGraph(t *testing.T) {
-	for name, page := range map[string]string{"folder": folderPage(t), "file": filePage(t), "live": livePage(t)} {
-		page = body(page)
-		for _, gone := range []string{
-			`<svg class="flow"`, `<g class="node`, `<main class="stage"`, `class="graph`, `data-graph=`, `class="legend"`,
-			`class="side"`, `data-pane="graph"`, `data-pane="right"`, `class="workspace-nav`, `data-mode=`, `id="arrow`,
-		} {
-			if strings.Contains(page, gone) {
-				t.Errorf("the %s page still has %s", name, gone)
-			}
+	page := body(livePage(t))
+	for _, gone := range []string{
+		`<svg class="flow"`, `<g class="node`, `<main class="stage"`, `class="graph`, `data-graph=`, `class="legend"`,
+		`class="side"`, `data-pane="graph"`, `data-pane="right"`, `class="workspace-nav`, `data-mode=`, `id="arrow`,
+	} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the live page still has %s", gone)
 		}
-		want := []string{`<section class="railhost"`, `<ol class="stepdata" hidden>`, `<aside class="detail js-only"`, `<ul class="tree">`}
-		if name == "live" {
-			// The live page's scripts draw the looprail from the design.
-			want = want[:1]
-		}
-		for _, want := range want {
-			if !strings.Contains(page, want) {
-				t.Errorf("the %s page has no %s", name, want)
-			}
-		}
+	}
+	if !strings.Contains(page, `<section class="railhost"`) {
+		t.Error("the live page has no line")
 	}
 	for _, gone := range []string{"door.js", "live-graph.js", "live-graph.css"} {
 		if _, err := assetFiles.Open(path.Join("assets", path.Ext(gone)[1:], gone)); err == nil {
@@ -75,116 +47,12 @@ func TestPageDrawsNoGraph(t *testing.T) {
 	}
 }
 
-// Every step the Line view reads is on the page, nested as the looprails
-// it runs are, with its kind and its column.
-func TestStepListNestsTheLooprailsItRuns(t *testing.T) {
-	page := folderPage(t)
-	for _, want := range []string{
-		`<li data-id="ship~inputs" data-name="inputs" data-kind="inputs" data-layer="0">`,
-		`<li data-id="ship~code" data-name="code" data-kind="agent" data-layer="1"`,
-		`<li data-id="ship~docs" data-name="docs" data-kind="looprail"`,
-		`<li data-id="ship~docs.stale" data-name="stale" data-kind="decision-model"`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the step list has no %s", want)
-		}
-	}
-	docs := page[strings.Index(page, `<li data-id="ship~docs" `):]
-	if !strings.HasPrefix(docs[strings.Index(docs, ">")+1:], "<ol>") || !strings.Contains(docs[:strings.Index(docs, "</ol></li>")], `data-id="ship~docs.stale"`) {
-		t.Error("the steps of the looprail docs runs are not nested under its step")
-	}
-}
-
-// The page carries what the Line view and the chooser read: each step's
-// needs, on_fail and for_each, each card's brief and run, the title's
-// lead, and a link to each looprail on the index.
-func TestPageCarriesWhatTheLineAndTheChooserRead(t *testing.T) {
-	page := folderPage(t)
-	for _, want := range []string{
-		`data-id="ship~join"`, `data-needs="ship~lint ship~vet "`, `data-fail="ship~code" data-fail-label="on_fail x3"`,
-		`data-id="fanout~check"`, `data-foreach`,
-		`<section class="railhost"`, `<div class="lrpick" id="lrpick" data-el="chooser" hidden>`,
-		`<a class="lrpick-open" href="#ship~line" role="button" aria-haspopup="dialog" title="Choose a looprail">ship</a>`,
-		`<li><a class="wf" href="#ship~line">`, `<li><a class="wf" href="#docs~line">`, `<span class="wfrunby">Run by <code>ship</code></span>`,
-		`<pre class="brieftext"># Code`, `<div class="runhead"><code class="inname">docs</code>`,
-		`id="theme-open"`, `aria-haspopup="dialog"`, `localStorage.getItem('looprail-theme')`, `localStorage.getItem('looprail-theme-style')`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the folder page has no %s", want)
-		}
-	}
-	for _, gone := range []string{`data-mode="overview"`, `id="picker"`, `class="activity`} {
-		if strings.Contains(page, gone) {
-			t.Errorf("the page still has %s", gone)
-		}
-	}
-	file := body(filePage(t))
-	if strings.Contains(file, `id="lrpick"`) || strings.Contains(file, `lrpick-open`) {
-		t.Error("a single looprail's page has a chooser")
-	}
-	if !strings.Contains(file, `<a href="#overview~line" title="Show the line">ship</a>`) {
-		t.Error("a single looprail's name does not show its line")
-	}
-}
-
-var (
-	idAttr   = regexp.MustCompile(`\sid="([^"]+)"`)
-	hashLink = regexp.MustCompile(`\shref="#([^"~]*)(~[^"]*)?"`)
-)
-
-// Every id on the page is its own, and every link within it lands.
-func TestPageLinksLand(t *testing.T) {
-	for name, page := range map[string]string{"folder": folderPage(t), "file": filePage(t)} {
-		ids := map[string]bool{}
-		for _, m := range idAttr.FindAllStringSubmatch(body(page), -1) {
-			if ids[m[1]] {
-				t.Errorf("%s: the id %s is used twice", name, m[1])
-			}
-			ids[m[1]] = true
-		}
-		for _, m := range hashLink.FindAllStringSubmatch(body(page), -1) {
-			if !ids[m[1]] {
-				t.Errorf("%s: the link #%s%s lands nowhere", name, m[1], m[2])
-			}
-		}
-	}
-}
-
-// A human step's choices and input show in its configuration as the file
-// writes them, and what it writes says what its typed answer and each of a
-// form's fields hold.
-func TestAHumanStepShowsItsInput(t *testing.T) {
-	ship := body(filePage(t))
-	if !strings.Contains(ship, "<dt>choices</dt>\n<dd><code>ship</code>, <code>hold</code></dd>") {
-		t.Error("the approve step shows no choices")
-	}
-	page, err := HTML(loadFixture(t, "human.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := body(string(page))
-	for _, want := range []string{
-		"<dt>input.kind</dt>\n<dd><code>form</code></dd>",
-		`<dt>input.schema</dt>`, `data-name="input.schema"`,
-		"<dt>input.attachments</dt>\n<dd><code>notes.md (The notes)</code></dd>",
-		"<dt>input.kind</dt>\n<dd><code>multi_choice</code></dd>",
-		`<dt>input.options</dt>`, `{&quot;group&quot;:&quot;Later&quot;,&quot;id&quot;:&quot;b&quot;,&quot;selected&quot;:true}`,
-		`<code class="ref">answer</code><span class="type">object, required name</span><p class="idesc">The form the person filled in, an object of its fields.</p>`,
-		`<code class="ref">name</code><span class="type">string</span><p class="idesc">The release&#39;s name.</p>`,
-		`<code class="ref">count</code><span class="type">integer</span><p class="idesc">How many</p>`,
-		`<code class="ref">answer</code><span class="type">array of object</span><p class="idesc">The options the person picked, as their list gives them, in its order.</p>`,
-	} {
-		if !strings.Contains(b, want) {
-			t.Errorf("the page of human.toml has no %s", want)
-		}
-	}
-}
-
-// Every style and script in assets/ is on the page, in a known place, and a
-// live one on the live page only, but those that draw [state], which the
-// page of a looprail that keeps state carries too.
+// Every style and script in assets/ is on the live page, in a known
+// place: a style in pageStyles or liveStyles, a vendored script in
+// vendorScripts, and any other script in pageScripts or among the live
+// scripts.
 func TestPageCarriesEveryAsset(t *testing.T) {
-	static, live := filePage(t), livePage(t)
+	live := livePage(t)
 	err := fs.WalkDir(assetFiles, "assets", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || p == "assets/page.html.tmpl" {
 			return err
@@ -195,8 +63,8 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !strings.Contains(live, string(b)) || strings.Contains(static, string(b)) {
-				t.Errorf("the live asset %s is not on the live page alone", p)
+			if !strings.Contains(live, string(b)) {
+				t.Errorf("the live asset %s is not on the live page", p)
 			}
 			return nil
 		}
@@ -204,17 +72,16 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 		case ".css":
 			inPage := slices.Contains(pageStyles, name)
 			inLive := slices.Contains(liveStyles, name)
-			inState := slices.Contains(stateStyles, name)
-			if !inPage && !inLive && !inState {
-				t.Errorf("pageStyles, liveStyles and stateStyles leave out %s", p)
+			if !inPage && !inLive {
+				t.Errorf("pageStyles and liveStyles leave out %s", p)
 			}
 			if inLive && !inPage {
 				b, err := assetFiles.ReadFile(p)
 				if err != nil {
 					return err
 				}
-				if !strings.Contains(live, string(b)) || strings.Contains(static, string(b)) {
-					t.Errorf("the live stylesheet %s is not on the live page alone", p)
+				if !strings.Contains(live, string(b)) {
+					t.Errorf("the live stylesheet %s is not on the live page", p)
 				}
 			}
 		case ".js":
@@ -224,7 +91,7 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 				}
 				return nil
 			}
-			if !slices.Contains(pageScripts, name) && !slices.Contains(stateScripts, name) && name != "theme-head.js" {
+			if !slices.Contains(pageScripts, name) && name != "theme-head.js" {
 				t.Errorf("pageScripts leaves out %s", p)
 			}
 		}
@@ -233,30 +100,8 @@ func TestPageCarriesEveryAsset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, page := range []string{static, live} {
-		if !strings.Contains(page, pageAssets().CSS) || !strings.Contains(page, pageAssets().JS) || !strings.Contains(page, pageAssets().ThemeJS) {
-			t.Error("the page does not carry its styles and scripts as they are")
-		}
-	}
-	stated, err := HTML(loadFixture(t, "state.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	scripts := scriptPaths()
-	for dir, names := range map[string][]string{"css": stateStyles, "js": stateScripts} {
-		for _, name := range names {
-			p := "assets/" + dir + "/" + name
-			if dir == "js" {
-				p = scripts[name]
-			}
-			b, err := assetFiles.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(stated), string(b)) {
-				t.Errorf("the page of a looprail that keeps state does not carry %s", name)
-			}
-		}
+	if !strings.Contains(live, pageAssets().CSS) || !strings.Contains(live, pageAssets().JS) || !strings.Contains(live, pageAssets().ThemeJS) {
+		t.Error("the page does not carry its styles and scripts as they are")
 	}
 }
 
@@ -424,104 +269,6 @@ func typeCheck(tsc string, files []string) ([]byte, error) {
 	args := append([]string{"--strict", "--noEmit", "--noResolve", "--skipLibCheck",
 		"--target", "es2020", "--lib", "es2020,dom,dom.iterable", "--types", ""}, files...)
 	return exec.Command(tsc, args...).CombinedOutput()
-}
-
-// pageChecked writes the folder page and the file page with the check
-// testdata/checks/<check> first in their heads, and answers their files.
-func pageChecked(t *testing.T, check string) (folder, file string) {
-	t.Helper()
-	script := testScript(t, check)
-	dir := t.TempDir()
-	write := func(name, page string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(strings.Replace(page, "<head>", "<head>"+script, 1)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	return write("folder.html", folderPage(t)), write("file.html", filePage(t))
-}
-
-// The page render writes, of a folder and of one looprail, draws no graph
-// and finds its elements by their data-el; its chooser lists and searches
-// the looprails, its Line opens a stop, a brief and a looprail step in
-// place or inside, its addresses open the Line or a step's details beside
-// the list of the steps, which the filter and j walk, and its Theme dialog
-// shows and saves each choice, as testdata/checks/page.ts checks, in jsdom
-// at a phone's width and a desktop's.
-func TestPageInTheBrowser(t *testing.T) {
-	folder, file := pageChecked(t, "page.ts")
-	t.Run("folder", func(t *testing.T) { liveComponent(t, folder, "", 390, 1440) })
-	t.Run("file", func(t *testing.T) { liveComponent(t, file, "?page=file", 390, 1440) })
-}
-
-// What only a layout shows of the folder's page,
-// testdata/checks/page-layout.ts checks in Chromium, at a phone's width
-// and a desktop's: the colours the look gives, the return paths in lanes
-// that do not cross, the panel of a looprail opened in place, the list of
-// the steps beside the details or over them, and the look chosen in the
-// Theme dialog applying before a fresh copy of the page paints.
-func TestPageLayoutInTheBrowser(t *testing.T) {
-	browsertest.Chromium(t)
-	t.Parallel()
-	folder, _ := pageChecked(t, "page-layout.ts")
-	for _, size := range []string{"390,844", "1440,1000"} {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, "file://"+folder)
-		})
-	}
-}
-
-// The Line view draws the on_fail paths testdata/checks/page.ts does not meet: a gate that
-// sends its rejection on to a later step, and gates and on_fail steps
-// around and inside a split.
-func TestLineReturnPaths(t *testing.T) {
-	browsertest.Chromium(t)
-	t.Parallel()
-	script := testScript(t, "returns.ts")
-	dir := t.TempDir()
-	for _, name := range []string{"ahead", "lanes"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			page, err := HTML(loadFixture(t, name+".toml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			file := filepath.Join(dir, name+".html")
-			page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+script), 1)
-			if err := os.WriteFile(file, page, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			browse(t, "1440,1000", "file://"+file+"?page="+name)
-		})
-	}
-}
-
-// The Line view of a looprail with no inputs draws its first steps, and
-// its last steps that nothing joins, as stacked lanes, each on one spur,
-// with no rail above the first spur or below the last, as the live page
-// does and testdata/checks/splits.ts checks.
-func TestLineSplits(t *testing.T) {
-	browsertest.Chromium(t)
-	t.Parallel()
-	script := testScript(t, "splits.ts")
-	page, err := HTML(loadFixture(t, "forks.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	file := filepath.Join(dir, "forks.html")
-	page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+script), 1)
-	if err := os.WriteFile(file, page, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, size := range []string{"390,844", "1440,1000"} {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, "file://"+file)
-		})
-	}
 }
 
 func browse(t *testing.T, size, url string, opts ...browsertest.Option) {

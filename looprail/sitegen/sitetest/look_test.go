@@ -41,7 +41,7 @@ func renderAsset(t *testing.T, name string) string {
 }
 
 // Every page draws with render's look and scripts, so the site cannot drift
-// from a page looprail render wrote: its style starts with render.Tokens
+// from the line map looprail render writes: its style starts with render.Tokens
 // and render.BaseStyle, its head runs render.ThemeHead before the style,
 // its body carries render's escape, markup, dom, kit and theme modules, each
 // icon it draws is render's, and its favicon is render's.

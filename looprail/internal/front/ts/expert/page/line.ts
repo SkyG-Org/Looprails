@@ -9,10 +9,8 @@
 // lane is one line that wraps when it is narrow. Anything else stays a
 // list. on_fail paths run in a gutter on the left,
 // one lane each, the shortest innermost. A looprail step opens in place or
-// is gone into, and an agent's brief opens in a sheet. The steps come from design.js: on a
-// page looprail render wrote, from its step data and cards, so the line
-// always shows what a step's details show, and on the live page from the
-// run's design event. On the live page a stop opens nothing: live-io.js
+// is gone into, and an agent's brief opens in a sheet. The steps come from design.js, which
+// holds them from the run's design event. A stop opens nothing: live-io.js
 // gives it one In and out button, whose modal holds all of it.
 namespace looprail.pageLine {
   // line is how page.js shows the line of a looprail, or hides it in the
@@ -779,7 +777,8 @@ namespace looprail.pageLine {
 
     const api: LooprailLine = {
       sync: (id, key) => {
-        document.body.dataset.lr = key || 'index';
+        if (key) document.body.dataset.lr = key;
+        else delete document.body.dataset.lr;
         document.body.dataset.rail = id ? 'on' : 'off';
         if (!id) {
           closeBrief(false);

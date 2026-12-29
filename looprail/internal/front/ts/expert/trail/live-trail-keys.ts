@@ -332,7 +332,7 @@ namespace looprail.trailKeys {
     // this script loads.
     function field(t: EventTarget | null): boolean {
       if (looprail.modal && looprail.modal.openName()) return true;
-      if (document.querySelector('.rl-ov:not([hidden]), #lrpick:not([hidden])')) return true;
+      if (document.querySelector('.rl-ov:not([hidden])')) return true;
       return t instanceof Element && !!t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [aria-modal="true"]');
     }
 
