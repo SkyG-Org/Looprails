@@ -1,8 +1,6 @@
 package linemap
 
 import (
-	"bytes"
-	"encoding/json"
 	"io/fs"
 	"net/url"
 	"path/filepath"
@@ -304,89 +302,28 @@ func TestWalkSelection(t *testing.T) {
 func TestLineComponents(t *testing.T) {
 	all := looprails(t)
 	keys := checkScript(t, "keys.ts")
-	full := fullLayers(t, all)
 	definitions := componentDefinitions(t, all)
-	// The cases of one looprail with no step: those of the first four
-	// looprails, whichever batches hold them.
-	var empty []string
-	for _, p := range all[:min(4, len(all))] {
-		empty = append(empty, p.name)
+	var order []string
+	for _, p := range all {
+		order = append(order, p.name)
 	}
 	t.Parallel()
 	// Each batch is a Node process of its own, which walks its looprails
 	// at both widths, the largest first dealt out: browsertest.Split.
+	// Every batch has every looprail and their order, so that what its
+	// cases draw does not depend on which batch holds which looprail
+	// (ts/linemap/walk.component.ts).
 	size := func(p drawn) int { return len(definitions[p.name]) }
 	browsertest.Split(t, all, size, func(t *testing.T, batch []drawn) {
-		mine := []string{}
+		var names []string
 		for _, p := range batch {
-			if slices.Contains(empty, p.name) {
-				mine = append(mine, p.name)
-			}
+			names = append(names, p.name)
 		}
 		browsertest.Components(t, "../ts", "linemap", map[string]any{
-			"definitions": componentDefinitions(t, batch), "page": string(all[0].page),
-			"widths": widths, "keys": keys, "full": pick(full, batch), "empty": mine,
+			"definitions": definitions, "order": order, "batch": names,
+			"page": string(all[0].page), "widths": widths, "keys": keys,
 		})
 	})
-}
-
-// pick is the entries of m of the looprails of batch.
-func pick[V any](m map[string]V, batch []drawn) map[string]V {
-	out := map[string]V{}
-	for _, p := range batch {
-		out[p.name] = m[p.name]
-	}
-	return out
-}
-
-// fullLayers are, for each looprail of all, the routes of its walk at
-// which ts/linemap/walk.component.ts draws all sixteen sets of layers: at
-// the first route a file of the same definition comes at, in the order of
-// all and then of a walk of each looprail that dives into each looprail
-// step in turn, as the walk does. At every other route it draws one set,
-// so a file shared by many looprails or routes draws the sixteen once,
-// whichever batch walks it. A route is the names of the steps dived into,
-// joined by "/", and the root's is "".
-func fullLayers(t *testing.T, all []drawn) map[string][]string {
-	t.Helper()
-	seen := map[string]bool{}
-	out := map[string][]string{}
-	for _, p := range all {
-		var raw struct {
-			Files map[string]json.RawMessage `json:"files"`
-		}
-		if err := json.Unmarshal(definitionJSON(t, p.page), &raw); err != nil {
-			t.Fatal(err)
-		}
-		d := pageDocument(t, p.page)
-		routes := []string{}
-		ancestors := map[string]bool{}
-		var visit func(file string, at []string)
-		visit = func(file string, at []string) {
-			f, body := d.Files[file], raw.Files[file]
-			if f == nil || body == nil || ancestors[file] {
-				t.Fatalf("%s: no file %s to walk at %v, or a cycle", p.name, file, at)
-			}
-			ancestors[file] = true
-			var compact bytes.Buffer
-			if err := json.Compact(&compact, body); err != nil {
-				t.Fatal(err)
-			}
-			if signature := compact.String(); !seen[signature] {
-				seen[signature] = true
-				routes = append(routes, strings.Join(at, "/"))
-			}
-			for _, s := range f.Steps {
-				if s.Runs != nil {
-					visit(s.Runs.File, append(slices.Clip(at), s.Name))
-				}
-			}
-			delete(ancestors, file)
-		}
-		visit(d.Root, nil)
-		out[p.name] = routes
-	}
-	return out
 }
 
 // The line of every looprail of looprails, with no page and no window

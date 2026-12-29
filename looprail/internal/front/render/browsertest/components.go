@@ -157,23 +157,6 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 	components(t, node, root, tests, fixtures)
 }
 
-// ComponentFiles runs the component tests of files together in one Node
-// process, as Components runs a suite's: a batch of Split. Its caller
-// globs the files, so that the Go test cache sees their directories.
-func ComponentFiles(t *testing.T, root string, files []string, fixtures any) {
-	t.Helper()
-	node := nodePath(t)
-	if len(files) == 0 {
-		t.Fatal("no component test files")
-	}
-	for _, f := range files {
-		if !strings.HasSuffix(f, ".component.ts") {
-			t.Fatalf("%s is no component test", f)
-		}
-	}
-	components(t, node, root, files, fixtures)
-}
-
 func components(t *testing.T, node, root string, tests []string, fixtures any) {
 	t.Helper()
 	// The Go test cache sees the globbed directories but cannot see

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -128,37 +127,24 @@ func TestLiveComponents(t *testing.T) {
 		fixtures[name] = liveFile(t, "rows.toml", script)
 	}
 	t.Parallel()
-	// Every case boots its own window, so the areas run in batches, each
-	// a Node process of its own beside the others, the largest dealt out
-	// first: browsertest.Split. An area's files stay in one batch, as the
-	// size of a file says little of what its cases cost: the four cases of
-	// core/live.component.ts take longer than any other area's.
-	files, err := filepath.Glob(filepath.Join("..", "ts", "expert", "*", "*.component.ts"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("component tests in ../ts/expert: %v, %v", files, err)
+	// Each area of the page's component tests runs in a Node process of
+	// its own, beside the others, as every case boots its own window.
+	areas, err := filepath.Glob(filepath.Join("..", "ts", "expert", "*", "*.component.ts"))
+	if err != nil || len(areas) == 0 {
+		t.Fatalf("component tests in ../ts/expert: %v, %v", areas, err)
 	}
-	var areas [][]string
-	for _, file := range files {
-		if n := len(areas); n > 0 && filepath.Dir(areas[n-1][0]) == filepath.Dir(file) {
-			areas[n-1] = append(areas[n-1], file)
-		} else {
-			areas = append(areas, []string{file})
+	seen := map[string]bool{}
+	for _, file := range areas {
+		area := filepath.Base(filepath.Dir(file))
+		if seen[area] {
+			continue
 		}
+		seen[area] = true
+		t.Run(area, func(t *testing.T) {
+			t.Parallel()
+			browsertest.Components(t, "../ts", "expert/"+area, fixtures)
+		})
 	}
-	size := func(area []string) int {
-		n := 0
-		for _, file := range area {
-			info, err := os.Stat(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			n += int(info.Size())
-		}
-		return n
-	}
-	browsertest.Split(t, areas, size, func(t *testing.T, batch [][]string) {
-		browsertest.ComponentFiles(t, "../ts", slices.Concat(batch...), fixtures)
-	})
 }
 
 // undesignedFile is liveFile for a run that sends its design only once a
