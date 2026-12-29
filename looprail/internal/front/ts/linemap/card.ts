@@ -536,6 +536,7 @@ namespace looprail.linemap.card {
       const s = id ? data.step(f, id) : undefined;
       html = s ? step(d, f, place.at, s, place.view) : id ? terminus(d, f, place.at, id, place.view) : overview(d, f, place.at, place.view);
     }
+    if (!html && !host.firstChild) return;
     looprail.markup.put(host, html);
   }
 

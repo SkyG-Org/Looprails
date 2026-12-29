@@ -107,8 +107,9 @@ func looprails(t *testing.T) []drawn {
 // them at each width (ts/linemap/walk.component.ts): no script error, both
 // termini, one stop per step in the line's order, with no stop picked and
 // with one, and the same in every looprail step dived into, at any depth,
-// and the line left back after Back. TestTheKeyboardWalksTheLine measures
-// what jsdom cannot on the few files of walks.
+// and the line left back after Back. TestLineModels holds what the maps
+// write and every address with no page. TestTheKeyboardWalksTheLine
+// measures what jsdom cannot on the few files of walks.
 func TestEveryLooprailFileDraws(t *testing.T) {
 	for _, p := range looprails(t) {
 		d := pageDocument(t, p.page)
@@ -321,4 +322,17 @@ func TestLineComponents(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The line of every looprail of looprails, with no page and no window
+// (ts/linemap/line/line.component.ts): every file of each at every route a
+// dive reaches it by, the line's order, the address of every stop under
+// each of the sixteen sets of layers, and the stops, badges, zones, chips,
+// ledger rows and nested chips the wide and the narrow map write for each
+// set, and the strip and spotlight card of every stop. TestLineComponents
+// walks the same looprails on their pages in jsdom.
+func TestLineModels(t *testing.T) {
+	all := looprails(t)
+	t.Parallel()
+	browsertest.Components(t, "../ts", "linemap/line", map[string]any{"definitions": componentDefinitions(t, all)})
 }

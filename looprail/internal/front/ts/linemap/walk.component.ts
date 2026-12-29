@@ -26,10 +26,14 @@ function one(root: ParentNode, selector: string): HTMLElement {
 // Check the marks on the current line, including combinations that
 // change whether the map fits wide.
 function checkLayers(document: Document, layout: Layout, f: FileDef, selected: string[]): void {
-  const all = (selector: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#lmap-mhost ' + selector)];
-  const wide = one(document, '#lmap-mhost').dataset.map === 'wide';
+  const host = document.getElementById('lmap-mhost');
+  assert.ok(host, 'no #lmap-mhost');
+  const all = (selector: string): HTMLElement[] => [...host.querySelectorAll<HTMLElement>(selector)];
+  const wide = host.dataset.map === 'wide';
   const on = (id: string): boolean => selected.includes(id);
-  const pressed = [...document.querySelectorAll<HTMLElement>('#lmap-layers [aria-pressed="true"]')];
+  const layersEl = document.getElementById('lmap-layers');
+  assert.ok(layersEl, 'no #lmap-layers');
+  const pressed = [...layersEl.querySelectorAll<HTMLElement>('[aria-pressed="true"]')];
   assert.deepEqual(
     pressed.map((b) => b.dataset.layer),
     selected,
@@ -104,8 +108,8 @@ for (const size of fixtures.widths as string[]) {
   });
 
   // A shared child can occur at many nested paths and across documents.
-  // Visit every route and check every address, but render the full 16-layer
-  // DOM matrix once per distinct file definition at each width in this batch.
+  // Visit every route, but render the full 16-layer DOM matrix once per
+  // distinct file definition at each width in this batch.
   const drawn = new Set<string>();
   for (const [name, d] of Object.entries(definitions)) {
     test(name + ' at ' + size, () =>
@@ -115,7 +119,7 @@ for (const size of fixtures.widths as string[]) {
           const document = c.document;
           const w = c.w as Walked;
           const { address, app, data, layout } = w.looprail.linemap;
-          const stops = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#lmap-page-map .lmap-map .st.stop')];
+          const stops = (): HTMLElement[] => [...(document.getElementById('lmap-mhost')?.querySelectorAll<HTMLElement>('.lmap-map .st.stop') ?? [])];
           const focused = (): HTMLElement => {
             const el = document.activeElement;
             assert.ok(el instanceof w.HTMLElement, 'nothing has the focus');
@@ -165,7 +169,7 @@ for (const size of fixtures.widths as string[]) {
               press('Escape', order[1]);
               assert.equal(app.current().sel, null);
             }
-            const toggle = (layer: string): void => one(document, '#lmap-layers button[data-layer="' + layer + '"]').click();
+            const toggle = (layer: string): void => one(document.getElementById('lmap-layers') ?? document, 'button[data-layer="' + layer + '"]').click();
             const checkAddress = (selected: string[]): void => {
               const got = address.read(w.location.hash, d);
               assert.deepEqual([...got.at], at, w.location.hash);
@@ -199,26 +203,16 @@ for (const size of fixtures.widths as string[]) {
                 checkAddress([]);
               }
             }
-            for (let mask = 0; mask < 16; mask++) {
-              const selected = layers.filter((_, j) => mask & (1 << j));
-              for (const stop of order) {
-                const sel = [...at, stop].join('/');
-                const place = { ...address.start(d), at, layers: selected, sel };
-                const got = address.read(address.write(place, d), d);
-                assert.deepEqual([...got.at], at);
-                assert.equal(got.sel, sel);
-                assert.deepEqual([...got.layers], selected);
-                assert.equal(data.at(d, got.file, got.at), f);
-              }
-            }
+            // The address of every stop under every set of layers reads
+            // back as it was written: line/line.component.ts, with no page.
             for (const s of f.steps) {
               if (!s.runs) continue;
               const path = [...at, s.name];
-              const chip = [...document.querySelectorAll<HTMLElement>('button.nest')].find((b) => b.dataset.nest === path.join('/'));
+              const chip = [...(document.getElementById('lmap-mhost')?.querySelectorAll<HTMLElement>('button.nest') ?? [])].find((b) => b.dataset.nest === path.join('/'));
               assert.ok(chip, path.join('/'));
               chip.click();
               visit(s.runs.file, path);
-              one(document, '#lmap-trail .lmap-back').click();
+              one(document.getElementById('lmap-trail') ?? document, '.lmap-back').click();
               assert.deepEqual([...app.current().at], at);
               assert.equal(app.shown()?.path, f.path);
               checkAddress([]);

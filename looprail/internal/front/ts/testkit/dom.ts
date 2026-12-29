@@ -4,8 +4,18 @@ namespace looprailTest {
     return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   }
 
+  // Scope a leading #id selector under getElementById so jsdom does not walk
+  // the full document tree on every query.
+  function under(selector: string, root: ParentNode): [HTMLElement, string] | null {
+    const m = root === document && !selector.includes(',') ? /^#([\w-]+)(\s.*)?$/.exec(selector) : null;
+    const el = m && document.getElementById(m[1]);
+    return m && el ? [el, m[2] ? ':scope' + m[2] : ''] : null;
+  }
+
   export function maybe(selector: string, root: ParentNode = document): HTMLElement | null {
-    return root.querySelector<HTMLElement>(selector);
+    const at = under(selector, root);
+    if (!at) return root.querySelector<HTMLElement>(selector);
+    return at[1] ? at[0].querySelector<HTMLElement>(at[1]) : at[0];
   }
 
   export function $(selector: string, root: ParentNode = document): HTMLElement {
@@ -15,7 +25,9 @@ namespace looprailTest {
   }
 
   export function $$(selector: string, root: ParentNode = document): HTMLElement[] {
-    return Array.from(root.querySelectorAll<HTMLElement>(selector));
+    const at = under(selector, root);
+    if (!at) return Array.from(root.querySelectorAll<HTMLElement>(selector));
+    return at[1] ? Array.from(at[0].querySelectorAll<HTMLElement>(at[1])) : [at[0]];
   }
 
   export function byTest(name: string, root: ParentNode = document): HTMLElement {

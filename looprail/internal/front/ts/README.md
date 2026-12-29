@@ -15,7 +15,7 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 | `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
 | `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled on demand into temp folders by `internal/browsertest` rather than stamped into page packs. |
 | [`site/ts/`](../../../../site/ts/) | Not here: the website's TypeScript, which compiles these `common/` modules with its own for their types and carries render's copy of them (`render.SharedScript`), as `sitegen/build`'s package doc says. |
-| `load.ts` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`), and runs a generated page's inline classic scripts in a component window's realm (`loadPage`). |
+| `load.ts` | Loads compiled scripts from each page's `tsconfig.json` `outDir` for unit tests (`load`). `prepare` cuts a generated page's inline classic scripts out of its markup and compiles them once per page per Node process. `runPrepared` runs them in a component window's realm, then calls `loadPage`. |
 | `dom.ts` | The jsdom window harness of the component tests, `*.component.ts`: `page`, `live`, `ship` and `fixtures`, with the types `Case`, `Ship` and `ComponentWindow`. Each case gets a fresh window, a fake clock, a blocked network and the fixtures the Go test drew. |
 | `tsconfig.test.json` | Strict TypeScript config (`module: "nodenext"`, `moduleResolution: "nodenext"`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts`, `dom.ts`, `**/*.test.ts`, `**/*.component.ts` and `internal/cli/testdata/*.component.ts` against emitted page declarations and `@types/node`. |
 
@@ -144,12 +144,12 @@ A module that decides with no page under it has its tests beside it, as `<name>.
 
 ## Component tests
 
-Run `looprail-dev test affected` in the dev shell. For a narrow run, use `looprail-dev test unit -n 1 -r 'Test(Live|Simple|Line|Row)Components$' ./internal/front/render ./internal/front/web/simple ./internal/front/linemap`. For the pages `status --web` serves, use `looprail-dev test unit -n 1 -r '^TestStatusWeb(PageDraws\w*|ShowsWhatRunWebShows|ShowsAFailureAsRunWebDoes)$' ./internal/cli`. The web check runs the same tests with the browser tests.
+Run `looprail-dev test affected` in the dev shell. For a narrow run, use `looprail-dev test unit -n 1 -r 'Test(Live|Simple|Line|Row)Components$|TestLineModels$' ./internal/front/render ./internal/front/web/simple ./internal/front/linemap`. For the pages `status --web` serves, use `looprail-dev test unit -n 1 -r '^TestStatusWeb(PageDraws\w*|ShowsWhatRunWebShows|ShowsAFailureAsRunWebDoes)$' ./internal/cli`. The web check runs the same tests with the browser tests.
 
 The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.json`, passing that module path only to the Node child. Re-enter the shell after a dependency change; no test installs packages. CI fails if Node or the pinned modules are missing.
 
-- Each Go test batches generated fixtures for `node --test`. Put a strict `*.component.ts`, on `dom.ts`, in an Expert area, in `simple/`, in `linemap/` for walks, in `linemap/shell/` for the shell or in `linemap/rows/` for visual rows. Node runs it by stripping its types. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.ts`, which runs each check script of `internal/cli` on the page and records `status --web` served.
-- `dom.ts` opens a fresh window per case. `loadPage` runs the inline scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
+- Each Go test batches generated fixtures for `node --test`. Put a strict `*.component.ts`, on `dom.ts`, in an Expert area, in `simple/`, in `linemap/` for walks, in `linemap/line/` for the line models, which run with no page or window, in `linemap/shell/` for the shell or in `linemap/rows/` for visual rows. Node runs it by stripping its types. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.ts`, which runs each check script of `internal/cli` on the page and records `status --web` served.
+- `dom.ts` opens a fresh window per case. It parses only the markup `prepare` leaves, and `runPrepared` runs the cut scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
 - The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
 - [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
 - The Expert page's scenarios are strict TypeScript checks that their tests run in jsdom, and in Chromium only for what needs a layout: [their README](../render/testdata/checks/README.md) says how they run and which test runs each.
@@ -164,7 +164,7 @@ LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Co
 
 - The Expert groups are `trail`, `keys`, `flat` and `link`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently. Core, Records and State history have no group: they run in jsdom alone.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
-- The line map has no group: every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
+- The line map has no group: `TestLineModels` needs no browser, every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
 
 To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
 
@@ -176,7 +176,7 @@ The initial comparisons used the scripts at `3562b31f` with the component proofs
 
 #### Line map
 
-The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom and only the measures of its set `measured` in Chromium.
+The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`. `TestLineModels` holds the address round trip and the marks of each set of layers, with no page. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom and only the measures of its set `measured` in Chromium.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
@@ -215,7 +215,7 @@ The browser cases are in `web/simple/page_test.go`. The replacements are in `sim
 
 #### Expert
 
-The original cases are in `render/testdata/`. `TestLiveComponents` runs `rows.toml` for Trail, Keys, Flat, Link and the notes, the first four at both widths, `waits.toml` for the wait steps, and `state.toml` with `checks/live-state-run.ts` for the shell of the modals.
+The original cases are in `render/testdata/`. `TestLiveComponents` runs one Node process per `ts/expert/<area>/` folder, as parallel sub-tests. It runs `rows.toml` for Trail, Keys, Flat, Link and the notes, the first four at both widths, `waits.toml` for the wait steps, and `state.toml` with `checks/live-state-run.ts` for the shell of the modals.
 It runs the page `run --web` serves of `ship.toml` for its status bar and the Ask Operator control, and `ship.toml` for the other cases. Its fixture `undesigned` serves `ship.toml` with the design held back as `window.heldDesign`, for the offer to update the files.
 Core, Records and State history are now scenarios of `render/testdata/checks/` that their own tests run in jsdom alone, as above, so their Chromium assertions are gone.
 

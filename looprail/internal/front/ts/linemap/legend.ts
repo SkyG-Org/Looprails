@@ -46,8 +46,12 @@ namespace looprail.linemap.legend {
     );
   }
 
+  const drawn = new WeakMap<HTMLElement, FileDef>();
+
   // G1-G5: draw writes the key of f into el, folded unless it was open.
   export function draw(el: HTMLElement, f: FileDef): void {
+    if (drawn.get(el) === f && el.firstElementChild) return;
+    drawn.set(el, f);
     looprail.markup.put(el, html(f, !!el.querySelector('details[open]')));
   }
 }

@@ -58,7 +58,12 @@ namespace looprail.linemap.trail {
   // drawBar writes the bar into el, which hides while the page is not
   // dived in.
   export function drawBar(el: HTMLElement, d: Definition, p: Place): void {
-    el.hidden = !p.at.length;
+    if (!p.at.length) {
+      el.hidden = true;
+      if (!el.firstChild) return;
+    } else {
+      el.hidden = false;
+    }
     looprail.markup.put(el, bar(d, p));
   }
 

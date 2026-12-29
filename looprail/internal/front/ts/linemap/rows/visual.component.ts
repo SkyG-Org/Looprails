@@ -72,11 +72,17 @@ if (!isMainThread) {
     if (!a) throw new Error('no page ' + name + ' at ' + size);
     return a;
   };
-  const threads = Math.max(1, Math.min(4, availableParallelism()));
+  const rawCap = Number(process.env.LOOPRAIL_NODE_WORKERS || process.env.GOMAXPROCS || 0);
+  const cpuCap = Number.isFinite(rawCap) && rawCap > 0 ? Math.floor(rawCap) : availableParallelism();
+  const threads = Math.max(1, Math.min(4, cpuCap, availableParallelism()));
   for (let i = 0; i < threads; i++) {
     const mine = pages.filter((_, j) => j % threads === i);
-    const execArgv = process.execArgv.filter((a) => !a.startsWith('--test'));
-    const w = new Worker(new URL(import.meta.url), { workerData: { pages: mine }, execArgv });
+    const execArgv = process.execArgv.filter((a) => !a.startsWith('--test') && !a.startsWith('--max-old-space-size'));
+    const w = new Worker(new URL(import.meta.url), {
+      workerData: { pages: mine },
+      execArgv,
+      resourceLimits: { maxOldGenerationSizeMb: 256 },
+    });
     const fail = (why: string): void => {
       for (const [name, size] of mine) answer(name, size).resolve({ error: why });
     };
