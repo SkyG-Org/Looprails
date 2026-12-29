@@ -4,7 +4,7 @@ Each row is one element the page draws: what it shows, where the looprail file s
 
 Every row id has one check in `testdata/checks/rows.ts`, which takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
 
-- `TestRowComponents` in `page_test.go` runs every check in jsdom on the pages of every fixture and folder of `testdata/`, at 390 px and at 1440 px. It holds all but what only a browser measures: position, size, computed colour and style, scrolling and real focus.
+- `TestRowComponents` in `page_test.go` runs every check in jsdom on the pages of every fixture and folder of `testdata/`, at 390 px and at 1440 px. It holds all but what only a browser measures: position, size, computed colour and style, scrolling and real focus. It splits the pages into batches with `browsertest.Split`, one Node process each. Each batch reports to a file what it drew, and the test checks that every page is drawn once at each width and some page dives into a looprail step.
 - `TestEachRowIsDrawn` runs in Chromium, on the four pages of `rowPages` only, at both widths, the rows of the set `measured` of `rows.ts`, those whose checks measure. It holds only those measures there, not the text and markup jsdom held, with a sub-test per row id.
 
 The checks under `testdata/checks/` are strict TypeScript on the shared testkit (`ts/testkit/`), compiled by their `tsconfig.json` when a test loads them; `TestTheChecksTypeCheck` compiles each, and `TestPageScriptsLint` in `render` lints them.
@@ -12,7 +12,8 @@ The checks under `testdata/checks/` are strict TypeScript on the shared testkit 
 Beside the rows, `map_test.go` holds these tests.
 
 - `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no page.
-- `TestLineComponents` checks how each of them draws, in jsdom at both widths (`ts/linemap/walk.component.ts`). It finds no script error, both termini and one stop per step in the order of the line's stages, with no stop picked and with one. After the walk it finds the same in every looprail step dived into, at any depth, and back out. It draws a looprail with no step too, which no file can be: both termini, joined by one track.
+- `TestLineComponents` checks how each of them draws, in jsdom at both widths (`ts/linemap/walk.component.ts`). It finds no script error, both termini and one stop per step in the order of the line's stages, with no stop picked and with one. After the walk it finds the same in every looprail step dived into, at any depth, and back out. It draws each of the first four looprails with no step too, which no file can be: both termini, joined by one track.
+  - It splits the looprails into batches with `browsertest.Split`, one Node process each. Every batch works out over all of them which route draws all sixteen sets of layers, so a file that batches share is drawn in full once.
 - `TestLineModels` runs `ts/linemap/line/line.component.ts` on each of them, with no page and no window. It covers:
   - every file at every dive route, and the line's order;
   - the address of every stop under each of the sixteen sets of layers;
