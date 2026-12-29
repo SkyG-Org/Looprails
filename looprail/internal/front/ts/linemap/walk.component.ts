@@ -14,6 +14,15 @@ type Walked = ComponentWindow & { afterAny(): Promise<void> };
 const page0 = fixtures.page as string;
 const html = page0.replace('<head>', () => '<head><script>' + (fixtures.keys as string) + '</script>');
 const definitions = fixtures.definitions as Record<string, Definition>;
+// full holds, for each looprail of the batch, the routes at which its walk
+// draws all sixteen sets of layers, the first route each distinct file
+// comes at in the whole inventory, which TestLineComponents works out
+// before it splits the looprails into batches. A route is the steps dived
+// into, joined by '/'.
+const full = fixtures.full as Record<string, string[]>;
+// empty names the looprails of the batch whose first file is drawn with
+// no step.
+const empty = fixtures.empty as string[];
 const layers = ['cond', 'state', 'life', 'facts'];
 
 // one is the element selector finds in root, and fails when there is none.
@@ -85,12 +94,14 @@ function lineInOrder(layout: Layout, f: FileDef, order: string[]): void {
 for (const size of fixtures.widths as string[]) {
   // A looprail with no step, which no file can be since spec refuses one,
   // still draws both termini, joined by one track, with no script error.
-  test('a looprail with no step at ' + size, () => {
-    const [name, d] = Object.entries(definitions)[0];
-    const empty = structuredClone(d);
-    const key = empty.folder ? empty.folder.entries.find((e) => e.key && empty.files[e.key])?.key : empty.root;
-    assert.ok(key, 'no file of ' + name);
-    Object.assign(empty.files[key], { steps: [], outputs: undefined });
+  for (const name of empty)
+    test(name + ' with no step at ' + size, () => {
+      const d = definitions[name];
+      assert.ok(d, 'no looprail ' + name);
+      const bare = structuredClone(d);
+      const key = bare.folder ? bare.folder.entries.find((e) => e.key && bare.files[e.key])?.key : bare.root;
+      assert.ok(key, 'no file of ' + name);
+      Object.assign(bare.files[key], { steps: [], outputs: undefined });
     return page(
       page0,
       async ({ w, document }) => {
@@ -103,14 +114,13 @@ for (const size of fixtures.widths as string[]) {
         assert.deepEqual(stops(), ['inputs', 'outputs']);
       },
       Number(size.split(',')[0]),
-      empty,
+      bare,
     );
   });
 
   // A shared child can occur at many nested paths and across documents.
   // Visit every route, but render the full 16-layer DOM matrix once per
-  // distinct file definition at each width in this batch.
-  const drawn = new Set<string>();
+  // distinct file definition at each width, at the routes of full.
   for (const [name, d] of Object.entries(definitions)) {
     test(name + ' at ' + size, () =>
       page(
@@ -177,9 +187,7 @@ for (const size of fixtures.widths as string[]) {
               assert.equal(data.at(d, got.file, got.at), f);
               assert.equal(w.location.hash, address.write({ ...address.start(d), at, layers: selected }, d));
             };
-            const signature = JSON.stringify(f);
-            const fullLayers = !drawn.has(signature);
-            drawn.add(signature);
+            const fullLayers = routes.includes(at.join('/'));
             if (fullLayers) {
               if (at.length) nestedToggled = true;
               // Gray code changes a single layer per redraw.
@@ -219,7 +227,10 @@ for (const size of fixtures.widths as string[]) {
             }
             ancestors.delete(file);
           }
+          const routes = full[name];
+          assert.ok(routes, 'no routes of ' + name + ' to draw in full');
           visit(d.root, []);
+          for (const route of routes) assert.ok(visited.has(route), 'the walk never came to ' + route + ', to draw in full');
           assert.deepEqual([...files].sort(), Object.keys(d.files).sort());
           if (name === 'testdata/nested/root.toml') {
             assert.ok(visited.has('one/down') && visited.has('two/down'), 'both routes to the shared leaf');
