@@ -296,19 +296,69 @@ func TestEveryRowHasASubTest(t *testing.T) {
 // Each row of VISUALS.md is drawn as the definition says, on the page of
 // every fixture and folder of testdata/, at both widths, in jsdom: every
 // check of rows.ts runs, all but what a browser alone measures (layout,
-// computed style, scrolling and real focus).
+// computed style, scrolling and real focus). The pages are drawn in
+// batches, each a Node process of its own, and at each width every page
+// is drawn once and some page dives into a looprail step.
 func TestRowComponents(t *testing.T) {
-	drawn := pages(t)
-	if len(drawn) == 0 {
+	all := pages(t)
+	if len(all) == 0 {
 		t.Fatal("no row fixtures")
 	}
-	definitions := componentDefinitions(t, drawn)
+	definitions := componentDefinitions(t, all)
 	checks := checkScript(t, "rows.ts")
+	ids := rowIDs(t)
 	t.Parallel()
-	browsertest.Components(t, "../ts", "linemap/rows", map[string]any{
-		"definitions": definitions, "page": string(drawn[0].page), "widths": widths,
-		"checks": checks, "ids": rowIDs(t),
+	reports := t.TempDir()
+	t.Run("batches", func(t *testing.T) {
+		size := func(p drawn) int { return len(definitions[p.name]) }
+		browsertest.Split(t, all, size, func(t *testing.T, batch []drawn) {
+			f, err := os.CreateTemp(reports, "rows-*.jsonl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			browsertest.Components(t, "../ts", "linemap/rows", map[string]any{
+				"definitions": componentDefinitions(t, batch), "page": string(all[0].page), "widths": widths,
+				"checks": checks, "ids": ids, "report": f.Name(),
+			})
+		})
 	})
+	if t.Failed() {
+		return
+	}
+	files, err := filepath.Glob(filepath.Join(reports, "*.jsonl"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no batch reported: %v, %v", files, err)
+	}
+	drew, dived := map[string][]string{}, map[string]bool{}
+	for _, file := range files {
+		for line := range strings.Lines(read(t, file)) {
+			var r struct {
+				Size         string
+				Names, Dived []string
+			}
+			if err := json.Unmarshal([]byte(line), &r); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			drew[r.Size] = append(drew[r.Size], r.Names...)
+			dived[r.Size] = dived[r.Size] || len(r.Dived) > 0
+		}
+	}
+	var names []string
+	for _, p := range all {
+		names = append(names, p.name)
+	}
+	slices.Sort(names)
+	for _, size := range widths {
+		if got := slices.Sorted(slices.Values(drew[size])); !slices.Equal(got, names) {
+			t.Errorf("at %s the batches drew %v, not each page once: %v", size, got, names)
+		}
+		if !dived[size] {
+			t.Errorf("no nested dive at %s", size)
+		}
+	}
 }
 
 // rowPages are the pages TestEachRowIsDrawn loads in Chromium: between

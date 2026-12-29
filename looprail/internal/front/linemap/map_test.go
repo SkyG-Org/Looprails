@@ -1,7 +1,6 @@
 package linemap
 
 import (
-	"fmt"
 	"io/fs"
 	"net/url"
 	"path/filepath"
@@ -303,25 +302,28 @@ func TestWalkSelection(t *testing.T) {
 func TestLineComponents(t *testing.T) {
 	all := looprails(t)
 	keys := checkScript(t, "keys.ts")
-	// Keep the number of Node processes bounded even as the inventory
-	// grows. Each takes a batch of inputs and both viewport sizes.
-	t.Parallel()
-	for i := range 4 {
-		var batch []drawn
-		for j := i; j < len(all); j += 4 {
-			batch = append(batch, all[j])
-		}
-		if len(batch) == 0 {
-			break
-		}
-		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			t.Parallel()
-			browsertest.Components(t, "../ts", "linemap", map[string]any{
-				"definitions": componentDefinitions(t, batch), "page": string(batch[0].page),
-				"widths": widths, "keys": keys,
-			})
-		})
+	definitions := componentDefinitions(t, all)
+	var order []string
+	for _, p := range all {
+		order = append(order, p.name)
 	}
+	t.Parallel()
+	// Each batch is a Node process of its own, which walks its looprails
+	// at both widths, the largest first dealt out: browsertest.Split.
+	// Every batch has every looprail and their order, so that what its
+	// cases draw does not depend on which batch holds which looprail
+	// (ts/linemap/walk.component.ts).
+	size := func(p drawn) int { return len(definitions[p.name]) }
+	browsertest.Split(t, all, size, func(t *testing.T, batch []drawn) {
+		var names []string
+		for _, p := range batch {
+			names = append(names, p.name)
+		}
+		browsertest.Components(t, "../ts", "linemap", map[string]any{
+			"definitions": definitions, "order": order, "batch": names,
+			"page": string(all[0].page), "widths": widths, "keys": keys,
+		})
+	})
 }
 
 // The line of every looprail of looprails, with no page and no window
