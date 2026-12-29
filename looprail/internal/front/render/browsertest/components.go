@@ -129,9 +129,14 @@ func suiteFiles(dir string) ([]string, error) {
 	return tests, nil
 }
 
-// nodePath is node's path, or skips the test outside nix develop, and
-// fails it in CI.
-func nodePath(t *testing.T) string {
+// runNode runs a Node process of Components and answers its output; a
+// test of the harness puts a stand-in in its place.
+var runNode = (*exec.Cmd).CombinedOutput
+
+// Components runs a page's component tests together against fixtures made
+// by the same renderers as its browser tests, in one Node process, which
+// waits for a slot of lane.
+func Components(t *testing.T, root, suite string, fixtures any) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil || os.Getenv("LOOPRAIL_PAGE_MODULES") == "" {
@@ -140,25 +145,12 @@ func nodePath(t *testing.T) string {
 		}
 		t.Skip("enter nix develop for node and jsdom")
 	}
-	return node
-}
-
-// Components runs a page's component tests together against fixtures made
-// by the same renderers as its browser tests.
-func Components(t *testing.T, root, suite string, fixtures any) {
-	t.Helper()
-	node := nodePath(t)
 	// A suite is strict TypeScript that node runs by stripping its types,
 	// as it runs dom.ts and load.ts.
 	tests, err := suiteFiles(filepath.Join(root, suite))
 	if err != nil {
 		t.Fatal(err)
 	}
-	components(t, node, root, tests, fixtures)
-}
-
-func components(t *testing.T, node, root string, tests []string, fixtures any) {
-	t.Helper()
 	// The Go test cache sees the globbed directories but cannot see
 	// which files the Node child opens. Track their metadata here.
 	for _, path := range append(slices.Clone(tests), filepath.Join(root, "dom.ts"), filepath.Join(root, "load.ts"), filepath.Join(root, "package.json")) {
@@ -186,7 +178,7 @@ func components(t *testing.T, node, root string, tests []string, fixtures any) {
 	if err := inLane(t.Context(), lane(), func() {
 		cmd := exec.CommandContext(t.Context(), node, args...)
 		cmd.Env = append(os.Environ(), "LOOPRAIL_FIXTURES="+file)
-		out, failed = cmd.CombinedOutput()
+		out, failed = runNode(cmd)
 	}); err != nil {
 		t.Fatal(err)
 	}

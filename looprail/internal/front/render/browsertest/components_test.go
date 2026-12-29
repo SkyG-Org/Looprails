@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Batches deals every item to one nonempty batch, the largest first, so
@@ -67,8 +69,10 @@ func TestBatches(t *testing.T) {
 	}
 }
 
-// split runs each batch in a parallel subtest of its own, no more of them
-// than its lanes, each batch's items in their order.
+// split runs each batch in a parallel subtest of its own, no more batches
+// than its lanes, each batch's items in their order. That no more Node
+// processes run at once than lanes is lane's, which
+// TestComponentsRunAtMostLanesAtOnce checks.
 func TestSplit(t *testing.T) {
 	items := []string{"bb", "a", "dddd", "ccc", "e"}
 	for _, c := range []struct {
@@ -80,17 +84,12 @@ func TestSplit(t *testing.T) {
 		{32, [][]string{{"dddd"}, {"ccc"}, {"bb"}, {"a"}, {"e"}}},
 	} {
 		var (
-			mu           sync.Mutex
-			got          = map[string][]string{}
-			active, peak atomic.Int32
+			mu  sync.Mutex
+			got = map[string][]string{}
 		)
 		lanes := strconv.Itoa(c.lanes)
 		t.Run(lanes, func(t *testing.T) {
 			split(t, items, func(s string) int { return len(s) }, c.lanes, func(t *testing.T, batch []string) {
-				n := active.Add(1)
-				defer active.Add(-1)
-				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
-				}
 				mu.Lock()
 				defer mu.Unlock()
 				got[t.Name()] = batch
@@ -103,8 +102,8 @@ func TestSplit(t *testing.T) {
 		if !reflect.DeepEqual(batches, c.want) {
 			t.Errorf("at %d lanes the batches are %v, want %v", c.lanes, batches, c.want)
 		}
-		if p := int(peak.Load()); p > c.lanes || p > len(c.want) {
-			t.Errorf("at %d lanes %d batches ran at once", c.lanes, p)
+		if len(got) > c.lanes {
+			t.Errorf("at %d lanes split ran %d batches", c.lanes, len(got))
 		}
 	}
 }
@@ -147,6 +146,74 @@ func TestInLane(t *testing.T) {
 	ran := false
 	if err := inLane(ctx, slots, func() { ran = true }); !errors.Is(err, context.Canceled) || ran {
 		t.Errorf("with no slot free and the context done, inLane ran %v and answered %v", ran, err)
+	}
+}
+
+// Components waits for a slot of lane, which has Lanes of them, before it
+// starts Node: however many of its tests -test.parallel lets run at once,
+// as many Node processes run at once as lanes, and no more, each in a slot
+// of lane. Each stand-in Node run holds its slot until lanes of them run
+// together.
+func TestComponentsRunAtMostLanesAtOnce(t *testing.T) {
+	n := Lanes()
+	if got := cap(lane()); got != n {
+		t.Fatalf("lane has %d slots, Lanes() is %d", got, n)
+	}
+	root := t.TempDir()
+	for _, name := range []string{"dom.ts", "load.ts", "package.json", filepath.Join("suite", "a.component.ts")} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var (
+		active, peak, runs atomic.Int32
+		outside            atomic.Bool
+		together           = make(chan struct{})
+		once               sync.Once
+	)
+	old := runNode
+	t.Cleanup(func() { runNode = old })
+	runNode = func(cmd *exec.Cmd) ([]byte, error) {
+		runs.Add(1)
+		a := active.Add(1)
+		defer active.Add(-1)
+		for p := peak.Load(); a > p && !peak.CompareAndSwap(p, a); p = peak.Load() {
+		}
+		// Each run holds a slot of lane from before it starts until after
+		// it ends.
+		if len(lane()) < int(a) {
+			outside.Store(true)
+		}
+		if int(a) == n {
+			once.Do(func() { close(together) })
+		}
+		select {
+		case <-together:
+			return nil, nil
+		case <-time.After(time.Minute):
+			return nil, errors.New("fewer Node processes than lanes ran at once")
+		}
+	}
+	suites := 2*n + 1
+	t.Run("suites", func(t *testing.T) {
+		for i := range suites {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel()
+				Components(t, root, "suite", nil)
+			})
+		}
+	})
+	if outside.Load() {
+		t.Error("Node ran without a slot of lane")
+	}
+	if got := int(runs.Load()); got != suites {
+		t.Errorf("%d of %d suites ran Node", got, suites)
+	}
+	if got := int(peak.Load()); got != n {
+		t.Errorf("%d Node processes ran at once, in %d lanes", got, n)
 	}
 }
 
