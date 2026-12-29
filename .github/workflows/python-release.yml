@@ -102,9 +102,9 @@ jobs:
           LOOPRAIL_PYTHON_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          out=$(nix build --impure --no-link --print-out-paths --expr '
+          archives=$(nix build --impure --no-link --print-out-paths --expr '
             let
-              flake = builtins.getFlake (toString ./.);
+              flake = builtins.getFlake ("git+file://" + toString ./.);
               system = builtins.currentSystem;
               pkgs = flake.inputs.nixpkgs.legacyPackages.${system};
               pythonSrc = import ./nix/packages/looprail-python-src.nix { inherit pkgs; root = ./.; };
@@ -117,10 +117,10 @@ jobs:
               release = true;
             }
           ')
-          export out
+          export archives
           nix develop --command bash -c 'set -euo pipefail
           mkdir -p dist
-          cp "$out"/*.whl "$out"/*.tar.gz dist/
+          cp "$archives"/*.whl "$archives"/*.tar.gz dist/
           cd dist
           sha256sum ./*.whl ./*.tar.gz > SHA256SUMS-python
           sha256sum -c SHA256SUMS-python'
@@ -135,7 +135,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          export CLI_VERSION="$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).packages.${builtins.currentSystem}.looprail-release.version')"
+          CLI_VERSION="$(nix eval --raw .#looprail-release.version)"
+          export CLI_VERSION
           nix develop --command bash -c 'set -euo pipefail
           targets=()
           while read -r target; do targets+=(--target "$target"); done \
@@ -239,4 +240,4 @@ jobs:
             fi
           done
           gh release upload "$TAG" dist/*
-          gh release view "$TAG" --json isLatest,assets --jq "(if .isLatest then \"marked latest\" else \"not latest\" end), .assets[].name"'
+          gh release view "$TAG" --json assets --jq ".assets[].name"'
