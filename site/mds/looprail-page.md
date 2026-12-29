@@ -143,7 +143,7 @@ On `run --web` and `runs status --web` the Line also shows the run.
 
 ## JSON values
 
-Every value is one component on the Expert page, the [Simple page](simple-page.md) and a page `looprail render` wrote. That holds for an input, an output, a step's or an item's outputs, the value an item ran with, a state entry or its change, what a trail row was given, a step's `body` or `arguments`, a declared default and the operator's proposal.
+Every value is one component on the Expert page and the [Simple page](simple-page.md). That holds for an input, an output, a step's or an item's outputs, the value an item ran with, a state entry or its change, what a trail row was given, a step's `body` or `arguments`, a declared default and the operator's proposal.
 
 - Each value gets a line of at most 80 characters: a list as `N items: first, second, …`, anything else as its text, JSON with its keys sorted for a value that is not a string, cut at a word. The value under a secret's key is masked in the line first.
 - A value its line holds whole shows inline, as that line. Any other is a chip, a button that shows the line and opens the whole value in the value viewer. A trail row's raw value is a chip that shows `{…}`. In a Trail episode's header and the Trail table's inputs column a line that does not fit its place is cut short; elsewhere it wraps.

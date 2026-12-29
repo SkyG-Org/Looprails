@@ -55,7 +55,7 @@ When the run has an operator, the page shows it as one control in the header's t
 
 The Gen view is a preview, off by default, behind the [feature flag](configuration.md#feature-flags) `features.gen`. With it on, a run with an operator has a Gen view, and the selector reads Gen, Simple, Expert on every page. Gen, at `<address>simple?view=gen`, is a quiet page the operator's [report](progress-reports.md#what-a-report-is) composes, in place of the cards and the Steps panel, so a person who has not watched the run reads it in seconds.
 
-It is a view of the Simple page, drawn by its server and updated as it is, so the header, the run's state, the requests and Pause and Stop… are the same. With the flag off, for a run with no operator, and on a page `looprail render` wrote, there is no Gen entry, and the Gen address sends the browser to the Simple page. [Turning it on](progress-reports.md#turning-it-on) says how.
+It is a view of the Simple page, drawn by its server and updated as it is, so the header, the run's state, the requests and Pause and Stop… are the same. With the flag off, and for a run with no operator, there is no Gen entry, and the Gen address sends the browser to the Simple page. [Turning it on](progress-reports.md#turning-it-on) says how.
 
 Under the header, top to bottom, and nothing else:
 

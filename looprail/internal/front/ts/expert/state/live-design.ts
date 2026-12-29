@@ -96,7 +96,7 @@ namespace looprail.design {
   const { el, frag } = looprail.dom;
   const VIEW = 'overview';
   // The ids the page's own elements take, which no step may: pageIDs in
-  // render/model.go without the icons, which a Go test keeps the same.
+  // render/ids_test.go without the icons, which that test keeps the same.
   const TAKEN = [
     VIEW, 'prev', 'next', 'counter', 'picker', 'arrow', 'arrow-fail', 'arrow-hot',
     'runbar', 'requests', 'theme-open', 'theme-dialog', 'thm-title', 'thm-mode', 'thm-mode-hint', 'thm-style', 'thm-vision', 'thm-vision-hint',
