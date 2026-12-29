@@ -23,12 +23,3 @@ func loadFixture(t *testing.T, name string) *spec.File {
 	}
 	return f
 }
-
-func fixtureEntries(t *testing.T) []Entry {
-	t.Helper()
-	var entries []Entry
-	for _, name := range []string{"docs.toml", "fanout.toml", "ship.toml"} {
-		entries = append(entries, Entry{Path: filepath.Join(fixtures, name), File: loadFixture(t, name)})
-	}
-	return entries
-}

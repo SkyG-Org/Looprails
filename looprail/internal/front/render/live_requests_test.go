@@ -9,15 +9,12 @@ import (
 )
 
 // The live page carries the script and the styles that answer the run,
-// and the shell of its modals, and the static page carries none of them.
+// and the shell of its modals.
 func TestLiveRequestsAssets(t *testing.T) {
-	page, static := livePage(t), filePage(t)
+	page := livePage(t)
 	for name, want := range map[string]string{"live-requests.js": builtScript(t, "live-requests.js"), ".lrq-sheet": ".lrq-sheet {", "live-modal.js": builtScript(t, "live-modal.js"), ".lm-ov": ".lm-ov {"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the live page has no %s", name)
-		}
-		if strings.Contains(static, want) {
-			t.Errorf("the static page has %s", name)
 		}
 	}
 }

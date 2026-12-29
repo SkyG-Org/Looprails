@@ -64,7 +64,7 @@
 //   openName()     The data-el name of that modal, or '' when none is.
 //   other()        Whether a dialog that is not the shell's is open: a
 //                  visible [aria-modal="true"], such as the brief sheet,
-//                  In and out or the chooser.
+//                  or In and out.
 //   busy()         Whether a modal of the shell or another dialog is open.
 //   onFree(fn)     Calls fn() each time the page is free again after a
 //                  modal or a dialog was open, once an open or a close has

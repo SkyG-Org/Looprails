@@ -1,9 +1,8 @@
 // live-design.js draws the looprail of the live page from the run's design
 // event, before the page's other scripts start: the identity line and the
-// description in the header, and one view as
-// looprail render draws a file, with its overview, the outline of its
-// steps, the detail, Setup, a card for each step and the step data. The
-// page's scripts read them as they read a rendered page, and the Line view
+// description in the header, and one view, with its overview, the
+// outline of its steps, the detail, Setup, a card for each step and the
+// step data, which the page's scripts read, and the Line view
 // gets its steps straight from the design through looprail.design. What the design does not say, such as what a step
 // reads and writes, its scripts or its looprail's inputs, the page does not
 // show. Each brief the design names is read from content before the page
@@ -99,8 +98,8 @@ namespace looprail.design {
   // The ids the page's own elements take, which no step may: pageIDs in
   // render/model.go without the icons, which a Go test keeps the same.
   const TAKEN = [
-    'index', VIEW, 'prev', 'next', 'counter', 'picker', 'arrow', 'arrow-fail', 'arrow-hot',
-    'runbar', 'requests', 'theme-open', 'theme-dialog', 'thm-title', 'thm-mode', 'thm-mode-hint', 'thm-style', 'thm-vision', 'thm-vision-hint', 'lrpick',
+    VIEW, 'prev', 'next', 'counter', 'picker', 'arrow', 'arrow-fail', 'arrow-hot',
+    'runbar', 'requests', 'theme-open', 'theme-dialog', 'thm-title', 'thm-mode', 'thm-mode-hint', 'thm-style', 'thm-vision', 'thm-vision-hint',
     'lrq-title', 'lrq-panel', 'lrq-error', 'lrq-text', 'lrq-fix', 'lrc-title', 'lrc-sub', 'lrm-title', 'lrm-sub', 'lio-title', 'lop-box',
     'rout-title', 'runkill-title', 'runkill-words', 'signal-title', 'signal-words',
   ];
@@ -486,9 +485,9 @@ namespace looprail.design {
     const limits = d.limits || {};
     const th = (words: string) => el('th', null, words);
     const td = (cls: string, ...kids: Child[]) => el('td', { class: cls }, kids);
-    return el(
+    const box = el(
       'section',
-      { class: 'setup', dataset: { el: 'setup' }, attrs: { 'aria-label': 'How the looprail is set up to run' } },
+      { class: 'setup', attrs: { 'aria-label': 'How the looprail is set up to run' } },
       NL,
       el('h2', null, 'Setup'),
       NL,
@@ -575,6 +574,8 @@ namespace looprail.design {
       ),
       NL,
     );
+    box.dataset.el = 'setup';
+    return box;
   }
 
   function kindCounts(m: Drawn): Child[] {
@@ -645,6 +646,33 @@ namespace looprail.design {
     const n = m.order.length;
     const kbd = (k: string) => el('kbd', null, k);
     const btn = (cls: string) => ({ class: cls, type: 'button' as const });
+    const outlineNav = el(
+      'nav',
+      { class: 'outline js-only', attrs: { 'aria-label': 'Outline of the steps of ' + name } },
+      NL,
+      el(
+        'button',
+        { ...btn('btn panebtn js-only'), dataset: { pane: 'left' }, attrs: { 'aria-pressed': 'true', 'aria-label': 'Hide Steps' }, title: 'Hide Steps' },
+        looprail.dom.svg(
+          'svg',
+          { class: 'paneic', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+          looprail.dom.svg('rect', { x: '2', y: '3', width: '12', height: '10', rx: '1.5' }),
+          looprail.dom.svg('path', { d: 'M6 3v10' }),
+        ),
+      ),
+      NL,
+      el(
+        'div',
+        { class: 'filterbar' },
+        el('input', { type: 'search', class: 'filter', placeholder: 'Filter steps', attrs: { 'aria-label': 'Filter the steps by name, description or brief', autocomplete: 'off' } }),
+      ),
+      NL,
+      el('ul', { class: 'tree' }, NL, outline(m.top), NL),
+      NL,
+      el('p', { class: 'empty nomatch', hidden: true }, 'No step matches.'),
+      NL,
+    );
+    outlineNav.dataset.el = 'outline';
     return el(
       'div',
       { class: 'view', dataset: { view: VIEW, name } },
@@ -668,32 +696,7 @@ namespace looprail.design {
         'div',
         { class: 'app' },
         NL,
-        el(
-          'nav',
-          { class: 'outline js-only', dataset: { el: 'outline' }, attrs: { 'aria-label': 'Outline of the steps of ' + name } },
-          NL,
-          el(
-            'button',
-            { ...btn('btn panebtn js-only'), dataset: { pane: 'left' }, attrs: { 'aria-pressed': 'true', 'aria-label': 'Hide Steps' }, title: 'Hide Steps' },
-            looprail.dom.svg(
-              'svg',
-              { class: 'paneic', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
-              looprail.dom.svg('rect', { x: '2', y: '3', width: '12', height: '10', rx: '1.5' }),
-              looprail.dom.svg('path', { d: 'M6 3v10' }),
-            ),
-          ),
-          NL,
-          el(
-            'div',
-            { class: 'filterbar' },
-            el('input', { type: 'search', class: 'filter', placeholder: 'Filter steps', attrs: { 'aria-label': 'Filter the steps by name, description or brief', autocomplete: 'off' } }),
-          ),
-          NL,
-          el('ul', { class: 'tree' }, NL, outline(m.top), NL),
-          NL,
-          el('p', { class: 'empty nomatch', hidden: true }, 'No step matches.'),
-          NL,
-        ),
+        outlineNav,
         NL,
         el(
           'aside',

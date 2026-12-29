@@ -779,8 +779,7 @@ namespace looprail.stateView {
   }
 
   // The run is read once the page started: on the live page it is
-  // looprail.live, and on a page looprail render wrote looprail.stateFile,
-  // which live-state.js, carried after this file, finds.
+  // looprail.live, which live-state.js, carried after this file, finds.
   K.ready(() => {
     const src = S().source();
     if (!src) return;

@@ -2,9 +2,7 @@
 // answers the State view, the state chips of the Line and the State part
 // of In and out the same way, as looprail.state. It reads the
 // design event and the state views live.js keeps, and draws nothing on
-// the page itself: it hands the others the pieces they draw. On a page
-// looprail render wrote, state-file.js answers in place of live.js, with
-// the looprail's design and a run that changed none of its state.
+// the page itself: it hands the others the pieces they draw.
 //
 // A run that keeps a state is named by its key, the loop path of the run
 // as the state views name it: '' for the run itself, ticket@1[1]/ for the
@@ -15,9 +13,7 @@
 // the design is named by its page path, as ticket/checks/lint.
 //
 //   source()              What the State scripts read the run from: live.js
-//                         on the live page, state-file.js on a page
-//                         looprail render wrote, or null. Both satisfy
-//                         Source.
+//                         on the live page, or null.
 //   any()                 Whether the run, or a looprail it runs, declares
 //                         state. With none, every other piece shows
 //                         nothing.
@@ -37,9 +33,8 @@
 //                         values, or the defaults while no view came.
 //   itemLabel(raw, i)     The label of item i, from 0, whose value as JSON
 //                         is raw, as looprail.items names it on the live
-//                         page; item i+1 on a page looprail render wrote,
-//                         which carries no namer, so a value cut short
-//                         never shows.
+//                         page; item i+1 on a page that carries no namer,
+//                         so a value cut short never shows.
 //   tree()                The runs with state, as a tree: the run itself
 //                         when it declares state, then each run of a
 //                         looprail step under the run it ran in, nested as
@@ -148,9 +143,8 @@
 //   tracing()             The trace asked for, or null.
 //   onChange(fn)          Registers fn(view, fresh), called once per state
 //                         view that came or changed, as live.js's onState.
-//   here()                The id of the view the page shows: the live
-//                         page's one, or the looprail of a folder's page
-//                         looprail render wrote.
+//   here()                The id of the view the page shows, the live
+//                         page's one.
 //
 // The rules it reads the design, the views and the records by are
 // live-state-model.ts's, looprail.stateModel, which it reads as it loads.
@@ -185,9 +179,8 @@ namespace looprail.state {
   export type Change = looprail.stateModel.Change;
   export type History = looprail.stateModel.History;
 
-  // Source is the part of the run the State scripts read. looprail.live
-  // answers it on the live page, and looprail.stateFile, which stands in
-  // for the run, on a page looprail render wrote.
+  // Source is the part of the run the State scripts read, which
+  // looprail.live answers on the live page.
   export interface Source {
     design(): Design | null;
     states(): LooprailStateView[];
@@ -230,12 +223,11 @@ namespace looprail.state {
     touches: Touches;
   }
 
-  // source is the run, from live.js on the live page or state-file.js on
-  // a page looprail render wrote. A page carries one of them, never both,
-  // so which is a check at run time.
+  // source is the run, from live.js on the live page, or null on a page
+  // that carries no run.
   export function source(): Source | null {
-    const page: { live?: Source; stateFile?: Source } = looprail;
-    return page.live || page.stateFile || null;
+    const page: { live?: Source } = looprail;
+    return page.live || null;
   }
 
   const L = source();
@@ -343,8 +335,8 @@ namespace looprail.state {
   }
 
   export function itemLabel(raw: string | null, i: number): string {
-    // looprail.items is the live page's: a page looprail render wrote
-    // carries none, so it is a check at run time.
+    // looprail.items is the live page's, which a page without its scripts
+    // carries none of, so it is a check at run time.
     const page: looprail.Hooks = looprail;
     const M = page.items;
     return M && M.label ? M.label(raw, i) : 'item ' + (i + 1);

@@ -22,8 +22,8 @@ const (
 	eventsPath = "github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
-// fromRender is all the page may use of the old render's package: its
-// theming, its shared base sheet, and its version.
+// fromRender is all the page may use of render's package, which draws the
+// live pages: its theming, its shared base sheet, and its version.
 var fromRender = []string{"Tokens", "BaseStyle", "Sprite", "ThemeHead", "Favicon", "SharedScript", "Version"}
 
 // crossings are what a Go source uses of internal/front/render beyond
@@ -66,9 +66,9 @@ func crossings(name, src string) ([]string, error) {
 	return out, nil
 }
 
-// The package's own code uses of the old render only its theming and its
-// version, and never the run's design as its data.
-func TestThePageUsesOnlyTheThemingOfTheOldRender(t *testing.T) {
+// The package's own code uses of render only its theming and its version,
+// and never the run's design as its data.
+func TestThePageUsesOnlyTheThemingOfRender(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(pkgDir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestThePageUsesOnlyTheThemingOfTheOldRender(t *testing.T) {
 	}
 	// The check finds a use beyond them.
 	for _, src := range []string{
-		"package p\nimport \"" + renderPath + "\"\nvar _, _ = render.HTML, render.Tokens",
+		"package p\nimport \"" + renderPath + "\"\nvar _, _ = render.Value, render.Tokens",
 		"package p\nimport r \"" + renderPath + "\"\nvar _ = r.Live",
 		"package p\nimport \"" + designPath + "\"\nvar _ = design.Of",
 	} {
@@ -163,17 +163,17 @@ func TestTheSheetLeavesTheBaseToRender(t *testing.T) {
 	}
 }
 
-// oldSheets are the old render's page sheets, which the page writes its
-// own styles in place of.
+// oldSheets are the Expert page's sheets of render, which the page writes
+// its own styles in place of.
 var oldSheets = []string{"page.css", "line.css"}
 
 var styleBlock = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
 
-// The page carries no rule of the old render's page sheets but those the
+// The page carries no rule of the Expert page's sheets but those the
 // shared tokens hold too, and no script of the Expert page but
 // theme-head: no long line of one, other than a line of the shared
 // modules.
-func TestThePageCarriesNothingOfTheOldPage(t *testing.T) {
+func TestThePageCarriesNothingOfTheExpertPage(t *testing.T) {
 	page := string(filePage(t, filepath.Join(pkgDir, "testdata", "nested", "root.toml")))
 	carried := map[string]bool{}
 	for _, m := range styleBlock.FindAllStringSubmatch(page, -1) {
@@ -280,7 +280,7 @@ func TestThePageDefinesNoGlobalButTheRoot(t *testing.T) {
 }
 
 // The syntax colours, --syn-*, are the line map page's own: tokens.css
-// declares them, and no other sheet of the old render, no file of the
+// declares them, and no other sheet of render, no file of the
 // Simple page and no script of the Expert page, the Simple page or the
 // shared modules names one, so the run pages look as they did. The
 // files are found by walking those folders.

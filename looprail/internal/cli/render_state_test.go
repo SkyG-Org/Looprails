@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/linemap"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/std"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 )
@@ -107,24 +107,14 @@ run = ["echo {{ steps.part.outputs.left }}"]
 	return parent
 }
 
-var renderStateData = regexp.MustCompile(`<script type="application/json" class="statedata">(.*?)</script>`)
-
-// The page render draws carries the state part of the design event the
-// --std protocol sends for the same file: the same state, the same
-// entries each step references, and the same state and outputs from state
-// of the looprail a step runs.
+// The page render draws carries the [state] of the looprail and of the
+// one it runs, as the design event the --std protocol sends for the same
+// file holds it: the same entries with their defaults. Each entry says
+// which steps read it, read the state file and take an output from it.
 func TestRenderCarriesTheStateTheDesignEventSends(t *testing.T) {
 	t.Parallel()
 	parent := writeRenderStateLooprail(t)
-	page := renderPage(t, parent)
-	m := renderStateData.FindStringSubmatch(page)
-	if m == nil {
-		t.Fatal("the page carries no state data")
-	}
-	var got map[string]any
-	if err := json.Unmarshal([]byte(m[1]), &got); err != nil {
-		t.Fatal(err)
-	}
+	d := lineMapOf(t, renderPage(t, parent))
 
 	f, v := catalog.Load(parent, ".")
 	if !v.Valid {
@@ -141,49 +131,70 @@ func TestRenderCarriesTheStateTheDesignEventSends(t *testing.T) {
 	if sent["event"] != "design" {
 		t.Fatalf("Begin sent %s", line.String())
 	}
-
-	for _, k := range []string{"looprail", "path", "state"} {
-		if !reflect.DeepEqual(got[k], sent[k]) {
-			t.Errorf("%s: the page has %v, the design %v", k, got[k], sent[k])
+	entries := func(state []linemap.StateDef) []any {
+		var out []any
+		for _, e := range state {
+			out = append(out, []any{e.Name, e.Default})
 		}
+		return out
 	}
-	steps, sentSteps := got["steps"].([]any), sent["steps"].([]any)
-	if len(steps) != len(sentSteps) {
-		t.Fatalf("the page has %d steps, the design %d", len(steps), len(sentSteps))
-	}
-	for i, s := range steps {
-		ps, ds := s.(map[string]any), sentSteps[i].(map[string]any)
-		for _, k := range []string{"step", "state", "state_file", "takes", "runs"} {
-			if !reflect.DeepEqual(ps[k], ds[k]) {
-				t.Errorf("%v.%s: the page has %v, the design %v", ds["step"], k, ps[k], ds[k])
-			}
+	sentEntries := func(state []any) []any {
+		var out []any
+		for _, e := range state {
+			m := e.(map[string]any)
+			out = append(out, []any{m["name"], m["default"]})
 		}
+		return out
 	}
 
-	state := sent["state"].([]any)
-	if len(state) != 4 || state[0].(map[string]any)["default"] != "quick" || state[3].(map[string]any)["default"] != 0.5 {
-		t.Errorf("the design's state is %v", state)
+	ship := d.Files[d.Root]
+	if got, want := entries(ship.State), sentEntries(sent["state"].([]any)); !reflect.DeepEqual(got, want) {
+		t.Errorf("ship's state: the page has %v, the design %v", got, want)
 	}
-	runs := sentSteps[1].(map[string]any)["runs"].(map[string]any)
-	if len(runs["state"].([]any)) != 2 || !reflect.DeepEqual(runs["state_outputs"], map[string]any{"left": "errors"}) {
+	part := stepNamed(t, ship, "part")
+	child := childOf(t, d, part)
+	runs := sent["steps"].([]any)[1].(map[string]any)["runs"].(map[string]any)
+	if got, want := entries(child.State), sentEntries(runs["state"].([]any)); !reflect.DeepEqual(got, want) {
+		t.Errorf("fix-part's state: the page has %v, the design %v", got, want)
+	}
+	if !reflect.DeepEqual(runs["state_outputs"], map[string]any{"left": "errors"}) {
 		t.Errorf("part runs %v", runs)
 	}
-	for _, want := range []string{`data-path="part/clean"`, `href="#overview~state" data-to="state"`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page has no %s", want)
+
+	byName := func(state []linemap.StateDef) map[string]linemap.StateDef {
+		m := map[string]linemap.StateDef{}
+		for _, e := range state {
+			m[e.Name] = e
 		}
+		return m
+	}
+	if mode := byName(ship.State)["mode"]; fmt.Sprint(mode.ReadBy) != "[plan]" {
+		t.Errorf("mode is read by %v, want plan", mode.ReadBy)
+	}
+	fix := byName(child.State)
+	if fmt.Sprint(fix["tries"].ReadBy) != "[fix]" || fmt.Sprint(fix["errors"].FileReadBy) != "[clean]" || fmt.Sprint(fix["errors"].Outputs) != "[left]" {
+		t.Errorf("fix-part's state is %+v", child.State)
+	}
+	if !stepNamed(t, child, "clean").ReadsStateFile {
+		t.Error("clean does not read the state file")
+	}
+	if out := part.Outputs; len(out) != 1 || out[0].Name != "left" || fmt.Sprint(out[0].ReadBy) != "[report]" {
+		t.Errorf("part hands back %+v, which report should read", out)
 	}
 }
 
-// A looprail that keeps no state, running one that keeps none, renders as
-// it did before render drew state.
+// A looprail that keeps no state, running one that keeps none, shows none.
 func TestRenderOfALooprailWithNoStateShowsNone(t *testing.T) {
 	t.Parallel()
-	page := renderPage(t, writeRenderLooprail(t))
-	markup := regexp.MustCompile(`(?s)<script>.*?</script>|<style>.*?</style>`).ReplaceAllString(page, "")
-	for _, gone := range []string{"statedata", `data-to="state"`, "data-path=", "looprail.stateFile"} {
-		if strings.Contains(markup, gone) || gone == "looprail.stateFile" && strings.Contains(page, gone) {
-			t.Errorf("the page of a looprail with no state holds %s", gone)
+	d := lineMapOf(t, renderPage(t, writeRenderLooprail(t)))
+	for _, f := range d.Files {
+		if len(f.State) != 0 {
+			t.Errorf("%s keeps no state, and the page gives it %+v", f.Name, f.State)
+		}
+		for _, s := range f.Steps {
+			if s.ReadsStateFile || len(s.StateUpdate) != 0 {
+				t.Errorf("%s.%s touches a state it has not", f.Name, s.Name)
+			}
 		}
 	}
 }

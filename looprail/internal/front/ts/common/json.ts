@@ -17,8 +17,8 @@
 // is named by an id its caller gives: what a reader opened, revealed or
 // showed more of is kept by that id and the node's path, so it holds when
 // a caller redraws the value from scratch. render/json.go draws the same
-// markup on the server, for the Simple page and a page looprail render
-// wrote, and json.cases.json holds the two to the same cases.
+// markup on the server, for the Simple page, and json.cases.json holds
+// the two to the same cases.
 //
 // value is the one value component of every page: a value gets a line of
 // at most LINE characters, a list as "N items: first, second, …" and

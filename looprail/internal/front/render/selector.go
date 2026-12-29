@@ -2,8 +2,9 @@ package render
 
 import (
 	"bytes"
-	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 	"strconv"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
 )
 
 // runViews is the label of the selector on a run's two pages, the same on
@@ -11,7 +12,7 @@ import (
 const runViews = "Views of the run"
 
 // Selector is the one selector of a page's views, in the title row of the
-// run's two pages and in the header of a page looprail render wrote: Gen,
+// run's two pages: Gen,
 // for a run with an operator, Simple, when there is a Simple page, then
 // Expert, which shows the Line, Setup and,
 // for a looprail that keeps state, State with the count of its changes.
@@ -25,8 +26,9 @@ type Selector struct {
 	// none.
 	Simple string
 	// Expert is the address of the Expert page the other entries lead to,
-	// empty when they are views of the page itself, as on a page looprail
-	// render wrote, whose selector shows only once its script runs.
+	// empty when they are views of the page itself, as on the live page no
+	// server serves beside the Simple page, whose selector shows only once
+	// its script runs.
 	Expert string
 	// View is the id of the view the entries name, as #<view>~setup.
 	View string
@@ -66,9 +68,4 @@ func (d *doc) LiveSelector() Selector {
 		s.Expert = "expert"
 	}
 	return s
-}
-
-// Selector is the selector of the view v, on a page looprail render wrote.
-func (v *view) Selector() Selector {
-	return Selector{View: v.ID, Label: "Views of " + v.Root.Name, State: v.State != nil}
 }

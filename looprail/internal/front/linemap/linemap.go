@@ -1,17 +1,15 @@
-// Package linemap draws the new looprail render: a looprail's definition,
-// and every looprail it runs, as a metro line map on one self-contained,
-// offline HTML page. looprail render writes it while the feature flag
-// enable_new_render is on, in place of the page of internal/front/render.
+// Package linemap draws the page looprail render writes: a looprail's
+// definition, and every looprail it runs, as a metro line map on one
+// self-contained, offline HTML page, for a file or a folder.
 //
 // The page shows the definition only, never a run. It may import spec,
-// spec/tmpl and packfs, and of internal/front/render only the theming
-// accessors: Tokens, Sprite, ThemeHead, Favicon, SharedScript for the
-// common/ modules, and Version. Its tests may use
-// internal/front/render/browsertest. Nothing else of the old render's
-// templates, page model, layout, scripts or styles is used here.
+// spec/tmpl and packfs, and of internal/front/render, which draws the live
+// pages, only the theming accessors: Tokens, Sprite, ThemeHead, Favicon,
+// SharedScript for the common/ modules, and Version. Its tests may use
+// internal/front/render/browsertest. Nothing else of render's templates,
+// scripts or styles is used here.
 //
-// The <body> of every page it writes carries data-render="linemap", which
-// the old render's never does.
+// The <body> of every page it writes carries data-render="linemap".
 //
 // The page is drawn from one JSON value, the definition document, which Go
 // builds from the loaded file and every looprail it runs, so the page

@@ -230,7 +230,7 @@ func TestEveryElementHasAPaneOrAnExemption(t *testing.T) {
 
 func TestTheAssetsNameTheElementsTheyDraw(t *testing.T) {
 	web := webElements(t, pageSources)
-	for _, want := range []string{"run-bar", "line", "rows", "trail", "failure", "theme", "chooser", "controls"} {
+	for _, want := range []string{"run-bar", "line", "rows", "trail", "failure", "theme", "controls"} {
 		if !slices.Contains(web, want) {
 			t.Errorf("the page's assets name no data-el=%q: %v", want, web)
 		}

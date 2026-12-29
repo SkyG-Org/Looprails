@@ -196,12 +196,6 @@ reason = "It switches between the Simple page run --web serves beside this one, 
 mcp_exempt = "The Simple page is a second view of the same run; a client that wants a summary makes it from the same answers."
 
 [[exempt]]
-web = "chooser"
-what = "the chooser of looprails"
-reason = "It picks a looprail on the page of a folder of looprail files, which shows no run; the TUI shows one run."
-mcp = "start_looprail"
-
-[[exempt]]
 web = "state-view"
 what = "the State view"
 reason = "The TUI shows no state yet: the runs that keep a state, their entries, values and histories are the page's alone for now."

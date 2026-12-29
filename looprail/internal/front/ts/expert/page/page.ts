@@ -91,7 +91,6 @@ namespace looprail.page {
     // must is the element the template always puts there.
     const must = (sel: string, root?: ParentNode | null): HTMLElement => $(sel, root)!;
 
-    const index = document.getElementById('index');
     const line = looprail.pageLine.line;
     let mode = 'line';
     // depth is how many history entries the detail is past the line it was
@@ -99,8 +98,8 @@ namespace looprail.page {
     // there rather than add an entry; 0 when it was not opened from the line.
     let depth = 0;
     let routed = false;
-    // The titles, and the selectors of the views a page looprail render
-    // wrote holds one of per view, which show for their view alone.
+    // The titles, and the selectors of the views a page holds one of per
+    // view, which show for their view alone.
     const titles = $$('.top .title, .top > .pageswitch[data-view]');
     const narrow = window.matchMedia('(max-width: 899px)');
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -168,7 +167,7 @@ namespace looprail.page {
         owner.set(c.id, v);
       });
     });
-    const only = views.size === 1 && !index ? (views.values().next().value ?? null) : null;
+    const only = views.size === 1 ? (views.values().next().value ?? null) : null;
 
     function makeView(el: HTMLElement): View {
       const id = el.dataset.view ?? '';
@@ -225,7 +224,6 @@ namespace looprail.page {
       views.forEach((o) => {
         o.el.hidden = o !== v;
       });
-      if (index) index.hidden = !!v;
       const key = v ? v.id : 'index';
       titles.forEach((t) => {
         t.hidden = t.dataset.view !== key;
@@ -246,7 +244,7 @@ namespace looprail.page {
     // page, whose header's Ask Operator control opens it; State for a run
     // or a looprail that keeps state, as looprail.state.any says on a live
     // page before the selector's State arrives, else as the selector of v
-    // on a page looprail render wrote says.
+    // says.
     function offers(v: View, mode: string): boolean {
       const page: looprail.Hooks = looprail;
       if (mode === 'operator') return !!page.live;
@@ -335,10 +333,10 @@ namespace looprail.page {
       if (id) reveal(v, id, user ? motion() : 'auto');
     }
 
-    // markSelector makes the entry of the mode current in the selectors of
-    // a page looprail render wrote: Expert for the Line and a step's
-    // detail, Setup and State for theirs. A live page's selector is in its
-    // title row, which live-header.js marks.
+    // markSelector makes the entry of the mode current in a selector of the
+    // views in the header: Expert for the Line and a step's detail, Setup
+    // and State for theirs. A live page's selector is in its title row,
+    // which live-header.js marks.
     function markSelector(): void {
       const to = mode === 'line' || mode === 'detail' ? 'expert' : mode;
       $$('.top > .pageswitch a[data-to]').forEach((a) => {

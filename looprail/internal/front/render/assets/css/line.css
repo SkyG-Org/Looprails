@@ -3,7 +3,7 @@
 .railhost { display: none; min-height: 0 }
 .js body[data-rail="on"] { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden }
 body[data-rail="on"] > .railhost { display: block; flex: 1 1 auto; min-height: 0 }
-body[data-rail="on"] > .view, body[data-rail="on"] > .foot, body[data-rail="on"] > .index { display: none !important }
+body[data-rail="on"] > .view, body[data-rail="on"] > .foot { display: none !important }
 body[data-rail="on"] > .top { position: relative; flex: none }
 body[data-rail="on"] > .build-version { flex: none }
 

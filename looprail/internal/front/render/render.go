@@ -1,5 +1,8 @@
-// Package render draws a self-contained Line, Detail and Setup page for a file,
-// a folder of looprails, or a live run.
+// Package render draws the Expert page of a live run, the page run --web
+// and runs status --web serve, with its Line, Detail, Setup and State, and
+// holds the theming, the shared scripts and the value drawing the other
+// pages build on: the Simple page, the line map of looprail render, the
+// MCP app and the site.
 //
 // The page's CSP allows no external host, so a library the page uses is
 // vendored, unmodified, in assets/vendor/, with its licence; its README
@@ -9,26 +12,16 @@
 //
 // Every page draws a value through the one value component, json.ts's
 // value; Value, in value.go, draws the same markup on the server, for the
-// Simple page and a page looprail render wrote. ts/README.md says who draws
-// with which.
+// Simple page. ts/README.md says who draws with which.
 package render
 
 import (
 	"bytes"
 	"fmt"
-	"github.com/SkyG-Org/Looprail/looprail/internal/htmlsafe"
-	"slices"
-
-	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 )
 
 // Version is set once at startup by the executable.
 var Version = "dev"
-
-// HTML renders f, whose looprail steps must already be loaded.
-func HTML(f *spec.File) ([]byte, error) {
-	return execute(newDoc(f))
-}
 
 // Live renders the page of a live run: the run bar and the requests, and
 // no looprail. With updateURL, the version links "update available" to it. Its scripts draw the looprail from the run's design event,
@@ -51,28 +44,12 @@ func LiveServed(updateURL string) ([]byte, error) {
 	return execute(d)
 }
 
-// Folder renders the files of the folder at path as one page. A looprail
-// step's path is relative to base, as it was when the files loaded.
-func Folder(path, base string, entries []Entry) ([]byte, error) {
-	return execute(newFolderDoc(path, base, entries))
-}
-
 func execute(d *doc) ([]byte, error) {
-	prepare(d)
+	d.Version = Version
 	var b bytes.Buffer
-	b.Grow(len(d.CSS) + len(d.JS) + len(d.ThemeJS) + len(d.LiveCSS) + len(d.LiveJS) + len(d.StateCSS) + len(d.StateJS) + 64<<10)
+	b.Grow(len(d.CSS) + len(d.JS) + len(d.ThemeJS) + len(d.LiveCSS) + len(d.LiveJS) + 64<<10)
 	if err := renderPage(&b, d); err != nil {
 		return nil, fmt.Errorf("render: page.html.tmpl: %w", err)
 	}
 	return b.Bytes(), nil
-}
-
-// prepare gives d what every page carries: the version, and the state's
-// assets on a page looprail render wrote of a looprail that keeps state.
-func prepare(d *doc) {
-	d.Version = Version
-	a := pageAssets()
-	if !d.Live && slices.ContainsFunc(d.Views, func(v *view) bool { return v.State != nil }) {
-		d.StateCSS, d.StateJS = htmlsafe.CSS(a.StateCSS), htmlsafe.JS(a.StateJS)
-	}
 }
