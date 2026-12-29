@@ -102,7 +102,7 @@ jobs:
           LOOPRAIL_PYTHON_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          out=$(nix build --impure --no-link --print-out-paths --expr '
+          archives=$(nix build --impure --no-link --print-out-paths --expr '
             let
               flake = builtins.getFlake ("git+file://" + toString ./.);
               system = builtins.currentSystem;
@@ -117,10 +117,10 @@ jobs:
               release = true;
             }
           ')
-          export out
+          export archives
           nix develop --command bash -c 'set -euo pipefail
           mkdir -p dist
-          cp "$out"/*.whl "$out"/*.tar.gz dist/
+          cp "$archives"/*.whl "$archives"/*.tar.gz dist/
           cd dist
           sha256sum ./*.whl ./*.tar.gz > SHA256SUMS-python
           sha256sum -c SHA256SUMS-python'
