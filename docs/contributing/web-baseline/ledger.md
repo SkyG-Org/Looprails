@@ -1,6 +1,14 @@
 # The web check's assertion ledger
 
-`ledger.tsv` lists every assertion group `looprail-dev check web` runs on main at `8ff632fa`, one per row, with the command that runs it alone and what its failure prints. `nix/dev/web_ledger.py` writes it from the [samples](README.md), the probe's samples, the one-tab run and the test sources. It claims no parity between two tests and removes nothing: it says where two tests hold the same thing, so a review can decide.
+`ledger.tsv` lists every assertion group `looprail-dev check web` runs, one per row, with the command that runs it alone and what its failure prints. `nix/dev/web_ledger.py` writes it from the [samples](README.md), the probe's samples, the one-tab run and the test sources. They come from two revisions:
+
+| Source | Revision | Tree |
+| --- | --- | --- |
+| `data/samples/`: the tests each run ran, and their times | Main at `8ff632fa` | Changed by the trace, `TestBrowserFloor` and the scripts, as [the report](report.md) says; the files do not record it |
+| `data/probe/` and `data/one-tab.json`: the storage and the one-tab run of `isolation` | `cae19a31` | Clean, as each file records |
+| The test sources | The checkout `web_ledger.py` runs in | – |
+
+The web check ran the same 353 Go tests at both revisions, and at `cae19a31` also `TestEachRowIsDrawnInOneTab`, which skips unless its variable is set. It claims no parity between two tests and removes nothing: it says where two tests hold the same thing, so a review can decide.
 
 ## Its rows
 
@@ -112,9 +120,13 @@ The ledger flags 105 rows where one check runs in jsdom and in Chromium. It does
 
 [What a page leaves the next](report.md#what-a-page-leaves-the-next) measured three things. Storage leaks between the tabs of one context, and history between the loads of one tab. Focus, `:modal`, scrolling and the colour scheme leak through neither.
 
-`isolation` applies that to each Chromium case from two sources. One is its code: the Go test and its package's helpers it calls, and the check scripts it loads, comments left out. The other is what the trace's probe saw its loads do with storage in the [probe's samples](report.md#what-measuring-costs): the keys they read before they set them, the keys they set and left, and the page's origin.
+`isolation` applies that to each Chromium case from two sources. One is its code: the Go test and its package's helpers it calls, the check scripts it loads, comments left out, and, for history alone, the funcs and methods of the module's other packages its code reaches, such as `browsertest`'s. The other is what the trace's probe saw its loads do with storage in the [probe's samples](report.md#what-measuring-costs): the keys they read before they set them, the keys they set and left, and the page's origin.
 
-Storage is shared only within an origin, and only within one package's test binary, which runs a Chromium of its own. Every `file://` page shares one origin. A page a test serves has a port of its own server, so its origin is that test's alone. So the column compares a case's keys only with those of the cases of its package on its origin.
+A func is found by its package's name. A method, called on a value such as one another package's func returned, is found by its name alone, in every package of the module the test's imports reach; a method of the same name in another of them is read too.
+
+Storage is shared only within an origin, and only within one package's test binary, which runs a Chromium of its own. Every `file://` page shares one origin. A page a test serves has a port of its own server, so its origin is that test's alone. So the column compares a case's keys only with those of the cases of its package on its origin, and each storage finding names that origin, such as `on the file:// pages of ./internal/front/render`.
+
+A leaver that opens a context of its own keeps its keys there, wherever a later wave puts the other cases, so its readers' rows name it but take no class from it. Any other leaver is `leaves storage`, and each of its readers `reads storage`: nothing clears that key today, and clearing storage after the leaver or before the reader keeps it from the reader.
 
 | `isolation` | It needs | Found by | Go tests | Check scripts | Visual rows | Replay groups |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -122,17 +134,17 @@ Storage is shared only within an origin, and only within one package's test bina
 | `own tab` | No tab but its own: it reads `history.length`, or goes back or forward | `history.length`, a call of `history.back`, `.forward` or `.go`, or chromedp's `NavigateBack` or `NavigateForward` | 2 | 2 | 0 | 0 |
 | `not probed` | Unknown: no probed load ran it | No load in the probe's samples | 1 | 2 | 0 | 2 |
 | `leaves storage` | Storage cleared after it, or no case it names after it: it leaves a key they read | The probe | 2 | 2 | 0 | 0 |
-| `reads storage` | Storage cleared before it, or no case it names before it: it reads a key they leave | The probe | 26 | 26 | 0 | 3 |
-| `shares a page` | Nothing: it may share a tab or a context, storage left as it is, with any case | It reads no key another case leaves, leaves none another reads, and needs no tab of its own | 13 | 15 | 75 | 0 |
+| `reads storage` | Storage cleared before it, or after each case it names, or none of them before it: it reads a key they leave, outside a context of their own | The probe | 25 | 25 | 0 | 3 |
+| `shares a page` | Nothing: it may share a tab or a context, storage left as it is, with any case | It reads no key another case leaves outside a context of its own, leaves none another reads, and needs no tab of its own | 14 | 16 | 75 | 0 |
 | `as each test that loads it` | What the test that loads the helper needs; no helper adds a need | – | – | 8 | – | – |
 | `no Chromium page` | No Chromium page: it runs in Go, Node or jsdom | The engine | 306 | 27 | 31 | – |
 
-The 26 component suites and 53 page-module units run in Node or jsdom, so they are `no Chromium page` too. A row's `isolation` quotes each finding: the code and the file it is in, each key, and the cases on the other side of it. A check script's storage findings are those of the tests that load it.
+The 26 component suites and 53 page-module units run in Node or jsdom, so they are `no Chromium page` too. A row's `isolation` quotes each finding: the code and the file it is in, each key, its origin, and the cases on the other side of it. A check script's storage findings are those of the tests that load it.
 
 - Every Expert, Simple and status page sets `looprail-mode` as it loads, but no case reads it before it sets it, so it keeps no case apart.
 - Nearly every page reads `looprail-theme`. Only `TestTheThemeDialogPostsTheLook` leaves it, on a page it serves, so no other case sees it.
-- 23 of the Expert page's tests read the trail's and the notes' keys. `TestLiveFlat`, `TestLiveLineLanes`, `TestLiveNotes` and `TestLivePanel` leave those keys.
-- `TestPressingAStopInThePage` and `TestTheGenViewAtAPhonesWidthInEachTheme` read the key of the operator's last answer, which `TestTheOperatorsControl` leaves. `TestThePagesInTheBrowser` reads a sessionStorage key its own loads leave, which only a later load of the same tab would see.
+- 24 of the Expert page's other tests read the trail's and the notes' keys. `TestLiveFlat`, `TestLiveNotes` and `TestLivePanel` leave them in contexts of their own, which keeps no case apart. `TestLiveLineLanes`, `leaves storage`, leaves `looprail-trail-collapsed` outside a context of its own, so 23 of the 24 are `reads storage` and name it alone. The 24th, `TestLiveStateView`, is `own tab`, and its row names the same read.
+- `TestPressingAStopInThePage` and `TestTheGenViewAtAPhonesWidthInEachTheme` `reads storage`: the key of the operator's last answer, which `TestTheOperatorsControl`, `leaves storage`, leaves. `TestThePagesInTheBrowser` reads a sessionStorage key its own loads leave, which keeps it from no other case.
 - `TestLiveFlat`, `TestLiveNotes` and `TestLivePanel` need a context of their own, to see storage across a reload. `TestLiveStateView` and `TestLooprailPicker` need a tab of their own.
 - `TestSimpleComponents` and the `updates` and `chips` groups open Chromium pages only when replayed, which the web check does not do, so they are `not probed`.
 
@@ -141,11 +153,13 @@ Visual row T1 reads `history.length`, against its own start. `TestEachRowIsDrawn
 - With that file, the script lets a history finding in `rows.ts` ask for no tab of its own: in a row, when that row passed; in the whole script and `TestEachRowIsDrawn`, when the test passed.
 - Without the file, or with a row that failed, the finding asks for a tab of its own again.
 
+`essential` reads words in a doc comment, and `isolation` reads calls in code, so the two can differ. Of the 16 Chromium rows whose `essential` names history and whose `isolation` asks for no tab, each says so: "no code read for it reads `history.length` or goes back or forward, though its doc comment names history". `TestTheShell`'s comment, for one, names the history to say that `TestShellComponents` checks it.
+
 What the column cannot tell:
 
 - The probe sees `getItem` and `setItem`. It does not see storage read or set by property, `key()` or `length`, cookies, IndexedDB, or a write before a reload within one load.
 - A case's keys are those of the three samples. A key read only on a path they did not take is not seen.
-- The code is read by names. History reached through a helper of another package is not found.
+- The code is read by names. A func passed or kept as a value and called through it is not followed, and the pages' own scripts are not read. Their one history call is the Expert page's `back` in `ts/expert/page/page.ts`, which goes back over the entries the page pushed itself, so a case that reaches it needs no tab of its own for it.
 - A wave that serves `file://` pages from one server, or merges packages, changes the origins and binaries the column compares within.
 
 ## What only a browser holds

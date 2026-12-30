@@ -835,9 +835,10 @@ def "test the archive rules refuse a bad platform wheel" [] {
 }
 
 # The web ledger's isolation scan asks for a tab of its own on a history
-# call, not on a file named history.go or a comment, and says a case reads
-# or leaves storage only when another case of its package, on its origin,
-# leaves or reads the key. web_ledger_test.py holds the cases.
+# call, not on a file named history.go or a comment. It says a case leaves
+# storage when another case of its package, on its origin, reads the key,
+# and that reader reads storage, unless the leaver opens a context of its
+# own. web_ledger_test.py holds the cases.
 def "test the web ledger isolation scan reads code, not names" [] {
   let py = python-tool python3
   let tests = $looprail_dev | path join .. web_ledger_test.py

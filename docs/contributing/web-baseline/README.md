@@ -7,11 +7,11 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | [report.md](report.md) | The results: the whole check, each run of `checks.web`, the critical path, the browser floor and what stays unmeasured |
 | [ledger.md](ledger.md) | What the columns of `ledger.tsv` mean, and the missing controls and overlaps it flags |
 | `ledger.tsv` | One row per Go test, component suite, page-module unit test, check script, visual row and replay group |
-| `data/samples/<id>.json` | One sample each: the scope's CPU and memory, every go call, the go test events and the browser and Node trace |
+| `data/samples/<id>.json` | One sample each: the scope's CPU and memory, every go call, the go test events and the browser and Node trace. These predate `tree`, below, so they do not record their revision |
 | `data/summary.json` | The distributions `web_baseline.py summary` computes from the samples |
-| `data/probe/<id>.json`, `data/probe.json` | Three two-CPU warm samples taken with the storage probe, and their distributions: what each load read and left in storage, and what the stand-in, the converter, the trace and the probe cost |
-| `data/probe-cost.json` | What `TestProbeCost` measured the probe's calls cost, each over a thousand in a row |
-| `data/one-tab.json` | Whether `TestEachRowIsDrawnInOneTab`, and each of its rows, passed with every load in one tab |
+| `data/probe/<id>.json`, `data/probe.json` | Three two-CPU warm samples taken with the storage probe, and their distributions: what each load read and left in storage, and what the stand-in, the converter, the trace and the probe cost. Each sample's `tree` is its revision, whether its tree held changes, and when it started |
+| `data/probe-cost.json` | What `TestProbeCost` measured the probe's calls cost, each over a thousand in a row, and its `tree` |
+| `data/one-tab.json` | Whether `TestEachRowIsDrawnInOneTab`, and each of its rows, passed with every load in one tab, and the revision and tree it ran |
 | `data/floor-<profile>.json` | Each round of `TestBrowserFloor` |
 | `data/ci-web.json` | The `check web` jobs of the last main-checks runs on main: their revision, runner, step times and test lines |
 
@@ -59,10 +59,11 @@ python3 nix/dev/web_baseline.py floor pinned-2cpu .tmp/web-baseline/floor-pinned
 python3 nix/dev/web_baseline.py publish .tmp/web-baseline docs/contributing/web-baseline/data/samples
 python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/samples > docs/contributing/web-baseline/data/summary.json
 for i in 1 2 3; do python3 nix/dev/web_baseline.py sample pinned-2cpu warm .tmp/web-baseline-probe --probe; done
+python3 nix/dev/web_baseline.py probe-cost pinned-2cpu .tmp/probe-cost.json
+python3 nix/dev/web_baseline.py one-tab pinned-2cpu .tmp/one-tab.json
 python3 nix/dev/web_baseline.py publish .tmp/web-baseline-probe docs/contributing/web-baseline/data/probe
 python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/probe > docs/contributing/web-baseline/data/probe.json
-python3 nix/dev/web_baseline.py probe-cost pinned-2cpu docs/contributing/web-baseline/data/probe-cost.json
-python3 nix/dev/web_baseline.py one-tab pinned-2cpu docs/contributing/web-baseline/data/one-tab.json
+cp .tmp/probe-cost.json .tmp/one-tab.json docs/contributing/web-baseline/data/
 python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/contributing/web-baseline/ledger.tsv \
   docs/contributing/web-baseline/data/probe docs/contributing/web-baseline/data/one-tab.json
 ```
@@ -78,6 +79,7 @@ python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/c
 - `analyse` times test2json, the converter `go test -json` runs within the call, alone on the text of each call's events.
 - `inner` runs the check inside the scope, then reads the scope's `cpu.stat` and `memory.peak` before it exits.
 - A sampler outside the scope reads the scope's processes every quarter second: their count by kind, by their command line, and the sum of their resident memory.
+- `publish` keeps in each sample, as `tree`, the revision and the tree's changes `sample` recorded as it started. `dirty` is true when `git status` lists a change to a tracked file; untracked files do not count. A sample to check against a commit needs a clean tree, so write each output outside the tree, such as in `.tmp/`, before you copy it in.
 - `analyse` counts each go call's spans from the command's start. A package's first `start` event is when its test binary began, so the time before it is compiling and linking.
 
 ## Reading the numbers
