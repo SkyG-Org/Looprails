@@ -1,0 +1,588 @@
+"""The web check's assertion ledger: one row per Go test the web check runs,
+per component suite, per page-module unit test, per browser check script,
+per visual row id of the line map and per replay group, each with the
+command that runs it, its engine, what a failure prints and the run of
+checks.web that pays for it. docs/contributing/web-baseline/ledger.md says
+what the columns mean.
+
+    web_ledger.py SAMPLES OUT
+        SAMPLES holds published samples of web_baseline.py; the pinned-2cpu
+        warm ones give the tests each run ran and their median times. Writes
+        the ledger to OUT as tab-separated values.
+"""
+
+from __future__ import annotations
+
+import csv
+import glob
+import json
+import re
+import statistics
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+GO = ROOT / "looprail"
+FRONT = GO / "internal/front"
+MODULE = "github.com/SkyG-Org/Looprail/looprail/"
+
+COLUMNS = [
+    "id",
+    "layer",
+    "file",
+    "runnable",
+    "web_run",
+    "engine",
+    "fixtures",
+    "widths",
+    "themes",
+    "checks",
+    "owner",
+    "essential",
+    "fault_symptom",
+    "control",
+    "overlap",
+    "median_s_2cpu",
+]
+
+ESSENTIAL = [
+    ("focus", r"\bfocus"),
+    ("native dialog", r"\b(dialog|:modal|showModal)\b"),
+    ("scroll", r"\bscroll"),
+    ("theme/CSS", r"\b(theme|colour|contrast|css|style)\b"),
+    ("layout", r"\b(fit|overflow|width|wider|layout|geometry|measure)"),
+    ("history", r"\b(history|Back|Forward|reload|popstate)\b"),
+    ("bubbling", r"\bbubbl"),
+    ("node identity", r"\b(identity|replac\w+ only|same node|node replacement)\b"),
+    ("script order", r"\b(order of the scripts|load in their order|script order|live order)\b"),
+]
+
+FAULTS = {
+    "real browser": "the check's data-failure text as `browser: <url>: <text>`, or "
+    "`context deadline exceeded` when the page never reports",
+    "DOM binding": "`node --test <files>: exit status 1` with the failing case's assertion",
+    "transition": "`node --test` names the failing *.test.ts case and its assertion",
+    "emitted markup": "`t.Errorf`/`t.Fatalf` quoting the markup that differs",
+    "selector": "`t.Errorf` naming the id, class or data- attribute that is missing",
+    "Go contract": "`t.Errorf`/`t.Fatalf` in the test's file naming the broken rule",
+}
+
+PROPOSED = {
+    "real browser": "missing; proposed: drop the CSS rule or focus restore the check measures",
+    "DOM binding": "missing; proposed: detach the listener or skip the replaceChildren "
+    "the case asserts",
+    "transition": "missing; proposed: invert one branch of the pure module",
+    "emitted markup": "missing; proposed: drop one attribute from the template",
+    "selector": "missing; proposed: rename one class or data- attribute in the script",
+    "Go contract": "missing; proposed: return the zero value from the function under test",
+}
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
+
+
+def rel(path: Path) -> str:
+    return str(path.relative_to(ROOT))
+
+
+def functions(files: list[Path]) -> dict[str, tuple[Path, str, str]]:
+    """Every top-level func of files: its file, doc comment and body."""
+    out: dict[str, tuple[Path, str, str]] = {}
+    for f in files:
+        text = read(f)
+        starts = [m for m in re.finditer(r"^func (?:\([^)]*\) )?(\w+)", text, re.M)]
+        for i, m in enumerate(starts):
+            end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
+            doc_lines = []
+            for line in reversed(text[: m.start()].splitlines()):
+                if not line.startswith("//"):
+                    break
+                doc_lines.insert(0, line[2:].strip())
+            out[m.group(1)] = (f, " ".join(doc_lines), text[m.start() : end])
+    return out
+
+
+def reach(name: str, funcs: dict[str, tuple[Path, str, str]]) -> str:
+    """The bodies of name and of the package's funcs it calls, transitively."""
+    seen, todo, bodies = {name}, [name], []
+    while todo:
+        body = funcs[todo.pop()][2]
+        bodies.append(body)
+        for callee in set(re.findall(r"\b(\w+)\(", body)):
+            if callee in funcs and callee not in seen and not callee.startswith("Test"):
+                seen.add(callee)
+                todo.append(callee)
+    return "\n".join(bodies)
+
+
+ORDER = ["go", "tsc", "biome", "node", "jsdom", "chromium"]
+
+
+def canon(engine: str) -> str:
+    parts = {p for p in engine.replace("node+jsdom", "node+jsdom").split("+") if p}
+    return "+".join(p for p in ORDER if p in parts)
+
+
+def engine_of(code: str) -> str:
+    engines = []
+    if re.search(r"\.Browse\(|browsertest\.Browse\(|NewTab\(", code):
+        engines.append("chromium")
+    if "browsertest.Components(" in code:
+        engines.append("node+jsdom")
+    if re.search(r'"node"|LookPath\("node"\)', code) and "Components(" not in code:
+        engines.append("node")
+    if re.search(r'"tsc"', code):
+        engines.append("tsc")
+    if re.search(r'"biome"', code):
+        engines.append("biome")
+    return canon("+".join(engines)) or "go"
+
+
+def owner_of(name: str, engine: str, path: Path) -> str:
+    if "chromium" in engine:
+        return "real browser"
+    if "jsdom" in engine:
+        return "DOM binding"
+    if name == "TestPageModulesInNode":
+        return "transition"
+    if re.search(r"Selector|Ids?\b|IDs", name) or path.name in ("selector_test.go", "ids_test.go"):
+        return "selector"
+    if re.search(r"Markup|Template|HTML|Render|Draws|Carries|Escape|Parts|Shows", name):
+        return "emitted markup"
+    return "Go contract"
+
+
+def literals(code: str, pattern: str) -> list[str]:
+    return sorted(set(re.findall(pattern, code)))
+
+
+def essential_of(text: str) -> str:
+    return ", ".join(k for k, p in ESSENTIAL if re.search(p, text, re.I))
+
+
+def demonstrated() -> dict[str, str]:
+    """Names in the README's tables of replacements, with what the parity
+    evidence says of their negative control."""
+    out: dict[str, str] = {}
+    readme = read(FRONT / "ts/README.md")
+    for line in readme.splitlines():
+        if not line.startswith("| ") or line.startswith("| ---") or "Parity evidence" in line:
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        evidence = cells[-1]
+        if re.search(r"Both failed|Both lost|Both saw|failed\.|failed on|failed for", evidence):
+            verdict = "demonstrated: " + evidence[:160]
+        else:
+            verdict = "missing: " + evidence[:160]
+        text = " ".join(cells[:3])
+        names = re.findall(r"`([\w./-]+)`", text) + re.findall(r"\b(Test\w+)", text)
+        names += re.findall(r"\b([A-Z]{1,2}\d{1,2})\b", cells[0])
+        for n in names:
+            out.setdefault(n, verdict)
+            out.setdefault(n.rsplit("/", 1)[-1], verdict)
+    return out
+
+
+def web_runs() -> list[str]:
+    text = read(ROOT / "nix/dev/go-packages.toml")
+    block = text[text.index("\nweb = [") : text.index("\nstructure-vocabulary")]
+    return [m.strip() for m in re.findall(r"\{([^{}]*packages[^{}]*)\}", block)]
+
+
+def samples(root: Path) -> list[dict[str, Any]]:
+    out = []
+    for f in sorted(glob.glob(str(root / "*pinned-2cpu-warm*.json"))):
+        r = json.loads(Path(f).read_text())
+        if r.get("profile") == "pinned-2cpu" and r.get("cache") == "warm":
+            out.append(r)
+    return out
+
+
+def run_index(args: str) -> int:
+    """The index in checks.web of the go test call args."""
+    for i, run in enumerate(web_runs()):
+        pkgs = re.findall(r'"(\./[^"]+)"', run)
+        flt = re.search(r'(run|skip) = "([^"]+)"', run)
+        if all(p in args for p in pkgs) and (not flt or f"-{flt.group(1)} {flt.group(2)}" in args):
+            return i
+    return -1
+
+
+CHECK_DIRS = [
+    FRONT / "render/testdata/checks",
+    FRONT / "linemap/testdata/checks",
+    FRONT / "web/simple/testdata",
+    GO / "internal/cli/testdata",
+    GO / "sitegen/sitetest/testdata",
+]
+
+# The names of the check scripts there are, so a name a doc comment gives
+# as an example is no check.
+SCRIPTS = {f.name for d in CHECK_DIRS for f in d.rglob("*.ts")}
+
+
+def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, str]]:
+    times: dict[str, list[float]] = {}
+    owner: dict[str, int] = {}
+    for r in rs:
+        for c in r.get("go_calls", []):
+            for key, t in c.get("tests", {}).items():
+                if t.get("elapsed_s") is not None:
+                    times.setdefault(key, []).append(t["elapsed_s"])
+                owner[key] = run_index(c["args"])
+    by_pkg: dict[str, list[str]] = {}
+    for key in owner:
+        pkg, test = key.split(" ", 1)
+        by_pkg.setdefault(pkg, []).append(test)
+    rows = []
+    for pkg, tests in sorted(by_pkg.items()):
+        d = GO / pkg.removeprefix(MODULE)
+        funcs = functions(sorted(d.glob("*_test.go")))
+        widths_decl = " ".join(
+            body for name, (_, _, body) in funcs.items() if name in ("widths", "sizes")
+        )
+        widths_decl += " ".join(
+            re.findall(
+                r"var (?:widths|sizes)\b[^\n]*", "\n".join(read(f) for f in d.glob("*_test.go"))
+            )
+        )
+        rel_pkg = "./" + pkg.removeprefix(MODULE)
+        for test in sorted(tests):
+            key = f"{pkg} {test}"
+            f, doc, _ = funcs.get(test, (d, "", ""))
+            code = reach(test, funcs) if test in funcs else ""
+            engine = engine_of(code)
+            checks = sorted(
+                {c for lit in literals(code, r'"([\w./+-]+\.ts)"') for c in lit.split("+")}
+                & SCRIPTS
+            )
+            if "widths" in code or "sizes" in code:
+                code += widths_decl
+            own = owner_of(test, engine, Path(f))
+            inherited = (marks[c] for c in checks if c in marks and engine != "go")
+            control = marks.get(test) or next(inherited, PROPOSED[own])
+            rows.append(
+                {
+                    "id": f"{rel_pkg}:{test}",
+                    "layer": "go test",
+                    "file": rel(Path(f)) if isinstance(f, Path) and f.is_file() else rel(d),
+                    "runnable": f"go test -count=1 -run '^{test}$' {rel_pkg}",
+                    "web_run": str(owner[key]),
+                    "engine": engine,
+                    "fixtures": " ".join(literals(code, r'"([\w./-]+\.toml)"')),
+                    "widths": " ".join(literals(code, r'"(\d{3,4},\d{3,4})"')),
+                    "themes": " ".join(
+                        t
+                        for t, p in (("dark", r"\bDark\b|\"dark\""), ("reduced motion", "Reduced"))
+                        if re.search(p, code)
+                    ),
+                    "checks": " ".join(checks),
+                    "owner": own,
+                    "essential": essential_of(doc) if "chromium" in engine else "",
+                    "fault_symptom": FAULTS[own],
+                    "control": control,
+                    "overlap": "",
+                    "median_s_2cpu": f"{statistics.median(times[key]):.2f}" if key in times else "",
+                }
+            )
+    return rows
+
+
+def component_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str, str]]:
+    suites = {
+        "expert/" + a: "./internal/front/render:TestLiveComponents"
+        for a in ("confirm", "core", "notes", "op", "requests", "shell", "trail")
+    }
+    suites.update(
+        {
+            "expert/core/scenario": "./internal/front/render (each TestLive* scenario test)",
+            "expert/core/parity": "./internal/front/parity:TestTheSameRunShowsTheSameFacts",
+            "simple": "./internal/front/web/simple:TestSimpleComponents",
+            "linemap": "./internal/front/linemap:TestLineComponents",
+            "linemap/line": "./internal/front/linemap:TestLineModels",
+            "linemap/rows": "./internal/front/linemap:TestRowComponents",
+            "linemap/shell": "./internal/front/linemap:TestShellComponents",
+            "../../cli/testdata": "./internal/cli:TestStatusWeb* (statusComponents)",
+        }
+    )
+    runs = {r["id"]: r["web_run"] for r in go}
+    rows = []
+    files = sorted(FRONT.glob("ts/**/*.component.ts")) + sorted(
+        (GO / "internal/cli/testdata").glob("*.component.ts")
+    )
+    for f in files:
+        folder = (
+            "../../cli/testdata"
+            if "cli/testdata" in str(f)
+            else str(f.parent.relative_to(FRONT / "ts"))
+        )
+        owner = suites.get(folder, "")
+        text = read(f)
+        names = re.findall(r"\b(?:test|it)\(\s*(['\"`])(.*?)\1", text)
+        static = "; ".join(sorted({n for _, n in names}))[:200]
+        rows.append(
+            {
+                "id": rel(f),
+                "layer": "component suite",
+                "file": rel(f),
+                "runnable": f"go test -count=1 -run '^{owner.split(':')[-1]}$' "
+                + owner.split(":")[0]
+                if ":" in owner
+                else owner,
+                "web_run": runs.get(owner, ""),
+                "engine": "node+jsdom" if "linemap/line" not in folder else "node",
+                "fixtures": "fixtures.json from the Go test",
+                "widths": " ".join(literals(text, r"\b(390|1440|1280|820|320)\b")),
+                "themes": "",
+                "checks": static,
+                "owner": "transition" if "linemap/line" in folder else "DOM binding",
+                "essential": essential_of(text[:3000]),
+                "fault_symptom": FAULTS["DOM binding"],
+                "control": marks.get(rel(f).split("ts/", 1)[-1])
+                or marks.get(f.name)
+                or PROPOSED["transition" if "linemap/line" in folder else "DOM binding"],
+                "overlap": "",
+                "median_s_2cpu": "",
+            }
+        )
+        if not rows[-1]["web_run"]:
+            rows[-1]["web_run"] = {"expert/core/scenario": "0 1", "../../cli/testdata": "7"}.get(
+                folder, "not run by the web check"
+            )
+    return rows
+
+
+def unit_rows(go: list[dict[str, str]]) -> list[dict[str, str]]:
+    owner = "./internal/front/render:TestPageModulesInNode"
+    run = next((r["web_run"] for r in go if r["id"] == owner), "")
+    rows = []
+    for f in sorted(FRONT.glob("ts/**/*.test.ts")):
+        text = read(f)
+        rows.append(
+            {
+                "id": rel(f),
+                "layer": "page module unit",
+                "file": rel(f),
+                "runnable": "go test -count=1 -run '^TestPageModulesInNode$' "
+                "./internal/front/render",
+                "web_run": run,
+                "engine": "node+jsdom" if "loadWindow" in text else "node",
+                "fixtures": " ".join(literals(text, r"([\w-]+\.cases\.json)")),
+                "widths": "",
+                "themes": "",
+                "checks": "",
+                "owner": "transition" if "loadWindow" not in text else "DOM binding",
+                "essential": "",
+                "fault_symptom": FAULTS["transition"],
+                "control": PROPOSED["transition"],
+                "overlap": "",
+                "median_s_2cpu": "",
+            }
+        )
+    return rows
+
+
+# Check scripts a helper loads by a path no test names: the test that runs
+# each, by its id, and its command when the web check does not run it.
+KNOWN = {
+    "node": ("./sitegen/sitetest:TestThePagesInNode", ""),
+    "live-parity.ts": (
+        "./internal/front/parity:TestTheSameRunShowsTheSameFacts",
+        "go test -count=1 -run '^TestTheSameRunShowsTheSameFacts$' ./internal/front/parity",
+    ),
+}
+
+
+# Scripts every page of a suite loads before its checks: the fake server
+# and the fixtures. They assert nothing of their own, so running them in two
+# engines is no overlap.
+HELPERS = {"live-prelude.ts", "live-search.ts", "live-state-run.ts", "kit.ts", "design.ts"}
+
+
+def check_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str, str]]:
+    rows = []
+    for d in CHECK_DIRS:
+        for f in sorted(d.rglob("*.ts")):
+            if f.name.endswith((".d.ts", ".component.ts")):
+                continue
+            users = [r for r in go if f.name in r["checks"].split()]
+            known = KNOWN.get(f.parent.name if f.parent.name == "node" else f.name)
+            if not users and known:
+                users = [r for r in go if r["id"] == known[0]] or [
+                    {
+                        "runnable": known[1],
+                        "web_run": "not run by the web check",
+                        "engine": "node+jsdom",
+                        "widths": "",
+                    }
+                ]
+            engines = canon("+".join(r["engine"] for r in users)).split("+")
+            overlap = ""
+            if "chromium" in engines and "jsdom" in engines and f.name not in HELPERS:
+                overlap = "review: the same script runs in jsdom and in Chromium"
+            rows.append(
+                {
+                    "id": rel(f),
+                    "layer": "check script",
+                    "file": rel(f),
+                    "runnable": "; ".join(r["runnable"] for r in users)[:300]
+                    or "none found by name: loaded by a helper or the package's prelude",
+                    "web_run": " ".join(sorted({r["web_run"] for r in users})),
+                    "engine": "+".join(engines),
+                    "fixtures": "",
+                    "widths": " ".join(sorted({w for r in users for w in r["widths"].split()})),
+                    "themes": "",
+                    "checks": "",
+                    "owner": "real browser" if engines == ["chromium"] else "DOM binding",
+                    "essential": "",
+                    "fault_symptom": FAULTS["real browser"]
+                    if "chromium" in engines
+                    else FAULTS["DOM binding"],
+                    "control": marks.get(f.name)
+                    or PROPOSED["real browser" if engines == ["chromium"] else "DOM binding"],
+                    "overlap": overlap,
+                    "median_s_2cpu": "",
+                }
+            )
+    return rows
+
+
+def visual_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str, str]]:
+    visuals = read(FRONT / "linemap/VISUALS.md")
+    rows_ts = read(FRONT / "linemap/testdata/checks/rows.ts")
+    block = rows_ts[rows_ts.index("const measured = new Set([") :]
+    measured = set(re.findall(r"'([A-Z]+\d+)'", block[: block.index("]);")]))
+    runs = {r["id"]: r["web_run"] for r in go}
+    rows = []
+    for m in re.finditer(r"^\| ([A-Z]{1,3}\d+) \| ([^|]*)\|", visuals, re.M):
+        rid, text = m.group(1), m.group(2).strip()
+        browser = rid in measured
+        runnable = "go test -count=1 -run '^TestRowComponents$' ./internal/front/linemap"
+        if browser:
+            runnable += (
+                f"; go test -count=1 -run '^TestEachRowIsDrawn$/{rid}$' ./internal/front/linemap"
+            )
+        rows.append(
+            {
+                "id": f"VISUALS.md:{rid}",
+                "layer": "visual row",
+                "file": "looprail/internal/front/linemap/testdata/checks/rows.ts",
+                "runnable": runnable,
+                "web_run": " ".join(
+                    sorted(
+                        {runs.get("./internal/front/linemap:TestRowComponents", "")}
+                        | (
+                            {runs.get("./internal/front/linemap:TestEachRowIsDrawn", "")}
+                            if browser
+                            else set()
+                        )
+                    )
+                ),
+                "engine": "node+jsdom+chromium" if browser else "node+jsdom",
+                "fixtures": "every fixture and folder of linemap/testdata; Chromium: rowPages",
+                "widths": "390,844 1440,1000",
+                "themes": "",
+                "checks": f"rows.ts {rid}",
+                "owner": "real browser" if browser else "DOM binding",
+                "essential": essential_of(text),
+                "fault_symptom": f"`{rid}: <what the row's check found>` in the batch's "
+                "node --test output"
+                + (
+                    "; in Chromium the sub-test TestEachRowIsDrawn/<page>/" + rid if browser else ""
+                ),
+                "control": marks.get(rid) or PROPOSED["real browser" if browser else "DOM binding"],
+                "overlap": "review: measured in Chromium and checked in jsdom" if browser else "",
+                "median_s_2cpu": "",
+            }
+        )
+    return rows
+
+
+def replay_rows() -> list[dict[str, str]]:
+    groups = {
+        "trail": ("./internal/front/render", "^TestLive(Trail|Components)$"),
+        "keys": ("./internal/front/render", "^TestLive(Keys|Components)$"),
+        "flat": ("./internal/front/render", "^TestLive(Flat|Components)$"),
+        "link": ("./internal/front/render", "^TestLive(Link|Components)$"),
+        "updates": ("./internal/front/web/simple", "^TestSimpleComponents$"),
+        "chips": ("./internal/front/web/simple", "^TestSimpleComponents$"),
+    }
+    return [
+        {
+            "id": f"LOOPRAIL_BROWSER_REPLAY={g}",
+            "layer": "replay group",
+            "file": "looprail/internal/front/ts/README.md#replaying-a-reduction",
+            "runnable": f"LOOPRAIL_BROWSER_REPLAY={g} go test -count=1 -run '{run}' {pkg}",
+            "web_run": "not run by the web check",
+            "engine": "node+jsdom+chromium",
+            "fixtures": "",
+            "widths": "",
+            "themes": "",
+            "checks": "",
+            "owner": "real browser",
+            "essential": "",
+            "fault_symptom": FAULTS["real browser"],
+            "control": "missing: none compared against a faulty script"
+            if g == "link"
+            else "demonstrated in the README's tables for the group's rows",
+            "overlap": "review: replays the Chromium assertions a component case replaced",
+            "median_s_2cpu": "",
+        }
+        for g, (pkg, run) in groups.items()
+    ]
+
+
+def flag_overlaps(rows: list[dict[str, str]]) -> None:
+    by_checks: dict[str, list[dict[str, str]]] = {}
+    for r in rows:
+        if r["layer"] != "go test":
+            continue
+        for c in r["checks"].split():
+            by_checks.setdefault(c, []).append(r)
+    for c, users in by_checks.items():
+        if c in HELPERS:
+            continue
+        browser = [u for u in users if "chromium" in u["engine"]]
+        jsdom = [u for u in users if "jsdom" in u["engine"] and "chromium" not in u["engine"]]
+        if not browser or not jsdom:
+            continue
+        for u in browser + jsdom:
+            others = [o["id"].split(":")[-1] for o in (jsdom if u in browser else browser)]
+            note = f"review: {c} also runs in {', '.join(others)[:120]}"
+            u["overlap"] = "; ".join(filter(None, [u["overlap"], note]))[:300]
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        print(__doc__)
+        return 2
+    rs = samples(Path(argv[0]))
+    marks = demonstrated()
+    go = go_rows(rs, marks)
+    rows = (
+        go
+        + component_rows(go, marks)
+        + unit_rows(go)
+        + check_rows(go, marks)
+        + visual_rows(go, marks)
+        + replay_rows()
+    )
+    flag_overlaps(rows)
+    with open(argv[1], "w", newline="") as f:
+        w = csv.DictWriter(f, COLUMNS, delimiter="\t", lineterminator="\n")
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: " ".join(r[k].split()) for k in COLUMNS})
+    print(json.dumps({"rows": len(rows), "samples": len(rs)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

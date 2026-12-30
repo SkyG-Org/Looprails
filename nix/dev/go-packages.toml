@@ -115,6 +115,8 @@ acp = [
   }
 ]
 shell = [{ run = "^TestShell", packages = ["./internal/run/kinds"] }]
+# docs/contributing/web-baseline/report.md times each run of web, by its
+# index here, with its CPU, pages and Node processes.
 web = [
   # render's browser tests and live component suite can pass five minutes
   # together on a loaded CI runner, so split them into two runs.

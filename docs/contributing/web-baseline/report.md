@@ -1,0 +1,154 @@
+# The web check's baseline: results
+
+This page gives what [the procedure](README.md) measured on main at `8ff632fa`, on 29 December 2026. The tree measured adds only the trace and `TestBrowserFloor` of `internal/front/render/browsertest`, which the web check does not run, and the two scripts of `nix/dev/`. Every sample passed on its first attempt, with no retry, timeout or failed load.
+
+## The machine
+
+| | Value |
+| --- | --- |
+| Host | AMD Ryzen AI Max+ 395, 16 cores and 32 threads, 125 GiB, Linux 6.18.67, no other quota on the user's scope |
+| Tools | Go 1.27.5, Node 24.22.3, Chromium 158.0.8127.88, tsc 7.0.2, Biome 2.6.8, nu 0.117.0, jsdom from `nix/dev/page-tests/package-lock.json` |
+| `local` scope | Affinity 0-31, `cpu.max` max, `memory.max` max |
+| `pinned-2cpu` scope | Affinity 2-3, `cpu.max` max, `memory.max` 8589934592, no throttling, `GOMAXPROCS=2`, `CI=true` |
+| Load at each sample's start | 4 to 33 on 32 threads, mostly the tail of the sample before. Other sessions ran on the host, and `taskset` keeps them off no CPU. |
+
+## The whole check
+
+Wall time is from entry to exit of `looprail-dev check web`, and CPU is the scope's.
+
+| Profile, cache | Clean first attempts | Wall s: min, median, max | CPU s: min, median, max | memory.peak MiB, median | Sampled RSS MiB, median |
+| --- | --- | --- | --- | --- | --- |
+| local, warm | 5 of 5 | 38.14, 38.90, 39.60 | 590.3, 601.8, 609.6 | 8,009 | 16,829 |
+| local, cold | 5 of 5 | 52.38, 52.45, 54.69 | 782.6, 787.8, 800.8 | 8,459 | 17,324 |
+| local, warm, plain | 3 of 3 | 39.07, 39.30, 40.70 | 587.4, 614.9, 631.2 | 8,874 | 19,809 |
+| pinned-2cpu, warm | 5 of 5 | 196.97, 200.62, 203.95 | 354.4, 357.4, 359.4 | 1,579 | 2,883 |
+| pinned-2cpu, cold | 5 of 5 | 239.07, 239.76, 244.99 | 430.4, 431.6, 438.3 | 1,964 | 2,879 |
+
+- Two CPUs give ten CPU-seconds in five seconds. A warm two-CPU run spends about 36 times that, and a cold one 43 times.
+- The cold build adds about 74 CPU-s on two CPUs and 186 CPU-s locally, which compile in parallel and so cost 39 s and 14 s.
+- The local run spends 244 CPU-s more than the pinned one for the same tests. With 32 CPUs, `browsertest.Lanes()` splits the component suites into 8 Node processes each, not 2, and each process compiles and loads the same pages again.
+
+## Each run of `checks.web`
+
+Each run is one `go test` the web check starts: its timing owner. The index is its place in `checks.web` of `nix/dev/go-packages.toml`. "Binary" is the median time from the call to its test binary's start, so compiling and linking. CI is the package's time in the passing second attempt of the one CI job on `8ff632fa`.
+
+| # | Run | pinned warm wall s, median [min–max] | CPU s | Binary s | pinned cold wall s | local warm wall s | local CPU s | CI s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| – | `go generate ./...` | 2.81 [2.78–3.59] | 4.31 | – | 10.97 | 2.24 | 6.88 | – |
+| 0 | `render`, `-run ^TestLive[A-O]` | 42.00 [40.98–44.31] | 72.65 | 0.32 | 52.57 | 21.15 | 130.39 | 41.6 |
+| 1 | `render`, `-skip ^TestLive[A-O]` | 24.85 [24.06–25.47] | 43.79 | 0.32 | 24.35 | 16.83 | 74.53 | 24.6 |
+| 2 | `linemap`, `-run ^TestLineComponents$` | 39.19 [37.79–39.85] | 74.43 | 0.41 | 43.43 | 15.65 | 140.50 | 40.5 |
+| 3 | `linemap`, `-skip ^TestLineComponents$` | 51.96 [51.18–52.37] | 96.77 | 0.43 | 51.67 | 16.71 | 151.24 | 51.4 |
+| 4 | `browsertest` | 0.78 [0.78–0.84] | 1.29 | 0.12 | 0.94 | 0.57 | 1.65 | 0.7 |
+| 5 | `front/progress` | 0.28 [0.27–0.32] | 0.34 | 0.27 | 0.40 | 0.29 | 0.57 | 0.0 |
+| 6 | `web/simple` | 9.30 [9.23–9.51] | 13.05 | 0.47 | 12.42 | 10.68 | 18.82 | 7.9 |
+| 7 | `cli`, the `TestRender` and `TestStatusWeb` tests | 5.04 [4.92–5.07] | 8.13 | 0.75 | 14.73 | 4.74 | 13.24 | 4.1 |
+| 8 | `sitegen/...` | 24.09 [22.87–24.24] | 39.25 | 0.77 | 27.08 | 10.07 | 56.63 | 21.4 |
+
+- The go calls hold all but 2.1 to 6.6 CPU-s of a pinned sample. The rest is the dev shell's `nu`, the scope's wrapper and the go stand-ins.
+- Linking the nine warm test binaries takes 3.8 to 4.0 s of wall time in all on two CPUs.
+- The CI times agree with the pinned profile within about 20%, but they come from one job; see [CI](#ci).
+
+## The critical path
+
+- **Two CPUs.** `web-threads` gives one thread under `GOMAXPROCS=2`, so the runs follow one another: generate, then runs 0 to 8 in order. The path is all of it, and the wall time, 200.6 s, is the CPU, 357.4 CPU-s, over two CPUs, plus 12%. Nothing waits on anything but the CPU.
+- **Local.** Three runs go at once. The last to end is generate (2.3 s), then run 0 (to 23.5 s), run 7 (to 28.5 s) and run 8 (to 38.9 s). Runs 2 and 3 end at 34.8 s on a second chain.
+- Within a run on two CPUs, the slowest tests are `TestEachRowIsDrawn`, 40.1 s, and `TestRowComponents`, 33.0 s, in run 3. Run 2 is the one test `TestLineComponents`, whose batches take 39 s. Run 0's 28 tests run side by side, none over 3.7 s, and they take 42 s together.
+- In run 8 the tests themselves take a few seconds: most of its 24 s is building the site in the packages' `TestMain`, which the events do not attribute.
+
+## Startup, pages, assertions and shutdown on two CPUs
+
+The trace of the five pinned warm samples. Wall times overlap where tests run side by side.
+
+| Work | Count per sample | Wall s, median [min–max] over samples | One span, ms: median [min–max] |
+| --- | --- | --- | --- |
+| Chromium launches | 6: `render` 2, `linemap`, `simple`, `cli`, `sitetest` | 2.99 [2.96–3.14] | 538 [264–736] |
+| Browser contexts | 49 | 0.38 [0.30–0.44] | 6 [3–80] |
+| Tabs | 87 | 14.90 [14.29–15.45] | 173 [56–366] |
+| Page loads, navigations | 114 | 60.68 [59.79–60.73] | 377 [65–3,215] |
+| Harness protocol calls | 876 [873–878] | – | 7 per load |
+| Chromium teardowns | 6 | 0.46 [0.43–0.47] | 73 [53–104] |
+| Node processes, jsdom or none | 39 | 213.3 [210.7–213.7] | 203.3 CPU-s [200.2–205.1] in all; one process peaks at 550 MiB |
+
+- Node is 57% of the two-CPU CPU. `TestLineComponents` uses 73.3 CPU-s in 2 processes, `TestRowComponents` 60.1 in 2 and `TestLiveComponents` 35.4 in 7. `TestLiveStateViewTruncatedHistory` uses 6.1, and every other Node run 3.1 or less.
+- The smallest Node run, one jsdom page, uses 0.50 CPU-s and 0.48 s.
+- The pages that cost most are `TestEachRowIsDrawn`'s 8 loads, 14.2 s, `TestTheKeyboardWalksTheLine`'s 8, 5.6 s, and `TestTheWalkHoldsStillUnderReducedMotion`'s 4, 3.0 s.
+- Locally the counts are the same but for Node, 51 processes, and the same pages take 140 s of load time: 32 tabs at once contend for the CPU.
+- The trace gives no Chromium CPU within the check: it counts in its test binary's call. [The floor](#the-browser-floor) measures it alone.
+
+## The browser floor
+
+`TestBrowserFloor` loads four real pages, the line map of `docs/examples/tidy/tidy.toml` and of `.agents/looprails/file-issue.toml`, each at 390×844 light and 1440×1000 dark. On each, a probe focuses the first control, opens and closes a native modal dialog, scrolls 600 px, reads the colour scheme, and pushes a history entry and goes back. Five rounds each load the pages in order and then reversed, so each strategy has ten rounds.
+
+| Strategy | Launches, contexts, tabs, navigations per round | pinned wall ms, median [min–max] | pinned Chromium CPU ms | local wall ms | local Chromium CPU ms |
+| --- | --- | --- | --- | --- | --- |
+| A browser per page | 4, 4, 4, 4 | 2,946 [2,829–3,011] | 4,160 [4,030–4,310] | 1,650 | 4,290 |
+| A context per page, one browser | 1, 4, 4, 4 | 1,521 [1,487–1,605] | 2,355 [2,310–2,490] | 885 | 2,445 |
+| A tab per page, one context | 1, 1, 4, 4 | 1,346 [1,283–1,391] | 2,085 [2,010–2,160] | 792 | 2,170 |
+| One tab for every page | 1, 1, 1, 4 | 1,038 [957–1,062] | 1,455 [1,380–1,520] | 642 | 1,555 |
+
+- Chromium CPU is the browser's process group, with the children it reaped, read from `/proc` before teardown. The test's own Go CPU adds 53 to 163 ms.
+- Each strategy makes 30 harness protocol calls a round, and one tab for every page 34.
+- On two CPUs one launch takes 278 ms and its teardown 73 ms. A load in a reused tab takes 108 ms, a new tab 103 ms and a new context 8 ms.
+- By the differences between the strategies, a launch with its teardown costs about 600 CPU-ms, a tab 210, a context 90 and a probed load 160. These are derived, not measured one by one.
+
+**The minimal sample against the full inventory.** One browser and one tab load these four pages on two CPUs in 1.04 s and 1.5 CPU-s, inside the proposed 1.5 s browser share. The check's inventory is 6 launches, 49 contexts, 87 tabs and 114 loads. At the floor's unit costs that is about 34 CPU-s of Chromium alone, on pages lighter than the Expert page. In the check, a load's median is 377 ms, not 108.
+
+## What a page leaves the next
+
+Each probe reads what a page before it left, before it writes its own. Of 40 loads per strategy, 10 are first in their round.
+
+| Strategy | localStorage | sessionStorage | Focus | History length |
+| --- | --- | --- | --- | --- |
+| A browser per page | None | None | None | None |
+| A context per page | None | None | None | None |
+| A tab per page, one context | 30 of 30 later loads read the page before's value | None | None | None |
+| One tab for every page | None: `Tab` clears both storages before each load | None | None | 30 of 30 later loads see the entries before them |
+
+- The leaks are the same in both orders; only which page's value leaks changes.
+- A case that reads storage another page may write needs a context of its own, or a tab that clears storage. A case that reads `history.length` or goes back needs a tab of its own.
+- Focus never leaked, and every probe found real focus, `:modal`, the scroll and the colour scheme it asked for. A case that needs only those can share a tab.
+- The probe focuses by script, not by key presses, so this does not measure `Input.dispatchKeyEvent`.
+
+## CI
+
+`data/ci-web.json` holds the `check web` job of the last 20 main-checks runs on main, but two the API refused.
+
+| Revision | Runner | Check step | First attempt |
+| --- | --- | --- | --- |
+| `8ff632fa`, measured here | hl-fwdesk-runner-1 | 372 s | Failed: `TestLiveKeys/1440,1000`, `context deadline exceeded` after 160 s; the retry passed in 202 s |
+| `0a1f5795` | hl-fws1-runner-1 | 469 s | Passed |
+| `c6c45a7b` | hl-fws1-runner-2 | 471 s | Passed |
+| `99e8d417` | hl-minipc2-runner-1 | 854 s | Passed |
+| `6ec5d347` | hl-fws1-runner-1 | 582 s | Passed |
+| `0551d468` | hl-fws1-runner-1 | 606 s | Passed |
+
+- Of the 18 jobs, 11 ran the check a second time: one then passed, five failed again and five were cancelled by a newer push. The first failures include `TestTheGenViewAtAPhonesWidthInEachTheme`, `TestThePagesInTheBrowser/guide-1280-light` and `TestLiveEnd/320`.
+- The jobs ran on seven runners of three hosts' names, side by side with the other checks of the matrix.
+
+**Blocker.** There is one CI sample of the measured revision, and its first attempt failed. Five first attempts of `check web` on `8ff632fa`, on one runner kind with its CPU model, quota and load, need main-checks dispatched on it, which this change cannot do. Until then the two-CPU numbers here are the pinned profile's, and CI's are not known.
+
+## The ten CPU-second ceiling
+
+Measured lower bounds on two CPUs, warm, each of which a five-second check pays at least once as it runs today:
+
+| Cost | Measured | Share of 10 CPU-s |
+| --- | --- | --- |
+| `go generate ./...` | 4.31 CPU-s, 2.81 s | 43% |
+| The dev shell's `nu` and the check's wrapping | 2.1 to 6.6 CPU-s over the go calls | 21% to 66% |
+| Linking nine test binaries | 3.8 to 4.0 s of wall time; CPU not split from the call | – |
+| One Chromium launch and teardown | 351 ms wall; about 0.6 CPU-s, derived | about 6% |
+| One Node process with one jsdom page | 0.50 CPU-s, 0.48 s | 5% |
+
+- Generation and orchestration alone take 6.4 CPU-s or more, before any test. The browser share fits one browser and a handful of pages, and the Node share a few processes. The present 39 Node processes, 114 loads and nine test binaries do not fit.
+- These are floors of today's tools: a cached or skipped `go generate` would change the first row, which #1978 does not allow.
+
+## What stays unmeasured
+
+- CI, as [the blocker](#ci) says.
+- A quota-limited profile with every CPU visible, as on CI: its samples were stopped, and none is reported.
+- Chromium's and Go's CPU within each test binary of the check, and the CPU of linking apart from compiling.
+- Each assertion's cost inside a Node process or a page: the trace stops at the process and the load.
+- Fixture creation and site building, which run inside tests and `TestMain` and are not split from them.
+- chromedp's own protocol calls, and real key presses in the floor.
+- Memory: `memory.peak` holds page cache, and the sampled RSS counts shared pages once per process. No sample came near the 8 GiB limit.

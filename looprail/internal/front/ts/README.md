@@ -287,7 +287,7 @@ Performance graduation is deferred until ten alternating pairs of the original a
 
 For each `looprail-dev check web`, save any `.tmp/checks/web.flaky` or `web.failure` before the next run. Record first failures, retries, timeouts, package and total times, both walks and their sum, navigations, CPU time and peak memory. Report incomplete attempts separately.
 
-Compare completed medians against the 25% web and 35% combined walk targets. Check render against 240 seconds and investigate any increase in first-attempt failures or resource use. Local timings alone cannot establish these results.
+Compare completed medians against the 25% web and 35% combined walk targets. Check render against 240 seconds and investigate any increase in first-attempt failures or resource use. Local timings alone cannot establish these results; [the web baseline](../../../../docs/contributing/web-baseline/README.md) says what it measured on two CPUs and what CI still lacks.
 
 ## The root
 

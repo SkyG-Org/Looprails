@@ -90,6 +90,7 @@ func ExactViewport(c *tab) { c.viewport = true }
 type tab struct {
 	viewport bool
 	media    []*emulation.MediaFeature
+	test     string
 }
 
 var (
@@ -113,6 +114,7 @@ func NewProfile(t testing.TB) *Profile {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		defer trace(Span{Kind: "dispose context"}, time.Now())
 		_, _ = cdp.Call(ctx, b.browser(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: p.id})
 	})
 	return p
@@ -146,6 +148,7 @@ func Shared(t testing.TB) *Profile {
 func (b *shared) newProfile() (*Profile, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	defer trace(Span{Kind: "context"}, time.Now())
 	res, err := cdp.Call(ctx, b.browser(), target.CreateBrowserContext, target.CreateBrowserContextParams{})
 	if err != nil {
 		return nil, err
@@ -164,6 +167,7 @@ func Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option
 func (p *Profile) Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option) string {
 	t.Helper()
 	c := options(opts)
+	c.test = t.Name()
 	width, height := parseSize(t, size)
 	b := start(t)
 	b.slots <- struct{}{}
@@ -213,6 +217,7 @@ func (tb *Tab) Close() { tb.close() }
 func (tb *Tab) Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option) string {
 	t.Helper()
 	c := options(opts)
+	c.test = t.Name()
 	width, height := parseSize(t, size)
 	again := tb.o != nil
 	if !again {
@@ -344,6 +349,7 @@ func chromiumBase() string {
 // SiteHost resolves to this machine, so a test serves a page as the site
 // at http://looprails.io:<port>/ and no test ever reaches the real one.
 func launch() (*shared, error) {
+	defer trace(Span{Kind: "launch"}, time.Now())
 	path, err := exec.LookPath("chromium")
 	if err != nil {
 		return nil, err
@@ -421,6 +427,7 @@ func (b *shared) open(id cdp.BrowserContextID, width, height int64, budget time.
 
 type openTab struct {
 	viewport bool
+	calls    int64
 	ctx      context.Context
 	cancel   context.CancelFunc
 }
@@ -428,6 +435,7 @@ type openTab struct {
 func (b *shared) newTab(id cdp.BrowserContextID, width, height int64) (*openTab, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	defer trace(Span{Kind: "tab", Width: width, Height: height}, time.Now())
 	created, err := cdp.Call(ctx, b.browser(), target.CreateTarget, target.CreateTargetParams{
 		URL: "about:blank", BrowserContextID: id, Width: width, Height: height, NewWindow: new(true),
 	})
@@ -452,7 +460,10 @@ func (b *shared) newTab(id cdp.BrowserContextID, width, height int64) (*openTab,
 	return &openTab{ctx: tctx, cancel: tcancel}, nil
 }
 
-func (o *openTab) close() { o.cancel() }
+func (o *openTab) close() {
+	defer trace(Span{Kind: "close tab"}, time.Now())
+	o.cancel()
+}
 
 // clearStorage is what a load after the first runs in the page before it.
 // No page writes storage as it unloads, so the next page finds none.
@@ -480,10 +491,17 @@ const watchVerdict = `if (window === top) {
 // spends its budget, never past a pending fetch.
 // again is a load after the first in the tab, which sets its window size
 // and media and clears what the page before it stored.
-func (o *openTab) load(width, height int64, budget time.Duration, url string, c tab, again bool) (string, error) {
+func (o *openTab) load(width, height int64, budget time.Duration, url string, c tab, again bool) (out string, err error) {
 	ctx, cancel := context.WithTimeout(o.ctx, deadline(budget))
 	defer cancel()
-	return chromedp.Run(ctx, func(ctx context.Context, s *chromedp.Target) (string, error) {
+	begun := time.Now()
+	var n int64
+	defer func() {
+		o.calls += n
+		trace(Span{Kind: "load", Test: c.test, URL: filepath.Base(url), Width: width, Height: height, Again: again, Calls: n, Failed: err != nil}, begun)
+	}()
+	return chromedp.Run(ctx, func(ctx context.Context, t *chromedp.Target) (string, error) {
+		s := counted{Target: t, n: &n}
 		if again {
 			win, err := cdp.Call(ctx, s, browser.GetWindowForTarget, browser.GetWindowForTargetParams{})
 			if err != nil {
@@ -588,7 +606,11 @@ func Close() {
 		return
 	}
 	closed = true
-	b := the
+	the.stop()
+}
+
+func (b *shared) stop() {
+	defer trace(Span{Kind: "teardown"}, time.Now())
 	done := make(chan struct{})
 	go func() {
 		ctx, cancel := context.WithTimeout(b.ctx, 10*time.Second)
