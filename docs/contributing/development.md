@@ -290,6 +290,7 @@ Update the matching doc in the same change.
 | A harness or provider looprail knows | [Setting up agents](../../site/mds/agent-setup.md) |
 | A telemetry event, field, switch, file or env var | [Telemetry](https://looprails.io/guide/#telemetry), from the sources under [Generated files](#generated-files): an event or field is its struct's `desc` tag, and a site event its entry of `SiteEvents`, which `site/ts/telemetry.ts` must match (`TestThePagesInNode`). |
 | A check or a contract test | [Repository checks](checks.md) |
+| The web check's cost, its runs in `checks.web` or the assertion groups it runs | [The web baseline](web-baseline/README.md): measure again with its procedure, and rebuild its ledger |
 | The site: Home, Docs' recipes, the cheat sheet, its build or what it publishes | [The website](site.md), and the page's sources as [Updating the docs](updating-docs.md#1-find-the-file-to-edit) says |
 | A term the docs use | [Glossary](../../site/mds/glossary.md) |
 | Looprail in `docs/examples/`, or quickstart runs | [Examples](../../site/mds/examples.md), and [Quick start](../../site/mds/quickstart.md) when it changes what `tidy` prints |

@@ -165,29 +165,63 @@ def essential_of(text: str) -> str:
     return ", ".join(k for k, p in ESSENTIAL if re.search(p, text, re.I))
 
 
-def demonstrated() -> dict[str, str]:
-    """Names in the README's tables of replacements, with what the parity
-    evidence says of their negative control."""
-    out: dict[str, str] = {}
+# What a README evidence cell says when no fault was run against the test,
+# and the words it uses when one was.
+NOT_COMPARED = re.compile(r"Not compared|No faulty script|None compared")
+FAILED = re.compile(r"\b(failed|lost|saw|caught|rejected)\b")
+
+
+def evidence_rows() -> list[tuple[list[str], str]]:
+    """The rows of the README's tables of replacements, under "Which test
+    covers a change", each with the names its first three cells give and
+    its control: demonstrated or missing, with the evidence cell."""
     readme = read(FRONT / "ts/README.md")
-    for line in readme.splitlines():
+    section = readme[
+        readme.index("### Which test covers a change") : readme.index(
+            "### Simple and Gen cases kept in Chromium"
+        )
+    ]
+    out = []
+    for line in section.splitlines():
         if not line.startswith("| ") or line.startswith("| ---") or "Parity evidence" in line:
             continue
         cells = [c.strip() for c in line.strip("|").split("|")]
         if len(cells) < 4:
             continue
         evidence = cells[-1]
-        if re.search(r"Both failed|Both lost|Both saw|failed\.|failed on|failed for", evidence):
-            verdict = "demonstrated: " + evidence[:160]
+        if NOT_COMPARED.search(evidence):
+            verdict = "missing: " + evidence
+        elif FAILED.search(evidence):
+            verdict = "demonstrated: " + evidence
         else:
-            verdict = "missing: " + evidence[:160]
+            verdict = "unclassified: " + evidence
         text = " ".join(cells[:3])
         names = re.findall(r"`([\w./-]+)`", text) + re.findall(r"\b(Test\w+)", text)
         names += re.findall(r"\b([A-Z]{1,2}\d{1,2})\b", cells[0])
-        for n in names:
-            out.setdefault(n, verdict)
-            out.setdefault(n.rsplit("/", 1)[-1], verdict)
+        names += [n.rsplit("/", 1)[-1] for n in names if "/" in n]
+        out.append((names, verdict))
     return out
+
+
+def demonstrated() -> dict[str, str]:
+    """Each name the README's tables of replacements give, with its control:
+    demonstrated when every row naming it records a fault that failed it,
+    missing when none does, and partly when some do."""
+    verdicts: dict[str, list[str]] = {}
+    for names, verdict in evidence_rows():
+        for n in dict.fromkeys(names):
+            verdicts.setdefault(n, []).append(verdict)
+    return {n: combine(v) for n, v in verdicts.items()}
+
+
+def combine(verdicts: list[str]) -> str:
+    shown = [v for v in verdicts if v.startswith("demonstrated")]
+    if len(shown) == len(verdicts):
+        return shown[0][:200]
+    if not shown:
+        return verdicts[0][:200]
+    other = next(v for v in verdicts if not v.startswith("demonstrated"))
+    return f"partly: {len(shown)} of {len(verdicts)} README rows demonstrated; {other}"[:200]
 
 
 def web_runs() -> list[str]:
@@ -266,8 +300,8 @@ def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, s
             if "widths" in code or "sizes" in code:
                 code += widths_decl
             own = owner_of(test, engine, Path(f))
-            inherited = (marks[c] for c in checks if c in marks and engine != "go")
-            control = marks.get(test) or next(inherited, PROPOSED[own])
+            inherited = [marks[c] for c in checks if c in marks and engine != "go"]
+            control = marks.get(test) or (combine(inherited) if inherited else PROPOSED[own])
             rows.append(
                 {
                     "id": f"{rel_pkg}:{test}",
@@ -505,38 +539,53 @@ def visual_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[st
     return rows
 
 
+# Each replay group, its package, the tests that replay it, and the names
+# of the README's rows of replacements whose Chromium assertions it keeps.
+REPLAYS = {
+    "trail": ("./internal/front/render", "^TestLive(Trail|Components)$", ["live-trail.ts"]),
+    "keys": ("./internal/front/render", "^TestLive(Keys|Components)$", ["live-keys.ts"]),
+    "flat": ("./internal/front/render", "^TestLive(Flat|Components)$", ["live-flat.ts"]),
+    "link": ("./internal/front/render", "^TestLive(Link|Components)$", ["live-link.ts"]),
+    "updates": (
+        "./internal/front/web/simple",
+        "^TestSimpleComponents$",
+        ["TestAnUpdateSwapsThePartsIn", "TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing"],
+    ),
+    "chips": (
+        "./internal/front/web/simple",
+        "^TestSimpleComponents$",
+        ["TestTheHeaderChipsCopyTheirPaths", "TestTheHeaderKeepsItsChipsAsItIsDrawnAnew"],
+    ),
+}
+
+
 def replay_rows() -> list[dict[str, str]]:
-    groups = {
-        "trail": ("./internal/front/render", "^TestLive(Trail|Components)$"),
-        "keys": ("./internal/front/render", "^TestLive(Keys|Components)$"),
-        "flat": ("./internal/front/render", "^TestLive(Flat|Components)$"),
-        "link": ("./internal/front/render", "^TestLive(Link|Components)$"),
-        "updates": ("./internal/front/web/simple", "^TestSimpleComponents$"),
-        "chips": ("./internal/front/web/simple", "^TestSimpleComponents$"),
-    }
-    return [
-        {
-            "id": f"LOOPRAIL_BROWSER_REPLAY={g}",
-            "layer": "replay group",
-            "file": "looprail/internal/front/ts/README.md#replaying-a-reduction",
-            "runnable": f"LOOPRAIL_BROWSER_REPLAY={g} go test -count=1 -run '{run}' {pkg}",
-            "web_run": "not run by the web check",
-            "engine": "node+jsdom+chromium",
-            "fixtures": "",
-            "widths": "",
-            "themes": "",
-            "checks": "",
-            "owner": "real browser",
-            "essential": "",
-            "fault_symptom": FAULTS["real browser"],
-            "control": "missing: none compared against a faulty script"
-            if g == "link"
-            else "demonstrated in the README's tables for the group's rows",
-            "overlap": "review: replays the Chromium assertions a component case replaced",
-            "median_s_2cpu": "",
-        }
-        for g, (pkg, run) in groups.items()
-    ]
+    rows = evidence_rows()
+    out = []
+    for g, (pkg, run, sources) in REPLAYS.items():
+        verdicts = [v for names, v in rows if any(s in names for s in sources)]
+        control = combine(verdicts) if verdicts else "missing: no README row names it"
+        out.append(
+            {
+                "id": f"LOOPRAIL_BROWSER_REPLAY={g}",
+                "layer": "replay group",
+                "file": "looprail/internal/front/ts/README.md#replaying-a-reduction",
+                "runnable": f"LOOPRAIL_BROWSER_REPLAY={g} go test -count=1 -run '{run}' {pkg}",
+                "web_run": "not run by the web check",
+                "engine": "node+jsdom+chromium",
+                "fixtures": "",
+                "widths": "",
+                "themes": "",
+                "checks": " ".join(sources),
+                "owner": "real browser",
+                "essential": "",
+                "fault_symptom": FAULTS["real browser"],
+                "control": control,
+                "overlap": "review: replays the Chromium assertions a component case replaced",
+                "median_s_2cpu": "",
+            }
+        )
+    return out
 
 
 def flag_overlaps(rows: list[dict[str, str]]) -> None:

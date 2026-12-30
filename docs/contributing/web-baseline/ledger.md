@@ -48,16 +48,19 @@ These come from the engine and the test's name, not from reading each test, so t
 
 ## Controls
 
-A row's control is **demonstrated** when the README's tables of replacements record that a named fault failed it. That holds for 35 rows:
+The script reads each row of the README's tables under [Which test covers a change](../../../looprail/internal/front/ts/README.md#which-test-covers-a-change), and the names its first three cells give. A row is missing when its evidence says no faulty script was compared. It is demonstrated when the evidence says a named fault failed, was caught or was rejected.
 
-- Go tests `TestLiveCore`, `TestLiveRecords`, `TestLiveStateViewTruncatedHistory`, `TestLiveTrail`, `TestLiveKeys`, `TestLineComponents`, `TestRowComponents`, `TestEachRowIsDrawn`, `TestTheKeyboardWalksTheLine` and `TestTheWalkHoldsStillUnderReducedMotion`.
-- Check scripts `live-core.ts`, `live-records.ts`, `live-state-history.ts`, `live-trail.ts`, `live-keys.ts`, `any.ts`, `keys.ts` and `rows.ts`.
-- Visual rows B3, L6, L7, L10, T3, SP4, U2, V1 and G2 to G5.
-- Replay groups `trail`, `keys`, `flat`, `updates` and `chips`.
+- A name every README row of which is demonstrated is **demonstrated**. That holds for 37 rows:
+  - Go tests `TestLiveCore`, `TestLiveRecords`, `TestLiveStateViewTruncatedHistory`, `TestLiveTrail`, `TestLiveKeys`, `TestLiveFlat`, `TestLineComponents`, `TestRowComponents`, `TestEachRowIsDrawn`, `TestTheKeyboardWalksTheLine` and `TestTheWalkHoldsStillUnderReducedMotion`.
+  - Check scripts `live-core.ts`, `live-records.ts`, `live-state-history.ts`, `live-trail.ts`, `live-keys.ts`, `live-flat.ts`, `any.ts`, `keys.ts` and `rows.ts`.
+  - Visual rows B3, L6, L7, L10, T3, SP4, U2, V1 and G2 to G5.
+  - Replay groups `trail`, `keys`, `flat`, `updates` and `chips`, from the rows of the scripts and tests each replays, which `REPLAYS` in the script names.
+- A name with demonstrated and missing rows is **partly** demonstrated, and says how many of each. That is `TestLiveComponents`, whose `live-link.ts` was not compared.
+- A Go test with no README row of its own takes the rows of the check scripts it runs.
 
 Every other row says **missing**:
 
-- 22 rows say `missing:` with what the README records instead, such as "No faulty script compared; a forced failure showed each case runs to its end". They are the request, ask, confirm, wait and migrate suites, Flat and Link, the Simple page's modals and the `link` group.
+- 19 rows say `missing:` with what the README records instead, such as "No faulty script compared; a forced failure showed each case runs to its end". They are the request, ask, confirm, wait and migrate suites and checks, Link, the Simple page's modals, `TestTheOfferToUpdateFollowsTheTheme` and the `link` group.
 - 572 rows say `missing; proposed:` with a fault for their owner, such as dropping one attribute from a template or detaching a listener. None of those faults has been run.
 
 ## Overlaps
