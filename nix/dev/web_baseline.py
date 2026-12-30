@@ -365,6 +365,7 @@ def analyse(dest: Path, t0: float) -> dict[str, Any]:
             span["standin_cpu_ms"] = c["standin_user_ms"] + c["standin_sys_ms"]
         if c["events"]:
             span.update(test_events(dest / c["events"], c["start"]))
+            span["convert_cpu_ms"] = convert_cpu_ms(dest / c["events"])
         runs.append(span)
     trace: list[dict[str, Any]] = []
     for f in sorted((dest / "trace").glob("*.jsonl")):
@@ -372,6 +373,33 @@ def analyse(dest: Path, t0: float) -> dict[str, Any]:
     for span in trace:
         span["start"] = round(span["start"] - t0, 3)
     return {"go_calls": runs, "browser": trace_counts(trace, t0), "trace": trace}
+
+
+def convert_cpu_ms(events: Path) -> float:
+    """The CPU go test -json's converter takes on a call's output, which
+    the plain check does not run: test2json, the converter go test runs
+    within the call, timed alone on the text the events carry, package by
+    package. The text lacks the framing marks the test binary writes for
+    it, so this is the parse of the same output, not the call's own."""
+    tool = run("go", "tool", "-n", "test2json")
+    texts: dict[str, list[str]] = {}
+    for line in events.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("Action") == "output":
+            texts.setdefault(e.get("Package", ""), []).append(e.get("Output", ""))
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    for pkg, parts in texts.items():
+        subprocess.run(
+            [tool, "-t", "-p", pkg],
+            input="".join(parts).encode(),
+            stdout=subprocess.DEVNULL,
+            check=False,
+        )
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime) * 1e3
 
 
 def test_events(path: Path, start: float) -> dict[str, Any]:
@@ -446,6 +474,8 @@ def trace_counts(trace: list[dict[str, Any]], t0: float) -> dict[str, Any]:
         "node_wall_ms": total("node"),
         "node_cpu_ms": round(sum(s.get("user_ms", 0) + s.get("sys_ms", 0) for s in node), 1),
         "node_rss_peak_kib": max((s.get("rss_kib", 0) for s in node), default=0),
+        "trace_cost_ms": total("trace cost"),
+        "probed_loads": sum(1 for s in loads if s.get("probed")),
         "loads_by_test": count_by(loads, "test"),
         "node_by_test": count_by(node, "test"),
     }
@@ -553,6 +583,14 @@ def summary(root: Path) -> dict[str, Any]:
             out[key]["events_mib"] = dist(
                 [sum(c["events_bytes"] for c in calls) / 2**20 for calls in own]
             )
+        # What the converter and the trace's own writes and probe took, in
+        # samples that record them.
+        conv = [r for r in clean if any("convert_cpu_ms" in c for c in r.get("go_calls", []))]
+        if conv:
+            out[key]["convert_cpu_s"] = dist(
+                [sum(c.get("convert_cpu_ms", 0) for c in r["go_calls"]) / 1e3 for r in conv]
+            )
+            out[key]["trace_cost_s"] = dist([r["browser"]["trace_cost_ms"] / 1e3 for r in conv])
     return out
 
 

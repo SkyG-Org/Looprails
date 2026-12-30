@@ -9,7 +9,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | `ledger.tsv` | One row per Go test, component suite, page-module unit test, check script, visual row and replay group |
 | `data/samples/<id>.json` | One sample each: the scope's CPU and memory, every go call, the go test events and the browser and Node trace |
 | `data/summary.json` | The distributions `web_baseline.py summary` computes from the samples |
-| `data/overhead/<id>.json`, `data/overhead.json` | Five pairs of traced and plain two-CPU warm samples, and their distributions, which bound what the measuring costs |
+| `data/probe/<id>.json`, `data/probe.json` | Three two-CPU warm samples taken with the storage probe, and their distributions: what each load left in storage, and what the stand-in, the converter and the trace cost |
 | `data/floor-<profile>.json` | Each round of `TestBrowserFloor` |
 | `data/ci-web.json` | The `check web` jobs of the last main-checks runs on main: their revision, runner, step times and test lines |
 
@@ -17,6 +17,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 
 - `nix/dev/web_baseline.py` runs the check and reads what it used. Its doc comment lists its commands.
 - `LOOPRAIL_WEB_TRACE`, read by `internal/front/render/browsertest`, names a folder where each test binary writes a line per browser launch, context, tab, page load, teardown and Node run. A load line counts the protocol calls the harness sent; chromedp's own calls are left out. Unset, nothing is written.
+- With it set, each tab also runs a probe that notes the storage keys its pages set, and a load line lists those still set when the page reported. A binary's last line gives the wall time the trace and the probe took. The probe came after the samples of `data/samples/`, which ran the trace alone.
 - `TestBrowserFloor`, in the same package, measures the pinned Chromium alone, on real line map pages. It runs only when `LOOPRAIL_BROWSER_FLOOR` names its output file, so no check runs it.
 - `nix/dev/web_ledger.py` writes `ledger.tsv` from the samples and the test sources.
 
@@ -53,22 +54,21 @@ python3 nix/dev/web_baseline.py floor local .tmp/web-baseline/floor-local.json 5
 python3 nix/dev/web_baseline.py floor pinned-2cpu .tmp/web-baseline/floor-pinned-2cpu.json 5
 python3 nix/dev/web_baseline.py publish .tmp/web-baseline docs/contributing/web-baseline/data/samples
 python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/samples > docs/contributing/web-baseline/data/summary.json
-for plain in "" --plain --plain "" "" --plain --plain "" "" --plain; do
-  python3 nix/dev/web_baseline.py sample pinned-2cpu warm .tmp/web-baseline-overhead $plain
-done
-python3 nix/dev/web_baseline.py publish .tmp/web-baseline-overhead docs/contributing/web-baseline/data/overhead
-python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/overhead > docs/contributing/web-baseline/data/overhead.json
-python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/contributing/web-baseline/ledger.tsv
+for i in 1 2 3; do python3 nix/dev/web_baseline.py sample pinned-2cpu warm .tmp/web-baseline-probe; done
+python3 nix/dev/web_baseline.py publish .tmp/web-baseline-probe docs/contributing/web-baseline/data/probe
+python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/probe > docs/contributing/web-baseline/data/probe.json
+python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/contributing/web-baseline/ledger.tsv docs/contributing/web-baseline/data/probe
 ```
 
 - A local sample takes about 40 s warm and 55 s cold, and a pinned one about 200 s warm and 240 s cold.
 - Run the warm samples after one run of the same tree, so the build cache holds its test binaries.
-- `--plain` after `sample` drops the go stand-in and the trace, to bound what they cost. Take plain samples in pairs with traced ones, back to back on the same profile, each pair's first alternating, so a change in the host's load falls on both. [What measuring costs](report.md#what-measuring-costs) gives the result.
+- `--plain` after `sample` drops the go stand-in and the trace. On a shared host a plain sample and a traced one differ by more than the harness costs, so the traced samples measure the harness directly, as [What measuring costs](report.md#what-measuring-costs) says.
 
 ## How a sample is taken
 
 - `sample` puts a stand-in for `go` first on `PATH`. It runs the real `go`, records each call's arguments, start, end and CPU with its children's, and turns `go test` into `go test -json`, writing the events to a file while the check reads the usual text.
 - A call's CPU is the real `go`'s process tree, so it leaves out the stand-in. The stand-in records its own CPU apart, from its shell wrapper's start to its exit, and the size of the events it copied.
+- `analyse` times test2json, the converter `go test -json` runs within the call, alone on the text of each call's events.
 - `inner` runs the check inside the scope, then reads the scope's `cpu.stat` and `memory.peak` before it exits.
 - A sampler outside the scope reads the scope's processes every quarter second: their count by kind, by their command line, and the sum of their resident memory.
 - `analyse` counts each go call's spans from the command's start. A package's first `start` event is when its test binary began, so the time before it is compiling and linking.

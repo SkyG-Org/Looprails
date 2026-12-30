@@ -30,21 +30,20 @@ Wall time is from entry to exit of `looprail-dev check web`, and CPU is the scop
 
 ## What measuring costs
 
-Five pairs of two-CPU warm samples, traced and plain, taken back to back on 30 December 2026 at `3fb5d922`. That revision adds to the tree measured above only this folder, and the working tree added only the stand-in's record of its own CPU. Each pair's first sample alternates between traced and plain.
+Three two-CPU warm samples measured the harness directly, on 30 December 2026 at `aeb62705`. That revision adds to the tree measured above only this folder and the scripts of `nix/dev/`. Its working tree added the trace's storage probe and the records below, which the web check does not run. The summary is `data/probe.json`.
 
-| Pair | Traced: wall s, CPU s | Plain: wall s, CPU s | Traced less plain: wall s, CPU s, memory.peak MiB | The stand-in's own CPU s |
-| --- | --- | --- | --- | --- |
-| 1 | 201.48, 356.45 | 205.27, 363.50 | −3.79, −7.05, +25 | 0.38 |
-| 2 | 201.70, 358.61 | 200.78, 358.35 | +0.92, +0.26, +158 | 0.38 |
-| 3 | 200.00, 356.65 | 208.33, 372.32 | −8.33, −15.67, +15 | 0.38 |
-| 4 | 216.73, 388.86 | 215.73, 384.80 | +1.00, +4.06, +73 | 0.40 |
-| 5 | 212.74, 381.77 | 213.69, 383.76 | −0.95, −1.99, −23 | 0.39 |
+| What the harness adds | Where it counts | Measured: min, median, max over the three |
+| --- | --- | --- |
+| The go stand-in: ten Python starts, and copying and parsing 1.08 MiB of test events | The scope's CPU beyond the go calls | 0.39, 0.39, 0.40 CPU-s; 29 to 55 ms a call |
+| test2json, which `go test -json` runs within each call and the plain check does not | Each go test call's CPU | 0.03 CPU-s in all; 10 ms or less a call |
+| The trace's 433 lines and the probe's two calls a load, timed within the test binaries | Each go test call's CPU, and Chromium's | 0.54, 0.56, 0.63 s of wall time, summed over the binaries; 214 ms or less a binary |
 
-- The go stand-in's own work is 0.38 to 0.40 CPU-s a sample, measured directly: starting Python ten times, and copying and parsing 1.08 MiB of test events. That is about 0.1% of the check's CPU, and 29 to 55 ms per go call.
-- A go call's CPU leaves the stand-in out, so `go generate`'s 4.31 CPU-s and each run's CPU above hold none of it. The scope's CPU beyond the go calls, 2.1 to 6.6 CPU-s above and 1.8 to 6.0 here, holds all of it.
-- Two costs have no measure of their own: the trace's 433 lines written by the test binaries, and `go test -json` converting the output within each go call. The pairs differ by −15.7 to +4.1 CPU-s, median −2.0, and both kinds rose from 356 to 389 CPU-s within the hour, so the host's load hides them.
-- memory.peak differs by −23 to +158 MiB, and sampled RSS by −53 to +124 MiB.
-- The three plain local samples above ran after the traced ones, not in pairs with them. They took 13 CPU-s more at the median, and more memory, which bounds nothing.
+- The Go side of the trace and the probe uses at most their wall time. Chromium runs its side of the probe while the Go side waits, so it uses at most as long again: 1.3 CPU-s at most. The samples of `data/samples/` ran the trace without the probe, so they paid less.
+- The harness adds at most 1.7 CPU-s to a two-CPU sample, under 0.5% of its 357 CPU-s.
+- `go generate` runs no test, no trace and no conversion, and a go call's CPU leaves the stand-in out. So its 4.31 CPU-s, and the 6.0 CPU-s floor below, hold none of the harness.
+- A go test call's CPU holds at most its binary's trace cost twice over, and its conversion: 0.44 CPU-s or less for any run of the table below.
+- These three samples took 384 CPU-s, against 357 for the baseline's. The harness explains at most 1.7 CPU-s of that. The rest is not the harness: the host was busier, with a load average of 6 to 13 as they started. Plain samples taken beside traced ones the same morning differed either way by more than the harness costs, so this page reports none.
+- The three plain local samples in the table above ran after the traced ones, so they bound nothing either.
 
 ## Each run of `checks.web`
 
@@ -169,6 +168,6 @@ Measured lower bounds on two CPUs, warm, each of which a five-second check pays 
 - Chromium's and Go's CPU within each test binary of the check, and the CPU of linking apart from compiling.
 - Each assertion's cost inside a Node process or a page: the trace stops at the process and the load.
 - Fixture creation and site building, which run inside tests and `TestMain` and are not split from them.
-- What the trace's writes and `go test -json` add within the go calls, which [the paired samples](#what-measuring-costs) cannot tell from the host's load.
+- Chromium's own CPU for the probe, which [What measuring costs](#what-measuring-costs) bounds by the Go side's wait, not by a count.
 - chromedp's own protocol calls, and real key presses in the floor.
 - Memory: `memory.peak` holds page cache, and the sampled RSS counts shared pages once per process. No sample came near the 8 GiB limit.

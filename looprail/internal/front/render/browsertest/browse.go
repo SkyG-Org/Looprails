@@ -496,9 +496,11 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 	defer cancel()
 	begun := time.Now()
 	var n int64
+	var left []string
+	probing := tracing()
 	defer func() {
 		o.calls += n
-		trace(Span{Kind: "load", Test: c.test, URL: filepath.Base(url), Width: width, Height: height, Again: again, Calls: n, Failed: err != nil}, begun)
+		trace(Span{Kind: "load", Test: c.test, URL: filepath.Base(url), Width: width, Height: height, Again: again, Calls: n, Failed: err != nil, Probed: probing && err == nil, Left: left}, begun)
 	}()
 	return chromedp.Run(ctx, func(ctx context.Context, t *chromedp.Target) (string, error) {
 		s := counted{Target: t, n: &n}
@@ -539,6 +541,16 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 			}
 			if _, err := cdp.Call(ctx, s, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: watchVerdict}); err != nil {
 				return "", err
+			}
+			// The trace's probe goes past s, so the calls a load counts
+			// are the same traced or not.
+			if probing {
+				begun := time.Now()
+				_, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: probe})
+				spent(begun)
+				if err != nil {
+					return "", err
+				}
 			}
 		}
 		finished, stopFinished := s.Subscribe(cdpruntime.BindingCalled.Method)
@@ -586,8 +598,32 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 		if err := json.Unmarshal(res.Result.Value, &dom); err != nil {
 			return "", err
 		}
+		if probing {
+			begun := time.Now()
+			left, err = probeLeft(ctx, t)
+			spent(begun)
+			if err != nil {
+				return "", fmt.Errorf("the trace's probe: %w", err)
+			}
+		}
 		return dom, nil
 	})
+}
+
+// probeLeft is what the probe says the page set in storage and left there.
+func probeLeft(ctx context.Context, t *chromedp.Target) ([]string, error) {
+	res, err := cdp.Call(ctx, t, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: probed, ReturnByValue: new(true)})
+	if err != nil {
+		return nil, err
+	}
+	if res.ExceptionDetails != nil {
+		return nil, errors.New(res.ExceptionDetails.Text)
+	}
+	var left []string
+	if err := json.Unmarshal(res.Result.Value, &left); err != nil {
+		return nil, err
+	}
+	return left, nil
 }
 
 func Run(m *testing.M) int {
@@ -599,6 +635,7 @@ func Run(m *testing.M) int {
 // Headless Chromium can hang on shutdown, hence SIGTERM and then SIGKILL
 // to its process group.
 func Close() {
+	defer traceCost()
 	mu.Lock()
 	defer mu.Unlock()
 	if the == nil || closed {

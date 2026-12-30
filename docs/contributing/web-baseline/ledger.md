@@ -1,6 +1,6 @@
 # The web check's assertion ledger
 
-`ledger.tsv` lists every assertion group `looprail-dev check web` runs on main at `8ff632fa`, one per row, with the command that runs it alone and what its failure prints. `nix/dev/web_ledger.py` writes it from the [samples](README.md) and the test sources. It claims no parity between two tests and removes nothing: it says where two tests hold the same thing, so a review can decide.
+`ledger.tsv` lists every assertion group `looprail-dev check web` runs on main at `8ff632fa`, one per row, with the command that runs it alone and what its failure prints. `nix/dev/web_ledger.py` writes it from the [samples](README.md), the probe's samples and the test sources. It claims no parity between two tests and removes nothing: it says where two tests hold the same thing, so a review can decide.
 
 ## Its rows
 
@@ -27,11 +27,11 @@ The 353 Go tests are 28, 78, 1, 38, 5, 10, 89, 36 and 68 in runs 0 to 8 of `chec
 | `owner` | The proposed owner, below |
 | `owner_basis` | What the owner was read from: `engine`, the set `measured`, or `guess:` and the name or file it was guessed from |
 | `essential` | For a Chromium test, what its doc comment says only a browser holds: focus, a native dialog, scrolling, theme or CSS, layout, history, bubbling, node identity or script order |
-| `isolation` | What a Chromium case needs apart from the cases before it, and what in its code says so, as [Isolation](#isolation) says |
+| `isolation` | What a Chromium case needs apart from the other cases, and what its code and its loads showed, as [Isolation](#isolation) says |
 | `isolation_now` | How the test's code opens its pages today, by the `browsertest` call it makes |
 | `fault_symptom` | What a failure of the row prints, quoting the group's own first failure message, as [Symptoms](#symptoms) says |
 | `control` | Whether a recorded fault failed it: demonstrated, partly, missing or none, as [Controls](#controls) says |
-| `fault_target` | For a row with no demonstrated control, what a fault would have to make untrue, and where that was read. It is not a fault: it names no change to make |
+| `fault_target` | For a row with no demonstrated control, the failure a fault would have to make it print or draw. It names no change to make |
 | `overlap` | Where another engine runs the same check, flagged for review |
 | `median_s_2cpu` | The test's median elapsed time over the five pinned warm samples. A test with parallel sub-tests reports only its own part. |
 
@@ -69,20 +69,23 @@ The script reads each row of the README's tables under [Which test covers a chan
 - A Go test with no README row of its own takes the rows of the check scripts it runs.
 - The 19 README-missing rows are the request, ask, confirm, wait and migrate suites and checks, Link, the Simple page's modals, `TestTheOfferToUpdateFollowsTheTheme` and the `link` group.
 
-### What a fault would have to break
+### The fault per group that is missing
 
-No group has a proposed fault: a fault someone could inject needs a person to read the code the group covers, which the script does not do. For each of the 584 rows with no demonstrated control, `fault_target` says what such a fault must make untrue, and where that was read:
+#1985 asked for an observable fault per group. The ledger meets that for the 37 demonstrated rows and partly for `TestLiveComponents`. For the other 584 it is not met, and the ledger claims no fault for them.
 
-| `fault_target` | Of the 564 with no fault recorded | Read from |
+- A fault is a change to the code a group covers, and it is observable once the group was run against it and failed. The script writes the ledger from the sources and the samples, so it can do neither.
+- The wave that moves or removes a group writes its fault first, runs it and records it in the README's tables. The group's row then reads demonstrated.
+- Until then `fault_target` says what the fault must make the group print or draw. 582 of the 584 rows have one:
+
+| `fault_target` | Of the 564 with no fault recorded | What a fault must make it do |
 | --- | --- | --- |
-| `doc:` | 264 | The first sentence of the Go test's doc comment: what the test says it holds |
-| `message:` | 280 | The first failure message of the group, its check scripts or its visual row's check, such as "the tracks are not aria-hidden" for L1 |
-| `case:` | 7 | The first case's name of a component suite or page-module unit with no message the script can read |
-| `row text:` | 11 | The visual row's text in VISUALS.md, where its check builds its message as it runs |
-| empty | 2 | No message or doc comment: `TestThePagesRequestNothingFromAnotherSiteButTheLatestRelease` and `status-header.ts` |
+| `message:` | 544 | Print the group's first failure message, from its own code, its check scripts or its visual row's check, such as "the tracks are not aria-hidden" for L1 |
+| `case:` | 7 | Fail the first case of a component suite or page-module unit, which `node --test` names, where the script reads no message |
+| `row text:` | 11 | Stop drawing what the visual row's text in VISUALS.md says, where its check builds its message as it runs |
+| empty | 2 | Nothing the script can read: `TestThePagesRequestNothingFromAnotherSiteButTheLatestRelease` and `status-header.ts` |
 
-- A target is a lead for the person who writes the fault, not coverage. The 564 rows stay missing until a fault named in the README fails them.
-- The 19 README-missing rows and the partly one have a target too, 584 in all. The demonstrated rows and the helpers have none.
+- The 19 README-missing rows and the partly one have a `message:` too. The demonstrated rows and the helpers have none.
+- A target is an outcome to aim at, not coverage: a row stays missing until a recorded fault fails it.
 
 ## Symptoms
 
@@ -118,30 +121,33 @@ The ledger flags 105 rows where one check runs in jsdom and in Chromium. It does
 
 ## Isolation
 
-[What a page leaves the next](report.md#what-a-page-leaves-the-next) measured three things. Storage leaks between the tabs of one context, and history between the loads of one tab. Focus, `:modal`, scrolling and the colour scheme leak through neither. `isolation` applies that to each Chromium case by what its own code does: the Go test and the helpers of its package it calls, and the check scripts it loads.
+[What a page leaves the next](report.md#what-a-page-leaves-the-next) measured three things. Storage leaks between the tabs of one context, and history between the loads of one tab. Focus, `:modal`, scrolling and the colour scheme leak through neither.
+
+`isolation` applies that to each Chromium case from two sources. One is its code: the Go test and its package's helpers it calls, and the check scripts it loads, comments left out. The other is what its loads left in storage, as the trace's probe saw it in the [probe's samples](report.md#what-measuring-costs).
 
 | `isolation` | It needs | Found by | Go tests | Check scripts | Visual rows | Replay groups |
 | --- | --- | --- | --- | --- | --- | --- |
 | `own context` | No context but its own: its loads must see one another's storage | `NewProfile(` in the test's code, or in that of a test that loads the script | 3 | 3 | 0 | 1 |
-| `own tab` | No tab but its own: it reads `history.length` or goes back or forward | `history.length`, `.back`, `.forward` or `.go`, or chromedp's `NavigateBack` or `NavigateForward` | 3 | 3 | 1 | 0 |
-| `clearing tab` | A tab only if storage is cleared before it, as `Tab` does: it reads or writes storage | `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie` | 3 | 3 | 0 | 0 |
-| `shared tab` | Nothing more: it may share a tab that clears storage between loads | None of those | 38 | 41 | 74 | 5 |
+| `own tab` | No tab but its own: it reads `history.length`, or goes back or forward | `history.length`, a call of `history.back`, `.forward` or `.go`, or chromedp's `NavigateBack` or `NavigateForward` | 2 | 2 | 0 | 0 |
+| `cleared storage` | Storage cleared between it and any other case, as `Tab` does or a context of its own: its loads leave storage, or its code reads or writes it | The probe's keys, or `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie` in its code | 36 | 39 | 0 | 3 |
+| `not probed` | Unknown: its code reads no storage or history, but no probed load ran it | No load in the probe's samples | 1 | 2 | 0 | 2 |
+| `shares a page` | Nothing: it may share a tab or a context, storage left as it is, with any other case that shares a page | Its loads left nothing, and its code reads no storage or history | 5 | 4 | 75 | 0 |
 | `as each test that loads it` | What the test that loads the helper needs; no helper adds a need | – | – | 8 | – | – |
 | `no Chromium page` | No Chromium page: it runs in Go, Node or jsdom | The engine | 306 | 27 | 31 | – |
 
-The 26 component suites and 53 page-module units run in Node or jsdom, so they are `no Chromium page` too. A row's `isolation` quotes each finding and the file it is in.
+The 26 component suites and 53 page-module units run in Node or jsdom, so they are `no Chromium page` too. A row's `isolation` quotes each finding: the code and the file it is in, and the keys its loads left.
 
-- `TestLiveFlat`, `TestLiveNotes` and `TestLivePanel` need a context of their own, to see storage across a reload.
-- `TestLiveStateView`, `TestLooprailPicker` and `TestEachRowIsDrawn` need a tab of their own.
-- `TestLiveLineLanes`, `TestTheOperatorsControl` and `TestTheThemeDialogPostsTheLook` read or write storage, so they need it cleared first.
-- Of the 38 shared-tab Go tests, `isolation_now` says 23 already share one `Tab`, 12 take a tab each in the binary's shared context, and 3 take a context and a tab per load.
-- `TestEachRowIsDrawn` needs its own tab only for visual row T1, the one row whose check reads history. T1 reads `history.length` only against its own start, so it may need less: the scan is cautious, and a person confirms.
+- Every probed load of an Expert, Simple or status page left `looprail-mode` in localStorage, so every case that loads one needs cleared storage. The site's pages leave `looprail-release` in sessionStorage, which only a later load of the same tab sees.
+- Only the line map's cases share a page: `TestEachRowIsDrawn`, `TestTheColoursFollowTheTheme`, `TestTheKeyboardWalksTheLine`, `TestTheShell` and `TestTheWalkHoldsStillUnderReducedMotion`, their scripts `any.ts`, `keys.ts`, `rows.ts` and `shell.ts`, and the 75 measured visual rows.
+- `TestLiveFlat`, `TestLiveNotes` and `TestLivePanel` need a context of their own, to see storage across a reload. `TestLiveStateView` and `TestLooprailPicker` need a tab of their own.
+- Visual row T1 reads `history.length`, but only against its own start. With all eight loads of `TestEachRowIsDrawn` in one `Tab`, its history kept, every row passed. So `SHARED_HISTORY` in the script keeps the finding and asks for no tab of its own.
+- `TestSimpleComponents` and the `updates` and `chips` groups open Chromium pages only when replayed, which the web check does not do, so they are `not probed`.
+- 7 of the 36 cleared-storage Go tests take their tabs in the binary's shared context, which clears nothing, by `isolation_now`. The `looprail-mode` their pages set is there for the tabs after them.
 
 What the column cannot tell:
 
-- `shared tab` holds for the case's code, not for the page it loads. Every page's theme script reads localStorage as it loads. The Expert, Simple and line map pages write it on some clicks: the theme, the trail panel, the notes, the operator's control.
-- So the column says a case may share a tab that clears storage. It does not say a context's tabs may share storage uncleared, as `Shared` lets them, since it does not read the pages' own scripts.
-- The scan reads names in the code. Storage or history reached through a helper of another package, or through a page script on a click the check makes, is not found. A later wave reads a case before it moves it.
+- The probe sees the keys a page sets with `setItem` and leaves in place. It does not see storage set by assignment, cookies, IndexedDB, or a write before a reload within one load.
+- The code is read by names. Storage or history reached through a helper of another package is not found.
 
 ## What only a browser holds
 

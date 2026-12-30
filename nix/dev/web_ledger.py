@@ -5,10 +5,12 @@ command that runs it, its engine, what a failure prints and the run of
 checks.web that pays for it. docs/contributing/web-baseline/ledger.md says
 what the columns mean.
 
-    web_ledger.py SAMPLES OUT
+    web_ledger.py SAMPLES OUT [PROBES]
         SAMPLES holds published samples of web_baseline.py; the pinned-2cpu
-        warm ones give the tests each run ran and their median times. Writes
-        the ledger to OUT as tab-separated values.
+        warm ones give the tests each run ran and their median times. PROBES
+        holds samples whose trace ran the storage probe, which say what each
+        test's loads left in storage. Writes the ledger to OUT as
+        tab-separated values.
 """
 
 from __future__ import annotations
@@ -51,17 +53,38 @@ COLUMNS = [
 ]
 
 # What a Chromium case does that a page before it in the same tab or
-# context can change, read from its Go code and the scripts it loads, the
-# strictest first. report.md#what-a-page-leaves-the-next measured each:
-# storage leaks between the tabs of a context, history within a tab, and
-# focus, :modal, scrolling and the colour scheme not at all.
+# context can change, read from the code of its Go test and of the scripts
+# it loads, comments left out, the strictest first.
+# report.md#what-a-page-leaves-the-next measured each: storage leaks
+# between the tabs of a context, history within a tab, and focus, :modal,
+# scrolling and the colour scheme not at all. What its pages leave in
+# storage comes from the trace's probe, not from the code.
 ISOLATION = [
     ("own context", r"\bNewProfile\("),
-    ("own tab", r"\bhistory\.(?:length|back|forward|go)\b|\bNavigate(?:Back|Forward)\b"),
-    ("clearing tab", r"\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b"),
+    (
+        "own tab",
+        r"\bhistory\.(?:back|forward|go)\(|\bhistory\.length\b|\bNavigate(?:Back|Forward)\(",
+    ),
+    ("cleared storage", r"\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b"),
 ]
-SHARED_TAB = "shared tab: reads no storage or history, and opens no context of its own"
+UNPROBED = "not probed"
+SHARES = "shares a page"
+SHARES_WHY = "its loads leave no storage, and its code reads no storage or history"
 NO_PAGE = "no Chromium page"
+ORDER_OF_ISOLATION = [c for c, _ in ISOLATION] + [UNPROBED, SHARES, NO_PAGE]
+
+# Scripts whose use of history was run in a tab the loads before it had
+# used, history kept, and passed: the finding stays, but it asks for no tab
+# of its own.
+SHARED_HISTORY = {
+    "rows.ts": "passed with all 8 loads of TestEachRowIsDrawn in one Tab, "
+    "its history kept, on 30 December 2026",
+}
+
+# A line or block comment, as TypeScript and Go write them, which starts a
+# line or follows a space: a URL's // follows a colon and a glob's /* a
+# name, so both stay.
+COMMENT = re.compile(r"(?:^|(?<=\s))(?:/\*.*?\*/|//[^\n]*)", re.S | re.M)
 
 # How a test opens its pages now, by the browsertest call its code makes.
 HARNESS = [
@@ -180,27 +203,54 @@ def owner_of(name: str, engine: str, path: Path) -> tuple[str, str]:
     return "Go contract", "guess: no other rule matched"
 
 
-def isolation_of(sources: list[tuple[str, str]]) -> str:
-    """The strictest isolation a Chromium case needs, by what its sources,
-    each a name and its text, do: with each finding and where it is."""
+def isolation_of(sources: list[tuple[str, str]], left: list[str] | None) -> str:
+    """The strictest isolation a Chromium case needs, with each finding and
+    where it is. sources are the names and texts of its code; left is what
+    its loads left in storage as the probe saw it, or None when no probed
+    load ran it."""
     found: list[tuple[str, str]] = []
     for cls, pattern in ISOLATION:
         for name, text in sources:
-            m = re.search(pattern, text)
-            if m:
-                found.append((cls, f"{m.group(0).rstrip('(')} in {name}"))
-    if not found:
-        return SHARED_TAB
-    return found[0][0] + ": " + "; ".join(dict.fromkeys(f for _, f in found))[:240]
+            m = re.search(pattern, COMMENT.sub("", text))
+            if not m:
+                continue
+            what = f"{m.group(0).rstrip('(')} in {name}"
+            shared = SHARED_HISTORY.get(name.split()[0]) if cls == "own tab" else None
+            found.append(("", f"{what}, which {shared}") if shared else (cls, what))
+    if left:
+        found.append(("cleared storage", "its loads leave " + ", ".join(left)))
+    notes = list(dict.fromkeys(f for _, f in found))
+    classes = [c for c, _ in found if c]
+    if left is None:
+        # Pages write storage as they load, so code that reads none does not
+        # show that the page leaves none.
+        notes.append("no probed load ran it, so what its pages leave is not known")
+        classes.append(UNPROBED)
+    if not classes:
+        notes.insert(0, SHARES_WHY)
+    cls = min(classes, key=ORDER_OF_ISOLATION.index) if classes else SHARES
+    return (cls + ": " + "; ".join(notes))[:300]
 
 
 def strictest(values: list[str]) -> str:
     """Of the isolations of several cases, the strictest, with its findings."""
-    order = [c for c, _ in ISOLATION] + ["shared tab", NO_PAGE]
-    known = [v for v in values if v]
+    known = [v for v in values if v.split(":")[0] in ORDER_OF_ISOLATION]
     if not known:
         return ""
-    return min(known, key=lambda v: order.index(v.split(":")[0]))
+    return min(known, key=lambda v: ORDER_OF_ISOLATION.index(v.split(":")[0]))
+
+
+def probed(root: Path | None) -> dict[tuple[str, str], set[str]]:
+    """What each top-level test's loads left in storage, by its test binary
+    and name, over the probe's samples in root."""
+    out: dict[tuple[str, str], set[str]] = {}
+    for f in sorted(root.glob("*.json")) if root else []:
+        r = json.loads(f.read_text())
+        for s in r.get("trace", []):
+            if s.get("kind") == "load" and s.get("probed"):
+                key = (s["binary"], s.get("test", "").split("/")[0])
+                out.setdefault(key, set()).update(s.get("left") or [])
+    return out
 
 
 def harness_of(code: str) -> str:
@@ -281,11 +331,6 @@ def ts_message(text: str) -> str:
         if len(msg.replace("…", "").strip()) >= 3:
             return msg
     return ""
-
-
-def first_sentence(doc: str) -> str:
-    doc = re.sub(r"^\w+ ", "", doc, count=1) if doc.startswith("Test") else doc
-    return doc.split(". ")[0].rstrip(".")[:200]
 
 
 def generic(owner: str) -> str:
@@ -442,16 +487,9 @@ def go_symptom(
     return "", ""
 
 
-def go_target(doc: str, msg: str) -> str:
-    """What a fault of a Go test must make untrue, and where that was read:
-    its doc comment's first sentence, or the first message it gives. It
-    names no change to make."""
-    if doc:
-        return "doc: " + first_sentence(doc)
-    return f"message: {msg}" if msg else ""
-
-
-def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, str]]:
+def go_rows(
+    rs: list[dict[str, Any]], marks: dict[str, str], left: dict[tuple[str, str], set[str]]
+) -> list[dict[str, Any]]:
     times: dict[str, list[float]] = {}
     owner: dict[str, int] = {}
     for r in rs:
@@ -491,13 +529,15 @@ def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, s
             own, basis = owner_of(test, engine, Path(f))
             inherited = [marks[c] for c in checks if c in marks and engine != "go"]
             symptom, msg = go_symptom(test, engine, checks, d, Path(f), own_body, code)
-            target = go_target(doc, msg)
+            target = f"message: {msg}" if msg else ""
             if not symptom:
                 symptom = generic(own)
             control = marks.get(test) or (combine(inherited) if inherited else "") or MISSING
             browser = "chromium" in engine
+            probe_key = (Path(rel_pkg).name + ".test", test)
+            seen = sorted(left[probe_key]) if probe_key in left else None
             isolation = (
-                isolation_of([(Path(f).name, code), *script_sources(checks, d)])
+                isolation_of([(Path(f).name, code), *script_sources(checks, d)], seen)
                 if browser
                 else NO_PAGE
             )
@@ -527,6 +567,7 @@ def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, s
                     "fault_target": "" if control.startswith("demonstrated") else target,
                     "overlap": "",
                     "median_s_2cpu": f"{statistics.median(times[key]):.2f}" if key in times else "",
+                    "left": seen,
                 }
             )
     return rows
@@ -713,15 +754,20 @@ def check_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str
                 for u in users
                 if u.get("isolation", "").startswith("own context")
             ]
+            # What the loads that run it left, over the Chromium tests that do.
+            lefts = [
+                u["left"] for u in users if "chromium" in u["engine"] and u.get("left") is not None
+            ]
+            seen = sorted(set().union(*lefts)) if lefts else None
             if "chromium" not in engines:
                 isolation = NO_PAGE
             elif helper:
-                own = isolation_of([(f.name, read(f))])
+                own = isolation_of([(f.name, read(f))], [])
                 isolation = "as each test that loads it" + (
-                    "" if own == SHARED_TAB else "; it adds " + own
+                    "" if own.startswith(SHARES) else "; it adds " + own
                 )
             else:
-                isolation = isolation_of([(f.name, read(f)), *carried])
+                isolation = isolation_of([(f.name, read(f)), *carried], seen)
             overlap = ""
             if "chromium" in engines and "jsdom" in engines and f.name not in HELPERS:
                 overlap = "review: the same script runs in jsdom and in Chromium"
@@ -789,7 +835,7 @@ def body_message(body: str) -> str:
     return clean(m.group(1) + " is not what the definition gives") if m else ""
 
 
-def visual_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str, str]]:
+def visual_rows(go: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, str]]:
     visuals = read(FRONT / "linemap/VISUALS.md")
     rows_ts = read(FRONT / "linemap/testdata/checks/rows.ts")
     block = rows_ts[rows_ts.index("const measured = new Set([") :]
@@ -804,7 +850,9 @@ def visual_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[st
         control = marks.get(rid) or MISSING
         target = f"message: {msg}" if msg else "row text: " + clean(text.split(";")[0])
         isolation = (
-            isolation_of([(f"rows.ts {rid}", "\n".join(row_bodies(rows_ts, rid)))])
+            isolation_of(
+                [(f"rows.ts {rid}", "\n".join(row_bodies(rows_ts, rid)))], drawn.get("left")
+            )
             if browser
             else NO_PAGE
         )
@@ -911,7 +959,10 @@ def replay_rows(go: list[dict[str, str]]) -> list[dict[str, str]]:
                 "owner": "real browser",
                 "owner_basis": "engine",
                 "essential": "",
-                "isolation": strictest([r["isolation"] for r in kept]) or SHARED_TAB,
+                "isolation": strictest([r["isolation"] for r in kept])
+                or isolation_of(
+                    [(x, read(p)) for x in sources if (p := script_path(x, FRONT))], None
+                ),
                 "isolation_now": "; ".join(
                     dict.fromkeys(x for r in kept for x in r["isolation_now"].split("; ") if x)
                 ),
@@ -946,12 +997,12 @@ def flag_overlaps(rows: list[dict[str, str]]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    if len(argv) not in (2, 3):
         print(__doc__)
         return 2
     rs = samples(Path(argv[0]))
     marks = demonstrated()
-    go = go_rows(rs, marks)
+    go = go_rows(rs, marks, probed(Path(argv[2]) if len(argv) > 2 else None))
     rows = (
         go
         + component_rows(go, marks)
