@@ -21,7 +21,8 @@ gives the procedure and what the numbers mean.
 
     web_baseline.py probe-cost PROFILE OUT
         Runs TestProbeCost of internal/front/render/browsertest under
-        PROFILE, which writes what the storage probe costs a call to OUT.
+        PROFILE, which writes what the storage probe costs a call to OUT,
+        with the tree it ran. It fails when the test writes nothing.
 
     web_baseline.py one-tab PROFILE OUT
         Runs TestEachRowIsDrawnInOneTab of internal/front/linemap under
@@ -29,7 +30,9 @@ gives the procedure and what the numbers mean.
         its loads in one tab.
 
     web_baseline.py publish RAW DEST
-        Copies each RAW/<id>/sample.json to DEST/<id>.json, compacted.
+        Copies each RAW/<id>/sample.json to DEST/<id>.json, compacted,
+        with the tree its environment.json recorded. It writes nothing
+        when a sample lacks it.
 
     web_baseline.py summary DIR
         Reads the samples in DIR, as sample or publish left them, and prints
@@ -66,6 +69,9 @@ PROFILES: dict[str, dict[str, Any]] = {
         "env": {"GOMAXPROCS": "2", "CI": "true"},
     },
 }
+
+# The keys of environment() that say which tree a run measured.
+TREE = ("revision", "dirty", "time")
 
 KINDS = [
     ("chromium", re.compile(r"chrom")),
@@ -565,7 +571,7 @@ def floor(profile: str, out: Path, rounds: str) -> int:
 def tree() -> dict[str, Any]:
     """The revision a run measures and whether its tree held changes."""
     env = environment()
-    return {k: env[k] for k in ("revision", "dirty", "time")}
+    return {k: env[k] for k in TREE}
 
 
 def probe_cost(profile: str, out: Path) -> int:
@@ -587,10 +593,15 @@ def probe_cost(profile: str, out: Path) -> int:
         ),
     )
     print(run.stdout, end="")
-    if run.returncode == 0 and out.exists():
-        data = {k: v for k, v in json.loads(out.read_text()).items() if k != "tree"}
-        out.write_text(json.dumps({"tree": ran, **data}, indent=1) + "\n")
-    return run.returncode
+    if run.returncode != 0:
+        return run.returncode
+    if not out.exists():
+        # It skipped, such as with no browser, so it measured nothing.
+        print(f"TestProbeCost wrote no {out}", file=sys.stderr)
+        return 1
+    data = {k: v for k, v in json.loads(out.read_text()).items() if k != "tree"}
+    out.write_text(json.dumps({"tree": ran, **data}, indent=1) + "\n")
+    return 0
 
 
 def one_tab(profile: str, out: Path) -> int:
@@ -625,6 +636,24 @@ def one_tab(profile: str, out: Path) -> int:
     out.write_text(json.dumps(result, indent=1) + "\n")
     print(json.dumps({"test": result["test"], "rows": len(result["rows"])}))
     return run.returncode
+
+
+def publish(raw: Path, dest: Path) -> int:
+    """Copies each RAW/<id>/sample.json to DEST/<id>.json, compacted, with
+    the tree the sample ran, as sample recorded it at its start. It writes
+    nothing when a sample has no such tree, so no copy lacks it."""
+    out: dict[str, dict[str, Any]] = {}
+    for f in sorted(raw.glob("*/sample.json")):
+        env = json.loads(read(f.parent / "environment.json") or "{}")
+        lacks = [k for k in TREE if env.get(k) is None]
+        if lacks:
+            print(f"{f.parent}: environment.json lacks {', '.join(lacks)}", file=sys.stderr)
+            return 1
+        out[f.parent.name] = {**json.loads(f.read_text()), "tree": {k: env[k] for k in TREE}}
+    dest.mkdir(parents=True, exist_ok=True)
+    for sid, data in out.items():
+        (dest / f"{sid}.json").write_text(json.dumps(data, separators=(",", ":")))
+    return 0
 
 
 def dist(values: list[float]) -> dict[str, float]:
@@ -742,15 +771,7 @@ def main(argv: list[str]) -> int:
     if cmd == "floor":
         return floor(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "5")
     if cmd == "publish":
-        dest = Path(rest[1])
-        dest.mkdir(parents=True, exist_ok=True)
-        for f in sorted(Path(rest[0]).glob("*/sample.json")):
-            data = json.loads(f.read_text())
-            # The tree the sample ran, as sample recorded it at its start.
-            env = json.loads(read(f.parent / "environment.json") or "{}")
-            data["tree"] = {k: env.get(k) for k in ("revision", "dirty", "time")}
-            (dest / f"{f.parent.name}.json").write_text(json.dumps(data, separators=(",", ":")))
-        return 0
+        return publish(Path(rest[0]), Path(rest[1]))
     if cmd == "summary":
         print(json.dumps(summary(Path(rest[0])), indent=1))
         return 0
