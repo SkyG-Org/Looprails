@@ -79,7 +79,9 @@ python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/c
 - `analyse` times test2json, the converter `go test -json` runs within the call, alone on the text of each call's events.
 - `inner` runs the check inside the scope, then reads the scope's `cpu.stat` and `memory.peak` before it exits.
 - A sampler outside the scope reads the scope's processes every quarter second: their count by kind, by their command line, and the sum of their resident memory.
-- `publish` keeps in each sample, as `tree`, the revision and the tree's changes `sample` recorded as it started. `dirty` is true when `git status` lists a change to a tracked file; untracked files do not count. A sample to check against a commit needs a clean tree, so write each output outside the tree, such as in `.tmp/`, before you copy it in.
+- `publish` keeps in each sample, as `tree`, the revision and the tree's changes `sample` recorded as it started. `dirty` is true when `git status` lists a change to a tracked file; untracked files do not count. A sample to check against a commit needs a clean tree, so write each output outside the tree, such as in `.tmp/`, before you copy it in. `publish` writes nothing when a sample's `environment.json` lacks its tree.
+- `probe-cost` records its tree as it starts and removes an older output first. It fails when `TestProbeCost` passes but writes nothing, as it does when it skips.
+- `nix/dev/web_baseline_test.py` checks the trees `publish` and `probe-cost` write, and the `tooling` check runs it.
 - `analyse` counts each go call's spans from the command's start. A package's first `start` event is when its test binary began, so the time before it is compiling and linking.
 
 ## Reading the numbers
