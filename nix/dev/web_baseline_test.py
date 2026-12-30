@@ -75,12 +75,14 @@ class ProvenanceTest(unittest.TestCase):
         whether OUT was there when the test began."""
         seen: list[bool] = []
 
-        def scoped(profile, env, *cmd):
+        def scoped(
+            profile: str, env: dict[str, str], *cmd: str
+        ) -> subprocess.CompletedProcess[str]:
             self.assertEqual(env["LOOPRAIL_PROBE_COST"], str(out.resolve()))
             seen.append(out.exists())
             if writes is not None:
                 out.write_text(json.dumps(writes))
-            return subprocess.CompletedProcess(cmd, rc, stdout="")
+            return subprocess.CompletedProcess(list(cmd), rc, stdout="")
 
         with (
             mock.patch.object(baseline, "environment", return_value=ENV),
