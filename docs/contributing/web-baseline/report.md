@@ -28,6 +28,35 @@ Wall time is from entry to exit of `looprail-dev check web`, and CPU is the scop
 - The cold build adds about 74 CPU-s on two CPUs and 186 CPU-s locally, which compile in parallel and so cost 39 s and 14 s.
 - The local run spends 244 CPU-s more than the pinned one for the same tests. With 32 CPUs, `browsertest.Lanes()` splits the component suites into 8 Node processes each, not 2, and each process compiles and loads the same pages again.
 
+## What measuring costs
+
+Three two-CPU warm samples with the storage probe measured the harness, on 30 December 2026 at `90d70fe5`. That revision adds to the tree measured above only this folder, the scripts of `nix/dev/`, and the trace's probe and records, which the web check does not run. Their working tree added the probe's reads, `TestProbeCost`, `TestEachRowIsDrawnInOneTab` and the scripts' changes. The summary is `data/probe.json`.
+
+| What the harness adds | Where it counts | Measured: min, median, max over the three |
+| --- | --- | --- |
+| The go stand-in: ten Python starts, and copying and parsing 1.08 MiB of test events | The scope's CPU beyond the go calls | 0.37, 0.38, 0.41 CPU-s; 55 ms or less a call |
+| test2json, which `go test -json` runs within each call and the plain check does not | Each go test call's CPU | 0.02, 0.03, 0.03 CPU-s in all; 10 ms or less a call |
+| Writing the trace's 433 lines within the test binaries | Each go test call's CPU | 0.02 s of wall time in all, 8 ms or less a binary, which bounds its CPU |
+| The probe: an evaluation a load and a script a tab, through the protocol | Each go test call's CPU, and Chromium's | 0.37, 0.54, 0.56 s of wall time in all, waiting on Chromium included |
+
+The baseline's samples ran the trace without the probe. Their harness is the first three rows, 0.46 CPU-s at most: 0.13% of their 357 CPU-s. No row is an estimate.
+
+`TestProbeCost` measured the probe's calls on two CPUs, a thousand of each in a row, by Chromium's process group and the test's own CPU. `data/probe-cost.json` holds them; `/proc` counts in 10 ms ticks, so a call reads to 0.01 ms.
+
+| Call | Chromium CPU ms a call | Go CPU ms a call | Calls a sample | Chromium and Go CPU-s a sample |
+| --- | --- | --- | --- | --- |
+| The evaluation after a load | 0.12 | 0.05 | 114 | 0.02 |
+| The script a tab adds | 0.08 | 0.04 | 87 | 0.01 |
+| The script's run in a document, a whole evaluation | 0.07 | 0.05 | 114 and their frames | 0.01 for 114 |
+| A get through the wrapper, over one without | 0.0003 | – | about 960 | – |
+| A set through the wrapper, over one without | under 0.01 | – | 201 | – |
+
+- The probe costs about 0.04 CPU-s a sample, measured call by call. Its 0.54 s of wall time is mostly the wait for a busy Chromium.
+- So the probed samples' harness is at most 0.5 CPU-s. They took 355.6 to 358.8 CPU-s, inside the baseline's 354.4 to 359.4.
+- `go generate` runs no test, no trace and no conversion, and a go call's CPU leaves the stand-in out. So its 4.31 CPU-s, and the 6.0 CPU-s floor below, hold none of the harness.
+- A go test call of the baseline holds its binary's trace writes and its conversion, 0.02 CPU-s or less.
+- The three plain local samples in the table above ran after the traced ones, not beside them, so they bound nothing.
+
 ## Each run of `checks.web`
 
 Each run is one `go test` the web check starts: its timing owner. The index is its place in `checks.web` of `nix/dev/go-packages.toml`. "Binary" is the median time from the call to its test binary's start, so compiling and linking. CI is the package's time in the passing second attempt of the one CI job on `8ff632fa`.
@@ -45,7 +74,7 @@ Each run is one `go test` the web check starts: its timing owner. The index is i
 | 7 | `cli`, the `TestRender` and `TestStatusWeb` tests | 5.04 [4.92–5.07] | 8.13 | 0.75 | 14.73 | 4.74 | 13.24 | 4.1 |
 | 8 | `sitegen/...` | 24.09 [22.87–24.24] | 39.25 | 0.77 | 27.08 | 10.07 | 56.63 | 21.4 |
 
-- The go calls hold all but 2.1 to 6.6 CPU-s of a pinned sample. The rest is the dev shell's `nu`, the scope's wrapper and the go stand-ins.
+- The go calls hold all but 2.1 to 6.6 CPU-s of a pinned sample. The rest is the dev shell's `nu`, the scope's wrapper and the go stand-ins, whose own share is 0.38 to 0.40 CPU-s, as [What measuring costs](#what-measuring-costs) says.
 - Linking the nine warm test binaries takes 3.8 to 4.0 s of wall time in all on two CPUs.
 - The CI times agree with the pinned profile within about 20%, but they come from one job; see [CI](#ci).
 
@@ -108,6 +137,7 @@ Each probe reads what a page before it left, before it writes its own. Of 40 loa
 - The leaks are the same in both orders; only which page's value leaks changes.
 - A case that reads storage another page may write needs a context of its own, or a tab that clears storage. A case that reads `history.length` or goes back needs a tab of its own.
 - Focus never leaked, and every probe found real focus, `:modal`, the scroll and the colour scheme it asked for. A case that needs only those can share a tab.
+- [The ledger's isolation](ledger.md#isolation) applies these to each Chromium case of the check.
 - The probe focuses by script, not by key presses, so this does not measure `Input.dispatchKeyEvent`.
 
 ## CI
@@ -135,12 +165,12 @@ Measured lower bounds on two CPUs, warm, each of which a five-second check pays 
 | Cost | Measured | Share of 10 CPU-s |
 | --- | --- | --- |
 | `go generate ./...` | 4.31 CPU-s, 2.81 s | 43% |
-| The dev shell's `nu` and the check's wrapping | 2.1 to 6.6 CPU-s over the go calls | 21% to 66% |
+| The dev shell's `nu` and the check's wrapping | 2.1 to 6.6 CPU-s over the go calls, of which the go stand-ins take 0.4 | 17% to 62% without the stand-ins |
 | Linking nine test binaries | 3.8 to 4.0 s of wall time; CPU not split from the call | – |
 | One Chromium launch and teardown | 351 ms wall; about 0.6 CPU-s, derived | about 6% |
 | One Node process with one jsdom page | 0.50 CPU-s, 0.48 s | 5% |
 
-- Generation and orchestration alone take 6.4 CPU-s or more, before any test. The browser share fits one browser and a handful of pages, and the Node share a few processes. The present 39 Node processes, 114 loads and nine test binaries do not fit.
+- Generation and orchestration alone take 6.0 CPU-s or more without the stand-ins, before any test. The browser share fits one browser and a handful of pages, and the Node share a few processes. The present 39 Node processes, 114 loads and nine test binaries do not fit.
 - These are floors of today's tools: a cached or skipped `go generate` would change the first row, which #1978 does not allow.
 
 ## What stays unmeasured
@@ -150,5 +180,6 @@ Measured lower bounds on two CPUs, warm, each of which a five-second check pays 
 - Chromium's and Go's CPU within each test binary of the check, and the CPU of linking apart from compiling.
 - Each assertion's cost inside a Node process or a page: the trace stops at the process and the load.
 - Fixture creation and site building, which run inside tests and `TestMain` and are not split from them.
+- The frames the probe's script runs in, which the trace does not count: at 0.07 ms each, ten a load would add 0.08 CPU-s.
 - chromedp's own protocol calls, and real key presses in the floor.
 - Memory: `memory.peak` holds page cache, and the sampled RSS counts shared pages once per process. No sample came near the 8 GiB limit.

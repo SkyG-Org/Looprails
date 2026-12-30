@@ -1,0 +1,47 @@
+{
+ "n": 1000,
+ "page": "tidy.html@390",
+ "per_call": {
+  "add script": {
+   "chromium_cpu_ms": 0.08,
+   "go_cpu_ms": 0.04394399999999996,
+   "wall_ms": 0.094618
+  },
+  "empty evaluate": {
+   "chromium_cpu_ms": 0.06,
+   "go_cpu_ms": 0.043132000000000004,
+   "wall_ms": 0.08621899999999999
+  },
+  "plain get": {
+   "chromium_cpu_ms": 0.09,
+   "go_cpu_ms": 0.04911900000000003,
+   "wall_ms": 0.109673
+  },
+  "plain set": {
+   "chromium_cpu_ms": 1.63,
+   "go_cpu_ms": 0.05231400000000002,
+   "wall_ms": 0.9492269999999999
+  },
+  "probe script": {
+   "chromium_cpu_ms": 0.07,
+   "go_cpu_ms": 0.045952,
+   "wall_ms": 0.09914
+  },
+  "probed": {
+   "chromium_cpu_ms": 0.12,
+   "go_cpu_ms": 0.050827,
+   "wall_ms": 0.14214
+  },
+  "wrapped get": {
+   "chromium_cpu_ms": 0.12,
+   "go_cpu_ms": 0.04845700000000002,
+   "wall_ms": 0.141721
+  },
+  "wrapped set": {
+   "chromium_cpu_ms": 1.57,
+   "go_cpu_ms": 0.05197500000000002,
+   "wall_ms": 0.9420620000000001
+  }
+ },
+ "per_evaluation": "100"
+}

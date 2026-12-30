@@ -5,10 +5,13 @@ command that runs it, its engine, what a failure prints and the run of
 checks.web that pays for it. docs/contributing/web-baseline/ledger.md says
 what the columns mean.
 
-    web_ledger.py SAMPLES OUT
+    web_ledger.py SAMPLES OUT [PROBES [ONE_TAB]]
         SAMPLES holds published samples of web_baseline.py; the pinned-2cpu
-        warm ones give the tests each run ran and their median times. Writes
-        the ledger to OUT as tab-separated values.
+        warm ones give the tests each run ran and their median times. PROBES
+        holds samples whose trace ran the storage probe, which say what each
+        test's loads read and left in storage. ONE_TAB is what
+        web_baseline.py one-tab wrote. Writes the ledger to OUT as
+        tab-separated values.
 """
 
 from __future__ import annotations
@@ -39,11 +42,211 @@ COLUMNS = [
     "themes",
     "checks",
     "owner",
+    "owner_basis",
     "essential",
+    "isolation",
+    "isolation_now",
     "fault_symptom",
     "control",
     "overlap",
     "median_s_2cpu",
+]
+
+# What a Chromium case does that a case before it in the same tab or
+# context can change, the strictest first. report.md#what-a-page-leaves-the-next
+# measured each: storage leaks between the tabs of a context, history
+# within a tab, and focus, :modal, scrolling and the colour scheme not at
+# all. The context and the history come from the code of its Go test and
+# of the scripts it loads, comments left out; the storage from what the
+# trace's probe saw its loads read and leave.
+ISOLATION = [
+    ("own context", r"\bNewProfile\("),
+    (
+        "own tab",
+        r"\bhistory\.(?:back|forward|go)\(|\bhistory\.length\b|\bNavigate(?:Back|Forward)\(",
+    ),
+]
+STORAGE_CODE = r"\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b"
+UNPROBED = "not probed"
+LEAVES = "leaves storage"
+READS = "reads storage"
+SHARES = "shares a page"
+SHARES_WHY = (
+    "its loads read no key another case of its package leaves, and leave none another reads"
+)
+NO_PAGE = "no Chromium page"
+ORDER_OF_ISOLATION = [c for c, _ in ISOLATION] + [UNPROBED, LEAVES, READS, SHARES, NO_PAGE]
+
+# The run of TestEachRowIsDrawnInOneTab that web_baseline.py one-tab
+# recorded, which main loads: whether rows.ts, and each row, passed with
+# every load in one tab, the history of the loads before kept.
+ONE_TAB: dict[str, Any] = {}
+ONE_TAB_SCRIPT = "rows.ts"
+
+
+def shared_history(name: str) -> str:
+    """Why a history finding in the source name asks for no tab of its own,
+    or "": the recorded run passed it with the history of the loads before."""
+    if not ONE_TAB or name.split()[0] != ONE_TAB_SCRIPT:
+        return ""
+    row = name.split()[1] if " " in name else ""
+    passed = ONE_TAB.get("rows", {}).get(row) if row else ONE_TAB.get("test")
+    if passed != "pass":
+        return ""
+    return (
+        "which passed with every load of TestEachRowIsDrawn in one tab, its history kept "
+        f"(data/one-tab.json, at {ONE_TAB.get('revision', '')[:8]})"
+    )
+
+
+def strip_comments(text: str) -> str:
+    """text without its // and /* */ comments, as TypeScript and Go write
+    them, reading strings as strings: a // or /* within quotes or
+    backquotes stays."""
+    out, i, n, quote = [], 0, len(text), ""
+    while i < n:
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and quote != "`" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote or (ch == "\n" and quote != "`"):
+                quote = ""
+            i += 1
+        elif ch in "'\"`":
+            quote = ch
+            out.append(ch)
+            i += 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def isolation_of(sources: list[tuple[str, str]], storage: list[tuple[str, str]] | None) -> str:
+    """The strictest isolation a Chromium case needs, with each finding and
+    where it is. sources are the names and texts of its code; storage is
+    what its loads read and left that other cases leave and read, as
+    classed findings, or None when no probed load ran it."""
+    found: list[tuple[str, str]] = []
+    for cls, pattern in ISOLATION:
+        for name, text in sources:
+            m = re.search(pattern, strip_comments(text))
+            if not m:
+                continue
+            what = f"{m.group(0).rstrip('(')} in {name}"
+            shared = shared_history(name) if cls == "own tab" else ""
+            found.append(("", f"{what}, {shared}") if shared else (cls, what))
+    if storage is None:
+        # A page sets and reads storage as it loads, so code that touches
+        # none does not show what its loads do.
+        for name, text in sources:
+            m = re.search(STORAGE_CODE, strip_comments(text))
+            if m:
+                found.append(("", f"{m.group(0)} in {name}"))
+        found.append(
+            (UNPROBED, "no probed load ran it, so what its pages read and leave is not known")
+        )
+    else:
+        found += storage
+    notes = list(dict.fromkeys(f for _, f in found))
+    classes = [c for c, _ in found if c]
+    if not classes:
+        history = any("history" in n for n in notes)
+        notes.insert(0, SHARES_WHY + ("" if history else ", and its code reads no history"))
+    cls = min(classes, key=ORDER_OF_ISOLATION.index) if classes else SHARES
+    return cls + ": " + "; ".join(notes)
+
+
+def strictest(values: list[str]) -> str:
+    """Of the isolations of several cases, the strictest, with its findings."""
+    known = [v for v in values if v.split(":")[0] in ORDER_OF_ISOLATION]
+    if not known:
+        return ""
+    return min(known, key=lambda v: ORDER_OF_ISOLATION.index(v.split(":")[0]))
+
+
+def probed(root: Path | None) -> dict[tuple[str, str], dict[str, set[str]]]:
+    """What each top-level test's loads read before they set it and left in
+    storage, and their origins, by its test binary and name, over the
+    probe's samples in root."""
+    out: dict[tuple[str, str], dict[str, set[str]]] = {}
+    for f in sorted(root.glob("*.json")) if root else []:
+        r = json.loads(f.read_text())
+        for s in r.get("trace", []):
+            if s.get("kind") == "load" and s.get("probed"):
+                key = (s["binary"], s.get("test", "").split("/")[0])
+                seen = out.setdefault(key, {"left": set(), "read": set(), "origins": set()})
+                seen["left"].update(s.get("left") or [])
+                seen["read"].update(s.get("read") or [])
+                seen["origins"].add(s.get("origin") or "")
+    return out
+
+
+def name_list(names: list[str], most: int = 4) -> str:
+    more = len(names) - most
+    return ", ".join(names[:most]) + (f" and {more} more" if more > 0 else "")
+
+
+def origins_of(row: dict[str, Any]) -> set[str]:
+    """Where a test's pages keep their storage. A package's test binary
+    runs a Chromium of its own, so storage is never shared across packages.
+    In one, every file:// page shares one origin, and a page a test serves
+    has a port of its own server, so its origin is that test's alone."""
+    pkg, name = row["id"].split(":", 1)
+    return {
+        f"{pkg} file://" if o in ("file://", "null", "") else f"{pkg} served by {name}"
+        for o in row["probe"]["origins"]
+    }
+
+
+def which(names: list[str], verb: str) -> str:
+    """ "which <names> <verb>", the verb agreeing with them."""
+    plural = len(names) > 1 or names == ["its own loads"]
+    return f"which {name_list(names)} {verb}{'' if plural else 's'}"
+
+
+def storage_findings(rows: list[dict[str, Any]]) -> None:
+    """Sets each probed Chromium Go test's "storage" to its classed
+    findings: the keys it leaves that another case on one of its origins
+    reads before it sets them, and the keys it reads that a case on one of
+    its origins leaves, its own loads too."""
+    seen = [r for r in rows if r.get("probe") is not None]
+    where = {id(r): origins_of(r) for r in seen}
+    for r in seen:
+        near = [o for o in seen if where[id(o)] & where[id(r)]]
+        findings: list[tuple[str, str]] = []
+        for key in sorted(r["probe"]["left"]):
+            readers = [
+                o["id"].split(":")[-1] for o in near if o is not r and key in o["probe"]["read"]
+            ]
+            if readers:
+                findings.append((LEAVES, f"leaves {key}, {which(readers, 'read')}"))
+        for key in sorted(r["probe"]["read"]):
+            leavers = [
+                "its own loads" if o is r else o["id"].split(":")[-1]
+                for o in near
+                if key in o["probe"]["left"]
+            ]
+            if leavers:
+                findings.append((READS, f"reads {key}, {which(leavers, 'leave')}"))
+        r["storage"] = findings
+
+
+# How a test opens its pages now, by the browsertest call its code makes.
+HARNESS = [
+    ("a context of its own with a tab per load", r"\bNewProfile\("),
+    ("one tab that clears storage between loads", r"\bNewTab\("),
+    ("the binary's shared context with a tab per load", r"\bShared\("),
+    ("a context and a tab per load", r"\bbrowsertest\.Browse\("),
 ]
 
 ESSENTIAL = [
@@ -68,14 +271,7 @@ FAULTS = {
     "Go contract": "`t.Errorf`/`t.Fatalf` in the test's file naming the broken rule",
 }
 
-PROPOSED = {
-    "real browser": "drop the CSS rule or focus restore the check measures",
-    "DOM binding": "detach the listener or skip the replaceChildren the case asserts",
-    "transition": "invert one branch of the pure module",
-    "emitted markup": "drop one attribute from the template",
-    "selector": "rename one class or data- attribute in the script",
-    "Go contract": "return the zero value from the function under test",
-}
+MISSING = "missing: no fault recorded against it"
 
 
 def read(path: Path) -> str:
@@ -107,12 +303,14 @@ def functions(files: list[Path]) -> dict[str, tuple[Path, str, str]]:
 
 
 def reach(name: str, funcs: dict[str, tuple[Path, str, str]]) -> str:
-    """The bodies of name and of the package's funcs it calls, transitively."""
+    """The bodies of name and of the package's funcs it calls, transitively,
+    nearest first and each in the order its caller calls it, so the first
+    message found does not hang on the order of a set."""
     seen, todo, bodies = {name}, [name], []
     while todo:
-        body = funcs[todo.pop()][2]
+        body = funcs[todo.pop(0)][2]
         bodies.append(body)
-        for callee in set(re.findall(r"\b(\w+)\(", body)):
+        for callee in dict.fromkeys(re.findall(r"\b(\w+)\(", body)):
             if callee in funcs and callee not in seen and not callee.startswith("Test"):
                 seen.add(callee)
                 todo.append(callee)
@@ -142,18 +340,26 @@ def engine_of(code: str) -> str:
     return canon("+".join(engines)) or "go"
 
 
-def owner_of(name: str, engine: str, path: Path) -> str:
+def owner_of(name: str, engine: str, path: Path) -> tuple[str, str]:
+    """The proposed owner of a Go test, and what it was read from: the
+    engine its code starts, which holds, or its name or file, a guess."""
     if "chromium" in engine:
-        return "real browser"
+        return "real browser", "engine"
     if "jsdom" in engine:
-        return "DOM binding"
+        return "DOM binding", "engine"
     if name == "TestPageModulesInNode":
-        return "transition"
-    if re.search(r"Selector|Ids?\b|IDs", name) or path.name in ("selector_test.go", "ids_test.go"):
-        return "selector"
+        return "transition", "engine"
+    if path.name in ("selector_test.go", "ids_test.go"):
+        return "selector", "guess: file name"
+    if re.search(r"Selector|Ids?\b|IDs", name):
+        return "selector", "guess: test name"
     if re.search(r"Markup|Template|HTML|Render|Draws|Carries|Escape|Parts|Shows", name):
-        return "emitted markup"
-    return "Go contract"
+        return "emitted markup", "guess: test name"
+    return "Go contract", "guess: no other rule matched"
+
+
+def harness_of(code: str) -> str:
+    return "; ".join(label for label, p in HARNESS if re.search(p, code))
 
 
 def literals(code: str, pattern: str) -> list[str]:
@@ -232,19 +438,10 @@ def ts_message(text: str) -> str:
     return ""
 
 
-def first_sentence(doc: str) -> str:
-    doc = re.sub(r"^\w+ ", "", doc, count=1) if doc.startswith("Test") else doc
-    return doc.split(". ")[0].rstrip(".")[:200]
-
-
-def proposed(fault: str) -> str:
-    return "missing; proposed: " + fault
-
-
-def generic(owner: str) -> tuple[str, str]:
-    """The symptom and fault of an owner, for a group whose own message the
-    script cannot read: marked generic, so no one takes it for the group's."""
-    return "generic: " + FAULTS[owner], "missing; proposed, generic: " + PROPOSED[owner]
+def generic(owner: str) -> str:
+    """The symptom of an owner, for a group whose own message the script
+    cannot read: marked generic, so no one takes it for the group's."""
+    return "generic: " + FAULTS[owner]
 
 
 # What a README evidence cell says when no fault was run against the test,
@@ -344,6 +541,20 @@ CHECK_DIRS = [
 SCRIPTS = {f.name for d in CHECK_DIRS for f in d.rglob("*.ts")}
 
 
+def script_path(name: str, near: Path) -> Path | None:
+    """The check script name, the one beside the folder near when two
+    share the name."""
+    paths = sorted(
+        (f for d in CHECK_DIRS for f in d.rglob(name)),
+        key=lambda f: not str(f).startswith(str(near)),
+    )
+    return paths[0] if paths else None
+
+
+def script_sources(names: list[str], near: Path) -> list[tuple[str, str]]:
+    return [(n, read(p)) for n in names if (p := script_path(n, near))]
+
+
 def script_message(name: str, near: Path) -> tuple[str, str]:
     """The first failure message of the check script name, the one beside
     the folder near when two share the name, and where it is."""
@@ -360,7 +571,8 @@ def script_message(name: str, near: Path) -> tuple[str, str]:
 
 def go_symptom(
     test: str, engine: str, checks: list[str], d: Path, f: Path, own: str, code: str
-) -> str:
+) -> tuple[str, str]:
+    """What a failure of the Go test prints, and the message in it."""
     for c in checks:
         if c in HELPERS:
             continue
@@ -368,28 +580,23 @@ def go_symptom(
         if not msg:
             continue
         if "chromium" in engine:
-            return f"`browser: <page>: {msg}`, the data-failure of {where}"
+            return f"`browser: <page>: {msg}`, the data-failure of {where}", msg
         if "jsdom" in engine:
-            return f"`node --test` fails with `{msg}`, from {where}"
+            return f"`node --test` fails with `{msg}`, from {where}", msg
     gm = go_message(own, code)
     if gm:
-        return f"`{gm}`, from t.Errorf or t.Fatalf in {f.name}"
+        return f"`{gm}`, from t.Errorf or t.Fatalf in {f.name}", gm
     suite = re.search(r'Components\(t, "[^"]*", "([^"]+)"', code)
     if suite:
-        return f"`node --test` fails a case of the suite `{suite.group(1)}`, naming it"
-    return ""
+        return f"`node --test` fails a case of the suite `{suite.group(1)}`, naming it", ""
+    return "", ""
 
 
-def go_fault(test: str, doc: str, symptom: str) -> str:
-    if doc:
-        return proposed("a change after which this no longer holds: " + first_sentence(doc))
-    msg = re.search(r"`([^`]+)`", symptom)
-    if msg:
-        return proposed(f"a change that makes {test} report `{msg.group(1)}`")
-    return ""
-
-
-def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, str]]:
+def go_rows(
+    rs: list[dict[str, Any]],
+    marks: dict[str, str],
+    probes: dict[tuple[str, str], dict[str, set[str]]],
+) -> list[dict[str, Any]]:
     times: dict[str, list[float]] = {}
     owner: dict[str, int] = {}
     for r in rs:
@@ -426,18 +633,16 @@ def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, s
             )
             if "widths" in code or "sizes" in code:
                 code += widths_decl
-            own = owner_of(test, engine, Path(f))
+            own, basis = owner_of(test, engine, Path(f))
             inherited = [marks[c] for c in checks if c in marks and engine != "go"]
-            symptom = go_symptom(test, engine, checks, d, Path(f), own_body, code)
-            fault = go_fault(test, doc, symptom)
+            symptom, msg = go_symptom(test, engine, checks, d, Path(f), own_body, code)
             if not symptom:
-                symptom = generic(own)[0]
-            control = (
-                marks.get(test)
-                or (combine(inherited) if inherited else "")
-                or fault
-                or generic(own)[1]
-            )
+                symptom = generic(own)
+            control = marks.get(test) or (combine(inherited) if inherited else "") or MISSING
+            browser = "chromium" in engine
+            # Its isolation waits for every test's storage: storage_findings.
+            probe = probes.get((Path(rel_pkg).name + ".test", test)) if browser else None
+            sources = [(Path(f).name, code), *script_sources(checks, d)] if browser else []
             rows.append(
                 {
                     "id": f"{rel_pkg}:{test}",
@@ -455,19 +660,24 @@ def go_rows(rs: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, s
                     ),
                     "checks": " ".join(checks),
                     "owner": own,
-                    "essential": essential_of(doc) if "chromium" in engine else "",
+                    "owner_basis": basis,
+                    "essential": essential_of(doc) if browser else "",
+                    "isolation": "" if browser else NO_PAGE,
+                    "isolation_now": harness_of(code) if browser else "",
                     "fault_symptom": symptom,
                     "control": control,
                     "overlap": "",
                     "median_s_2cpu": f"{statistics.median(times[key]):.2f}" if key in times else "",
+                    "probe": probe,
+                    "sources": sources,
                 }
             )
     return rows
 
 
-def case_symptom(text: str, owner: str) -> tuple[str, str]:
+def case_symptom(text: str, owner: str) -> str:
     """What node --test prints when the first case of a suite fails, by its
-    name and its first assertion's message, and the fault that would."""
+    name and its first assertion's message."""
     cases = [n for _, n in TS_CASE.findall(text) if n.strip()] or [
         "<" + " ".join(n.split()) + ">" for n in TS_CASE_ANY.findall(text)
     ]
@@ -476,10 +686,7 @@ def case_symptom(text: str, owner: str) -> tuple[str, str]:
         return generic(owner)
     case = clean(cases[0]) if cases else ""
     symptom = "`node --test` fails" + (f" case `{case}`" if case else "")
-    symptom += f" with `{msg}`" if msg else ""
-    if msg:
-        return symptom, proposed(f"a change after which: {msg}")
-    return symptom, proposed(f"a change that breaks what case `{case}` describes")
+    return symptom + (f" with `{msg}`" if msg else "")
 
 
 def component_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str, str]]:
@@ -515,7 +722,8 @@ def component_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict
         names = TS_CASE.findall(text)
         static = "; ".join(sorted({n for _, n in names}))[:200]
         kind = "transition" if "linemap/line" in folder else "DOM binding"
-        symptom, fault = case_symptom(text, kind)
+        symptom = case_symptom(text, kind)
+        control = marks.get(rel(f).split("ts/", 1)[-1]) or marks.get(f.name) or MISSING
         rows.append(
             {
                 "id": rel(f),
@@ -531,10 +739,13 @@ def component_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict
                 "widths": " ".join(literals(text, r"\b(390|1440|1280|820|320)\b")),
                 "themes": "",
                 "checks": static,
-                "owner": "transition" if "linemap/line" in folder else "DOM binding",
+                "owner": kind,
+                "owner_basis": "engine",
                 "essential": essential_of(text[:3000]),
+                "isolation": NO_PAGE,
+                "isolation_now": "",
                 "fault_symptom": symptom,
-                "control": marks.get(rel(f).split("ts/", 1)[-1]) or marks.get(f.name) or fault,
+                "control": control,
                 "overlap": "",
                 "median_s_2cpu": "",
             }
@@ -552,7 +763,7 @@ def unit_rows(go: list[dict[str, str]]) -> list[dict[str, str]]:
     rows = []
     for f in sorted(FRONT.glob("ts/**/*.test.ts")):
         text = read(f)
-        symptom, fault = case_symptom(text, "transition")
+        symptom = case_symptom(text, "transition")
         rows.append(
             {
                 "id": rel(f),
@@ -567,9 +778,12 @@ def unit_rows(go: list[dict[str, str]]) -> list[dict[str, str]]:
                 "themes": "",
                 "checks": "",
                 "owner": "transition" if "loadWindow" not in text else "DOM binding",
+                "owner_basis": "engine",
                 "essential": "",
+                "isolation": NO_PAGE,
+                "isolation_now": "",
                 "fault_symptom": symptom,
-                "control": fault,
+                "control": MISSING,
                 "overlap": "",
                 "median_s_2cpu": "",
             }
@@ -625,10 +839,39 @@ def check_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str
             elif msg:
                 symptom = f"`node --test` fails with `{msg}`"
             else:
-                symptom = generic(kind)[0]
-            fault = proposed(f"a change after which: {msg}") if msg else generic(kind)[1]
-            if f.name in HELPERS or f.name in DRIVERS:
-                fault = "none: it asserts nothing; its checks' rows hold the faults"
+                symptom = generic(kind)
+            control = marks.get(f.name) or MISSING
+            helper = f.name in HELPERS or f.name in DRIVERS
+            if helper:
+                control = "none: it asserts nothing; its checks' rows hold the faults"
+            # A test that opens its own context does so to carry storage
+            # from one load to the next, which the script then reads.
+            carried = [
+                (f"{u['id'].split(':')[-1]}'s code", "NewProfile(")
+                for u in users
+                if u.get("isolation", "").startswith("own context")
+            ]
+            # What the loads that run it read and leave, over the probed
+            # Chromium tests that run it, each by its test.
+            probed_users = [u for u in users if u.get("storage") is not None]
+            storage = (
+                [
+                    (c, f"in {u['id'].split(':')[-1]}, {t}")
+                    for u in probed_users
+                    for c, t in u["storage"]
+                ]
+                if probed_users
+                else None
+            )
+            if "chromium" not in engines:
+                isolation = NO_PAGE
+            elif helper:
+                own = isolation_of([(f.name, read(f))], [])
+                isolation = "as each test that loads it" + (
+                    "" if own.startswith(SHARES) else "; it adds " + own
+                )
+            else:
+                isolation = isolation_of([(f.name, read(f)), *carried], storage)
             overlap = ""
             if "chromium" in engines and "jsdom" in engines and f.name not in HELPERS:
                 overlap = "review: the same script runs in jsdom and in Chromium"
@@ -645,10 +888,17 @@ def check_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str
                     "widths": " ".join(sorted({w for r in users for w in r["widths"].split()})),
                     "themes": "",
                     "checks": "",
-                    "owner": "real browser" if engines == ["chromium"] else "DOM binding",
+                    "owner": kind,
+                    "owner_basis": "engine",
                     "essential": "",
+                    "isolation": isolation,
+                    "isolation_now": "; ".join(
+                        dict.fromkeys(
+                            x for u in users for x in u.get("isolation_now", "").split("; ") if x
+                        )
+                    ),
                     "fault_symptom": symptom,
-                    "control": marks.get(f.name) or fault,
+                    "control": control,
                     "overlap": overlap,
                     "median_s_2cpu": "",
                 }
@@ -656,16 +906,19 @@ def check_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str
     return rows
 
 
-def row_message(rows_ts: str, rid: str) -> str:
-    """The first message a check of row id rid returns, in any table of
-    rows.ts that keys a check by it: rows, perStop, layerChecks, cardChecks."""
+def row_bodies(rows_ts: str, rid: str) -> list[str]:
+    """The checks of row id rid, in every table of rows.ts that keys a
+    check by it: rows, perStop, layerChecks, cardChecks."""
+    out = []
     for start in (m.start() for m in re.finditer(rf"\n\s+{rid}: ", rows_ts)):
         end = re.search(r"\n\s+[A-Z]{1,3}\d+: |\n  };", rows_ts[start + 1 :])
-        body = rows_ts[start : start + 1 + end.start()] if end else rows_ts[start:]
-        msg = body_message(body)
-        if msg:
-            return msg
-    return ""
+        out.append(rows_ts[start : start + 1 + end.start()] if end else rows_ts[start:])
+    return out
+
+
+def row_message(rows_ts: str, rid: str) -> str:
+    """The first message a check of row id rid returns."""
+    return next((msg for body in row_bodies(rows_ts, rid) if (msg := body_message(body))), "")
 
 
 def body_message(body: str) -> str:
@@ -685,21 +938,25 @@ def body_message(body: str) -> str:
     return clean(m.group(1) + " is not what the definition gives") if m else ""
 
 
-def visual_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[str, str]]:
+def visual_rows(go: list[dict[str, Any]], marks: dict[str, str]) -> list[dict[str, str]]:
     visuals = read(FRONT / "linemap/VISUALS.md")
     rows_ts = read(FRONT / "linemap/testdata/checks/rows.ts")
     block = rows_ts[rows_ts.index("const measured = new Set([") :]
     measured = set(re.findall(r"'([A-Z]+\d+)'", block[: block.index("]);")]))
     runs = {r["id"]: r["web_run"] for r in go}
+    drawn = next((r for r in go if r["id"] == "./internal/front/linemap:TestEachRowIsDrawn"), {})
     rows = []
     for m in re.finditer(r"^\| ([A-Z]{1,3}\d+) \| ([^|]*)\|", visuals, re.M):
         rid, text = m.group(1), m.group(2).strip()
         browser = rid in measured
         msg = row_message(rows_ts, rid)
-        fault = (
-            proposed(f"a change after which: {msg}")
-            if msg
-            else proposed("a change that stops drawing: " + clean(text.split(";")[0]))
+        control = marks.get(rid) or MISSING
+        isolation = (
+            isolation_of(
+                [(f"rows.ts {rid}", "\n".join(row_bodies(rows_ts, rid)))], drawn.get("storage")
+            )
+            if browser
+            else NO_PAGE
         )
         runnable = "go test -count=1 -run '^TestRowComponents$' ./internal/front/linemap"
         if browser:
@@ -728,14 +985,17 @@ def visual_rows(go: list[dict[str, str]], marks: dict[str, str]) -> list[dict[st
                 "themes": "",
                 "checks": f"rows.ts {rid}",
                 "owner": "real browser" if browser else "DOM binding",
+                "owner_basis": "the set measured of rows.ts",
                 "essential": essential_of(text),
+                "isolation": isolation,
+                "isolation_now": drawn.get("isolation_now", "") if browser else "",
                 "fault_symptom": f"`{rid}: {msg or '<the message its check builds>'}` "
                 "in the batch's "
                 "node --test output"
                 + (
                     f"; in Chromium the sub-test TestEachRowIsDrawn/<page>/{rid}" if browser else ""
                 ),
-                "control": marks.get(rid) or fault,
+                "control": control,
                 "overlap": "review: measured in Chromium and checked in jsdom" if browser else "",
                 "median_s_2cpu": "",
             }
@@ -763,12 +1023,20 @@ REPLAYS = {
 }
 
 
-def replay_rows() -> list[dict[str, str]]:
+def replay_rows(go: list[dict[str, str]]) -> list[dict[str, str]]:
     rows = evidence_rows()
     out = []
     for g, (pkg, run, sources) in REPLAYS.items():
         verdicts = [v for names, v in rows if any(s in names for s in sources)]
         control = combine(verdicts) if verdicts else "missing: no README row names it"
+        # The Chromium tests whose assertions the group replays: those named,
+        # and those that load the scripts named.
+        kept = [
+            r
+            for r in go
+            if "chromium" in r["engine"]
+            and (r["id"].split(":")[-1] in sources or set(sources) & set(r["checks"].split()))
+        ]
         msg = next((m for m, _ in (script_message(x, FRONT) for x in sources) if m), "")
         symptom = (
             f"`browser: <page>: {msg}` as the replayed page's data-failure"
@@ -789,7 +1057,15 @@ def replay_rows() -> list[dict[str, str]]:
                 "themes": "",
                 "checks": " ".join(sources),
                 "owner": "real browser",
+                "owner_basis": "engine",
                 "essential": "",
+                "isolation": strictest([r["isolation"] for r in kept])
+                or isolation_of(
+                    [(x, read(p)) for x in sources if (p := script_path(x, FRONT))], None
+                ),
+                "isolation_now": "; ".join(
+                    dict.fromkeys(x for r in kept for x in r["isolation_now"].split("; ") if x)
+                ),
                 "fault_symptom": symptom,
                 "control": control,
                 "overlap": "review: replays the Chromium assertions a component case replaced",
@@ -820,19 +1096,25 @@ def flag_overlaps(rows: list[dict[str, str]]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    if len(argv) not in (2, 3, 4):
         print(__doc__)
         return 2
     rs = samples(Path(argv[0]))
     marks = demonstrated()
-    go = go_rows(rs, marks)
+    go = go_rows(rs, marks, probed(Path(argv[2]) if len(argv) > 2 else None))
+    if len(argv) > 3:
+        ONE_TAB.update(json.loads(Path(argv[3]).read_text()))
+    storage_findings(go)
+    for r in go:
+        if not r["isolation"]:
+            r["isolation"] = isolation_of(r["sources"], r.get("storage"))
     rows = (
         go
         + component_rows(go, marks)
         + unit_rows(go)
         + check_rows(go, marks)
         + visual_rows(go, marks)
-        + replay_rows()
+        + replay_rows(go)
     )
     flag_overlaps(rows)
     with open(argv[1], "w", newline="") as f:

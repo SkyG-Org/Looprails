@@ -373,6 +373,31 @@ var rowPages = []string{"layers/layers.toml", "lines/lines.toml", "env/env.toml"
 // only what jsdom cannot hold, one sub-test per row id, which reads what
 // the row's check found on each page.
 func TestEachRowIsDrawn(t *testing.T) {
+	eachRowIsDrawn(t, true, func(t *testing.T, size, url string) string {
+		return browse(t, size, url, browsertest.ExactViewport)
+	})
+}
+
+// OneTabEnv, set, runs TestEachRowIsDrawnInOneTab.
+const OneTabEnv = "LOOPRAIL_WEB_ONE_TAB"
+
+// TestEachRowIsDrawnInOneTab is TestEachRowIsDrawn with every page loaded
+// in one Tab, one after another, the history of the loads before each
+// kept. It tells the web baseline's ledger whether the rows that read
+// history need a tab of their own, and runs only when OneTabEnv is set.
+func TestEachRowIsDrawnInOneTab(t *testing.T) {
+	if os.Getenv(OneTabEnv) == "" {
+		t.Skip(OneTabEnv + " is not set")
+	}
+	tab := browsertest.NewTab(t)
+	eachRowIsDrawn(t, false, func(t *testing.T, size, url string) string {
+		return tab.Browse(t, 20*time.Second, size, url, browsertest.ExactViewport)
+	})
+}
+
+// eachRowIsDrawn loads each page of rowPages at both widths with load,
+// side by side when parallel, and checks each measured row on them all.
+func eachRowIsDrawn(t *testing.T, parallel bool, load func(t *testing.T, size, url string) string) {
 	type found struct {
 		page, size string
 		rows       map[string]string
@@ -392,13 +417,17 @@ func TestEachRowIsDrawn(t *testing.T) {
 	if len(chosen) != len(rowPages) {
 		t.Fatalf("of the row pages %v, testdata/ draws %d", rowPages, len(chosen))
 	}
-	t.Parallel()
+	if parallel {
+		t.Parallel()
+	}
 	t.Run("pages", func(t *testing.T) {
 		for _, p := range chosen {
 			for _, size := range widths {
 				t.Run(p.name+"@"+size, func(t *testing.T) {
-					t.Parallel()
-					tag := bodyTag.FindString(browse(t, size, checked(t, p.page, "rows.ts", nil, ""), browsertest.ExactViewport))
+					if parallel {
+						t.Parallel()
+					}
+					tag := bodyTag.FindString(load(t, size, checked(t, p.page, "rows.ts", nil, "")))
 					m := bodyAttr("rows").FindStringSubmatch(tag)
 					if m == nil {
 						t.Fatalf("the checks wrote no rows: %s", tag)

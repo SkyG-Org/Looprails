@@ -834,6 +834,17 @@ def "test the archive rules refuse a bad platform wheel" [] {
   assert equal $run.exit_code 0 $run.stderr
 }
 
+# The web ledger's isolation scan asks for a tab of its own on a history
+# call, not on a file named history.go or a comment, and says a case reads
+# or leaves storage only when another case of its package, on its origin,
+# leaves or reads the key. web_ledger_test.py holds the cases.
+def "test the web ledger isolation scan reads code, not names" [] {
+  let py = python-tool python3
+  let tests = $looprail_dev | path join .. web_ledger_test.py
+  let run = ^$py -P $tests | complete
+  assert equal $run.exit_code 0 $run.stderr
+}
+
 # The check itself builds a copy of python/ and the license, with the CLI of
 # each release target built from looprail/. A module no rule names passes,
 # and a file of a forbidden kind fails. go generate compiles the site's
@@ -2218,6 +2229,7 @@ def main [] {
     { name: "python-tool fails when the tool is not on PATH and starts no nix", run: { test python-tool fails when the tool is not on PATH and starts no nix } }
     { name: "python-dist accepts a new module and rejects a version mismatch and a forbidden file", run: { test python-dist accepts a new module and rejects a version mismatch and a forbidden file } }
     { name: "the archive rules refuse a bad platform wheel", run: { test the archive rules refuse a bad platform wheel } }
+    { name: "the web ledger isolation scan reads code, not names", run: { test the web ledger isolation scan reads code, not names } }
     { name: "the python-dist check passes a new module and fails on a forbidden file", run: { test the python-dist check passes a new module and fails on a forbidden file } }
     { name: "every workflow job runs on the nix runners, and the python release has no python-v tag", run: { test every workflow job runs on the nix runners, and the python release has no python-v tag } }
     { name: "nix-build skips a change that reaches no source and refuses an untracked source", run: { test nix-build skips a change that reaches no source and refuses an untracked source } }

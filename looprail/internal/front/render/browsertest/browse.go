@@ -496,9 +496,12 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 	defer cancel()
 	begun := time.Now()
 	var n int64
+	var seen probeSeen
+	probes := probing()
 	defer func() {
 		o.calls += n
-		trace(Span{Kind: "load", Test: c.test, URL: filepath.Base(url), Width: width, Height: height, Again: again, Calls: n, Failed: err != nil}, begun)
+		trace(Span{Kind: "load", Test: c.test, URL: filepath.Base(url), Width: width, Height: height, Again: again, Calls: n, Failed: err != nil,
+			Probed: probes && err == nil, Left: seen.Left, Read: seen.Read, Sets: seen.Sets, Gets: seen.Gets, Origin: seen.Origin}, begun)
 	}()
 	return chromedp.Run(ctx, func(ctx context.Context, t *chromedp.Target) (string, error) {
 		s := counted{Target: t, n: &n}
@@ -539,6 +542,16 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 			}
 			if _, err := cdp.Call(ctx, s, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: watchVerdict}); err != nil {
 				return "", err
+			}
+			// The trace's probe goes past s, so the calls a load counts
+			// are the same traced or not.
+			if probes {
+				begun := time.Now()
+				_, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: probe})
+				probeTook(begun)
+				if err != nil {
+					return "", err
+				}
 			}
 		}
 		finished, stopFinished := s.Subscribe(cdpruntime.BindingCalled.Method)
@@ -586,8 +599,39 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 		if err := json.Unmarshal(res.Result.Value, &dom); err != nil {
 			return "", err
 		}
+		if probes {
+			begun := time.Now()
+			seen, err = storageSeen(ctx, t)
+			probeTook(begun)
+			if err != nil {
+				return "", fmt.Errorf("the trace's probe: %w", err)
+			}
+		}
 		return dom, nil
 	})
+}
+
+// probeSeen is what the probe saw a load's pages do with storage.
+type probeSeen struct {
+	Left   []string `json:"left"`
+	Read   []string `json:"read"`
+	Sets   int      `json:"sets"`
+	Gets   int      `json:"gets"`
+	Origin string   `json:"origin"`
+}
+
+// storageSeen is what the probe says the page read and set in storage.
+func storageSeen(ctx context.Context, t *chromedp.Target) (probeSeen, error) {
+	var seen probeSeen
+	res, err := cdp.Call(ctx, t, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: probed, ReturnByValue: new(true)})
+	if err != nil {
+		return seen, err
+	}
+	if res.ExceptionDetails != nil {
+		return seen, errors.New(res.ExceptionDetails.Text)
+	}
+	err = json.Unmarshal(res.Result.Value, &seen)
+	return seen, err
 }
 
 func Run(m *testing.M) int {
@@ -599,6 +643,7 @@ func Run(m *testing.M) int {
 // Headless Chromium can hang on shutdown, hence SIGTERM and then SIGKILL
 // to its process group.
 func Close() {
+	defer traceCost()
 	mu.Lock()
 	defer mu.Unlock()
 	if the == nil || closed {

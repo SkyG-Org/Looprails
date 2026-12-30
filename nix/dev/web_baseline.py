@@ -5,18 +5,28 @@ gives the procedure and what the numbers mean.
     web_baseline.py env
         Prints the machine, the tools and the revision as JSON.
 
-    web_baseline.py sample PROFILE CACHE OUT [--plain]
+    web_baseline.py sample PROFILE CACHE OUT [--plain | --probe]
         Runs `looprail-dev check web` once, as a first attempt, in a systemd
         user scope of its own, and writes OUT/<id>/sample.json with its wall
         time, the scope's CPU and peak memory, the processes it ran and, with
         no --plain, every go invocation, the go test events and the browser
-        and Node trace (LOOPRAIL_WEB_TRACE). PROFILE is local (no limit),
+        and Node trace (LOOPRAIL_WEB_TRACE). --probe also runs the trace's
+        storage probe (LOOPRAIL_WEB_PROBE). PROFILE is local (no limit),
         pinned-2cpu (CPUs 2 and 3, 8 GiB, GOMAXPROCS=2, CI=true). CACHE is
         warm (the user's GOCACHE) or cold (an empty GOCACHE).
 
     web_baseline.py floor PROFILE OUT [ROUNDS]
         Runs TestBrowserFloor of internal/front/render/browsertest under
         PROFILE and writes its rounds to OUT.
+
+    web_baseline.py probe-cost PROFILE OUT
+        Runs TestProbeCost of internal/front/render/browsertest under
+        PROFILE, which writes what the storage probe costs a call to OUT.
+
+    web_baseline.py one-tab PROFILE OUT
+        Runs TestEachRowIsDrawnInOneTab of internal/front/linemap under
+        PROFILE, and writes to OUT whether it and each row passed with all
+        its loads in one tab.
 
     web_baseline.py publish RAW DEST
         Copies each RAW/<id>/sample.json to DEST/<id>.json, compacted.
@@ -35,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import resource
 import shutil
 import statistics
 import subprocess
@@ -203,6 +214,10 @@ def go_shim(args: list[str]) -> int:
                 sys.stdout.flush()
     _, status, usage = os.wait4(child.pid, 0)
     ended = time.time()
+    # The stand-in's own CPU, from the exec of its shell wrapper through
+    # starting Python, copying the events and parsing them: what the trace
+    # adds to the scope, which the real go's tree does not count.
+    own = resource.getrusage(resource.RUSAGE_SELF)
     record = {
         "args": args,
         "start": begun,
@@ -210,6 +225,9 @@ def go_shim(args: list[str]) -> int:
         "wall_ms": (ended - begun) * 1e3,
         "user_ms": usage.ru_utime * 1e3,
         "sys_ms": usage.ru_stime * 1e3,
+        "standin_user_ms": own.ru_utime * 1e3,
+        "standin_sys_ms": own.ru_stime * 1e3,
+        "events_bytes": events.stat().st_size if events else 0,
         "largest_child_rss_kib": usage.ru_maxrss,
         "exit": os.waitstatus_to_exitcode(status),
         "events": events.name if events else None,
@@ -267,9 +285,10 @@ class Sampler(threading.Thread):
             )
 
 
-def sample(profile: str, cache: str, out: Path, plain: bool) -> int:
+def sample(profile: str, cache: str, out: Path, plain: bool, probe: bool) -> int:
     spec = PROFILES[profile]
-    sid = time.strftime("%Y%m%dT%H%M%S") + f"-{profile}-{cache}" + ("-plain" if plain else "")
+    sid = time.strftime("%Y%m%dT%H%M%S") + f"-{profile}-{cache}"
+    sid += "-plain" if plain else "-probe" if probe else ""
     dest = out / sid
     dest.mkdir(parents=True)
     env = dict(os.environ, **spec["env"], LOOPRAIL_DEV_SRC=str(ROOT / "nix/dev/looprail-dev"))
@@ -287,6 +306,8 @@ def sample(profile: str, cache: str, out: Path, plain: bool) -> int:
             WEB_BASELINE_OUT=str(dest),
             LOOPRAIL_WEB_TRACE=str(dest / "trace"),
         )
+        if probe:
+            env["LOOPRAIL_WEB_PROBE"] = "1"
     (dest / "environment.json").write_text(json.dumps(environment(), indent=1))
     unit = "web-baseline-" + sid.replace(":", "")
     cmd = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}"]
@@ -317,6 +338,7 @@ def sample(profile: str, cache: str, out: Path, plain: bool) -> int:
         "profile": profile,
         "cache": cache,
         "plain": plain,
+        "probe": probe,
         "exit": rc,
         "retried": "running it once more" in stderr,
         "artifacts": artifacts,
@@ -350,10 +372,14 @@ def analyse(dest: Path, t0: float) -> dict[str, Any]:
             "wall_ms": c["wall_ms"],
             "cpu_ms": c["user_ms"] + c["sys_ms"],
             "largest_child_rss_kib": c["largest_child_rss_kib"],
+            "events_bytes": c.get("events_bytes", 0),
             "exit": c["exit"],
         }
+        if "standin_user_ms" in c:
+            span["standin_cpu_ms"] = c["standin_user_ms"] + c["standin_sys_ms"]
         if c["events"]:
             span.update(test_events(dest / c["events"], c["start"]))
+            span["convert_cpu_ms"] = convert_cpu_ms(dest / c["events"])
         runs.append(span)
     trace: list[dict[str, Any]] = []
     for f in sorted((dest / "trace").glob("*.jsonl")):
@@ -361,6 +387,33 @@ def analyse(dest: Path, t0: float) -> dict[str, Any]:
     for span in trace:
         span["start"] = round(span["start"] - t0, 3)
     return {"go_calls": runs, "browser": trace_counts(trace, t0), "trace": trace}
+
+
+def convert_cpu_ms(events: Path) -> float:
+    """The CPU go test -json's converter takes on a call's output, which
+    the plain check does not run: test2json, the converter go test runs
+    within the call, timed alone on the text the events carry, package by
+    package. The text lacks the framing marks the test binary writes for
+    it, so this is the parse of the same output, not the call's own."""
+    tool = run("go", "tool", "-n", "test2json")
+    texts: dict[str, list[str]] = {}
+    for line in events.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("Action") == "output":
+            texts.setdefault(e.get("Package", ""), []).append(e.get("Output", ""))
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    for pkg, parts in texts.items():
+        subprocess.run(
+            [tool, "-t", "-p", pkg],
+            input="".join(parts).encode(),
+            stdout=subprocess.DEVNULL,
+            check=False,
+        )
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime) * 1e3
 
 
 def test_events(path: Path, start: float) -> dict[str, Any]:
@@ -435,6 +488,12 @@ def trace_counts(trace: list[dict[str, Any]], t0: float) -> dict[str, Any]:
         "node_wall_ms": total("node"),
         "node_cpu_ms": round(sum(s.get("user_ms", 0) + s.get("sys_ms", 0) for s in node), 1),
         "node_rss_peak_kib": max((s.get("rss_kib", 0) for s in node), default=0),
+        "trace_cost_ms": total("trace cost"),
+        "probe_ms": total("trace cost", "probe_ms"),
+        "probed_loads": sum(1 for s in loads if s.get("probed")),
+        "probed_first_loads": sum(1 for s in loads if s.get("probed") and not s.get("again")),
+        "probed_sets": sum(s.get("sets", 0) for s in loads),
+        "probed_gets": sum(s.get("gets", 0) for s in loads),
         "loads_by_test": count_by(loads, "test"),
         "node_by_test": count_by(node, "test"),
     }
@@ -468,27 +527,92 @@ def brief(r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def floor(profile: str, out: Path, rounds: str) -> int:
+def scoped(profile: str, env: dict[str, str], *cmd: str) -> subprocess.CompletedProcess[str]:
+    """Runs cmd from looprail/ in a scope of PROFILE, with env added."""
     spec = PROFILES[profile]
-    env = dict(
-        os.environ,
-        **spec["env"],
-        LOOPRAIL_BROWSER_FLOOR=str(out.resolve()),
-        LOOPRAIL_BROWSER_FLOOR_ROUNDS=rounds,
-    )
-    cmd = ["systemd-run", "--user", "--scope", "--quiet"]
+    full = ["systemd-run", "--user", "--scope", "--quiet"]
     for prop in spec["props"]:
-        cmd += ["-p", prop]
-    cmd += ["--", *(["taskset", "-c", spec["cpus"]] if spec["cpus"] else [])]
-    cmd += [
-        "go",
-        "test",
-        "-count=1",
-        "-run",
-        "^TestBrowserFloor$",
-        "./internal/front/render/browsertest",
-    ]
-    return subprocess.run(cmd, cwd=ROOT / "looprail", env=env, check=False).returncode
+        full += ["-p", prop]
+    full += ["--", *(["taskset", "-c", spec["cpus"]] if spec["cpus"] else []), *cmd]
+    return subprocess.run(
+        full,
+        cwd=ROOT / "looprail",
+        env=dict(os.environ, **spec["env"], **env),
+        check=False,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+
+def floor(profile: str, out: Path, rounds: str) -> int:
+    env = {"LOOPRAIL_BROWSER_FLOOR": str(out.resolve()), "LOOPRAIL_BROWSER_FLOOR_ROUNDS": rounds}
+    run = scoped(
+        profile,
+        env,
+        *(
+            "go",
+            "test",
+            "-count=1",
+            "-run",
+            "^TestBrowserFloor$",
+            "./internal/front/render/browsertest",
+        ),
+    )
+    print(run.stdout, end="")
+    return run.returncode
+
+
+def probe_cost(profile: str, out: Path) -> int:
+    env = {"LOOPRAIL_PROBE_COST": str(out.resolve())}
+    run = scoped(
+        profile,
+        env,
+        *(
+            "go",
+            "test",
+            "-count=1",
+            "-run",
+            "^TestProbeCost$",
+            "./internal/front/render/browsertest",
+        ),
+    )
+    print(run.stdout, end="")
+    return run.returncode
+
+
+def one_tab(profile: str, out: Path) -> int:
+    """Runs TestEachRowIsDrawnInOneTab and keeps the status of it and of
+    each sub-test, the rows by their ids."""
+    test = "TestEachRowIsDrawnInOneTab"
+    run = scoped(
+        profile,
+        {"LOOPRAIL_WEB_ONE_TAB": "1"},
+        *("go", "test", "-json", "-count=1", "-run", f"^{test}$", "./internal/front/linemap"),
+    )
+    status: dict[str, str] = {}
+    for line in run.stdout.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("Test", "").startswith(test) and e.get("Action") in ("pass", "fail", "skip"):
+            status[e["Test"]] = e["Action"]
+    result = {
+        "revision": environment()["revision"],
+        "dirty": environment()["dirty"],
+        "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "profile": profile,
+        "test": status.get(test, "not run"),
+        "rows": {
+            k.rsplit("/", 1)[1]: v
+            for k, v in sorted(status.items())
+            if k.count("/") == 1 and not k.endswith("/pages")
+        },
+        "pages": {k.split("/", 2)[2]: v for k, v in sorted(status.items()) if "/pages/" in k},
+    }
+    out.write_text(json.dumps(result, indent=1) + "\n")
+    print(json.dumps({"test": result["test"], "rows": len(result["rows"])}))
+    return run.returncode
 
 
 def dist(values: list[float]) -> dict[str, float]:
@@ -512,6 +636,7 @@ def summary(root: Path) -> dict[str, Any]:
         if "profile" not in r:
             continue
         key = f"{r['profile']} {r['cache']}" + (" plain" if r.get("plain") else "")
+        key += " probe" if r.get("probe") else ""
         groups.setdefault(key, []).append(r)
     out: dict[str, Any] = {}
     for key, rs in groups.items():
@@ -529,6 +654,38 @@ def summary(root: Path) -> dict[str, Any]:
             "throttled_s": dist([x["throttled_ms"] / 1e3 for x in m]),
             "runs": runs_table(clean),
         }
+        # What the go stand-in itself used, in samples that record it.
+        own = [
+            r["go_calls"]
+            for r in clean
+            if r.get("go_calls") and all("standin_cpu_ms" in c for c in r["go_calls"])
+        ]
+        if own:
+            out[key]["standin_cpu_s"] = dist(
+                [sum(c["standin_cpu_ms"] for c in calls) / 1e3 for calls in own]
+            )
+            out[key]["events_mib"] = dist(
+                [sum(c["events_bytes"] for c in calls) / 2**20 for calls in own]
+            )
+        # What the converter and the trace's own writes and probe took, in
+        # samples that record them.
+        conv = [r for r in clean if any("convert_cpu_ms" in c for c in r.get("go_calls", []))]
+        if conv:
+            out[key]["convert_cpu_s"] = dist(
+                [sum(c.get("convert_cpu_ms", 0) for c in r["go_calls"]) / 1e3 for r in conv]
+            )
+            out[key]["trace_cost_s"] = dist([r["browser"]["trace_cost_ms"] / 1e3 for r in conv])
+            if any(r.get("probe") for r in conv):
+                out[key]["probe"] = {
+                    k: dist([r["browser"][k] for r in conv])
+                    for k in (
+                        "probe_ms",
+                        "probed_loads",
+                        "probed_first_loads",
+                        "probed_sets",
+                        "probed_gets",
+                    )
+                }
     return out
 
 
@@ -563,7 +720,13 @@ def main(argv: list[str]) -> int:
         print(json.dumps(environment(), indent=1))
         return 0
     if cmd == "sample":
-        return sample(rest[0], rest[1], Path(rest[2]).resolve(), "--plain" in rest)
+        return sample(
+            rest[0], rest[1], Path(rest[2]).resolve(), "--plain" in rest, "--probe" in rest
+        )
+    if cmd == "probe-cost":
+        return probe_cost(rest[0], Path(rest[1]))
+    if cmd == "one-tab":
+        return one_tab(rest[0], Path(rest[1]))
     if cmd == "floor":
         return floor(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "5")
     if cmd == "publish":
