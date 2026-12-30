@@ -109,13 +109,13 @@ func init() {
 		values:     map[string]value{"project": {complete: completeFolder}, "dir": {complete: completeFolder}, "addr": {complete: completeNone}, "stop-with-parent": {complete: completeNone}, "redo": {complete: completeNone}},
 		deprecated: []string{"dir"},
 		conflicts:  [][]string{{"web", "tui", "std", "detach"}},
-		requires:   map[string][]string{"addr": {"web"}, "stop-with-parent": {"std"}, "json": {"detach"}},
+		requires:   map[string][]string{"addr": {"web"}, "no-open": {"web"}, "stop-with-parent": {"std"}, "json": {"detach"}},
 		exits: []exitCode{
 			exitsRun[0], exitsRun[1],
 			{2, "The invocation was wrong, no resumable run matched, no mode was picked at the prompt, or the run could not continue, as when its looprail changed without --force, or the looprail, or one it runs, declares an older spec major, which run --fresh starts over."},
 			{130, "A person declined the run's inputs, before any step."},
 		},
-		output: outputOf[resumedRun],
+		output: outputAnyOf(outputOf[resumedRun], outputOf[webAddress]),
 		flags:  resumeFlags,
 		run:    func(c *call) int { return resumeRun(c, runCmd) },
 	})
@@ -346,10 +346,10 @@ type resumedRun struct {
 
 // resumeOptions are the flags of runs resume.
 type resumeOptions struct {
-	project, addr                                    string
-	web, tui, std, detach, force, unattended, asJSON bool
-	stopWithParent                                   time.Duration
-	redo                                             []string
+	project, addr                                            string
+	web, tui, std, detach, force, unattended, asJSON, noOpen bool
+	stopWithParent                                           time.Duration
+	redo                                                     []string
 }
 
 // resumeFlags registers the flags of runs resume on fs.
@@ -359,6 +359,7 @@ func resumeFlags(fs *flag.FlagSet) any {
 	fs.BoolVar(&o.asJSON, "json", false, "with --detach, print the resumed run as JSON, its id and its folder")
 	fs.BoolVar(&o.web, "web", false, "follow and answer the run in the browser, as run --web does")
 	fs.StringVar(&o.addr, "addr", "", "with --web, the loopback `address` or port to serve on, as run --addr says")
+	fs.BoolVar(&o.noOpen, "no-open", false, noOpenUsage)
 	fs.BoolVar(&o.tui, "tui", false, "follow and answer the run in the terminal UI, without asking for a mode")
 	fs.BoolVar(&o.std, "std", false, "use --std events instead of the terminal UI; needs the run named")
 	fs.BoolVar(&o.detach, "detach", false, "continue the run in the background, print its run id and return, as run --detach does")
@@ -397,6 +398,10 @@ func resumeRun(c *call, start func(context.Context, []string, io.Reader, io.Writ
 	}
 	if o.addr != "" && !o.web {
 		errs.Error("--addr goes with --web")
+		return 2
+	}
+	if o.noOpen && !o.web {
+		errs.Error("--no-open goes with --web")
 		return 2
 	}
 	if o.stopWithParent > 0 && !o.std {
@@ -472,7 +477,7 @@ func resumeRun(c *call, start func(context.Context, []string, io.Reader, io.Writ
 	for _, f := range []struct {
 		name string
 		set  bool
-	}{{"--web", o.web}, {"--tui", o.tui}, {"--std", o.std}, {"--detach", o.detach}, {"--force", o.force}, {"--unattended", o.unattended}} {
+	}{{"--web", o.web}, {"--no-open", o.noOpen}, {"--tui", o.tui}, {"--std", o.std}, {"--detach", o.detach}, {"--force", o.force}, {"--unattended", o.unattended}} {
 		if f.set {
 			runArgs = append(runArgs, f.name)
 		}

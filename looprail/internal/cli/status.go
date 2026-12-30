@@ -37,14 +37,14 @@ func init() {
 		arguments: []argument{{name: "run", required: true, complete: completeRunID, about: "A run folder, or the id of a run under --project."}},
 		values:    joinValues(projectValues, map[string]value{"addr": {complete: completeNone}}),
 		conflicts: [][]string{{"json", "watch", "web", "std"}},
-		requires:  map[string][]string{"addr": {"web"}},
+		requires:  map[string][]string{"addr": {"web"}, "no-open": {"web"}},
 		exits: []exitCode{
 			{0, "Printed the run, or with --watch or --web, the run passed, or a person left the terminal UI with q."},
 			{1, "With --watch, --web or --std, the run failed or its process died."},
 			{2, "The invocation was wrong, or the run folder could not be read."},
 			{130, "Ctrl-C or SIGINT, SIGTERM or a hang-up stopped the terminal UI, --watch or --web, or with --std stdin ended. The run goes on."},
 		},
-		output:  outputOf[statusReport],
+		output:  outputAnyOf(outputOf[statusReport], outputOf[webAddress]),
 		aliases: []alias{{path: "status", until: "2027-06-04"}},
 		flags:   statusFlags,
 		oldFlags: func(fs *flag.FlagSet, opts any) {
@@ -57,8 +57,8 @@ func init() {
 // statusOptions are the flags of runs status, and dir the run that the old
 // status's deprecated --dir names.
 type statusOptions struct {
-	dir, project, addr      string
-	asJSON, watch, web, std bool
+	dir, project, addr              string
+	asJSON, watch, web, std, noOpen bool
 }
 
 // statusFlags registers the flags of runs status on fs.
@@ -70,6 +70,7 @@ func statusFlags(fs *flag.FlagSet) any {
 	fs.BoolVar(&o.web, "web", false, "follow the run on the Simple and Expert pages served on 127.0.0.1 until it ends, and exit as --watch does")
 	fs.BoolVar(&o.std, "std", false, "attach to the run over the --std protocol: print its events as JSON lines, append the JSON lines of stdin to its replies, detach at the end of stdin, and exit as --watch does")
 	fs.StringVar(&o.addr, "addr", "", "with --web, the loopback `address` or port to serve on (default a free port of 127.0.0.1)")
+	fs.BoolVar(&o.noOpen, "no-open", false, noOpenUsage)
 	return o
 }
 
@@ -91,7 +92,7 @@ func statusRun(c *call, h webHooks) int {
 		o.dir = pos[0]
 		pos = nil
 	}
-	if o.dir == "" || len(pos) > 0 || moreThanOne(o.watch, o.asJSON, o.web, o.std) || (o.addr != "" && !o.web) {
+	if o.dir == "" || len(pos) > 0 || moreThanOne(o.watch, o.asJSON, o.web, o.std) || (o.addr != "" && !o.web) || (o.noOpen && !o.web) {
 		recordError(telemetry.ClassInvalidInvocation, whereStatus)
 		return c.usage()
 	}
@@ -114,7 +115,7 @@ func statusRun(c *call, h webHooks) int {
 			return 2
 		}
 		gen, settings := webGen(c.env)
-		return statusWeb(ctx, found, o.addr, first, gen, settings, errs, h)
+		return statusWeb(ctx, found, o.addr, pageOut(o.noOpen, stdout), first, gen, settings, errs, h)
 	}
 	if o.std {
 		return statusStd(ctx, found, stdin, stdout, stderr, h.front)

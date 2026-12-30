@@ -315,6 +315,31 @@ func outputOf[T any]() (*jsonschema.Schema, error) {
 	return s, nil
 }
 
+// outputAnyOf is the JSON Schema of a command that prints one of several
+// objects, as runs status prints its report with --json and the page's
+// address with --web --no-open: what each of outs gives, under anyOf, with
+// their $defs at the top, where their $refs point.
+func outputAnyOf(outs ...func() (*jsonschema.Schema, error)) func() (*jsonschema.Schema, error) {
+	return func() (*jsonschema.Schema, error) {
+		s := &jsonschema.Schema{}
+		for _, out := range outs {
+			o, err := out()
+			if err != nil {
+				return nil, err
+			}
+			for name, d := range o.Defs {
+				if s.Defs == nil {
+					s.Defs = map[string]*jsonschema.Schema{}
+				}
+				s.Defs[name] = d
+			}
+			o.Defs = nil
+			s.AnyOf = append(s.AnyOf, o)
+		}
+		return s, nil
+	}
+}
+
 // walkSchema calls fn on s and then on every schema under it that outputOf
 // builds: its additional properties, items, properties and $defs.
 func walkSchema(s *jsonschema.Schema, fn func(*jsonschema.Schema)) {

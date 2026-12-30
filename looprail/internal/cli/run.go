@@ -30,6 +30,9 @@ type runOptions struct {
 	tui    bool
 	detach bool
 	addr   string
+	// noOpen has --web start no browser and print the page's address on
+	// stdout as JSON.
+	noOpen bool
 	dir    string
 	limits map[string]int
 	kinds  map[string]int
@@ -178,8 +181,9 @@ func init() {
 			"limit": {complete: completeNone}, "kind-limit": {complete: completeNone},
 		}),
 		conflicts: [][]string{{"web", "tui", "std", "detach"}, {"continue", "fresh"}, {"continue", "migrate"}, {"offer-migrate", "migrate"}, {"offer-migrate", "yes"}, {"offer-migrate", "unattended"}, {"offer-migrate", "continue"}},
-		requires:  map[string][]string{"addr": {"web"}, "force": {"continue"}, "redo": {"continue"}, "offer-migrate": {"std"}, "stop-with-parent": {"std"}},
+		requires:  map[string][]string{"addr": {"web"}, "no-open": {"web"}, "force": {"continue"}, "redo": {"continue"}, "offer-migrate": {"std"}, "stop-with-parent": {"std"}},
 		exits:     exitsRun,
+		output:    outputOf[webAddress],
 		flags:     newRunArgs,
 		run:       runCall,
 	})
@@ -228,6 +232,7 @@ func runFlags(fs *flag.FlagSet, opts *runOptions, cont, fresh *bool) (parseSets 
 	fs.BoolVar(&opts.std, "std", false, "write events to stdout and read answers from stdin, as JSON lines")
 	fs.BoolVar(&opts.web, "web", false, "follow and answer the run in the browser, on its Simple and Expert pages served on 127.0.0.1; web.first_page picks the one that opens")
 	fs.StringVar(&opts.addr, "addr", "", "with --web, the loopback `address` or port to serve on (default a free port of 127.0.0.1)")
+	fs.BoolVar(&opts.noOpen, "no-open", false, noOpenUsage)
 	fs.BoolVar(&opts.tui, "tui", false, "follow and answer the run in the terminal UI, without asking for a mode")
 	fs.BoolVar(&opts.yes, "yes", false, "with --web or --tui, start without asking to confirm the inputs, models and limits first")
 	fs.BoolVar(&opts.detach, "detach", false, "start the run in the background, print its run id once the run has its folder and return; it goes on until it ends. Nothing can answer it, so a checkpoint --continue no longer matches is exit 2 without --force")
@@ -292,6 +297,8 @@ func runOptionsOf(a *runArgs, pos []string, stderr io.Writer) (runOptions, error
 	switch {
 	case opts.addr != "" && !opts.web:
 		return opts, errors.New("--addr goes with --web")
+	case opts.noOpen && !opts.web:
+		return opts, errors.New("--no-open goes with --web")
 	case opts.stopWithParent > 0 && !opts.std:
 		return opts, errors.New("--stop-with-parent goes with --std")
 	case opts.force && !cont:
@@ -507,7 +514,7 @@ func runMode(ctx context.Context, opts runOptions, stdin io.Reader, stdout, stde
 		return runDetach(opts, stdin, stdout, stderr)
 	}
 	if opts.web {
-		return runWeb(ctx, opts, stdin, stderr, h)
+		return runWeb(ctx, opts, stdin, stdout, stderr, h)
 	}
 	if !opts.std {
 		return runTUI(ctx, opts, stdin, stdout, stderr)

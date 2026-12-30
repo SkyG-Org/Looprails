@@ -124,7 +124,7 @@ func TestWebFirstPageIsSimpleOrExpert(t *testing.T) {
 	}
 }
 
-// --web is a mode flag: it goes with --addr, never with another mode.
+// --web is a mode flag: it goes with --addr and --no-open, never with another mode.
 func TestWebIsAModeFlag(t *testing.T) {
 	t.Parallel()
 	project := t.TempDir()
@@ -137,6 +137,9 @@ func TestWebIsAModeFlag(t *testing.T) {
 		{[]string{"status", "--watch", "--web", "wf-abc"}, "usage"},
 		{[]string{"runs", "resume", "--dir", project, "--web", "--std", "wf-abc"}, "pass one of --web, --tui, --std and --detach, not two"},
 		{[]string{"runs", "resume", "--dir", project, "--tui", "--addr", "8080", "wf-abc"}, "--addr goes with --web"},
+		{[]string{"run", "--tui", "--no-open", "wf.toml"}, "--no-open goes with --web"},
+		{[]string{"status", "--no-open", "wf-abc"}, "usage"},
+		{[]string{"runs", "resume", "--dir", project, "--no-open", "wf-abc"}, "--no-open goes with --web"},
 	} {
 		var stderr bytes.Buffer
 		if code := Run(context.Background(), c.args, strings.NewReader(""), io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), c.want) {

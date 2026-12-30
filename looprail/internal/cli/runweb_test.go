@@ -127,7 +127,7 @@ func startWebAsking(t *testing.T, ctx context.Context, h webHooks, yes bool, arg
 		var stderr lockedBuffer
 		h.open = func(string) error { return errors.New("no browser here") }
 		h.serving = func(u string) { urls <- u }
-		code := runWeb(ctx, opts, strings.NewReader(""), &stderr, h)
+		code := runWeb(ctx, opts, strings.NewReader(""), io.Discard, &stderr, h)
 		r.done <- webResult{code, stderr.String()}
 	}()
 	select {

@@ -1,0 +1,169 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
+)
+
+// noOpenLine is the page's address --no-open printed: stdout's only line.
+func noOpenLine(t *testing.T, stdout string) webAddress {
+	t.Helper()
+	if strings.Count(stdout, "\n") != 1 || !strings.HasSuffix(stdout, "\n") {
+		t.Fatalf("stdout is not one line: %q", stdout)
+	}
+	var a webAddress
+	dec := json.NewDecoder(strings.NewReader(stdout))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&a); err != nil {
+		t.Fatalf("stdout %q: %v", stdout, err)
+	}
+	if !strings.HasPrefix(a.URL, "http://"+a.Addr+"/") || !strings.HasSuffix(a.URL, "/") {
+		t.Errorf("url %q does not go with addr %q", a.URL, a.Addr)
+	}
+	return a
+}
+
+// getOK checks that the page at url answers 200.
+func getOK(t *testing.T, url string) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET %s: %d", url, resp.StatusCode)
+	}
+}
+
+// run --web --no-open starts no browser, and prints the page's address,
+// on the port --addr names, as one line of JSON on stdout before the page
+// is used.
+func TestWebNoOpenPrintsTheAddressAndOpensNoBrowser(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	wf := writeLooprail(t, `
+[metadata]
+spec_version = "1.0.0"
+name = "asks"
+
+[[step.ask]]
+kind = "human"
+description = "Asks."
+ask = "Go on?"
+`)
+	opts, err := parseRunArgs([]string{"--web", "--no-open", "--addr", port, "--dir", filepath.Join(t.TempDir(), "run"), wf}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.yes = true
+	var opened atomic.Bool
+	var stdout, stderr lockedBuffer
+	served := make(chan string, 1)
+	done := make(chan int, 1)
+	h := webHooks{
+		open:    func(string) error { opened.Store(true); return nil },
+		serving: func(u string) { served <- u },
+		listen:  func(string, string) (net.Listener, error) { return ln, nil },
+	}
+	go func() { done <- runWeb(context.Background(), opts, strings.NewReader(""), &stdout, &stderr, h) }()
+	var url string
+	select {
+	case url = <-served:
+	case code := <-done:
+		t.Fatalf("run --web ended before serving: exit %d, stderr %s", code, stderr.String())
+	case <-time.After(30 * time.Second):
+		t.Fatal("run --web never served the page")
+	}
+	a := noOpenLine(t, stdout.String())
+	if a.URL != url || a.Addr != "127.0.0.1:"+port {
+		t.Errorf("printed %+v, served at %s on port %s", a, url, port)
+	}
+	getOK(t, a.URL)
+	q := follow(t, a.URL).findRequest(t, "question")
+	reply(t, a.URL, "answer", map[string]any{"id": q["id"], "text": "yes"})
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit %d\nstderr: %s", code, stderr.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("run --web never exited")
+	}
+	if opened.Load() {
+		t.Error("run --web --no-open opened a browser")
+	}
+	if got := stdout.String(); got != fmt.Sprintf("{\"url\":%q,\"addr\":%q}\n", url, a.Addr) {
+		t.Errorf("stdout %q", got)
+	}
+	errOut := stderr.String()
+	if !strings.Contains(errOut, "looprail: following the run at "+url+"\n") || strings.Contains(errOut, "could not open a browser") {
+		t.Errorf("stderr %s", errOut)
+	}
+}
+
+// runs status --web --no-open prints the page's address as run --web
+// --no-open does, and starts no browser.
+func TestStatusWebNoOpenPrintsTheAddress(t *testing.T) {
+	t.Parallel()
+	project := t.TempDir()
+	writeDeadRun(t, filepath.Join(rundir.RunsDir(project), "wf-abc"))
+	var opened atomic.Bool
+	var stdout, stderr lockedBuffer
+	hold := make(chan struct{})
+	served := make(chan string, 1)
+	done := make(chan int, 1)
+	h := webHooks{
+		open: func(string) error { opened.Store(true); return nil },
+		serving: func(u string) {
+			served <- u
+			<-hold
+		},
+	}
+	go func() {
+		done <- statusWith(context.Background(), []string{"--web", "--no-open", "--project", project, "wf-abc"}, strings.NewReader(""), &stdout, &stderr, h)
+	}()
+	var url string
+	select {
+	case url = <-served:
+	case code := <-done:
+		t.Fatalf("status --web ended before serving: exit %d, stderr %s", code, stderr.String())
+	case <-time.After(30 * time.Second):
+		t.Fatal("status --web never served the page")
+	}
+	a := noOpenLine(t, stdout.String())
+	if a.URL != url || !strings.HasPrefix(a.Addr, "127.0.0.1:") {
+		t.Errorf("printed %+v, served at %s", a, url)
+	}
+	getOK(t, a.URL)
+	close(hold)
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("status --web did not exit")
+	}
+	if opened.Load() {
+		t.Error("status --web --no-open opened a browser")
+	}
+	noOpenLine(t, stdout.String())
+	if strings.Contains(stderr.String(), "could not open a browser") {
+		t.Errorf("stderr %s", stderr.String())
+	}
+}
