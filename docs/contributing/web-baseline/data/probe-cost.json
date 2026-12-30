@@ -1,46 +1,51 @@
 {
+ "tree": {
+  "revision": "523d666dfdeeda5422b0092a7e4a034155be1865",
+  "dirty": false,
+  "time": "2026-12-30T14:51:27-0500"
+ },
  "n": 1000,
  "page": "tidy.html@390",
  "per_call": {
   "add script": {
-   "chromium_cpu_ms": 0.08,
-   "go_cpu_ms": 0.04394399999999996,
-   "wall_ms": 0.094618
+   "chromium_cpu_ms": 0.18,
+   "go_cpu_ms": 0.04664300000000003,
+   "wall_ms": 0.164116
   },
   "empty evaluate": {
    "chromium_cpu_ms": 0.06,
-   "go_cpu_ms": 0.043132000000000004,
-   "wall_ms": 0.08621899999999999
+   "go_cpu_ms": 0.04347900000000001,
+   "wall_ms": 0.083319
   },
   "plain get": {
-   "chromium_cpu_ms": 0.09,
-   "go_cpu_ms": 0.04911900000000003,
-   "wall_ms": 0.109673
+   "chromium_cpu_ms": 0.07,
+   "go_cpu_ms": 0.045555999999999985,
+   "wall_ms": 0.10540999999999999
   },
   "plain set": {
-   "chromium_cpu_ms": 1.63,
-   "go_cpu_ms": 0.05231400000000002,
-   "wall_ms": 0.9492269999999999
+   "chromium_cpu_ms": 1.64,
+   "go_cpu_ms": 0.053180999999999985,
+   "wall_ms": 0.954525
   },
   "probe script": {
-   "chromium_cpu_ms": 0.07,
-   "go_cpu_ms": 0.045952,
-   "wall_ms": 0.09914
+   "chromium_cpu_ms": 0.09,
+   "go_cpu_ms": 0.04524099999999998,
+   "wall_ms": 0.103666
   },
   "probed": {
-   "chromium_cpu_ms": 0.12,
-   "go_cpu_ms": 0.050827,
-   "wall_ms": 0.14214
+   "chromium_cpu_ms": 0.09,
+   "go_cpu_ms": 0.05264800000000001,
+   "wall_ms": 0.128575
   },
   "wrapped get": {
-   "chromium_cpu_ms": 0.12,
-   "go_cpu_ms": 0.04845700000000002,
-   "wall_ms": 0.141721
+   "chromium_cpu_ms": 0.1,
+   "go_cpu_ms": 0.047007000000000035,
+   "wall_ms": 0.130729
   },
   "wrapped set": {
-   "chromium_cpu_ms": 1.57,
-   "go_cpu_ms": 0.05197500000000002,
-   "wall_ms": 0.9420620000000001
+   "chromium_cpu_ms": 1.58,
+   "go_cpu_ms": 0.05050999999999999,
+   "wall_ms": 0.921729
   }
  },
  "per_evaluation": "100"

@@ -1,6 +1,6 @@
 # The web check's baseline: results
 
-This page gives what [the procedure](README.md) measured on main at `8ff632fa`, on 29 December 2026. The tree measured adds only the trace and `TestBrowserFloor` of `internal/front/render/browsertest`, which the web check does not run, and the two scripts of `nix/dev/`. Every sample passed on its first attempt, with no retry, timeout or failed load.
+This page gives what [the procedure](README.md) measured on main at `8ff632fa`, on 29 December 2026. The tree measured adds only the trace and `TestBrowserFloor` of `internal/front/render/browsertest`, which the web check does not run, and the two scripts of `nix/dev/`. Every sample passed on its first attempt, with no retry, timeout or failed load. Their files do not record the revision or the tree's changes; only this page does. Those of the probe, the one-tab run and the probe's cost do, as [What measuring costs](#what-measuring-costs) says.
 
 ## The machine
 
@@ -30,31 +30,34 @@ Wall time is from entry to exit of `looprail-dev check web`, and CPU is the scop
 
 ## What measuring costs
 
-Three two-CPU warm samples with the storage probe measured the harness, on 30 December 2026 at `90d70fe5`. That revision adds to the tree measured above only this folder, the scripts of `nix/dev/`, and the trace's probe and records, which the web check does not run. Their working tree added the probe's reads, `TestProbeCost`, `TestEachRowIsDrawnInOneTab` and the scripts' changes. The summary is `data/probe.json`.
+Three two-CPU warm samples with the storage probe measured the harness, on 30 December 2026 at `523d666d`, with nothing changed in the tree: each file of `data/probe/` records its revision and that its tree was clean, and so do `data/probe-cost.json` and `data/one-tab.json`. That revision adds to the tree measured above this folder, the scripts of `nix/dev/` and their test, links and comments in two docs and `go-packages.toml`, and the trace's probe, records, `TestProbeCost` and `TestEachRowIsDrawnInOneTab`, which the web check does not run. The summary is `data/probe.json`.
 
-| What the harness adds | Where it counts | Measured: min, median, max over the three |
+| What the harness adds | Where it counts | Measured in the probed samples: min, median, max over the three |
 | --- | --- | --- |
-| The go stand-in: ten Python starts, and copying and parsing 1.08 MiB of test events | The scope's CPU beyond the go calls | 0.37, 0.38, 0.41 CPU-s; 55 ms or less a call |
-| test2json, which `go test -json` runs within each call and the plain check does not | Each go test call's CPU | 0.02, 0.03, 0.03 CPU-s in all; 10 ms or less a call |
-| Writing the trace's 433 lines within the test binaries | Each go test call's CPU | 0.02 s of wall time in all, 8 ms or less a binary, which bounds its CPU |
-| The probe: an evaluation a load and a script a tab, through the protocol | Each go test call's CPU, and Chromium's | 0.37, 0.54, 0.56 s of wall time in all, waiting on Chromium included |
+| The go stand-in: ten Python starts, and copying and parsing 1.08 MiB of test events | The scope's CPU beyond the go calls | 0.38, 0.39, 0.39 CPU-s; 49 ms or less a call |
+| test2json, which `go test -json` runs within each call and the plain check does not | Each go test call's CPU | Not measured in the call. `go tool test2json` run apart on the text of each call's events takes 0.03 CPU-s in all, 10.1 ms or less a call; that text lacks the framing marks the test binary writes, so this is the parse of the same output, not the call's own |
+| Writing the trace's 433 lines within the test binaries | Each go test call's CPU | 0.02 s of wall time in all, 8 ms or less a binary: wall time only |
+| The probe: an evaluation a load and a script a tab, through the protocol | Each go test call's CPU, and Chromium's | 0.49, 0.49, 0.57 s of wall time in all, waiting on Chromium included |
 
-The baseline's samples ran the trace without the probe. Their harness is the first three rows, 0.46 CPU-s at most: 0.13% of their 357 CPU-s. No row is an estimate.
+Two more parts of the trace are not measured at all: reading each Node run's rusage once it exits (`usage` in `trace.go`), and the session that counts each protocol call a load sends (`counted` in `trace.go`).
+
+The baseline's samples ran the trace without the probe, at `8ff632fa`, and recorded neither the stand-in's CPU nor their revision. Their harness is not measured. Carried over from the probed samples, the stand-in, the parse apart and the trace's writes come to about 0.44 s: 0.12% of their 357 CPU-s. That is an approximation from another revision, not a bound.
 
 `TestProbeCost` measured the probe's calls on two CPUs, a thousand of each in a row, by Chromium's process group and the test's own CPU. `data/probe-cost.json` holds them; `/proc` counts in 10 ms ticks, so a call reads to 0.01 ms.
 
 | Call | Chromium CPU ms a call | Go CPU ms a call | Calls a sample | Chromium and Go CPU-s a sample |
 | --- | --- | --- | --- | --- |
-| The evaluation after a load | 0.12 | 0.05 | 114 | 0.02 |
-| The script a tab adds | 0.08 | 0.04 | 87 | 0.01 |
-| The script's run in a document, a whole evaluation | 0.07 | 0.05 | 114 and their frames | 0.01 for 114 |
-| A get through the wrapper, over one without | 0.0003 | – | about 960 | – |
-| A set through the wrapper, over one without | under 0.01 | – | 201 | – |
+| The evaluation after a load | 0.09 | 0.05 | 114 | 0.02 |
+| The script a tab adds | 0.18 | 0.05 | 87 | 0.02 |
+| The script's run in a document, a whole evaluation | 0.09 | 0.05 | 114 and their frames | 0.02 for 114 |
+| A get through the wrapper, over one without | 0.0003 | – | about 963 | – |
+| A set through the wrapper, over one without | None seen: 0.016 with it and without | – | 201 | – |
 
-- The probe costs about 0.04 CPU-s a sample, measured call by call. Its 0.54 s of wall time is mostly the wait for a busy Chromium.
-- So the probed samples' harness is at most 0.5 CPU-s. They took 355.6 to 358.8 CPU-s, inside the baseline's 354.4 to 359.4.
+- The probe costs about 0.05 CPU-s a sample, measured call by call. Its 0.49 s of wall time is mostly the wait for a busy Chromium.
+- So the parts of the probed samples' harness that were measured add to about 0.5 CPU-s, the parse taken apart and the trace's writes by their wall time. The two unmeasured parts are not in it.
+- The probed samples took 360.8 to 363.0 CPU-s, and the baseline's 354.4 to 359.4. These are three samples and five, of two revisions, on a shared host, so the difference bounds nothing: it is not the harness's cost.
 - `go generate` runs no test, no trace and no conversion, and a go call's CPU leaves the stand-in out. So its 4.31 CPU-s, and the 6.0 CPU-s floor below, hold none of the harness.
-- A go test call of the baseline holds its binary's trace writes and its conversion, 0.02 CPU-s or less.
+- A go test call of the baseline holds its binary's trace writes, its conversion and the unmeasured parts. By the probed samples' figures, the first two are 0.02 CPU-s or less a call.
 - The three plain local samples in the table above ran after the traced ones, not beside them, so they bound nothing.
 
 ## Each run of `checks.web`
@@ -74,7 +77,7 @@ Each run is one `go test` the web check starts: its timing owner. The index is i
 | 7 | `cli`, the `TestRender` and `TestStatusWeb` tests | 5.04 [4.92–5.07] | 8.13 | 0.75 | 14.73 | 4.74 | 13.24 | 4.1 |
 | 8 | `sitegen/...` | 24.09 [22.87–24.24] | 39.25 | 0.77 | 27.08 | 10.07 | 56.63 | 21.4 |
 
-- The go calls hold all but 2.1 to 6.6 CPU-s of a pinned sample. The rest is the dev shell's `nu`, the scope's wrapper and the go stand-ins, whose own share is 0.38 to 0.40 CPU-s, as [What measuring costs](#what-measuring-costs) says.
+- The go calls hold all but 2.1 to 6.6 CPU-s of a pinned sample. The rest is the dev shell's `nu`, the scope's wrapper and the go stand-ins. The baseline's samples did not record the stand-ins' share; in the probed samples it is 0.38 to 0.39 CPU-s, as [What measuring costs](#what-measuring-costs) says.
 - Linking the nine warm test binaries takes 3.8 to 4.0 s of wall time in all on two CPUs.
 - The CI times agree with the pinned profile within about 20%, but they come from one job; see [CI](#ci).
 
@@ -165,7 +168,7 @@ Measured lower bounds on two CPUs, warm, each of which a five-second check pays 
 | Cost | Measured | Share of 10 CPU-s |
 | --- | --- | --- |
 | `go generate ./...` | 4.31 CPU-s, 2.81 s | 43% |
-| The dev shell's `nu` and the check's wrapping | 2.1 to 6.6 CPU-s over the go calls, of which the go stand-ins take 0.4 | 17% to 62% without the stand-ins |
+| The dev shell's `nu` and the check's wrapping | 2.1 to 6.6 CPU-s over the go calls, of which the go stand-ins took 0.4 in the probed samples | 17% to 62% without the stand-ins |
 | Linking nine test binaries | 3.8 to 4.0 s of wall time; CPU not split from the call | – |
 | One Chromium launch and teardown | 351 ms wall; about 0.6 CPU-s, derived | about 6% |
 | One Node process with one jsdom page | 0.50 CPU-s, 0.48 s | 5% |
@@ -178,8 +181,9 @@ Measured lower bounds on two CPUs, warm, each of which a five-second check pays 
 - CI, as [the blocker](#ci) says.
 - A quota-limited profile with every CPU visible, as on CI: its samples were stopped, and none is reported.
 - Chromium's and Go's CPU within each test binary of the check, and the CPU of linking apart from compiling.
+- The harness's own cost in the baseline's samples, test2json's within a call, the trace's CPU apart from its wall time, the Node runs' rusage reads and the counting of protocol calls, as [What measuring costs](#what-measuring-costs) says.
 - Each assertion's cost inside a Node process or a page: the trace stops at the process and the load.
 - Fixture creation and site building, which run inside tests and `TestMain` and are not split from them.
-- The frames the probe's script runs in, which the trace does not count: at 0.07 ms each, ten a load would add 0.08 CPU-s.
+- The frames the probe's script runs in, which the trace does not count: at 0.09 ms each, ten a load would add 0.10 CPU-s.
 - chromedp's own protocol calls, and real key presses in the floor.
 - Memory: `memory.peak` holds page cache, and the sampled RSS counts shared pages once per process. No sample came near the 8 GiB limit.

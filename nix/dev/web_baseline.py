@@ -562,8 +562,16 @@ def floor(profile: str, out: Path, rounds: str) -> int:
     return run.returncode
 
 
+def tree() -> dict[str, Any]:
+    """The revision a run measures and whether its tree held changes."""
+    env = environment()
+    return {k: env[k] for k in ("revision", "dirty", "time")}
+
+
 def probe_cost(profile: str, out: Path) -> int:
+    """Runs TestProbeCost and adds to what it wrote the tree it ran."""
     env = {"LOOPRAIL_PROBE_COST": str(out.resolve())}
+    ran = tree()
     run = scoped(
         profile,
         env,
@@ -577,6 +585,8 @@ def probe_cost(profile: str, out: Path) -> int:
         ),
     )
     print(run.stdout, end="")
+    if run.returncode == 0 and out.exists():
+        out.write_text(json.dumps({"tree": ran, **json.loads(out.read_text())}, indent=1) + "\n")
     return run.returncode
 
 
@@ -584,6 +594,7 @@ def one_tab(profile: str, out: Path) -> int:
     """Runs TestEachRowIsDrawnInOneTab and keeps the status of it and of
     each sub-test, the rows by their ids."""
     test = "TestEachRowIsDrawnInOneTab"
+    ran = tree()
     run = scoped(
         profile,
         {"LOOPRAIL_WEB_ONE_TAB": "1"},
@@ -598,9 +609,7 @@ def one_tab(profile: str, out: Path) -> int:
         if e.get("Test", "").startswith(test) and e.get("Action") in ("pass", "fail", "skip"):
             status[e["Test"]] = e["Action"]
     result = {
-        "revision": environment()["revision"],
-        "dirty": environment()["dirty"],
-        "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        **ran,
         "profile": profile,
         "test": status.get(test, "not run"),
         "rows": {
@@ -734,6 +743,9 @@ def main(argv: list[str]) -> int:
         dest.mkdir(parents=True, exist_ok=True)
         for f in sorted(Path(rest[0]).glob("*/sample.json")):
             data = json.loads(f.read_text())
+            # The tree the sample ran, as sample recorded it at its start.
+            env = json.loads(read(f.parent / "environment.json") or "{}")
+            data["tree"] = {k: env.get(k) for k in ("revision", "dirty", "time")}
             (dest / f"{f.parent.name}.json").write_text(json.dumps(data, separators=(",", ":")))
         return 0
     if cmd == "summary":

@@ -57,8 +57,9 @@ COLUMNS = [
 # measured each: storage leaks between the tabs of a context, history
 # within a tab, and focus, :modal, scrolling and the colour scheme not at
 # all. The context and the history come from the code of its Go test and
-# of the scripts it loads, comments left out; the storage from what the
-# trace's probe saw its loads read and leave.
+# of the scripts it loads, comments left out, and the history also from the
+# code of the module's other packages its Go test reaches; the storage from
+# what the trace's probe saw its loads read and leave.
 ISOLATION = [
     ("own context", r"\bNewProfile\("),
     (
@@ -72,7 +73,7 @@ LEAVES = "leaves storage"
 READS = "reads storage"
 SHARES = "shares a page"
 SHARES_WHY = (
-    "its loads read no key another case of its package leaves, and leave none another reads"
+    "no key another case leaves on its origin reaches its loads, and they leave none another reads"
 )
 NO_PAGE = "no Chromium page"
 ORDER_OF_ISOLATION = [c for c, _ in ISOLATION] + [UNPROBED, LEAVES, READS, SHARES, NO_PAGE]
@@ -131,14 +132,20 @@ def strip_comments(text: str) -> str:
     return "".join(out)
 
 
-def isolation_of(sources: list[tuple[str, str]], storage: list[tuple[str, str]] | None) -> str:
+def isolation_of(
+    sources: list[tuple[str, str]],
+    storage: list[tuple[str, str]] | None,
+    elsewhere: list[tuple[str, str]] | None = None,
+) -> str:
     """The strictest isolation a Chromium case needs, with each finding and
     where it is. sources are the names and texts of its code; storage is
     what its loads read and left that other cases leave and read, as
-    classed findings, or None when no probed load ran it."""
+    classed findings, or None when no probed load ran it. elsewhere is the
+    code of other packages it reaches, read for history alone: a helper's
+    NewProfile is the harness's, not the case's."""
     found: list[tuple[str, str]] = []
     for cls, pattern in ISOLATION:
-        for name, text in sources:
+        for name, text in sources + ((elsewhere or []) if cls == "own tab" else []):
             m = re.search(pattern, strip_comments(text))
             if not m:
                 continue
@@ -164,6 +171,28 @@ def isolation_of(sources: list[tuple[str, str]], storage: list[tuple[str, str]] 
         notes.insert(0, SHARES_WHY + ("" if history else ", and its code reads no history"))
     cls = min(classes, key=ORDER_OF_ISOLATION.index) if classes else SHARES
     return cls + ": " + "; ".join(notes)
+
+
+HISTORY_CALL = re.compile(ISOLATION[1][1])
+
+
+def described_history(row: dict[str, str]) -> str:
+    """A Chromium case's isolation, told when its doc comment or its
+    description names history but the code read for it calls none, so a
+    reader of both columns sees why they differ."""
+    iso = row["isolation"]
+    cls = iso.split(":")[0]
+    if "history" not in row["essential"].split(", ") or cls not in ORDER_OF_ISOLATION[2:-1]:
+        return iso
+    if HISTORY_CALL.search(iso):
+        return iso
+    where = "its doc comment" if row["layer"] == "go test" else "its description"
+    none = "no code read for it reads history.length or goes back or forward"
+    if ", and its code reads no history" in iso:
+        return iso.replace(
+            ", and its code reads no history", f", and {none}, though {where} names history"
+        )
+    return f"{iso}; {where} names history, but {none}"
 
 
 def strictest(values: list[str]) -> str:
@@ -203,9 +232,14 @@ def origins_of(row: dict[str, Any]) -> set[str]:
     has a port of its own server, so its origin is that test's alone."""
     pkg, name = row["id"].split(":", 1)
     return {
-        f"{pkg} file://" if o in ("file://", "null", "") else f"{pkg} served by {name}"
+        f"the file:// pages of {pkg}" if o in ("file://", "null", "") else f"{name}'s own server"
         for o in row["probe"]["origins"]
     }
+
+
+def code_class(row: dict[str, Any]) -> str:
+    """The isolation a Chromium Go test's code alone asks for."""
+    return isolation_of(row.get("sources", []), [], row.get("elsewhere")).split(":")[0]
 
 
 def which(names: list[str], verb: str) -> str:
@@ -218,26 +252,73 @@ def storage_findings(rows: list[dict[str, Any]]) -> None:
     """Sets each probed Chromium Go test's "storage" to its classed
     findings: the keys it leaves that another case on one of its origins
     reads before it sets them, and the keys it reads that a case on one of
-    its origins leaves, its own loads too."""
+    its origins leaves, its own loads too.
+
+    One need per pair is enough, so the leaver holds it. A leaver whose
+    code opens a context of its own keeps its keys there, and any other is
+    classed leaves storage, which clears its storage after it. Either way
+    the key reaches no reader, which is told so but not classed. Only a
+    leaver whose code asks for a tab of its own stays classed by it, as a
+    tab shares its context's storage, so its readers are classed reads
+    storage. A key a case's own loads leave keeps it from no other case."""
     seen = [r for r in rows if r.get("probe") is not None]
     where = {id(r): origins_of(r) for r in seen}
+    own = {id(r): code_class(r) for r in seen}
+
+    def on(r: dict[str, Any], others: list[dict[str, Any]]) -> str:
+        shared = set().union(*(where[id(o)] for o in others)) & where[id(r)]
+        return " and ".join(sorted(shared))
+
+    def name(o: dict[str, Any]) -> str:
+        return o["id"].split(":")[-1]
+
     for r in seen:
-        near = [o for o in seen if where[id(o)] & where[id(r)]]
+        near = [o for o in seen if o is not r and where[id(o)] & where[id(r)]]
         findings: list[tuple[str, str]] = []
         for key in sorted(r["probe"]["left"]):
-            readers = [
-                o["id"].split(":")[-1] for o in near if o is not r and key in o["probe"]["read"]
-            ]
+            readers = [o for o in near if key in o["probe"]["read"]]
             if readers:
-                findings.append((LEAVES, f"leaves {key}, {which(readers, 'read')}"))
+                findings.append(
+                    (
+                        LEAVES,
+                        f"leaves {key} on {on(r, readers)}, "
+                        f"{which([name(o) for o in readers], 'read')}",
+                    )
+                )
         for key in sorted(r["probe"]["read"]):
-            leavers = [
-                "its own loads" if o is r else o["id"].split(":")[-1]
-                for o in near
-                if key in o["probe"]["left"]
-            ]
-            if leavers:
-                findings.append((READS, f"reads {key}, {which(leavers, 'leave')}"))
+            leavers = [o for o in near if key in o["probe"]["left"]]
+            apart = [o for o in leavers if own[id(o)] == "own context"]
+            cleared = [o for o in leavers if own[id(o)] == SHARES]
+            open_ = [o for o in leavers if o not in apart and o not in cleared]
+            if open_:
+                findings.append(
+                    (
+                        READS,
+                        f"reads {key} on {on(r, open_)}, "
+                        f"{which([name(o) for o in open_], 'leave')}, "
+                        "though a tab of their own shares their context's storage",
+                    )
+                )
+            if apart:
+                many = len(apart) > 1
+                findings.append(
+                    (
+                        "",
+                        f"reads {key} on {on(r, apart)}, "
+                        f"{which([name(o) for o in apart], 'leave')} in "
+                        + ("contexts of their own" if many else "a context of its own"),
+                    )
+                )
+            if cleared:
+                findings.append(
+                    (
+                        "",
+                        f"reads {key} on {on(r, cleared)}, "
+                        f"{which([name(o) for o in cleared], 'leave')}, classed {LEAVES}",
+                    )
+                )
+            if key in r["probe"]["left"]:
+                findings.append(("", f"reads {key}, which its own loads leave"))
         r["storage"] = findings
 
 
@@ -315,6 +396,48 @@ def reach(name: str, funcs: dict[str, tuple[Path, str, str]]) -> str:
                 seen.add(callee)
                 todo.append(callee)
     return "\n".join(bodies)
+
+
+def imports_of(files: list[Path]) -> dict[str, Path]:
+    """The folders of the module's packages files import, by the name the
+    files call each by."""
+    out: dict[str, Path] = {}
+    pattern = r'^\s*(?:import\s+)?(?:(\w+)\s+)?"(' + re.escape(MODULE) + r'[^"]+)"'
+    for f in files:
+        for alias, path in re.findall(pattern, read(f), re.M):
+            out[alias or path.rsplit("/", 1)[1]] = GO / path.removeprefix(MODULE)
+    return out
+
+
+PACKAGES: dict[Path, tuple[dict[str, tuple[Path, str, str]], dict[str, Path]]] = {}
+
+
+def package(d: Path) -> tuple[dict[str, tuple[Path, str, str]], dict[str, Path]]:
+    """The funcs of the package in d, its tests left out, and what it imports."""
+    if d not in PACKAGES:
+        files = sorted(f for f in d.glob("*.go") if not f.name.endswith("_test.go"))
+        PACKAGES[d] = (functions(files), imports_of(files))
+    return PACKAGES[d]
+
+
+def reach_elsewhere(code: str, imported: dict[str, Path]) -> list[tuple[str, str]]:
+    """The bodies of the funcs of the module's other packages that code
+    calls, and of those they call in turn in any package of the module,
+    each named by its file."""
+    todo = [(imported[a], f) for a, f in re.findall(r"\b(\w+)\.(\w+)\(", code) if a in imported]
+    seen: set[tuple[Path, str]] = set()
+    out = []
+    while todo:
+        d, name = todo.pop(0)
+        funcs, imports = package(d)
+        if (d, name) in seen or name not in funcs:
+            continue
+        seen.add((d, name))
+        f, _, body = funcs[name]
+        out.append((rel(f), body))
+        todo += [(d, c) for c in re.findall(r"\b(\w+)\(", body) if c in funcs]
+        todo += [(imports[a], c) for a, c in re.findall(r"\b(\w+)\.(\w+)\(", body) if a in imports]
+    return out
 
 
 ORDER = ["go", "tsc", "biome", "node", "jsdom", "chromium"]
@@ -613,6 +736,7 @@ def go_rows(
     for pkg, tests in sorted(by_pkg.items()):
         d = GO / pkg.removeprefix(MODULE)
         funcs = functions(sorted(d.glob("*_test.go")))
+        imported = imports_of(sorted(d.glob("*_test.go")))
         widths_decl = " ".join(
             body for name, (_, _, body) in funcs.items() if name in ("widths", "sizes")
         )
@@ -643,6 +767,9 @@ def go_rows(
             # Its isolation waits for every test's storage: storage_findings.
             probe = probes.get((Path(rel_pkg).name + ".test", test)) if browser else None
             sources = [(Path(f).name, code), *script_sources(checks, d)] if browser else []
+            # The code of the module's other packages it reaches, read for
+            # history alone.
+            elsewhere = reach_elsewhere(code, imported) if browser else []
             rows.append(
                 {
                     "id": f"{rel_pkg}:{test}",
@@ -670,6 +797,7 @@ def go_rows(
                     "median_s_2cpu": f"{statistics.median(times[key]):.2f}" if key in times else "",
                     "probe": probe,
                     "sources": sources,
+                    "elsewhere": elsewhere,
                 }
             )
     return rows
@@ -1107,7 +1235,7 @@ def main(argv: list[str]) -> int:
     storage_findings(go)
     for r in go:
         if not r["isolation"]:
-            r["isolation"] = isolation_of(r["sources"], r.get("storage"))
+            r["isolation"] = isolation_of(r["sources"], r.get("storage"), r["elsewhere"])
     rows = (
         go
         + component_rows(go, marks)
@@ -1117,6 +1245,8 @@ def main(argv: list[str]) -> int:
         + replay_rows(go)
     )
     flag_overlaps(rows)
+    for r in rows:
+        r["isolation"] = described_history(r)
     with open(argv[1], "w", newline="") as f:
         w = csv.DictWriter(f, COLUMNS, delimiter="\t", lineterminator="\n")
         w.writeheader()
