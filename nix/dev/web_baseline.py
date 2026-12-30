@@ -572,6 +572,8 @@ def probe_cost(profile: str, out: Path) -> int:
     """Runs TestProbeCost and adds to what it wrote the tree it ran."""
     env = {"LOOPRAIL_PROBE_COST": str(out.resolve())}
     ran = tree()
+    # A file the test does not write anew must not keep an older tree.
+    out.unlink(missing_ok=True)
     run = scoped(
         profile,
         env,
@@ -586,7 +588,8 @@ def probe_cost(profile: str, out: Path) -> int:
     )
     print(run.stdout, end="")
     if run.returncode == 0 and out.exists():
-        out.write_text(json.dumps({"tree": ran, **json.loads(out.read_text())}, indent=1) + "\n")
+        data = {k: v for k, v in json.loads(out.read_text()).items() if k != "tree"}
+        out.write_text(json.dumps({"tree": ran, **data}, indent=1) + "\n")
     return run.returncode
 
 
