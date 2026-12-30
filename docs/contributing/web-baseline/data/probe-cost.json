@@ -1,51 +1,51 @@
 {
  "tree": {
-  "revision": "523d666dfdeeda5422b0092a7e4a034155be1865",
+  "revision": "cae19a31ce5a07d1da18f8ddcfd96bcebe459f5f",
   "dirty": false,
-  "time": "2026-12-30T14:51:27-0500"
+  "time": "2026-12-30T15:12:26-0500"
  },
  "n": 1000,
  "page": "tidy.html@390",
  "per_call": {
   "add script": {
-   "chromium_cpu_ms": 0.18,
-   "go_cpu_ms": 0.04664300000000003,
-   "wall_ms": 0.164116
+   "chromium_cpu_ms": 0.1,
+   "go_cpu_ms": 0.05269900000000007,
+   "wall_ms": 0.125573
   },
   "empty evaluate": {
-   "chromium_cpu_ms": 0.06,
-   "go_cpu_ms": 0.04347900000000001,
-   "wall_ms": 0.083319
+   "chromium_cpu_ms": 0.04,
+   "go_cpu_ms": 0.044969999999999996,
+   "wall_ms": 0.100422
   },
   "plain get": {
-   "chromium_cpu_ms": 0.07,
-   "go_cpu_ms": 0.045555999999999985,
-   "wall_ms": 0.10540999999999999
+   "chromium_cpu_ms": 0.1,
+   "go_cpu_ms": 0.048665999999999994,
+   "wall_ms": 0.125772
   },
   "plain set": {
-   "chromium_cpu_ms": 1.64,
-   "go_cpu_ms": 0.053180999999999985,
-   "wall_ms": 0.954525
+   "chromium_cpu_ms": 1.59,
+   "go_cpu_ms": 0.049600000000000026,
+   "wall_ms": 0.9248500000000001
   },
   "probe script": {
-   "chromium_cpu_ms": 0.09,
-   "go_cpu_ms": 0.04524099999999998,
-   "wall_ms": 0.103666
+   "chromium_cpu_ms": 0.16,
+   "go_cpu_ms": 0.05117700000000002,
+   "wall_ms": 0.165843
   },
   "probed": {
-   "chromium_cpu_ms": 0.09,
-   "go_cpu_ms": 0.05264800000000001,
-   "wall_ms": 0.128575
+   "chromium_cpu_ms": 0.14,
+   "go_cpu_ms": 0.046657999999999984,
+   "wall_ms": 0.155616
   },
   "wrapped get": {
-   "chromium_cpu_ms": 0.1,
-   "go_cpu_ms": 0.047007000000000035,
-   "wall_ms": 0.130729
+   "chromium_cpu_ms": 0.09,
+   "go_cpu_ms": 0.04286699999999999,
+   "wall_ms": 0.139358
   },
   "wrapped set": {
-   "chromium_cpu_ms": 1.58,
-   "go_cpu_ms": 0.05050999999999999,
-   "wall_ms": 0.921729
+   "chromium_cpu_ms": 1.59,
+   "go_cpu_ms": 0.05401499999999999,
+   "wall_ms": 1.013533
   }
  },
  "per_evaluation": "100"

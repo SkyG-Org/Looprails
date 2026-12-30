@@ -1,11 +1,11 @@
 """The isolation web_ledger.py gives a Chromium case. A history call asks
 for a tab of its own, also in a script a Go string holds or in another
-package's code, but a file named history.go does not, nor a word in a
-comment, nor another package's NewProfile. A case leaves storage when
-another case of its package, on its origin, reads a key it leaves. Its
-reader takes no class from it, nor from a leaver in a context of its own,
-nor from its own loads, but reads storage when the leaver needs only a tab
-of its own; served pages have an origin of their own. A case no probed
+package's code, a method called on a value it returned too, but a file
+named history.go does not, nor a word in a comment, nor another package's
+NewProfile. A case leaves storage when another case of its package, on
+its origin, reads a key it leaves, and that reader reads storage, unless
+the leaver opens a context of its own; a key a case's own loads leave
+classes it as nothing; served pages have an origin of their own. A case no probed
 load ran is not probed. A row's history use asks for no tab of its own
 only when the recorded one-tab run passed it, and a row whose doc names
 history its code does not use says so. check_test.nu runs it:
@@ -86,7 +86,21 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(kind(got), "own tab")
         self.assertIn("NavigateBack in browsertest/back.go", got)
 
-    def test_the_leaver_of_a_key_another_reads_holds_the_need(self) -> None:
+    def test_a_method_of_a_value_another_package_returned_is_read(self) -> None:
+        d = ledger.ROOT / "fake/pkga"
+        ledger.PACKAGES[d] = (
+            {
+                "New": [(d / "a.go", "func New(t T) *P { return &P{} }")],
+                "Back": [(d / "a.go", "func (p *P) Back() { chromedp.NavigateBack() }")],
+            },
+            {},
+        )
+        self.addCleanup(ledger.PACKAGES.pop, d)
+        got = ledger.reach_elsewhere("p := pkga.New(t)\np.Back()", {"pkga": d})
+        self.assertEqual([f for f, _ in got], ["fake/pkga/a.go", "fake/pkga/a.go"])
+        self.assertEqual(kind(ledger.isolation_of([], [], got)), "own tab")
+
+    def test_a_key_another_case_reads_is_left_storage_and_read_storage(self) -> None:
         rows = [
             case("TestA", {"local:k", "local:mode"}, set()),
             case("TestB", set(), {"local:k"}),
@@ -94,11 +108,10 @@ class IsolationTest(unittest.TestCase):
         ]
         ledger.storage_findings(rows)
         a, b, c = (kind(ledger.isolation_of([], r["storage"])) for r in rows)
-        self.assertEqual((a, b, c), ("leaves storage", "shares a page", "shares a page"))
+        self.assertEqual((a, b, c), ("leaves storage", "reads storage", "shares a page"))
         self.assertEqual(
             rows[1]["storage"][0][1],
-            "reads local:k on the file:// pages of ./internal/front/render, "
-            "which TestA leaves, classed leaves storage",
+            "reads local:k on the file:// pages of ./internal/front/render, which TestA leaves",
         )
 
     def test_a_leaver_in_its_own_context_keeps_its_key(self) -> None:
@@ -109,14 +122,6 @@ class IsolationTest(unittest.TestCase):
         ledger.storage_findings(rows)
         self.assertEqual(kind(ledger.isolation_of([], rows[1]["storage"])), "shares a page")
         self.assertIn("which TestA leaves in a context of its own", rows[1]["storage"][0][1])
-
-    def test_a_leaver_in_its_own_tab_leaves_its_reader_reading_storage(self) -> None:
-        rows = [
-            case("TestA", {"local:k"}, set(), code='"history.back();"'),
-            case("TestB", set(), {"local:k"}),
-        ]
-        ledger.storage_findings(rows)
-        self.assertEqual(kind(ledger.isolation_of([], rows[1]["storage"])), "reads storage")
 
     def test_a_key_its_own_loads_leave_keeps_it_from_no_case(self) -> None:
         rows = [case("TestA", {"local:k"}, {"local:k"})]

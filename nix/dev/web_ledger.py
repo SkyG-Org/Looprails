@@ -254,13 +254,12 @@ def storage_findings(rows: list[dict[str, Any]]) -> None:
     reads before it sets them, and the keys it reads that a case on one of
     its origins leaves, its own loads too.
 
-    One need per pair is enough, so the leaver holds it. A leaver whose
-    code opens a context of its own keeps its keys there, and any other is
-    classed leaves storage, which clears its storage after it. Either way
-    the key reaches no reader, which is told so but not classed. Only a
-    leaver whose code asks for a tab of its own stays classed by it, as a
-    tab shares its context's storage, so its readers are classed reads
-    storage. A key a case's own loads leave keeps it from no other case."""
+    A leaver whose code opens a context of its own keeps its keys there,
+    wherever a later wave puts the other cases, so its readers are told of
+    it but not classed by it. Any other leaver is classed leaves storage,
+    and its readers reads storage: either side's clearing keeps the key
+    from the other, and nothing clears it today. A key a case's own loads
+    leave keeps it from no other case."""
     seen = [r for r in rows if r.get("probe") is not None]
     where = {id(r): origins_of(r) for r in seen}
     own = {id(r): code_class(r) for r in seen}
@@ -288,15 +287,13 @@ def storage_findings(rows: list[dict[str, Any]]) -> None:
         for key in sorted(r["probe"]["read"]):
             leavers = [o for o in near if key in o["probe"]["left"]]
             apart = [o for o in leavers if own[id(o)] == "own context"]
-            cleared = [o for o in leavers if own[id(o)] == SHARES]
-            open_ = [o for o in leavers if o not in apart and o not in cleared]
+            open_ = [o for o in leavers if o not in apart]
             if open_:
                 findings.append(
                     (
                         READS,
                         f"reads {key} on {on(r, open_)}, "
-                        f"{which([name(o) for o in open_], 'leave')}, "
-                        "though a tab of their own shares their context's storage",
+                        f"{which([name(o) for o in open_], 'leave')}",
                     )
                 )
             if apart:
@@ -307,14 +304,6 @@ def storage_findings(rows: list[dict[str, Any]]) -> None:
                         f"reads {key} on {on(r, apart)}, "
                         f"{which([name(o) for o in apart], 'leave')} in "
                         + ("contexts of their own" if many else "a context of its own"),
-                    )
-                )
-            if cleared:
-                findings.append(
-                    (
-                        "",
-                        f"reads {key} on {on(r, cleared)}, "
-                        f"{which([name(o) for o in cleared], 'leave')}, classed {LEAVES}",
                     )
                 )
             if key in r["probe"]["left"]:
@@ -409,22 +398,55 @@ def imports_of(files: list[Path]) -> dict[str, Path]:
     return out
 
 
-PACKAGES: dict[Path, tuple[dict[str, tuple[Path, str, str]], dict[str, Path]]] = {}
+PACKAGES: dict[Path, tuple[dict[str, list[tuple[Path, str]]], dict[str, Path]]] = {}
 
 
-def package(d: Path) -> tuple[dict[str, tuple[Path, str, str]], dict[str, Path]]:
-    """The funcs of the package in d, its tests left out, and what it imports."""
+def package(d: Path) -> tuple[dict[str, list[tuple[Path, str]]], dict[str, Path]]:
+    """The funcs and methods of the package in d, its tests left out, each
+    name with the file and body of each func or method it names, and what
+    the package imports."""
     if d not in PACKAGES:
         files = sorted(f for f in d.glob("*.go") if not f.name.endswith("_test.go"))
-        PACKAGES[d] = (functions(files), imports_of(files))
+        funcs: dict[str, list[tuple[Path, str]]] = {}
+        for f in files:
+            text = read(f)
+            starts = list(re.finditer(r"^func (?:\([^)]*\) )?(\w+)", text, re.M))
+            for i, m in enumerate(starts):
+                end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
+                funcs.setdefault(m.group(1), []).append((f, text[m.start() : end]))
+        PACKAGES[d] = (funcs, imports_of(files))
     return PACKAGES[d]
 
 
 def reach_elsewhere(code: str, imported: dict[str, Path]) -> list[tuple[str, str]]:
-    """The bodies of the funcs of the module's other packages that code
-    calls, and of those they call in turn in any package of the module,
-    each named by its file."""
-    todo = [(imported[a], f) for a, f in re.findall(r"\b(\w+)\.(\w+)\(", code) if a in imported]
+    """The bodies of the funcs and methods of the module's other packages
+    that code calls, and of those they call in turn in any package of the
+    module, each named by its file. A func is found by its package's name;
+    a method, called on a value such as one another package's func
+    returned, by its name alone, in every package of the module the
+    imports reach, so a method of the same name in another of them is read
+    too."""
+    near, todo_dirs = set(), list(imported.values())
+    while todo_dirs:
+        d = todo_dirs.pop()
+        if d not in near:
+            near.add(d)
+            todo_dirs += list(package(d)[1].values())
+
+    def calls(text: str, d: Path | None, imports: dict[str, Path]) -> list[tuple[Path, str]]:
+        found = [(imports[a], f) for a, f in re.findall(r"\b(\w+)\.(\w+)\(", text) if a in imports]
+        found += [
+            (e, m)
+            for a, m in re.findall(r"\b(\w+)\.(\w+)\(", text)
+            if a not in imports
+            for e in sorted(near)
+            if m in package(e)[0]
+        ]
+        if d is not None:
+            found += [(d, c) for c in re.findall(r"\b(\w+)\(", text) if c in package(d)[0]]
+        return found
+
+    todo = calls(code, None, imported)
     seen: set[tuple[Path, str]] = set()
     out = []
     while todo:
@@ -433,10 +455,9 @@ def reach_elsewhere(code: str, imported: dict[str, Path]) -> list[tuple[str, str
         if (d, name) in seen or name not in funcs:
             continue
         seen.add((d, name))
-        f, _, body = funcs[name]
-        out.append((rel(f), body))
-        todo += [(d, c) for c in re.findall(r"\b(\w+)\(", body) if c in funcs]
-        todo += [(imports[a], c) for a, c in re.findall(r"\b(\w+)\.(\w+)\(", body) if a in imports]
+        for f, body in funcs[name]:
+            out.append((rel(f), body))
+            todo += calls(body, d, imports)
     return out
 
 

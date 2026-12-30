@@ -59,10 +59,11 @@ python3 nix/dev/web_baseline.py floor pinned-2cpu .tmp/web-baseline/floor-pinned
 python3 nix/dev/web_baseline.py publish .tmp/web-baseline docs/contributing/web-baseline/data/samples
 python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/samples > docs/contributing/web-baseline/data/summary.json
 for i in 1 2 3; do python3 nix/dev/web_baseline.py sample pinned-2cpu warm .tmp/web-baseline-probe --probe; done
+python3 nix/dev/web_baseline.py probe-cost pinned-2cpu .tmp/probe-cost.json
+python3 nix/dev/web_baseline.py one-tab pinned-2cpu .tmp/one-tab.json
 python3 nix/dev/web_baseline.py publish .tmp/web-baseline-probe docs/contributing/web-baseline/data/probe
 python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/probe > docs/contributing/web-baseline/data/probe.json
-python3 nix/dev/web_baseline.py probe-cost pinned-2cpu docs/contributing/web-baseline/data/probe-cost.json
-python3 nix/dev/web_baseline.py one-tab pinned-2cpu docs/contributing/web-baseline/data/one-tab.json
+cp .tmp/probe-cost.json .tmp/one-tab.json docs/contributing/web-baseline/data/
 python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/contributing/web-baseline/ledger.tsv \
   docs/contributing/web-baseline/data/probe docs/contributing/web-baseline/data/one-tab.json
 ```
@@ -78,7 +79,7 @@ python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/c
 - `analyse` times test2json, the converter `go test -json` runs within the call, alone on the text of each call's events.
 - `inner` runs the check inside the scope, then reads the scope's `cpu.stat` and `memory.peak` before it exits.
 - A sampler outside the scope reads the scope's processes every quarter second: their count by kind, by their command line, and the sum of their resident memory.
-- `publish` keeps in each sample, as `tree`, the revision and the tree's changes `sample` recorded as it started. A sample to check against a commit needs a clean tree.
+- `publish` keeps in each sample, as `tree`, the revision and the tree's changes `sample` recorded as it started. `dirty` is true when `git status` lists a change to a tracked file; untracked files do not count. A sample to check against a commit needs a clean tree, so write each output outside the tree, such as in `.tmp/`, before you copy it in.
 - `analyse` counts each go call's spans from the command's start. A package's first `start` event is when its test binary began, so the time before it is compiling and linking.
 
 ## Reading the numbers
