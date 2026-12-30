@@ -25,9 +25,13 @@ The 353 Go tests are 28, 78, 1, 38, 5, 10, 89, 36 and 68 in runs 0 to 8 of `chec
 | `engine` | What runs it: `go`, `tsc`, `biome`, `node` (no window), `node+jsdom` or `chromium`, joined when it uses more than one |
 | `fixtures`, `widths`, `themes`, `checks` | The `.toml` files, window sizes, themes and check scripts the test and the helpers it calls name |
 | `owner` | The proposed owner, below |
+| `owner_basis` | What the owner was read from: `engine`, the set `measured`, or `guess:` and the name or file it was guessed from |
 | `essential` | For a Chromium test, what its doc comment says only a browser holds: focus, a native dialog, scrolling, theme or CSS, layout, history, bubbling, node identity or script order |
+| `isolation` | What a Chromium case needs apart from the cases before it, and what in its code says so, as [Isolation](#isolation) says |
+| `isolation_now` | How the test's code opens its pages today, by the `browsertest` call it makes |
 | `fault_symptom` | What a failure of the row prints, quoting the group's own first failure message, as [Symptoms](#symptoms) says |
-| `control` | Whether a fault was shown to fail it, and if not the fault proposed for the group, as [Controls](#controls) says |
+| `control` | Whether a recorded fault failed it: demonstrated, partly, missing or none, as [Controls](#controls) says |
+| `fault_target` | For a row with no demonstrated control, what a fault would have to make untrue, and where that was read. It is not a fault: it names no change to make |
 | `overlap` | Where another engine runs the same check, flagged for review |
 | `median_s_2cpu` | The test's median elapsed time over the five pinned warm samples. A test with parallel sub-tests reports only its own part. |
 
@@ -35,39 +39,50 @@ The script reads names from the code, so a helper that builds a fixture or a siz
 
 ## Owners
 
-| Owner | Rows | Proposed for |
-| --- | --- | --- |
-| Go contract | 199 | A Go rule: the packs, the order of the scripts, a type check, a lint, a build |
-| real browser | 162 | A Chromium test, a check script Chromium alone runs, or a visual row in the set `measured` |
-| DOM binding | 140 | A test in jsdom, a component suite, or a visual row jsdom alone holds |
-| emitted markup | 76 | A Go test of what a page or template writes |
-| transition | 50 | A pure module's unit test, and `TestLineModels`, which runs with no window |
-| selector | 2 | A test of the names the scripts find elements by |
+| Owner | Rows | Read from | Proposed for |
+| --- | --- | --- | --- |
+| Go contract | 199 | A guess: no other rule matched the Go test | A Go rule: the packs, the order of the scripts, a type check, a lint, a build |
+| real browser | 162 | The engine for 87, the set `measured` for 75 | A Chromium test, a check script Chromium alone runs, or a visual row in the set `measured` |
+| DOM binding | 140 | The engine for 109, the set `measured` for 31 | A test in jsdom, a component suite, or a visual row jsdom alone holds |
+| emitted markup | 76 | A guess from the test's name: `Markup`, `Template`, `HTML`, `Render`, `Draws`, `Shows` and the like | A Go test of what a page or template writes |
+| transition | 50 | The engine | A pure module's unit test, and `TestLineModels`, which runs with no window |
+| selector | 2 | A guess from the file's name | A test of the names the scripts find elements by |
 
-These come from the engine and the test's name, not from reading each test, so they are proposals for the next wave to confirm.
+- The 352 owners read from the engine or the set hold: they say what runs the group.
+- The 277 marked `guess:` come from a name, not from reading the test. A test named `…Shows…` may check a Go rule, and one with no such word may check markup. The next wave reads each before it takes its owner.
 
 ## Controls
 
 The script reads each row of the README's tables under [Which test covers a change](../../../looprail/internal/front/ts/README.md#which-test-covers-a-change), and the names its first three cells give. A row is missing when its evidence says no faulty script was compared. It is demonstrated when the evidence says a named fault failed, was caught or was rejected.
 
-- A name every README row of which is demonstrated is **demonstrated**. That holds for 37 rows:
-  - Go tests `TestLiveCore`, `TestLiveRecords`, `TestLiveStateViewTruncatedHistory`, `TestLiveTrail`, `TestLiveKeys`, `TestLiveFlat`, `TestLineComponents`, `TestRowComponents`, `TestEachRowIsDrawn`, `TestTheKeyboardWalksTheLine` and `TestTheWalkHoldsStillUnderReducedMotion`.
-  - Check scripts `live-core.ts`, `live-records.ts`, `live-state-history.ts`, `live-trail.ts`, `live-keys.ts`, `live-flat.ts`, `any.ts`, `keys.ts` and `rows.ts`.
-  - Visual rows B3, L6, L7, L10, T3, SP4, U2, V1 and G2 to G5.
-  - Replay groups `trail`, `keys`, `flat`, `updates` and `chips`, from the rows of the scripts and tests each replays, which `REPLAYS` in the script names.
-- A name with demonstrated and missing rows is **partly** demonstrated, and says how many of each. That is `TestLiveComponents`, whose `live-link.ts` was not compared.
+| `control` | Rows | Means |
+| --- | --- | --- |
+| `demonstrated:` | 37 | Every README row naming it records a fault that failed it |
+| `partly:` | 1 | `TestLiveComponents`: some of its README rows do, and `live-link.ts`'s was not compared |
+| `missing:` with the README's words | 19 | The README records what was done instead, such as "No faulty script compared; a forced failure showed each case runs to its end" |
+| `missing: no fault recorded against it` | 564 | No fault was ever run against it |
+| `none:` | 8 | A helper script that asserts nothing; the rows of the checks that call it hold the faults |
+
+- The 37 demonstrated rows are the Go tests `TestLiveCore`, `TestLiveRecords`, `TestLiveStateViewTruncatedHistory`, `TestLiveTrail`, `TestLiveKeys`, `TestLiveFlat`, `TestLineComponents`, `TestRowComponents`, `TestEachRowIsDrawn`, `TestTheKeyboardWalksTheLine` and `TestTheWalkHoldsStillUnderReducedMotion`.
+- They are also the check scripts `live-core.ts`, `live-records.ts`, `live-state-history.ts`, `live-trail.ts`, `live-keys.ts`, `live-flat.ts`, `any.ts`, `keys.ts` and `rows.ts`, and the visual rows B3, L6, L7, L10, T3, SP4, U2, V1 and G2 to G5.
+- The replay groups `trail`, `keys`, `flat`, `updates` and `chips` are demonstrated too, from the rows of the scripts and tests each replays, which `REPLAYS` in the script names.
 - A Go test with no README row of its own takes the rows of the check scripts it runs.
+- The 19 README-missing rows are the request, ask, confirm, wait and migrate suites and checks, Link, the Simple page's modals, `TestTheOfferToUpdateFollowsTheTheme` and the `link` group.
 
-Every other row says **missing**:
+### What a fault would have to break
 
-- 19 rows say `missing:` with what the README records instead, such as "No faulty script compared; a forced failure showed each case runs to its end". They are the request, ask, confirm, wait and migrate suites and checks, Link, the Simple page's modals, `TestTheOfferToUpdateFollowsTheTheme` and the `link` group.
-- 564 rows say `missing; proposed:` with a fault of the group's own. None of those faults has been run.
-  - 264 Go tests: a change after which the first sentence of the test's doc comment no longer holds.
-  - 210 check scripts, Go tests that run one, and visual rows: a change after which the group's first failure message comes true, such as "the tracks are not aria-hidden" for L1.
-  - 77 component suites, page-module units and Go tests with no doc comment: a change that makes the first case or test report its first message.
-  - 11 visual rows whose check builds its message as it runs: a change that stops drawing what the row's text in VISUALS.md describes.
-  - 2 rows keep the owner's generic fault, marked `missing; proposed, generic:`. They are `TestThePagesRequestNothingFromAnotherSiteButTheLatestRelease` and `status-header.ts`.
-- 8 helper scripts say `none`: they assert nothing of their own, so the rows of the checks that call them hold the faults.
+No group has a proposed fault: a fault someone could inject needs a person to read the code the group covers, which the script does not do. For each of the 584 rows with no demonstrated control, `fault_target` says what such a fault must make untrue, and where that was read:
+
+| `fault_target` | Of the 564 with no fault recorded | Read from |
+| --- | --- | --- |
+| `doc:` | 264 | The first sentence of the Go test's doc comment: what the test says it holds |
+| `message:` | 280 | The first failure message of the group, its check scripts or its visual row's check, such as "the tracks are not aria-hidden" for L1 |
+| `case:` | 7 | The first case's name of a component suite or page-module unit with no message the script can read |
+| `row text:` | 11 | The visual row's text in VISUALS.md, where its check builds its message as it runs |
+| empty | 2 | No message or doc comment: `TestThePagesRequestNothingFromAnotherSiteButTheLatestRelease` and `status-header.ts` |
+
+- A target is a lead for the person who writes the fault, not coverage. The 564 rows stay missing until a fault named in the README fails them.
+- The 19 README-missing rows and the partly one have a target too, 584 in all. The demonstrated rows and the helpers have none.
 
 ## Symptoms
 
@@ -82,7 +97,7 @@ The script reads each group's first failure message from its source, and `fault_
 | Replay group | The first message of the script it replays | The replayed page's data-failure |
 
 - A format verb or a part computed at run time reads `…`. The first message is one the group can give, not the only one.
-- 608 rows quote a message of their own, and 602 of the 629 symptoms differ. Rows of one helper share it, such as the six `TestRender` tests of `internal/cli` whose first message is `exit …, stderr …`.
+- 608 rows quote a message of their own, and 603 of the 629 symptoms differ. Rows of one helper share it, such as the five `TestRender` tests of `internal/cli` whose first message is `exit …, stderr …`.
 - 11 visual rows name their id but not a message, which their check builds as it runs, such as B2 and F1 to F4. The 8 helpers say they assert nothing, and 2 rows keep the owner's generic text, marked `generic:`.
 
 ## Overlaps
@@ -101,6 +116,33 @@ The ledger flags 105 rows where one check runs in jsdom and in Chromium. It does
 - The six replay groups are flagged too: each replays in Chromium what a component case replaced, and none runs in the web check.
 - The fake server and fixtures every page loads, `live-prelude.ts`, `live-search.ts`, `live-state-run.ts` and the Simple page's `kit.ts` and `design.ts`, are left out: they assert nothing of their own.
 
+## Isolation
+
+[What a page leaves the next](report.md#what-a-page-leaves-the-next) measured three things. Storage leaks between the tabs of one context, and history between the loads of one tab. Focus, `:modal`, scrolling and the colour scheme leak through neither. `isolation` applies that to each Chromium case by what its own code does: the Go test and the helpers of its package it calls, and the check scripts it loads.
+
+| `isolation` | It needs | Found by | Go tests | Check scripts | Visual rows | Replay groups |
+| --- | --- | --- | --- | --- | --- | --- |
+| `own context` | No context but its own: its loads must see one another's storage | `NewProfile(` in the test's code, or in that of a test that loads the script | 3 | 3 | 0 | 1 |
+| `own tab` | No tab but its own: it reads `history.length` or goes back or forward | `history.length`, `.back`, `.forward` or `.go`, or chromedp's `NavigateBack` or `NavigateForward` | 3 | 3 | 1 | 0 |
+| `clearing tab` | A tab only if storage is cleared before it, as `Tab` does: it reads or writes storage | `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie` | 3 | 3 | 0 | 0 |
+| `shared tab` | Nothing more: it may share a tab that clears storage between loads | None of those | 38 | 41 | 74 | 5 |
+| `as each test that loads it` | What the test that loads the helper needs; no helper adds a need | – | – | 8 | – | – |
+| `no Chromium page` | No Chromium page: it runs in Go, Node or jsdom | The engine | 306 | 27 | 31 | – |
+
+The 26 component suites and 53 page-module units run in Node or jsdom, so they are `no Chromium page` too. A row's `isolation` quotes each finding and the file it is in.
+
+- `TestLiveFlat`, `TestLiveNotes` and `TestLivePanel` need a context of their own, to see storage across a reload.
+- `TestLiveStateView`, `TestLooprailPicker` and `TestEachRowIsDrawn` need a tab of their own.
+- `TestLiveLineLanes`, `TestTheOperatorsControl` and `TestTheThemeDialogPostsTheLook` read or write storage, so they need it cleared first.
+- Of the 38 shared-tab Go tests, `isolation_now` says 23 already share one `Tab`, 12 take a tab each in the binary's shared context, and 3 take a context and a tab per load.
+- `TestEachRowIsDrawn` needs its own tab only for visual row T1, the one row whose check reads history. T1 reads `history.length` only against its own start, so it may need less: the scan is cautious, and a person confirms.
+
+What the column cannot tell:
+
+- `shared tab` holds for the case's code, not for the page it loads. Every page's theme script reads localStorage as it loads. The Expert, Simple and line map pages write it on some clicks: the theme, the trail panel, the notes, the operator's control.
+- So the column says a case may share a tab that clears storage. It does not say a context's tabs may share storage uncleared, as `Shared` lets them, since it does not read the pages' own scripts.
+- The scan reads names in the code. Storage or history reached through a helper of another package, or through a page script on a click the check makes, is not found. A later wave reads a case before it moves it.
+
 ## What only a browser holds
 
-Of the 47 Go tests whose owner is a real browser, the doc comments name layout or fit 21 times, history, Back or reload 17, focus 12, theme, colour or CSS 10, scrolling 10, a native dialog 4 and node identity once. No doc comment names event bubbling or script order. [The browser floor](report.md#what-a-page-leaves-the-next) says which of these need a context of their own.
+Of the 47 Go tests whose owner is a real browser, the doc comments name layout or fit 21 times, history, Back or reload 17, focus 12, theme, colour or CSS 10, scrolling 10, a native dialog 4 and node identity once. No doc comment names event bubbling or script order. These words say what a test is about, not what it needs apart from other cases: [Isolation](#isolation) reads that from the code.

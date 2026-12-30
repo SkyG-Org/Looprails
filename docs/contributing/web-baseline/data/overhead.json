@@ -1,0 +1,526 @@
+{
+ "pinned-2cpu warm": {
+  "attempts": 5,
+  "clean_first_attempts": 5,
+  "retried": [],
+  "failed": [],
+  "wall_s": {
+   "n": 5,
+   "min": 200.0,
+   "median": 201.7,
+   "mean": 206.53,
+   "max": 216.73,
+   "stdev": 7.65
+  },
+  "cpu_s": {
+   "n": 5,
+   "min": 356.45,
+   "median": 358.61,
+   "mean": 368.47,
+   "max": 388.86,
+   "stdev": 15.61
+  },
+  "memory_peak_mib": {
+   "n": 5,
+   "min": 1570.2,
+   "median": 1640.38,
+   "mean": 1633.21,
+   "max": 1681.45,
+   "stdev": 41.42
+  },
+  "rss_peak_mib": {
+   "n": 5,
+   "min": 2855.93,
+   "median": 2881.65,
+   "mean": 2881.81,
+   "max": 2906.96,
+   "stdev": 24.33
+  },
+  "throttled_s": {
+   "n": 5,
+   "min": 0.0,
+   "median": 0.0,
+   "mean": 0.0,
+   "max": 0.0,
+   "stdev": 0.0
+  },
+  "runs": {
+   "generate ./...": {
+    "wall_s": {
+     "n": 5,
+     "min": 2.83,
+     "median": 2.91,
+     "mean": 3.13,
+     "max": 3.58,
+     "stdev": 0.34
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 4.51,
+     "median": 4.59,
+     "mean": 4.89,
+     "max": 5.47,
+     "stdev": 0.49
+    },
+    "compile_s": {},
+    "start_s": {
+     "n": 5,
+     "min": 0.09,
+     "median": 0.09,
+     "mean": 0.09,
+     "max": 0.1,
+     "stdev": 0.01
+    },
+    "end_s": {
+     "n": 5,
+     "min": 2.93,
+     "median": 3.0,
+     "mean": 3.22,
+     "max": 3.68,
+     "stdev": 0.35
+    }
+   },
+   "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render": {
+    "wall_s": {
+     "n": 5,
+     "min": 42.56,
+     "median": 44.16,
+     "mean": 44.2,
+     "max": 46.17,
+     "stdev": 1.5
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 74.01,
+     "median": 75.75,
+     "mean": 76.88,
+     "max": 81.65,
+     "stdev": 3.04
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.33,
+     "median": 0.34,
+     "mean": 0.35,
+     "max": 0.36,
+     "stdev": 0.01
+    },
+    "start_s": {
+     "n": 5,
+     "min": 2.97,
+     "median": 3.04,
+     "mean": 3.26,
+     "max": 3.72,
+     "stdev": 0.35
+    },
+    "end_s": {
+     "n": 5,
+     "min": 45.59,
+     "median": 47.13,
+     "mean": 47.46,
+     "max": 49.72,
+     "stdev": 1.79
+    }
+   },
+   "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render": {
+    "wall_s": {
+     "n": 5,
+     "min": 24.36,
+     "median": 25.26,
+     "mean": 25.63,
+     "max": 28.48,
+     "stdev": 1.66
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 41.66,
+     "median": 43.77,
+     "mean": 44.68,
+     "max": 50.62,
+     "stdev": 3.45
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.31,
+     "median": 0.33,
+     "mean": 0.33,
+     "max": 0.36,
+     "stdev": 0.02
+    },
+    "start_s": {
+     "n": 5,
+     "min": 45.63,
+     "median": 47.17,
+     "mean": 47.5,
+     "max": 49.77,
+     "stdev": 1.8
+    },
+    "end_s": {
+     "n": 5,
+     "min": 70.63,
+     "median": 71.52,
+     "mean": 73.13,
+     "max": 78.25,
+     "stdev": 3.18
+    }
+   },
+   "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap": {
+    "wall_s": {
+     "n": 5,
+     "min": 37.84,
+     "median": 39.32,
+     "mean": 39.25,
+     "max": 40.68,
+     "stdev": 1.24
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 71.95,
+     "median": 74.68,
+     "mean": 74.71,
+     "max": 78.19,
+     "stdev": 2.64
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.4,
+     "median": 0.41,
+     "mean": 0.42,
+     "max": 0.46,
+     "stdev": 0.02
+    },
+    "start_s": {
+     "n": 5,
+     "min": 70.67,
+     "median": 71.56,
+     "mean": 73.17,
+     "max": 78.29,
+     "stdev": 3.18
+    },
+    "end_s": {
+     "n": 5,
+     "min": 108.95,
+     "median": 109.99,
+     "mean": 112.42,
+     "max": 118.97,
+     "stdev": 4.24
+    }
+   },
+   "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap": {
+    "wall_s": {
+     "n": 5,
+     "min": 51.81,
+     "median": 52.29,
+     "mean": 53.69,
+     "max": 56.8,
+     "stdev": 2.35
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 93.78,
+     "median": 97.68,
+     "mean": 100.26,
+     "max": 107.2,
+     "stdev": 5.66
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.41,
+     "median": 0.42,
+     "mean": 0.42,
+     "max": 0.45,
+     "stdev": 0.02
+    },
+    "start_s": {
+     "n": 5,
+     "min": 108.99,
+     "median": 110.03,
+     "mean": 112.46,
+     "max": 119.01,
+     "stdev": 4.24
+    },
+    "end_s": {
+     "n": 5,
+     "min": 160.8,
+     "median": 162.32,
+     "mean": 166.16,
+     "max": 174.65,
+     "stdev": 6.35
+    }
+   },
+   "test -count=1 -timeout=10m ./internal/browsertest": {
+    "wall_s": {
+     "n": 5,
+     "min": 0.78,
+     "median": 0.79,
+     "mean": 0.81,
+     "max": 0.89,
+     "stdev": 0.04
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 1.28,
+     "median": 1.31,
+     "mean": 1.33,
+     "max": 1.46,
+     "stdev": 0.07
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.12,
+     "median": 0.12,
+     "mean": 0.12,
+     "max": 0.13,
+     "stdev": 0.01
+    },
+    "start_s": {
+     "n": 5,
+     "min": 160.84,
+     "median": 162.37,
+     "mean": 166.2,
+     "max": 174.69,
+     "stdev": 6.35
+    },
+    "end_s": {
+     "n": 5,
+     "min": 161.63,
+     "median": 163.16,
+     "mean": 167.01,
+     "max": 175.58,
+     "stdev": 6.39
+    }
+   },
+   "test -count=1 -timeout=10m ./internal/front/progress": {
+    "wall_s": {
+     "n": 5,
+     "min": 0.28,
+     "median": 0.28,
+     "mean": 0.29,
+     "max": 0.33,
+     "stdev": 0.02
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 0.34,
+     "median": 0.34,
+     "mean": 0.34,
+     "max": 0.35,
+     "stdev": 0.0
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.27,
+     "median": 0.28,
+     "mean": 0.28,
+     "max": 0.32,
+     "stdev": 0.02
+    },
+    "start_s": {
+     "n": 5,
+     "min": 161.67,
+     "median": 163.2,
+     "mean": 167.04,
+     "max": 175.61,
+     "stdev": 6.39
+    },
+    "end_s": {
+     "n": 5,
+     "min": 162.0,
+     "median": 163.47,
+     "mean": 167.34,
+     "max": 175.9,
+     "stdev": 6.38
+    }
+   },
+   "test -count=1 -timeout=10m ./internal/front/web/simple": {
+    "wall_s": {
+     "n": 5,
+     "min": 9.33,
+     "median": 9.43,
+     "mean": 9.63,
+     "max": 10.09,
+     "stdev": 0.35
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 12.64,
+     "median": 13.23,
+     "mean": 13.54,
+     "max": 14.5,
+     "stdev": 0.8
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.47,
+     "median": 0.49,
+     "mean": 0.5,
+     "max": 0.56,
+     "stdev": 0.04
+    },
+    "start_s": {
+     "n": 5,
+     "min": 162.03,
+     "median": 163.51,
+     "mean": 167.37,
+     "max": 175.94,
+     "stdev": 6.38
+    },
+    "end_s": {
+     "n": 5,
+     "min": 171.46,
+     "median": 172.84,
+     "mean": 177.01,
+     "max": 186.03,
+     "stdev": 6.73
+    }
+   },
+   "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli": {
+    "wall_s": {
+     "n": 5,
+     "min": 4.76,
+     "median": 5.14,
+     "mean": 5.2,
+     "max": 5.8,
+     "stdev": 0.39
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 7.73,
+     "median": 8.2,
+     "mean": 8.44,
+     "max": 9.21,
+     "stdev": 0.61
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.72,
+     "median": 0.76,
+     "mean": 0.77,
+     "max": 0.83,
+     "stdev": 0.04
+    },
+    "start_s": {
+     "n": 5,
+     "min": 171.5,
+     "median": 172.88,
+     "mean": 177.05,
+     "max": 186.07,
+     "stdev": 6.73
+    },
+    "end_s": {
+     "n": 5,
+     "min": 176.64,
+     "median": 177.64,
+     "mean": 182.25,
+     "max": 191.87,
+     "stdev": 7.07
+    }
+   },
+   "test -count=1 -timeout=10m ./sitegen/...": {
+    "wall_s": {
+     "n": 5,
+     "min": 23.31,
+     "median": 24.11,
+     "mean": 24.23,
+     "max": 24.93,
+     "stdev": 0.66
+    },
+    "cpu_s": {
+     "n": 5,
+     "min": 39.35,
+     "median": 39.55,
+     "mean": 39.97,
+     "max": 41.02,
+     "stdev": 0.76
+    },
+    "compile_s": {
+     "n": 5,
+     "min": 0.69,
+     "median": 0.76,
+     "mean": 0.79,
+     "max": 0.93,
+     "stdev": 0.1
+    },
+    "start_s": {
+     "n": 5,
+     "min": 176.68,
+     "median": 177.68,
+     "mean": 182.29,
+     "max": 191.91,
+     "stdev": 7.07
+    },
+    "end_s": {
+     "n": 5,
+     "min": 199.99,
+     "median": 201.69,
+     "mean": 206.52,
+     "max": 216.72,
+     "stdev": 7.65
+    }
+   }
+  },
+  "standin_cpu_s": {
+   "n": 5,
+   "min": 0.38,
+   "median": 0.38,
+   "mean": 0.39,
+   "max": 0.4,
+   "stdev": 0.01
+  },
+  "events_mib": {
+   "n": 5,
+   "min": 1.08,
+   "median": 1.08,
+   "mean": 1.08,
+   "max": 1.08,
+   "stdev": 0.0
+  }
+ },
+ "pinned-2cpu warm plain": {
+  "attempts": 5,
+  "clean_first_attempts": 5,
+  "retried": [],
+  "failed": [],
+  "wall_s": {
+   "n": 5,
+   "min": 200.78,
+   "median": 208.33,
+   "mean": 208.76,
+   "max": 215.73,
+   "stdev": 6.1
+  },
+  "cpu_s": {
+   "n": 5,
+   "min": 358.35,
+   "median": 372.32,
+   "mean": 372.55,
+   "max": 384.8,
+   "stdev": 11.83
+  },
+  "memory_peak_mib": {
+   "n": 5,
+   "min": 1495.03,
+   "median": 1593.32,
+   "mean": 1583.58,
+   "max": 1656.45,
+   "stdev": 59.22
+  },
+  "rss_peak_mib": {
+   "n": 5,
+   "min": 2782.93,
+   "median": 2869.91,
+   "mean": 2861.08,
+   "max": 2958.11,
+   "stdev": 65.25
+  },
+  "throttled_s": {
+   "n": 5,
+   "min": 0.0,
+   "median": 0.0,
+   "mean": 0.0,
+   "max": 0.0,
+   "stdev": 0.0
+  },
+  "runs": {}
+ }
+}

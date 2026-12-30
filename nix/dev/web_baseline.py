@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import resource
 import shutil
 import statistics
 import subprocess
@@ -203,6 +204,10 @@ def go_shim(args: list[str]) -> int:
                 sys.stdout.flush()
     _, status, usage = os.wait4(child.pid, 0)
     ended = time.time()
+    # The stand-in's own CPU, from the exec of its shell wrapper through
+    # starting Python, copying the events and parsing them: what the trace
+    # adds to the scope, which the real go's tree does not count.
+    own = resource.getrusage(resource.RUSAGE_SELF)
     record = {
         "args": args,
         "start": begun,
@@ -210,6 +215,9 @@ def go_shim(args: list[str]) -> int:
         "wall_ms": (ended - begun) * 1e3,
         "user_ms": usage.ru_utime * 1e3,
         "sys_ms": usage.ru_stime * 1e3,
+        "standin_user_ms": own.ru_utime * 1e3,
+        "standin_sys_ms": own.ru_stime * 1e3,
+        "events_bytes": events.stat().st_size if events else 0,
         "largest_child_rss_kib": usage.ru_maxrss,
         "exit": os.waitstatus_to_exitcode(status),
         "events": events.name if events else None,
@@ -350,8 +358,11 @@ def analyse(dest: Path, t0: float) -> dict[str, Any]:
             "wall_ms": c["wall_ms"],
             "cpu_ms": c["user_ms"] + c["sys_ms"],
             "largest_child_rss_kib": c["largest_child_rss_kib"],
+            "events_bytes": c.get("events_bytes", 0),
             "exit": c["exit"],
         }
+        if "standin_user_ms" in c:
+            span["standin_cpu_ms"] = c["standin_user_ms"] + c["standin_sys_ms"]
         if c["events"]:
             span.update(test_events(dest / c["events"], c["start"]))
         runs.append(span)
@@ -529,6 +540,19 @@ def summary(root: Path) -> dict[str, Any]:
             "throttled_s": dist([x["throttled_ms"] / 1e3 for x in m]),
             "runs": runs_table(clean),
         }
+        # What the go stand-in itself used, in samples that record it.
+        own = [
+            r["go_calls"]
+            for r in clean
+            if r.get("go_calls") and all("standin_cpu_ms" in c for c in r["go_calls"])
+        ]
+        if own:
+            out[key]["standin_cpu_s"] = dist(
+                [sum(c["standin_cpu_ms"] for c in calls) / 1e3 for calls in own]
+            )
+            out[key]["events_mib"] = dist(
+                [sum(c["events_bytes"] for c in calls) / 2**20 for calls in own]
+            )
     return out
 
 
