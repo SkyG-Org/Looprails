@@ -26,8 +26,8 @@ The 353 Go tests are 28, 78, 1, 38, 5, 10, 89, 36 and 68 in runs 0 to 8 of `chec
 | `fixtures`, `widths`, `themes`, `checks` | The `.toml` files, window sizes, themes and check scripts the test and the helpers it calls name |
 | `owner` | The proposed owner, below |
 | `essential` | For a Chromium test, what its doc comment says only a browser holds: focus, a native dialog, scrolling, theme or CSS, layout, history, bubbling, node identity or script order |
-| `fault_symptom` | What a failure of the row prints |
-| `control` | Whether a fault was shown to fail it, below |
+| `fault_symptom` | What a failure of the row prints, quoting the group's own first failure message, as [Symptoms](#symptoms) says |
+| `control` | Whether a fault was shown to fail it, and if not the fault proposed for the group, as [Controls](#controls) says |
 | `overlap` | Where another engine runs the same check, flagged for review |
 | `median_s_2cpu` | The test's median elapsed time over the five pinned warm samples. A test with parallel sub-tests reports only its own part. |
 
@@ -61,7 +61,29 @@ The script reads each row of the README's tables under [Which test covers a chan
 Every other row says **missing**:
 
 - 19 rows say `missing:` with what the README records instead, such as "No faulty script compared; a forced failure showed each case runs to its end". They are the request, ask, confirm, wait and migrate suites and checks, Link, the Simple page's modals, `TestTheOfferToUpdateFollowsTheTheme` and the `link` group.
-- 572 rows say `missing; proposed:` with a fault for their owner, such as dropping one attribute from a template or detaching a listener. None of those faults has been run.
+- 564 rows say `missing; proposed:` with a fault of the group's own. None of those faults has been run.
+  - 264 Go tests: a change after which the first sentence of the test's doc comment no longer holds.
+  - 210 check scripts, Go tests that run one, and visual rows: a change after which the group's first failure message comes true, such as "the tracks are not aria-hidden" for L1.
+  - 77 component suites, page-module units and Go tests with no doc comment: a change that makes the first case or test report its first message.
+  - 11 visual rows whose check builds its message as it runs: a change that stops drawing what the row's text in VISUALS.md describes.
+  - 2 rows keep the owner's generic fault, marked `missing; proposed, generic:`. They are `TestThePagesRequestNothingFromAnotherSiteButTheLatestRelease` and `status-header.ts`.
+- 8 helper scripts say `none`: they assert nothing of their own, so the rows of the checks that call them hold the faults.
+
+## Symptoms
+
+The script reads each group's first failure message from its source, and `fault_symptom` quotes it with where it prints:
+
+| Layer | Its first message | Printed as |
+| --- | --- | --- |
+| Go test | The first `t.Errorf`, `t.Fatalf`, `t.Error` or `t.Fatal` of the test, then of the helpers it calls; for a page test, the first message of the first check script it loads | The message; or `browser: <page>: <message>`, the page's data-failure; or `node --test` failing with it |
+| Component suite, page-module unit | The first case's name, and the first message of a `check`, an `assert` or a `throw` | `node --test` failing that case with that message |
+| Check script | The first message of a `check`, an `assert`, a `fail` or a `throw` | `browser: <page>: <message>`, or `node --test` failing with it |
+| Visual row | The first message its check returns, in any table of `rows.ts` that keys a check by its id | `<id>: <message>` in the batch's output, and the sub-test `TestEachRowIsDrawn/<page>/<id>` in Chromium |
+| Replay group | The first message of the script it replays | The replayed page's data-failure |
+
+- A format verb or a part computed at run time reads `…`. The first message is one the group can give, not the only one.
+- 608 rows quote a message of their own, and 602 of the 629 symptoms differ. Rows of one helper share it, such as the six `TestRender` tests of `internal/cli` whose first message is `exit …, stderr …`.
+- 11 visual rows name their id but not a message, which their check builds as it runs, such as B2 and F1 to F4. The 8 helpers say they assert nothing, and 2 rows keep the owner's generic text, marked `generic:`.
 
 ## Overlaps
 
