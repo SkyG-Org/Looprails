@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // MaxLanes is the most component batches a test binary runs at once,
@@ -178,7 +179,11 @@ func Components(t *testing.T, root, suite string, fixtures any) {
 	if err := inLane(t.Context(), lane(), func() {
 		cmd := exec.CommandContext(t.Context(), node, args...)
 		cmd.Env = append(os.Environ(), "LOOPRAIL_FIXTURES="+file)
+		begun := time.Now()
 		out, failed = runNode(cmd)
+		s := Span{Kind: "node", Test: t.Name(), Suite: suite, Files: len(tests), Failed: failed != nil}
+		usage(&s, cmd.ProcessState)
+		trace(s, begun)
 	}); err != nil {
 		t.Fatal(err)
 	}

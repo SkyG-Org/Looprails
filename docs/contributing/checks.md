@@ -80,6 +80,7 @@ It compares the checkout with its merge-base with origin/main, and passes on mai
 - `front/parity`'s replay, `TestTheSameRunShowsTheSameFacts` and `TestAStepsTypedQuestionShowsEveryOption`, runs the page in jsdom the same way, through `ts/expert/core/parity/parity.component.ts`. `check parity` runs the second, and the first runs with the tests alone.
 - The dev shell sets `LOOPRAIL_PAGE_MODULES` and `LOOPRAIL_NODE_TYPES` from `nix/dev/page-tests/package-lock.json`. An unset path skips component tests, the unit tests that run in jsdom (the `*.test.ts` that call `loadWindow`) or the `tsconfig.test.json` unit-test type check locally, and fails them in CI. A path with missing modules or declarations fails in either case.
 - It builds the site and checks every page, as [The website](site.md#how-it-is-checked) says.
+- [The web baseline](web-baseline/README.md) times each of its runs from entry to exit, locally and on two CPUs, and its [ledger](web-baseline/ledger.md) lists every assertion group it runs.
 - A missing `tsc`, `biome` or `node` skips its tests, or fails them when `CI` is set.
 
 ### Front-end parity

@@ -1,0 +1,75 @@
+# The web check's baseline
+
+This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It changes no check: the [results](report.md) and the [ledger](ledger.md) describe the check as it is.
+
+| File | Holds |
+| --- | --- |
+| [report.md](report.md) | The results: the whole check, each run of `checks.web`, the critical path, the browser floor and what stays unmeasured |
+| [ledger.md](ledger.md) | What the columns of `ledger.tsv` mean, and the missing controls and overlaps it flags |
+| `ledger.tsv` | One row per Go test, component suite, page-module unit test, check script, visual row and replay group |
+| `data/samples/<id>.json` | One sample each: the scope's CPU and memory, every go call, the go test events and the browser and Node trace |
+| `data/summary.json` | The distributions `web_baseline.py summary` computes from the samples |
+| `data/floor-<profile>.json` | Each round of `TestBrowserFloor` |
+| `data/ci-web.json` | The `check web` jobs of the last main-checks runs on main: their revision, runner, step times and test lines |
+
+## What it measures with
+
+- `nix/dev/web_baseline.py` runs the check and reads what it used. Its doc comment lists its commands.
+- `LOOPRAIL_WEB_TRACE`, read by `internal/front/render/browsertest`, names a folder where each test binary writes a line per browser launch, context, tab, page load, teardown and Node run. A load line counts the protocol calls the harness sent; chromedp's own calls are left out. Unset, nothing is written.
+- `TestBrowserFloor`, in the same package, measures the pinned Chromium alone, on real line map pages. It runs only when `LOOPRAIL_BROWSER_FLOOR` names its output file, so no check runs it.
+- `nix/dev/web_ledger.py` writes `ledger.tsv` from the samples and the test sources.
+
+## Profiles
+
+Each sample runs in a systemd user scope of its own, so the scope's `cpu.stat` and `memory.peak` cover every process the check starts. `looprail-dev` runs with `LOOPRAIL_DEV_SRC` set to the checkout's own scripts, since it otherwise runs the main checkout's.
+
+| Profile | CPUs | Memory | Environment |
+| --- | --- | --- | --- |
+| `local` | Every CPU of the host | No limit | As the dev shell sets it |
+| `pinned-2cpu` | CPUs 2 and 3, two separate cores, by `taskset` | `MemoryMax=8G`, no swap | `GOMAXPROCS=2` and `CI=true`, as main-checks sets them |
+
+The CI runner is a container with a two-CPU quota, an 8 GiB limit and `GOMAXPROCS=2`, as `.github/workflows/main-checks.yml` says. `data/ci-web.json` is the only evidence of it here; [report.md](report.md#ci) says what is missing.
+
+| Cache | Means |
+| --- | --- |
+| `warm` | The user's `GOCACHE`, already filled by an earlier run of the same tree |
+| `cold` | An empty `GOCACHE` of the sample's own, so `go generate` and every test binary compile from nothing |
+
+Every sample is a first attempt with no cached test result, since the check runs `go test -count=1`. The check runs a failed check once more, so a sample whose stderr says it ran again counts as retried, not clean. The sample keeps the first failure from `.tmp/checks/web.flaky` or `web.failure`.
+
+## Run it
+
+From the root of a checkout, in `nix develop`, on a quiet machine:
+
+```sh
+cd looprail && go generate ./... && cd ..
+python3 nix/dev/web_baseline.py env
+for i in 1 2 3 4 5; do python3 nix/dev/web_baseline.py sample local warm .tmp/web-baseline; done
+for i in 1 2 3 4 5; do python3 nix/dev/web_baseline.py sample local cold .tmp/web-baseline; done
+for i in 1 2 3 4 5; do python3 nix/dev/web_baseline.py sample pinned-2cpu warm .tmp/web-baseline; done
+for i in 1 2 3 4 5; do python3 nix/dev/web_baseline.py sample pinned-2cpu cold .tmp/web-baseline; done
+python3 nix/dev/web_baseline.py floor local .tmp/web-baseline/floor-local.json 5
+python3 nix/dev/web_baseline.py floor pinned-2cpu .tmp/web-baseline/floor-pinned-2cpu.json 5
+python3 nix/dev/web_baseline.py publish .tmp/web-baseline docs/contributing/web-baseline/data/samples
+python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/samples > docs/contributing/web-baseline/data/summary.json
+python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/contributing/web-baseline/ledger.tsv
+```
+
+- A local sample takes about 40 s warm and 55 s cold, and a pinned one about 200 s warm and 240 s cold.
+- Run the warm samples after one run of the same tree, so the build cache holds its test binaries.
+- `--plain` after `sample` drops the go stand-in and the trace, to bound what they cost. Three plain local samples match the traced ones within their spread.
+
+## How a sample is taken
+
+- `sample` puts a stand-in for `go` first on `PATH`. It runs the real `go`, records each call's arguments, start, end and CPU with its children's, and turns `go test` into `go test -json`, writing the events to a file while the check reads the usual text.
+- `inner` runs the check inside the scope, then reads the scope's `cpu.stat` and `memory.peak` before it exits.
+- A sampler outside the scope reads the scope's processes every quarter second: their count by kind, by their command line, and the sum of their resident memory.
+- `analyse` counts each go call's spans from the command's start. A package's first `start` event is when its test binary began, so the time before it is compiling and linking.
+
+## Reading the numbers
+
+- Wall time is from the scope's first process to its last, so it holds the dev shell's `nu`, the go stand-in and every child.
+- CPU is the scope's `usage_usec`. A go call's CPU is that of its process tree once reaped, so the browser and Node of a test binary count in its call.
+- `memory.peak` counts page cache the check wrote, such as compiled binaries and temp files. The sampled resident memory adds the pages processes share, such as Chromium's, once per process. Neither is the memory any one process held.
+- The trace's wall times of loads and Node runs overlap: tests run side by side. Add them only to compare runs, not to get a part of the wall time.
+- To compare a change, take the same profile and cache on the same machine, and compare the distributions, not single samples.
