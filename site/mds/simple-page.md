@@ -4,7 +4,7 @@ This page covers the Simple page that `run --web`, `runs status --web` and `runs
 
 ## What it is
 
-The Simple page is for a person who wants to know what the run does now and how long it will take. It shares its server with the Expert page: its address and token, `--addr`, `--yes`, the confirmation, the inputs, the offer to update, the replies, the exit codes and the five seconds for open pages at the end.
+The Simple page is for a person who wants to know what the run does now and how long it will take. It shares its server with the Expert page: its address and token, `--addr`, `--no-open`, `--yes`, the confirmation, the inputs, the offer to update, the replies, the exit codes and the five seconds for open pages at the end.
 
 - The page's address serves the page [`web.first_page`](configuration.md#every-setting) names, the Simple page by default. `<address>simple` and `<address>expert` serve each page whatever the setting. If you ran `--web` before and want the Expert page first, run `looprail config set web.first_page expert`.
 - Each page's header has the same selector of the views: Gen, for a run with an [operator](glossary.md#operator) while `features.gen` is on, as [The Gen view](#the-gen-view) says, Simple, Expert, Setup and, for a run that keeps [run state](glossary.md#run-state), State, as [The header, live](looprail-page.md#the-header-live) says. From this page, Expert opens the Expert page's Line, and Setup and State its Setup and State views, in one press. Simple leaves out the step `?node=` opened. Every entry keeps the open header sections, `?open=`.
