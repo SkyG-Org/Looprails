@@ -19,7 +19,9 @@ import (
 
 // helpSchemaVersion is the version of help --json's own shape. Its fields
 // are only ever added to, and a change that removes or renames one bumps it.
-const helpSchemaVersion = 1
+// 2 made json_output of runs status and runs resume anyOf their --json
+// schema and the address --web --no-open prints.
+const helpSchemaVersion = 2
 
 // The JSON help --json prints, which HelpDocument returns. Fields are only
 // ever added.

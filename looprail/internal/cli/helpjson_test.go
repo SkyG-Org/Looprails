@@ -383,6 +383,15 @@ func TestHelpJSONOutputArraysAreNotNull(t *testing.T) {
 					walk(command, path+"/"+key+"/"+name, sub)
 				}
 			}
+		} // runs status and runs resume have anyOf their --json schema and
+		// the address --web --no-open prints.
+		for _, key := range []string{"anyOf", "oneOf", "allOf"} {
+			subs, _ := s[key].([]any)
+			for i, v := range subs {
+				if sub, ok := v.(map[string]any); ok {
+					walk(command, fmt.Sprintf("%s/%s/%d", path, key, i), sub)
+				}
+			}
 		}
 	}
 	for _, c := range doc.Commands {
