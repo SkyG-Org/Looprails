@@ -286,7 +286,8 @@ func TestHelpJSONOutputSchemasFitTheOutput(t *testing.T) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(schemas)) {
-		if len(outputCases[name]) == 0 {
+		// The line --web --no-open prints has its cases in webOutputCases.
+		if len(outputCases[name]) == 0 && webOutputCases[name] == nil {
 			t.Errorf("%s has a json_output and no case in outputCases", name)
 		}
 	}
@@ -382,6 +383,15 @@ func TestHelpJSONOutputArraysAreNotNull(t *testing.T) {
 					walk(command, path+"/"+key+"/"+name, sub)
 				}
 			}
+		} // runs status and runs resume have anyOf their --json schema and
+		// the address --web --no-open prints.
+		for _, key := range []string{"anyOf", "oneOf", "allOf"} {
+			subs, _ := s[key].([]any)
+			for i, v := range subs {
+				if sub, ok := v.(map[string]any); ok {
+					walk(command, fmt.Sprintf("%s/%s/%d", path, key, i), sub)
+				}
+			}
 		}
 	}
 	for _, c := range doc.Commands {
@@ -471,12 +481,9 @@ func TestHelpJSONNamesOneCommand(t *testing.T) {
 	if f := byName["--stop-with-parent"]; f.ValueCount != 0 || len(f.ValueNames) != 0 || !f.ValueOptional || f.ValueName != "grace" || f.Value != "string" {
 		t.Errorf("--stop-with-parent: %+v", f)
 	}
-	if run.JSONOutput != nil || len(run.Arguments) != 2 {
-		t.Errorf("run: json_output %v, arguments %+v", run.JSONOutput, run.Arguments)
-	}
 	// run prints JSON only with --web --no-open: the page's address.
-	if out := run.WebOutput; out == nil || !slices.Equal(out.Required, []string{"url", "addr"}) {
-		t.Errorf("run: web_output %v", out)
+	if out := run.JSONOutput; out == nil || !slices.Equal(out.Required, []string{"url", "addr"}) || len(run.Arguments) != 2 {
+		t.Errorf("run: json_output %v, arguments %+v", out, run.Arguments)
 	}
 	if f := byName["--no-open"]; !slices.Equal(f.Requires, []string{"--web"}) || f.Value != "bool" {
 		t.Errorf("--no-open: %+v", f)
