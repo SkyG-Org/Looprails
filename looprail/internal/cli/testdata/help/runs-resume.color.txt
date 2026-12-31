@@ -37,6 +37,10 @@ runs status say why.
                               changed
   \e[36m--json\e[0m                      with --detach, print the resumed run as JSON, its
                               id and its folder
+  \e[36m--no-open\e[0m                   with --web, start no browser, and once the page is
+                              up print its address on stdout as one line of
+                              JSON: url, the page's full address, and addr, the
+                              host:port it listens on
   \e[36m--project\e[0m \e[2mpath\e[0m              the project, whose runs folder
                               (.tmp/agents/looprail/runs, or LOOPRAIL_RUN_DIR)
                               holds the runs \e[2m(default\e[0m \e[2m.)\e[0m

@@ -68,6 +68,10 @@ Flags
                                  start the run unless a step is left by hand
   --no-notify                    send no notification for this run, to the
                                  desktop or the notify command
+  --no-open                      with --web, start no browser, and once the page
+                                 is up print its address on stdout as one line
+                                 of JSON: url, the page's full address, and
+                                 addr, the host:port it listens on
   --notify events                the notifications this run sends, to the
                                  desktop and the notify command: event keys and
                                  the groups needs-input, error and done,

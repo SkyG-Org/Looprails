@@ -93,8 +93,10 @@ func nodeProblems(n *node) []string {
 			add("names --%s, which it does not register", f)
 		}
 	}
-	if (n.output != nil) != has("json") {
-		add("a --json output schema is %v, a --json flag %v", n.output != nil, has("json"))
+	// --json prints the output, and so does --web --no-open: the page's
+	// address.
+	if prints := has("json") || has("no-open"); (n.output != nil) != prints {
+		add("a --json output schema is %v, a --json or --no-open flag %v", n.output != nil, prints)
 	}
 	return out
 }
