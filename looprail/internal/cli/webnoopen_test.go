@@ -130,6 +130,14 @@ func TestStatusWebNoOpenPrintsTheAddress(t *testing.T) {
 	t.Parallel()
 	project := t.TempDir()
 	writeDeadRun(t, filepath.Join(rundir.RunsDir(project), "wf-abc"))
+	statusWebNoOpen(t, "--project", project, "wf-abc")
+}
+
+// statusWebNoOpen runs runs status --web --no-open with args, and checks it
+// prints the address of the page it serves, which answers, and starts no
+// browser.
+func statusWebNoOpen(t *testing.T, args ...string) {
+	t.Helper()
 	var opened atomic.Bool
 	var stdout, stderr lockedBuffer
 	hold := make(chan struct{})
@@ -143,7 +151,7 @@ func TestStatusWebNoOpenPrintsTheAddress(t *testing.T) {
 		},
 	}
 	go func() {
-		done <- statusWith(context.Background(), []string{"--web", "--no-open", "--project", project, "wf-abc"}, strings.NewReader(""), &stdout, &stderr, h)
+		done <- statusWith(context.Background(), append([]string{"--web", "--no-open"}, args...), strings.NewReader(""), &stdout, &stderr, h)
 	}()
 	var url string
 	select {
