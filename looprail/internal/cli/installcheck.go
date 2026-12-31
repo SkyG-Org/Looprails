@@ -419,14 +419,10 @@ func (n *mcpNotice) stop(timeout time.Duration) bool {
 	}
 }
 
-// installReports is the check of the global and the project install, for
-// doctor.
-func installReports(env environ) []install.Report {
+// installReports is the check of the global install and the install of
+// the project dir, for doctor.
+func installReports(env environ, dir string) []install.Report {
 	if !installCheckOn || update.SwitchedOff(env.get) {
-		return nil
-	}
-	dir, err := env.abs(".")
-	if err != nil {
 		return nil
 	}
 	_, scopes, err := installScopes(env, dir)

@@ -53,28 +53,12 @@ func (e environ) abs(path string) (string, error) {
 	return filepath.Join(e.wd, path), nil
 }
 
-// runsDir is the folder that holds the run folders: the one
-// LOOPRAIL_RUN_DIR names, else the config file's run.dir, else
-// rundir.DefaultRunDir, against the working directory.
-func (e environ) runsDir() string {
+// runsDir is the folder that holds project's run folders, as
+// rundir.RunsDir says it in this environment. An empty project is the
+// working directory.
+func (e environ) runsDir(project string) string {
 	home, _ := e.home()
-	return rundir.SharedRunsDirIn(rundir.ConfiguredRunDir(e.get(rundir.RunDirEnv), home), e.wd)
-}
-
-// runsDirOf is the folder that holds project's run folders, as
-// rundir.RunsDir says it in this environment: the one LOOPRAIL_RUN_DIR or
-// the config file's run.dir names, against the working directory, whatever
-// the project, else rundir.DefaultRunDir in project.
-func (e environ) runsDirOf(project string) string {
-	home, _ := e.home()
-	if dir := rundir.ConfiguredRunDir(e.get(rundir.RunDirEnv), home); dir != "" {
-		return rundir.SharedRunsDirIn(dir, e.wd)
-	}
-	abs, err := e.abs(project)
-	if err != nil {
-		abs = project
-	}
-	return rundir.SharedRunsDirIn("", abs)
+	return rundir.RunsDirIn(e.get(rundir.RunDirEnv), home, e.wd, project)
 }
 
 // lookup is the value of key, and whether it is set.
@@ -88,13 +72,14 @@ func (e environ) lookup(key string) (string, bool) {
 }
 
 // grants is the folder that keeps the grants of the MCP servers looprail
-// signs in to (LRP-0046), beside the runs folder.
-func (e environ) grants() mcpauth.Store {
-	return mcpauth.Store{Dir: mcpauth.Dir(e.runsDir())}
+// signs in to (LRP-0046), beside project's runs folder, where its runs read
+// them. An empty project is the working directory.
+func (e environ) grants(project string) mcpauth.Store {
+	return mcpauth.Store{Dir: mcpauth.Dir(e.runsDir(project))}
 }
 
 // harnessRecords is the folder that keeps what looprail found of each
-// agent harness's sign-in, in the same auth folder as the grants.
-func (e environ) harnessRecords() harnessauth.Store {
-	return harnessauth.StoreIn(mcpauth.Dir(e.runsDir()))
+// agent harness's sign-in, in the same auth folder as project's grants.
+func (e environ) harnessRecords(project string) harnessauth.Store {
+	return harnessauth.StoreIn(mcpauth.Dir(e.runsDir(project)))
 }

@@ -95,16 +95,16 @@ func loginCmd(c *call) int {
 		out.Line(noHarnesses(pos, dashed))
 		return 0
 	}
-	records := env.harnessRecords()
+	records, login := env.harnessRecords(project), "looprail login"+projectArg(env, project)
 	via := &askVia{}
-	s := harnessauth.New(harnessauth.Options{Store: records, Ask: via, File: file, Env: env.vars, Cwd: env.wd, Recheck: true})
+	s := harnessauth.New(harnessauth.Options{Store: records, Ask: via, File: file, Env: env.vars, Cwd: project, Recheck: true})
 	if o.logout {
 		return logoutHarnesses(ctx, s, hs, out)
 	}
 	out.Line("Checking " + harnessNames(hs) + ".")
 	statuses := s.Check(ctx, hs)
 	if o.status {
-		return writeLoginStatus(out, statuses, records, s)
+		return writeLoginStatus(out, statuses, records, s, login)
 	}
 	var need []harnessauth.Harness
 	for _, st := range statuses {
@@ -123,7 +123,7 @@ func loginCmd(c *call) int {
 			}
 		}
 	}
-	return writeLoginStatus(out, s.Check(ctx, hs), records, s)
+	return writeLoginStatus(out, s.Check(ctx, hs), records, s, login)
 }
 
 // signInTo says login signs in to the harness st is of: one that refused a
@@ -247,8 +247,9 @@ type askVia struct{ mcpauth.Asker }
 
 // writeLoginStatus says where each harness stands, from what its check
 // found, what the person skipped in s and the record kept, and is the
-// exit code: 0 when each is signed in or skipped.
-func writeLoginStatus(out *ui.Out, statuses []harnessauth.Status, records harnessauth.Store, s *harnessauth.Session) int {
+// exit code: 0 when each is signed in or skipped. login is the login
+// command its fixes start with.
+func writeLoginStatus(out *ui.Out, statuses []harnessauth.Status, records harnessauth.Store, s *harnessauth.Session, login string) int {
 	code := 0
 	var checks []ui.Check
 	for _, st := range statuses {
@@ -261,10 +262,10 @@ func writeLoginStatus(out *ui.Out, statuses []harnessauth.Status, records harnes
 			c.State, c.Detail = ui.OK, "signed in"+recordTimes(rec)
 		case st.State == harnessauth.StateNeeded:
 			code = 1
-			c.State, c.Detail = ui.Failed, "needs login"+recordTimes(rec)+". Sign in with `"+loginFix(st.Command)+"`, or outside looprail: "+harnessauth.Hint(st.Command)
+			c.State, c.Detail = ui.Failed, "needs login"+recordTimes(rec)+". Sign in with `"+loginFix(login, st.Command)+"`, or outside looprail: "+harnessauth.Hint(st.Command)
 		case st.State == harnessauth.StateUnconfirmed:
 			code = 1
-			c.State, c.Detail = ui.Failed, "unconfirmed"+recordTimes(rec)+": it takes a session signed in or not, and says only at a prompt. Sign in with `"+loginFix(st.Command)+"` for looprail to know"
+			c.State, c.Detail = ui.Failed, "unconfirmed"+recordTimes(rec)+": it takes a session signed in or not, and says only at a prompt. Sign in with `"+loginFix(login, st.Command)+"` for looprail to know"
 		default:
 			code = 1
 			c.State, c.Detail = ui.Failed, "unknown"

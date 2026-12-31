@@ -155,7 +155,7 @@ func serveMCPCall(c *call, self []string, wrap frontWrap) int {
 		scope = home
 	}
 	update.Start()
-	sup := supervisor.New(supervisor.Config{Scope: scope, Cwd: project, Command: self, KindLimits: withKindLimits(cfg.KindLimits(), o.kinds), SlotsDir: rundir.SlotsDir(home), Runs: env.runsDirOf(project), Env: env.vars, Log: stderr})
+	sup := supervisor.New(supervisor.Config{Scope: scope, Cwd: project, Command: self, KindLimits: withKindLimits(cfg.KindLimits(), o.kinds), SlotsDir: rundir.SlotsDir(home), Runs: env.runsDir(project), Env: env.vars, Log: stderr})
 	notice := startMCPNotice(ctx, env, project)
 	server := mcpserver.New(mcpserver.Options{Version: version, Dir: project, Home: home, Global: o.global, Runs: mcpRuns{sup}, Follow: wrap, CLI: cliSchema, Log: stderr, UpdateNotice: notice.text})
 	err = server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}})

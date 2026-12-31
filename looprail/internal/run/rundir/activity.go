@@ -232,8 +232,19 @@ const DefaultRunDir = ".tmp/agents/looprail/runs"
 // against the working directory, and an empty one is the working directory.
 func RunsDir(project string) string {
 	home, _ := os.UserHomeDir()
-	if dir := ConfiguredRunDir(os.Getenv(RunDirEnv), home); dir != "" {
-		return SharedRunsDirIn(dir, "")
+	return RunsDirIn(os.Getenv(RunDirEnv), home, "", project)
+}
+
+// RunsDirIn is RunsDir for a caller that holds its own environment: env is
+// RunDirEnv's value, home the folder whose config file is read, and wd the
+// working directory, which a relative configured folder and a relative
+// project are resolved against. An empty wd is this process's.
+func RunsDirIn(env, home, wd, project string) string {
+	if dir := ConfiguredRunDir(env, home); dir != "" {
+		return SharedRunsDirIn(dir, wd)
+	}
+	if wd != "" && !filepath.IsAbs(project) {
+		project = filepath.Join(wd, project)
 	}
 	return SharedRunsDirIn("", project)
 }

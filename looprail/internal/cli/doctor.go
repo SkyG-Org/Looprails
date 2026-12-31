@@ -155,7 +155,7 @@ func init() {
 			"Says if a newer release is out, daily on stderr at a terminal; --json adds latest and outdated. Shows the global and project installs: current, N files outdated or missing, with the fix. Never fails.",
 		},
 		arguments: []argument{{name: "looprail", complete: completeLooprail, about: "The looprail whose harnesses and models to check. The harnesses on PATH when left out, which --set needs."}},
-		values:    setValues,
+		values:    joinValues(setValues, projectValues),
 		exits: []exitCode{
 			{0, "Every harness and model checked out."},
 			{1, "A harness or model failed, or the config file cannot be used."},
@@ -167,10 +167,11 @@ func init() {
 	})
 }
 
-// doctorOptions are doctor's flags: --json, --verbose, and the --sets,
-// which parseSets parses into sets.
+// doctorOptions are doctor's flags: --json, --verbose, --project, and the
+// --sets, which parseSets parses into sets.
 type doctorOptions struct {
 	asJSON, verbose bool
+	project         string
 	sets            spec.Sets
 	parseSets       func(stderr io.Writer) error
 }
@@ -179,6 +180,7 @@ func doctorFlags(fs *flag.FlagSet) any {
 	o := &doctorOptions{sets: spec.Sets{}}
 	fs.BoolVar(&o.asJSON, "json", false, "print the report as JSON: the same checks as one object, with the harnesses and the ways each offers to sign in, each named agent with its llm rows, the models a step could switch to, and nix")
 	fs.BoolVar(&o.verbose, "verbose", false, "show under each check the harness's path, how long it took, its raw error and its own log lines; with --json the log lines go to stderr")
+	fs.StringVar(&o.project, "project", ".", "`path` the project whose install and looprails are checked, and whose harness records, beside its runs folder where login --project and its runs keep them, are read and written")
 	o.parseSets = setFlag(fs, o.sets, nil)
 	return o
 }
@@ -200,6 +202,11 @@ func doctorCmd(c *call) int {
 	if len(pos) > 1 || len(pos) == 0 && len(sets) > 0 {
 		errs.Error("doctor takes one looprail file, or none to check the harnesses on PATH")
 		return c.usage()
+	}
+	project, err := env.abs(o.project)
+	if err != nil {
+		errs.Error(err.Error())
+		return 2
 	}
 	if !o.asJSON {
 		telemetry.Notice(stderr)
@@ -231,7 +238,7 @@ func doctorCmd(c *call) int {
 	}
 	var named []*namedUse
 	var rows []*rowProbe
-	records := env.harnessRecords()
+	records := env.harnessRecords(project)
 	if f != nil {
 		named, rows = newRowChecker(records).plan(f)
 	}
@@ -257,18 +264,19 @@ func doctorCmd(c *call) int {
 	// the lines read once they end.
 	var view *doctorView
 	if !o.asJSON {
-		again := "looprail doctor --verbose"
+		arg := projectArg(env, project)
+		again, login := "looprail doctor --verbose"+arg, "looprail login"+arg
 		if f != nil {
 			again += " " + r.Looprail
 		}
 		var lines []*doctorLine
 		if f != nil {
-			lines = append(namedLines(named, again, o.verbose), decisionLines(f)...)
+			lines = append(namedLines(named, again, login, o.verbose), decisionLines(f)...)
 		} else {
-			lines = append(harnessLines(checks, again, o.verbose), providerLines(r.Providers, o.verbose)...)
+			lines = append(harnessLines(checks, again, login, o.verbose), providerLines(r.Providers, o.verbose)...)
 		}
 		lines = append(lines, configLine(r.Config))
-		if reports := installReports(env); len(reports) > 0 {
+		if reports := installReports(env, project); len(reports) > 0 {
 			lines = append(lines, installLine(reports))
 		}
 		lines = append(lines, nixLines(r.Nix)...)
@@ -300,7 +308,7 @@ func doctorCmd(c *call) int {
 	if f != nil {
 		warnings = f.DeprecationLines()
 	} else {
-		warnings = projectWarnings(".")
+		warnings = projectWarnings(project)
 	}
 	if o.asJSON {
 		enc := json.NewEncoder(stdout)
@@ -626,12 +634,13 @@ var configValueNotFound = regexp.MustCompile(`Configuration value not found: (\w
 
 // explainError turns a probe's error into a few words and the one command
 // that fixes it, or no command when doctor knows none. cmd is the
-// harness's command, and again the doctor command that shows the raw
-// error and the harness's log. A harness that refused for want of a
+// harness's command, again the doctor command that shows the raw error and
+// the harness's log, and login the login command that signs in where doctor
+// reads the records. A harness that refused for want of a
 // sign-in is signed in to with looprail login. Of a JSON-RPC error it does
 // not know it keeps the message, and from any other error it cuts the
 // JSON, so the line never shows raw JSON. --json keeps every error raw.
-func explainError(cmd []string, err error, again string) (msg, fix string) {
+func explainError(cmd []string, err error, again, login string) (msg, fix string) {
 	if err == nil {
 		return "", ""
 	}
@@ -641,7 +650,7 @@ func explainError(cmd []string, err error, again string) (msg, fix string) {
 	}
 	switch {
 	case harness.IsAuthRequired(err):
-		return "not signed in", loginFix(cmd)
+		return "not signed in", loginFix(login, cmd)
 	case strings.Contains(raw, "is not on PATH"), strings.Contains(raw, exec.ErrNotFound.Error()):
 		return "not installed", ""
 	case strings.Contains(raw, context.DeadlineExceeded.Error()):
@@ -665,19 +674,28 @@ func explainError(cmd []string, err error, again string) (msg, fix string) {
 	return raw, ""
 }
 
-// loginFix is the command that signs in to the harness cmd starts:
-// looprail login with its provider for a built-in harness, else with the
-// command itself.
-func loginFix(cmd []string) string {
+// loginFix is the command that signs in to the harness cmd starts: login,
+// looprail login with any --project, with its provider for a built-in
+// harness, else with the command itself.
+func loginFix(login string, cmd []string) string {
 	for _, r := range harness.Recipes() {
 		if slices.Equal(r.Command, cmd) {
-			return "looprail login " + r.Provider
+			return login + " " + r.Provider
 		}
 	}
 	if len(cmd) == 0 {
-		return "looprail login"
+		return login
 	}
-	return "looprail login -- " + install.ShellCommand(cmd)
+	return login + " -- " + install.ShellCommand(cmd)
+}
+
+// projectArg is the --project a command needs to reach project's harness
+// records, or "" when project is the working directory.
+func projectArg(env environ, project string) string {
+	if wd, err := env.abs("."); err == nil && wd == project {
+		return ""
+	}
+	return " --project " + install.ShellCommand([]string{project})
 }
 
 // rpcError is a JSON-RPC error object.
@@ -730,8 +748,8 @@ func withoutJSON(raw string) (string, bool) {
 }
 
 // failure is a failed line's result for a probe's error.
-func failure(cmd []string, err error, again string) doctorResult {
-	msg, fix := explainError(cmd, err, again)
+func failure(cmd []string, err error, again, login string) doctorResult {
+	msg, fix := explainError(cmd, err, again, login)
 	return doctorResult{state: doctorFailed, detail: msg, fix: fix}
 }
 
@@ -754,7 +772,7 @@ func probeDetail(p *doctorProbe, path, raw, shown string) [][2]string {
 }
 
 // harnessLines are the lines of doctor with no looprail: one per harness.
-func harnessLines(checks []*harnessCheck, again string, verbose bool) []*doctorLine {
+func harnessLines(checks []*harnessCheck, again, login string, verbose bool) []*doctorLine {
 	var out []*doctorLine
 	for _, c := range checks {
 		l := &doctorLine{section: sectionHarnesses, name: strings.Join(c.report.Command, " ")}
@@ -769,7 +787,7 @@ func harnessLines(checks []*harnessCheck, again string, verbose bool) []*doctorL
 			case !h.Found:
 				r = doctorResult{state: doctorSkipped, detail: "not installed"}
 			case !h.OK:
-				r = failure(h.Command, c.err, again)
+				r = failure(h.Command, c.err, again, login)
 			default:
 				var ids []string
 				for _, m := range h.Models {
@@ -851,7 +869,7 @@ func decisionLines(f *spec.File) []*doctorLine {
 		r := doctorResult{state: doctorOK, detail: "decision-model " + s.Provider + " " + s.Model}
 		if !s.OK {
 			// Its error names the keys not set, so it needs no fix.
-			r = failure(nil, errors.New(s.Error), "")
+			r = failure(nil, errors.New(s.Error), "", "looprail login")
 		}
 		out = append(out, staticLine(sectionSteps, "step "+s.Step, r))
 	}

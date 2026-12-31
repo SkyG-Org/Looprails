@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/std"
+	"github.com/SkyG-Org/Looprail/looprail/internal/mcpauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/notify"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/engine"
@@ -119,6 +120,11 @@ func (s Spawn) Start(opts Options) (*Process, error) {
 		return nil, err
 	}
 	opts.Parent, opts.Version = os.Getpid(), telemetry.Version()
+	// The run's grants are beside the runs folder that holds it, wherever
+	// the runner works.
+	if abs, err := filepath.Abs(runs); err == nil && opts.Auth == "" {
+		opts.Auth = mcpauth.Dir(abs)
+	}
 	if s.Wrap != nil {
 		// The wrapper may stay the runner's parent: the end of its stdin
 		// says this process is gone.
