@@ -490,16 +490,25 @@ func TestProjectFromAnotherDir(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"loop": "x"`) && !strings.Contains(out, `"loop":"x"`) {
 		t.Errorf("runs status --project: exit %d, %s%s", code, out, errs)
 	}
-	for _, args := range [][]string{
-		{"answer", "--project", project, "x-abc", "retry"},
-		{"signal", "--project", project, "x-abc", "a"},
-		{"ask", "--project", project, "x-abc", "why?"},
-		{"reflect", "--project", project, "x-abc"},
+	// Each fails, the run being no live run of a looprail with a file, on
+	// what only the run's folder holds: its folder, its steps or its
+	// project's looprail file.
+	looprail := filepath.Join(project, "x.toml")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"answer", "--project", project, "x-abc", "retry"}, "the run in " + dir + " is not running"},
+		{[]string{"signal", "--project", project, "x-abc", "a"}, "only a wait step on until.signal takes a signal"},
+		{[]string{"ask", "--project", project, "x-abc", "why?"}, "loading the run's looprail: open " + looprail},
+		{[]string{"reflect", "--project", project, "x-abc"}, "loading the run's looprail: open " + looprail},
 	} {
-		if _, _, errs := cli(append([]string{"runs"}, args...)...); strings.Contains(errs, "neither a run folder") {
-			t.Errorf("runs %s did not find the run: %s", args[0], errs)
+		if code, _, errs := cli(append([]string{"runs"}, c.args...)...); code != 1 || !strings.Contains(errs, c.want) {
+			t.Errorf("runs %s --project: exit %d, %s; want exit 1 and %q", c.args[0], code, errs, c.want)
 		}
 	}
+	writeDeadRun(t, filepath.Join(runs, "wf-web"))
+	statusWebNoOpen(t, "--project", project, "wf-web")
 	code, out, errs = cli("runs", "--json")
 	if code != 0 || strings.Contains(out, "x-abc") {
 		t.Errorf("runs --json without --project listed the project's run: exit %d, %s%s", code, out, errs)
