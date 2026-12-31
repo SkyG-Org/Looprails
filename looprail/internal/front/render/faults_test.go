@@ -103,12 +103,24 @@ func nodeFailures(out string) []nodeFailure {
 	return fails
 }
 
+// asserted says whether a failing test failed on an assertion: node:assert's
+// AssertionError, or a plain Error whose message is the assertion want
+// names, as the check scripts' helpers assert by throwing one. Any other
+// error, a plain Error want does not name, or none, as a timeout, is not.
+// nix/dev/web_faults.py reads Node's output by the same rule (asserted).
+func asserted(f nodeFailure, want []nodeFail) bool {
+	return f.Error == "AssertionError" || f.Error == "Error" && slices.ContainsFunc(want, func(w nodeFail) bool {
+		return strings.HasPrefix(f.Message, w.Message)
+	})
+}
+
 // caught says why out, what node --test printed with a fault in and its
 // exit, does not show the fault caught as want says, or "" when it does:
 // each failure of want, a test and the start of its assertion's message,
 // is among the failing tests, and every failing test failed on an
-// assertion. A test that passes, a syntax or type error, a fault that no
-// longer applies, a timeout and a failure of another test are not a catch.
+// assertion (asserted). A test that passes, a syntax or type error, a fault
+// that no longer applies, a timeout and a failure of another test are not
+// a catch.
 func caught(out string, exited error, want []nodeFail) string {
 	if exited == nil {
 		return "it passed with the fault"
@@ -118,7 +130,7 @@ func caught(out string, exited error, want []nodeFail) string {
 		return fmt.Sprintf("it failed with no failing test: %v", exited)
 	}
 	for _, f := range fails {
-		if f.Error != "AssertionError" {
+		if !asserted(f, want) {
 			return fmt.Sprintf("%q failed on %s, not an assertion", f.Test, cmp.Or(f.Error, f.Message, "nothing"))
 		}
 	}
@@ -258,6 +270,8 @@ func TestCaughtNeedsTheAssertionTheFaultNames(t *testing.T) {
 		{"a pass", "✔ End stops at the last (0.1ms)\nℹ tests 1\nℹ fail 0\n", nil, "it passed with the fault"},
 		{"another test's assertion", failing(block("Home stops at the first", "AssertionError [ERR_ASSERTION]: outputs ArrowRight")), failed, `it failed, but not on "End stops at the last": "outputs ArrowRight"`},
 		{"another assertion of the test", failing(block("End stops at the last", "AssertionError [ERR_ASSERTION]: inputs ArrowLeft")), failed, `it failed, but not on "End stops at the last": "outputs ArrowRight"`},
+		{"a check's thrown assertion", failing(block("End stops at the last", "Error: outputs ArrowRight is inputs")), failed, ""},
+		{"an error the fault does not name", failing(block("End stops at the last", "Error: Cannot find module './nav.js'")), failed, `"End stops at the last" failed on Error, not an assertion`},
 		{"a type error", failing(block("End stops at the last", "TypeError [Error]: Cannot read properties of null (reading 'x')")), failed, `"End stops at the last" failed on TypeError, not an assertion`},
 		{"a syntax error", failing(block("linemap/nav.test.ts", "SyntaxError: Unexpected token ')'")), failed, `"linemap/nav.test.ts" failed on SyntaxError, not an assertion`},
 		{"a fault that no longer applies", failing(block("linemap/nav.test.ts", "'test failed'")), failed, `"linemap/nav.test.ts" failed on 'test failed', not an assertion`},

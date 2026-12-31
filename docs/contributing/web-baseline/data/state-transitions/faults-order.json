@@ -9,20 +9,24 @@
  "runs": {
   "forward": {
    "tree": {
-    "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
     "dirty": true,
     "changed": [
+     "docs/contributing/web-baseline/data/state-transitions/faults.json",
      "looprail/internal/front/render/faults_test.go",
      "looprail/internal/front/render/testdata/faults.json",
-     "nix/dev/looprail-dev/check_test.nu",
-     "nix/dev/ts_toolchain.py",
-     "nix/dev/ts_toolchain_test.py",
-     "nix/dev/web_faults.py"
+     "nix/dev/web_faults.py",
+     "nix/dev/web_faults_test.py",
+     "docs/contributing/web-baseline/data/state-transitions/budget.json"
     ],
-    "time": "2026-12-31T00:42:04-0500",
-    "loadavg": "36.58 39.46 35.42 36/2186 2863049",
+    "trees": {
+     "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
+     "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+    },
+    "time": "2026-12-31T01:24:45-0500",
+    "loadavg": "5.57 5.44 10.28 10/2267 3274218",
     "node": "v24.22.3",
-    "end": "2026-12-31T00:42:37-0500"
+    "end": "2026-12-31T01:25:09-0500"
    },
    "order": [
     "history-tied-changes",
@@ -36,8 +40,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 0.4,
-     "evidence": []
+     "s": 0.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     },
     "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
      "kind": "old",
@@ -45,8 +52,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 7.2,
-     "evidence": []
+     "s": 5.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     },
     "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
      "kind": "old",
@@ -54,8 +64,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 1.1,
-     "evidence": []
+     "s": 0.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     }
    },
    "faults": [
@@ -72,10 +85,15 @@
        "outcome": "caught",
        "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
        "exit": 1,
-       "s": 0.4,
-       "evidence": [
-        "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
-       ]
+       "s": 0.3,
+       "evidence": {
+        "matched": [
+         "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+        ],
+        "failures": [
+         "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -83,10 +101,19 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
        "exit": 1,
-       "s": 7.2,
-       "evidence": [
-        "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3505.795326ms) | ℹ tests 1"
-       ],
+       "s": 5.3,
+       "evidence": {
+        "matched": [
+         "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}"
+        ],
+        "failures": [
+         "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2368.118936ms)",
+         "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+         "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+         "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+        ]
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -109,13 +136,18 @@
        "outcome": "caught",
        "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
        "exit": 1,
-       "s": 0.3,
-       "evidence": [
-        "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
-        "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
-        "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
-        "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
-       ]
+       "s": 0.2,
+       "evidence": {
+        "matched": [
+         "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before"
+        ],
+        "failures": [
+         "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before",
+         "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly equal:",
+         "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: Expected values to be strictly deep-equal:",
+         "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError: Expected values to be strictly equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -123,10 +155,19 @@
        "outcome": "caught",
        "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
        "exit": 1,
-       "s": 1.4,
-       "evidence": [
-        "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDI6MjIuNTQxNjA5NTc5WiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDI6MjIuNTQxMzYzNzU3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6NDI6MjIuNTQxNDM1MzgxWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before i"
-       ],
+       "s": 0.7,
+       "evidence": {
+        "matched": [
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTM4MzgyWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTU0Nzg3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+        ],
+        "failures": [
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTM4MzgyWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTU0Nzg3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDEzMTE3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTk2OTE2WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTU2OTExWiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTQ2NjI3WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTQ0NTgzWiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTQwMzk1WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5NzEzNDE0WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5ODkwNDM2WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5ODYwNDZaIiwic2VxIjoyLCJzdGVwIjoicGxhbiJ9\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDEzMTE3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDUzODMzWiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDI0NTU4WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+        ]
+       },
        "package": "./internal/front/web/"
       },
       {
@@ -135,10 +176,19 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
        "exit": 1,
-       "s": 5.8,
-       "evidence": [
-        "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1916.008996ms) | ℹ tests 1"
-       ],
+       "s": 4.1,
+       "evidence": {
+        "matched": [
+         "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}"
+        ],
+        "failures": [
+         "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1196.053759ms)",
+         "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+         "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+         "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+        ]
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -157,10 +207,15 @@
        "outcome": "caught",
        "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
        "exit": 1,
-       "s": 0.4,
-       "evidence": [
-        "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
-       ]
+       "s": 0.3,
+       "evidence": {
+        "matched": [
+         "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+        ],
+        "failures": [
+         "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -168,8 +223,11 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 1.2,
-       "evidence": [],
+       "s": 0.8,
+       "evidence": {
+        "matched": [],
+        "failures": []
+       },
        "package": "./internal/front/web/"
       },
       {
@@ -178,8 +236,11 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 7.3,
-       "evidence": [],
+       "s": 5.2,
+       "evidence": {
+        "matched": [],
+        "failures": []
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -189,20 +250,24 @@
   },
   "alone": {
    "tree": {
-    "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
     "dirty": true,
     "changed": [
+     "docs/contributing/web-baseline/data/state-transitions/faults.json",
      "looprail/internal/front/render/faults_test.go",
      "looprail/internal/front/render/testdata/faults.json",
-     "nix/dev/looprail-dev/check_test.nu",
-     "nix/dev/ts_toolchain.py",
-     "nix/dev/ts_toolchain_test.py",
-     "nix/dev/web_faults.py"
+     "nix/dev/web_faults.py",
+     "nix/dev/web_faults_test.py",
+     "docs/contributing/web-baseline/data/state-transitions/budget.json"
     ],
-    "time": "2026-12-31T00:42:37-0500",
-    "loadavg": "38.54 39.62 35.62 38/2165 2865236",
+    "trees": {
+     "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
+     "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+    },
+    "time": "2026-12-31T01:25:09-0500",
+    "loadavg": "4.95 5.31 10.10 4/2089 3275723",
     "node": "v24.22.3",
-    "end": "2026-12-31T00:42:53-0500"
+    "end": "2026-12-31T01:25:20-0500"
    },
    "order": [
     "history-tied-changes",
@@ -216,8 +281,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 0.4,
-     "evidence": []
+     "s": 0.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     },
     "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
      "kind": "old",
@@ -225,8 +293,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 7.0,
-     "evidence": []
+     "s": 5.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     },
     "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
      "kind": "old",
@@ -234,8 +305,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 1.1,
-     "evidence": []
+     "s": 0.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     }
    },
    "faults": [
@@ -252,10 +326,15 @@
        "outcome": "caught",
        "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
        "exit": 1,
-       "s": 0.4,
-       "evidence": [
-        "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
-       ]
+       "s": 0.3,
+       "evidence": {
+        "matched": [
+         "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+        ],
+        "failures": [
+         "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -263,10 +342,19 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
        "exit": 1,
-       "s": 6.4,
-       "evidence": [
-        "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3227.562814ms) | ℹ tests 1"
-       ],
+       "s": 5.3,
+       "evidence": {
+        "matched": [
+         "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}"
+        ],
+        "failures": [
+         "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2372.198046ms)",
+         "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+         "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+         "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+        ]
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -289,13 +377,18 @@
        "outcome": "caught",
        "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
        "exit": 1,
-       "s": 0.3,
-       "evidence": [
-        "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
-        "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
-        "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
-        "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
-       ]
+       "s": 0.2,
+       "evidence": {
+        "matched": [
+         "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before"
+        ],
+        "failures": [
+         "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before",
+         "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly equal:",
+         "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: Expected values to be strictly deep-equal:",
+         "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError: Expected values to be strictly equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -303,10 +396,19 @@
        "outcome": "caught",
        "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
        "exit": 1,
-       "s": 1.2,
-       "evidence": [
-        "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6MDMuMDY3NDQzMzNaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6MDMuMDY3MjM5NjI3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6MDMuMDY3MzAyMjg1WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is "
-       ],
+       "s": 0.7,
+       "evidence": {
+        "matched": [
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODczMjc2WiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NDc0Mjk3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+        ],
+        "failures": [
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODczMjc2WiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NDc0Mjk3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTY5OTU3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTU0MDE3WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NDc4NTM1WiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODkwMjI4WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODg2MTRaIiwic2VxIjozMSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODc3ODI0WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1MDM0NTMyWiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1MzUxNTQ3WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1Mjk0ODNaIiwic2VxIjoyLCJzdGVwIjoicGxhbiJ9\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTY5OTU3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NjE0OTMxWiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTg0MjU0WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+        ]
+       },
        "package": "./internal/front/web/"
       },
       {
@@ -315,10 +417,19 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
        "exit": 1,
-       "s": 5.1,
-       "evidence": [
-        "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1691.480316ms) | ℹ tests 1"
-       ],
+       "s": 4.2,
+       "evidence": {
+        "matched": [
+         "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}"
+        ],
+        "failures": [
+         "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1199.900757ms)",
+         "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+         "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+         "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+        ]
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -337,10 +448,15 @@
        "outcome": "caught",
        "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
        "exit": 1,
-       "s": 0.4,
-       "evidence": [
-        "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
-       ]
+       "s": 0.3,
+       "evidence": {
+        "matched": [
+         "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+        ],
+        "failures": [
+         "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -348,8 +464,11 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 1.1,
-       "evidence": [],
+       "s": 0.8,
+       "evidence": {
+        "matched": [],
+        "failures": []
+       },
        "package": "./internal/front/web/"
       },
       {
@@ -358,8 +477,11 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 7.9,
-       "evidence": [],
+       "s": 5.1,
+       "evidence": {
+        "matched": [],
+        "failures": []
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -369,20 +491,24 @@
   },
   "reverse": {
    "tree": {
-    "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
     "dirty": true,
     "changed": [
+     "docs/contributing/web-baseline/data/state-transitions/faults.json",
      "looprail/internal/front/render/faults_test.go",
      "looprail/internal/front/render/testdata/faults.json",
-     "nix/dev/looprail-dev/check_test.nu",
-     "nix/dev/ts_toolchain.py",
-     "nix/dev/ts_toolchain_test.py",
-     "nix/dev/web_faults.py"
+     "nix/dev/web_faults.py",
+     "nix/dev/web_faults_test.py",
+     "docs/contributing/web-baseline/data/state-transitions/budget.json"
     ],
-    "time": "2026-12-31T00:43:26-0500",
-    "loadavg": "39.42 39.62 35.83 46/2357 2867992",
+    "trees": {
+     "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
+     "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+    },
+    "time": "2026-12-31T01:25:45-0500",
+    "loadavg": "4.62 5.19 9.89 4/2086 3277825",
     "node": "v24.22.3",
-    "end": "2026-12-31T00:44:04-0500"
+    "end": "2026-12-31T01:26:08-0500"
    },
    "order": [
     "search-stale-index",
@@ -396,8 +522,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 0.5,
-     "evidence": []
+     "s": 0.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     },
     "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
      "kind": "old",
@@ -405,8 +534,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 1.6,
-     "evidence": []
+     "s": 0.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     },
     "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
      "kind": "old",
@@ -414,8 +546,11 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 10.6,
-     "evidence": []
+     "s": 5.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     }
     }
    },
    "faults": [
@@ -432,10 +567,15 @@
        "outcome": "caught",
        "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
        "exit": 1,
-       "s": 0.6,
-       "evidence": [
-        "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
-       ]
+       "s": 0.3,
+       "evidence": {
+        "matched": [
+         "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+        ],
+        "failures": [
+         "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -443,8 +583,11 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 1.5,
-       "evidence": [],
+       "s": 0.7,
+       "evidence": {
+        "matched": [],
+        "failures": []
+       },
        "package": "./internal/front/web/"
       },
       {
@@ -453,8 +596,11 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 8.4,
-       "evidence": [],
+       "s": 5.1,
+       "evidence": {
+        "matched": [],
+        "failures": []
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -473,13 +619,18 @@
        "outcome": "caught",
        "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
        "exit": 1,
-       "s": 0.3,
-       "evidence": [
-        "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
-        "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
-        "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
-        "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
-       ]
+       "s": 0.2,
+       "evidence": {
+        "matched": [
+         "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before"
+        ],
+        "failures": [
+         "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before",
+         "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly equal:",
+         "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: Expected values to be strictly deep-equal:",
+         "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError: Expected values to be strictly equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -487,10 +638,19 @@
        "outcome": "caught",
        "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
        "exit": 1,
-       "s": 1.2,
-       "evidence": [
-        "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6NTAuNjY4MzUyNjRaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6NTAuNjY4MTYzOTk1WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6NTAuNjY4MjIxMDUyWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is "
-       ],
+       "s": 0.7,
+       "evidence": {
+        "matched": [
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDI5MTUzWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODQwNDY4WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+        ],
+        "failures": [
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDI5MTUzWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODQwNDY4WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODk1OTYzWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODgwNTc0WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODQyNjIyWiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDM3NDE4WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDM1Mzk0WiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDMxMjc3WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwNTg4Njc2WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwNzc2MzM4WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwNzQ3MTEzWiIsInNlcSI6Miwic3RlcCI6InBsYW4ifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODk1OTYzWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwOTM5ODg1WiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwOTA4OTA3WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+        ]
+       },
        "package": "./internal/front/web/"
       },
       {
@@ -499,10 +659,19 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
        "exit": 1,
-       "s": 5.1,
-       "evidence": [
-        "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1677.140366ms) | ℹ tests 1"
-       ],
+       "s": 4.2,
+       "evidence": {
+        "matched": [
+         "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}"
+        ],
+        "failures": [
+         "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1210.906216ms)",
+         "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+         "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+         "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+        ]
+       },
        "package": "./internal/front/render/"
       }
      ],
@@ -521,10 +690,15 @@
        "outcome": "caught",
        "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
        "exit": 1,
-       "s": 0.4,
-       "evidence": [
-        "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
-       ]
+       "s": 0.3,
+       "evidence": {
+        "matched": [
+         "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+        ],
+        "failures": [
+         "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+        ]
+       }
       },
       {
        "kind": "old",
@@ -532,10 +706,19 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
        "exit": 1,
-       "s": 6.6,
-       "evidence": [
-        "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3174.1303ms) | ℹ tests 1"
-       ],
+       "s": 5.3,
+       "evidence": {
+        "matched": [
+         "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}"
+        ],
+        "failures": [
+         "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2400.216622ms)",
+         "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+         "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+         "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+        ]
+       },
        "package": "./internal/front/render/"
       }
      ],

@@ -1,17 +1,22 @@
 {
  "tree": {
-  "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+  "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
   "dirty": true,
   "changed": [
    "looprail/internal/front/render/faults_test.go",
    "looprail/internal/front/render/testdata/faults.json",
-   "nix/dev/looprail-dev/check_test.nu",
-   "nix/dev/web_faults.py"
+   "nix/dev/web_faults.py",
+   "nix/dev/web_faults_test.py",
+   "docs/contributing/web-baseline/data/state-transitions/budget.json"
   ],
-  "time": "2026-12-31T00:31:54-0500",
-  "loadavg": "42.62 44.22 31.49 39/2252 2767316",
+  "trees": {
+   "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
+   "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+  },
+  "time": "2026-12-31T01:21:59-0500",
+  "loadavg": "3.35 5.00 11.09 4/2096 3257081",
   "node": "v24.22.3",
-  "end": "2026-12-31T00:35:37-0500"
+  "end": "2026-12-31T01:24:34-0500"
  },
  "order": [
   "nav-end-clamp",
@@ -41,7 +46,10 @@
    "why": "it passed",
    "exit": 0,
    "s": 0.1,
-   "evidence": []
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestLineModels$ ./internal/front/linemap/": {
    "kind": "new",
@@ -49,8 +57,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 3.9,
-   "evidence": []
+   "s": 2.5,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestLineComponents$ ./internal/front/linemap/": {
    "kind": "old",
@@ -58,8 +69,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 15.0,
-   "evidence": []
+   "s": 9.6,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestTheKeyboardWalksTheLine$ ./internal/front/linemap/": {
    "kind": "old",
@@ -67,8 +81,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 3.4,
-   "evidence": []
+   "s": 2.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestEachRowIsDrawn$ ./internal/front/linemap/": {
    "kind": "old",
@@ -76,8 +93,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 4.9,
-   "evidence": []
+   "s": 2.9,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "node --test --test-reporter=spec internal/front/ts/expert/shell/live-control-model.test.ts": {
    "kind": "node",
@@ -86,7 +106,10 @@
    "why": "it passed",
    "exit": 0,
    "s": 0.1,
-   "evidence": []
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^shell$ ./internal/front/render/": {
    "kind": "old",
@@ -94,8 +117,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 3.6,
-   "evidence": []
+   "s": 2.6,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "node --test --test-reporter=spec internal/front/ts/expert/state/live-state-paging.test.ts": {
    "kind": "node",
@@ -103,8 +129,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 0.4,
-   "evidence": []
+   "s": 0.3,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
    "kind": "old",
@@ -112,8 +141,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 7.2,
-   "evidence": []
+   "s": 5.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   },
   "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
    "kind": "old",
@@ -121,8 +153,11 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 0.8,
-   "evidence": []
+   "s": 0.7,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
   }
  },
  "faults": [
@@ -140,10 +175,15 @@
      "why": "it failed on the arrows walk the line one stop at a time, held at both termini, and Home and End go to them",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError outputs ArrowRight",
-      "while a stop is picked the spotlight moves with the focus, in place in the address, and leaves the scroll: AssertionError Expected values to be strictly equal:"
-     ]
+     "evidence": {
+      "matched": [
+       "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError: outputs ArrowRight"
+      ],
+      "failures": [
+       "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError: outputs ArrowRight",
+       "while a stop is picked the spotlight moves with the focus, in place in the address, and leaves the scroll: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "new",
@@ -151,10 +191,19 @@
      "outcome": "caught",
      "why": "it failed on TestLineModels: at the root: End from inputs",
      "exit": 1,
-     "s": 2.7,
-     "evidence": [
-      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: End from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: End from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: End from inputs"
-     ],
+     "s": 2.5,
+     "evidence": {
+      "matched": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: End from inputs"
+      ],
+      "failures": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: End from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: End from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: End from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at the root: End from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at the root: End from inputs"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -163,17 +212,54 @@
      "outcome": "caught",
      "why": "it failed on TestLineComponents: the focus after End is \"inputs\", want \"outputs\"",
      "exit": 1,
-     "s": 3.2,
-     "evidence": [
-      "TestLineComponents/0: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (389.267754ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (174.249677ms)",
-      "TestLineComponents/1: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (281.392939ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (162.308899ms)",
-      "TestLineComponents/2: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/ticket-batch.toml at 390,844 (335.4599ms) | ✖ docs/examples/implement-review/implement-review.toml at 390,844 (83.011084ms)",
-      "TestLineComponents/3: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/release.toml at 390,844 (261.813119ms) | ✖ .agents/looprails/ticket-waves.toml at 390,844 (114.430491ms)",
-      "TestLineComponents/4: Error: the focus after End is \"inputs\", want \"outputs\" | ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (144.351982ms) | ✖ .agents/looprails/ci-fix.toml at 390,844 (149.178585ms)",
-      "TestLineComponents/5: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/needs-scoping.toml at 390,844 (238.401016ms) | ✖ .agents/looprails/task-single.toml at 390,844 (133.155713ms)",
-      "TestLineComponents/6: Error: the focus after End is \"inputs\", want \"outputs\" | ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (143.695096ms) | ✔ .agents/looprails/checks.toml with no step at 390,844 (68.233134ms)",
-      "TestLineComponents/7: Error: the focus after End is \"inputs\", want \"outputs\" | ✔ .agents/looprails/code-loop.toml with no step at 390,844 (136.078568ms) | ✖ .agents/looprails/code-loop.toml at 390,844 (187.770295ms)"
-     ],
+     "s": 2.3,
+     "evidence": {
+      "matched": [
+       "TestLineComponents/0: Error: the focus after End is \"inputs\", want \"outputs\""
+      ],
+      "failures": [
+       "TestLineComponents/0: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 390,844 (187.278314ms)",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (79.197698ms)",
+       "TestLineComponents/0: ℹ tests 2",
+       "TestLineComponents/0: ℹ suites 0",
+       "TestLineComponents/1: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (223.253739ms)",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (103.029612ms)",
+       "TestLineComponents/1: ℹ tests 2",
+       "TestLineComponents/1: ℹ suites 0",
+       "TestLineComponents/2: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/2: ✖ .agents/looprails/ticket-batch.toml at 390,844 (182.804787ms)",
+       "TestLineComponents/2: ✖ docs/examples/implement-review/implement-review.toml at 390,844 (47.144222ms)",
+       "TestLineComponents/2: ✖ docs/examples/tally/tally.toml at 390,844 (34.858063ms)",
+       "TestLineComponents/2: ✖ docs/examples/tidy/tidy.toml at 390,844 (30.826506ms)",
+       "TestLineComponents/3: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/3: ✖ .agents/looprails/release.toml at 390,844 (165.295339ms)",
+       "TestLineComponents/3: ✖ .agents/looprails/ticket-waves.toml at 390,844 (66.21069ms)",
+       "TestLineComponents/3: ✖ docs/examples/triage/fix.toml at 390,844 (35.975365ms)",
+       "TestLineComponents/3: ✖ testdata/ends/nooutput.toml at 390,844 (27.485811ms)",
+       "TestLineComponents/4: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/4: ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (98.227937ms)",
+       "TestLineComponents/4: ✖ .agents/looprails/ci-fix.toml at 390,844 (108.29465ms)",
+       "TestLineComponents/4: ✖ .agents/looprails/ticket-single.toml at 390,844 (98.77181ms)",
+       "TestLineComponents/4: ✖ docs/examples/hello-providers/hello-providers.toml at 390,844 (41.449286ms)",
+       "TestLineComponents/5: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/5: ✖ .agents/looprails/needs-scoping.toml at 390,844 (194.67353ms)",
+       "TestLineComponents/5: ✖ .agents/looprails/task-single.toml at 390,844 (86.364313ms)",
+       "TestLineComponents/5: ✖ docs/examples/hello-providers/hello-provider.toml at 390,844 (40.416723ms)",
+       "TestLineComponents/5: ✖ docs/examples/python-client/checks.toml at 390,844 (54.576678ms)",
+       "TestLineComponents/6: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/6: ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (104.611038ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/checks.toml with no step at 390,844 (60.160034ms)",
+       "TestLineComponents/6: ✖ .agents/looprails/auto-fix.toml at 390,844 (77.380728ms)",
+       "TestLineComponents/6: ✖ .agents/looprails/checks.toml at 390,844 (52.474022ms)",
+       "TestLineComponents/7: Error: the focus after End is \"inputs\", want \"outputs\"",
+       "TestLineComponents/7: ✔ .agents/looprails/code-loop.toml with no step at 390,844 (90.998673ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/code-loop.toml at 390,844 (148.217773ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/implement.toml at 390,844 (60.289418ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/merge-main.toml at 390,844 (55.071348ms)"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -182,17 +268,22 @@
      "outcome": "caught",
      "why": "it failed on TestTheKeyboardWalksTheLine: the focus after End is \"inputs\", want \"outputs\"",
      "exit": 1,
-     "s": 2.6,
-     "evidence": [
-      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1003105798681/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8443154500662/002/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10003018157690/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,844234805063/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10001557695425/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8444145950516/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10001217820436/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8441785580818/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\""
-     ],
+     "s": 2.1,
+     "evidence": {
+      "matched": [
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1002743819482/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\""
+      ],
+      "failures": [
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1002743819482/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8442349863070/002/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10002262282067/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,8442934685512/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10003130208092/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8441430140013/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10001925860303/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8443271357870/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\""
+      ]
+     },
      "package": "./internal/front/linemap/"
     }
    ],
@@ -216,9 +307,14 @@
      "why": "it failed on Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError the card closes first"
-     ]
+     "evidence": {
+      "matched": [
+       "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError: the card closes first"
+      ],
+      "failures": [
+       "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError: the card closes first"
+      ]
+     }
     },
     {
      "kind": "new",
@@ -226,10 +322,19 @@
      "outcome": "caught",
      "why": "it failed on TestLineModels: at the root: Escape on the card of inputs",
      "exit": 1,
-     "s": 3.8,
-     "evidence": [
-      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: Escape on the card of inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: Escape on the card of inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: Escape on the card of inputs"
-     ],
+     "s": 2.9,
+     "evidence": {
+      "matched": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: Escape on the card of inputs"
+      ],
+      "failures": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: Escape on the card of inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: Escape on the card of inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: Escape on the card of inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at the root: Escape on the card of inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at the root: Escape on the card of inputs"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -238,8 +343,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 14.7,
-     "evidence": [],
+     "s": 10.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -248,20 +356,30 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 3.7,
-     "evidence": [],
+     "s": 2.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/linemap/"
     },
     {
      "kind": "old",
      "test": "^TestEachRowIsDrawn$",
-     "outcome": "caught",
-     "why": "it failed on TestEachRowIsDrawn/P8: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]",
+     "outcome": "invalid",
+     "why": "it failed, but not on TestEachRowIsDrawn/P8 printing 'Escape on the full card writes'",
      "exit": 1,
-     "s": 5.3,
-     "evidence": [
-      "TestEachRowIsDrawn/P8: page_test.go:470: nested/ at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"] | page_test.go:470: nested/ at 1440,1000: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"] | page_test.go:470: layers/layers.toml at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]"
-     ],
+     "s": 3.0,
+     "evidence": {
+      "matched": [],
+      "failures": [
+       "TestEachRowIsDrawn/P8: page_test.go:470: nested/ at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]",
+       "TestEachRowIsDrawn/P8: page_test.go:470: nested/ at 1440,1000: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]",
+       "TestEachRowIsDrawn/P8: page_test.go:470: lines/lines.toml at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]",
+       "TestEachRowIsDrawn/P8: page_test.go:470: lines/lines.toml at 1440,1000: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]",
+       "TestEachRowIsDrawn/P8: page_test.go:470: layers/layers.toml at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]"
+      ]
+     },
      "package": "./internal/front/linemap/"
     }
    ],
@@ -285,9 +403,14 @@
      "why": "it failed on Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError a dialog is open"
-     ]
+     "evidence": {
+      "matched": [
+       "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError: a dialog is open"
+      ],
+      "failures": [
+       "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError: a dialog is open"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -295,8 +418,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 13.0,
-     "evidence": [],
+     "s": 9.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -305,17 +431,22 @@
      "outcome": "caught",
      "why": "it failed on TestTheKeyboardWalksTheLine: the pick after Escape in the Theme dialog is null",
      "exit": 1,
-     "s": 3.8,
-     "evidence": [
-      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1004181061041/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"plan\"",
-      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,844461015678/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"plan\"",
-      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10004191613979/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"list\"",
-      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,844443653335/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"list\"",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10004131895195/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"one\"",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8444003030840/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"one\"",
-      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,1000637196648/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"a_step_with_a_rather_long_name_that_does_not_break\"",
-      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442331284789/002/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"a_step_with_a_rather_long_name_that_does_not_break\""
-     ],
+     "s": 1.9,
+     "evidence": {
+      "matched": [
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1001135710449/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"plan\""
+      ],
+      "failures": [
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1001135710449/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"plan\"",
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8444208066438/002/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"plan\"",
+       "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10001918473096/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"list\"",
+       "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,8441572872682/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"list\"",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,1000318890151/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"one\"",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8443199167578/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"one\"",
+       "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10001033662409/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"a_step_with_a_rather_long_name_that_does_not_break\"",
+       "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8443248301096/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"a_step_with_a_rather_long_name_that_does_not_break\""
+      ]
+     },
      "package": "./internal/front/linemap/"
     }
    ],
@@ -338,11 +469,16 @@
      "outcome": "caught",
      "why": "it failed on the arrows walk the line one stop at a time, held at both termini, and Home and End go to them",
      "exit": 1,
-     "s": 0.2,
-     "evidence": [
-      "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError inputs ArrowRight",
-      "while a stop is picked the spotlight moves with the focus, in place in the address, and leaves the scroll: AssertionError Expected values to be strictly equal:"
-     ]
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError: inputs ArrowRight"
+      ],
+      "failures": [
+       "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError: inputs ArrowRight",
+       "while a stop is picked the spotlight moves with the focus, in place in the address, and leaves the scroll: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "new",
@@ -350,10 +486,19 @@
      "outcome": "caught",
      "why": "it failed on TestLineModels: at auto-fixes: ArrowRight from inputs",
      "exit": 1,
-     "s": 4.3,
-     "evidence": [
-      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at auto-fixes: ArrowRight from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at implement: ArrowRight from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at implement: ArrowRight from inputs"
-     ],
+     "s": 2.5,
+     "evidence": {
+      "matched": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at auto-fixes: ArrowRight from inputs"
+      ],
+      "failures": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at auto-fixes: ArrowRight from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at implement: ArrowRight from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at implement: ArrowRight from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/implement.toml at auto-fixes: ArrowRight from inputs",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/merge-followups.toml at file: ArrowRight from inputs"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -362,17 +507,54 @@
      "outcome": "caught",
      "why": "it failed on TestLineComponents: AssertionError [ERR_ASSERTION]: ArrowRight",
      "exit": 1,
-     "s": 13.8,
-     "evidence": [
-      "TestLineComponents/0: AssertionError [ERR_ASSERTION]: ArrowRight | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (1605.511498ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (1248.498211ms)",
-      "TestLineComponents/1: AssertionError [ERR_ASSERTION]: ArrowRight | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (1592.857949ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (1489.629709ms)",
-      "TestLineComponents/2: AssertionError [ERR_ASSERTION]: ArrowRight | ✖ .agents/looprails/ticket-batch.toml at 390,844 (1027.521221ms) | ✔ docs/examples/implement-review/implement-review.toml at 390,844 (583.648684ms)",
-      "TestLineComponents/3: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/release.toml at 390,844 (1135.067743ms) | ✖ .agents/looprails/ticket-waves.toml at 390,844 (819.988864ms)",
-      "TestLineComponents/4: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (144.909886ms) | ✖ .agents/looprails/ci-fix.toml at 390,844 (1036.31794ms)",
-      "TestLineComponents/5: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/needs-scoping.toml at 390,844 (1325.216541ms) | ✖ .agents/looprails/task-single.toml at 390,844 (1289.295221ms)",
-      "TestLineComponents/6: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (166.323935ms) | ✔ .agents/looprails/checks.toml with no step at 390,844 (95.857716ms)",
-      "TestLineComponents/7: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/code-loop.toml with no step at 390,844 (150.537166ms) | ✖ .agents/looprails/code-loop.toml at 390,844 (919.784973ms)"
-     ],
+     "s": 7.7,
+     "evidence": {
+      "matched": [
+       "TestLineComponents/0: AssertionError [ERR_ASSERTION]: ArrowRight"
+      ],
+      "failures": [
+       "TestLineComponents/0: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 390,844 (800.08163ms)",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (744.830564ms)",
+       "TestLineComponents/0: ℹ tests 2",
+       "TestLineComponents/0: ℹ suites 0",
+       "TestLineComponents/1: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (845.29619ms)",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (813.940989ms)",
+       "TestLineComponents/1: ℹ tests 2",
+       "TestLineComponents/1: ℹ suites 0",
+       "TestLineComponents/2: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/2: ✖ .agents/looprails/ticket-batch.toml at 390,844 (561.979211ms)",
+       "TestLineComponents/2: ✔ docs/examples/implement-review/implement-review.toml at 390,844 (287.640295ms)",
+       "TestLineComponents/2: ✔ docs/examples/tally/tally.toml at 390,844 (199.928587ms)",
+       "TestLineComponents/2: ✔ docs/examples/tidy/tidy.toml at 390,844 (191.002331ms)",
+       "TestLineComponents/3: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/3: ✔ .agents/looprails/release.toml at 390,844 (565.372706ms)",
+       "TestLineComponents/3: ✖ .agents/looprails/ticket-waves.toml at 390,844 (387.481366ms)",
+       "TestLineComponents/3: ✔ docs/examples/triage/fix.toml at 390,844 (177.904945ms)",
+       "TestLineComponents/3: ✔ testdata/ends/nooutput.toml at 390,844 (142.386019ms)",
+       "TestLineComponents/4: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/4: ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (89.655325ms)",
+       "TestLineComponents/4: ✖ .agents/looprails/ci-fix.toml at 390,844 (514.949074ms)",
+       "TestLineComponents/4: ✖ .agents/looprails/ticket-single.toml at 390,844 (566.646954ms)",
+       "TestLineComponents/4: ✔ docs/examples/hello-providers/hello-providers.toml at 390,844 (289.505855ms)",
+       "TestLineComponents/5: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/5: ✔ .agents/looprails/needs-scoping.toml at 390,844 (678.255459ms)",
+       "TestLineComponents/5: ✖ .agents/looprails/task-single.toml at 390,844 (819.210515ms)",
+       "TestLineComponents/5: ✔ docs/examples/hello-providers/hello-provider.toml at 390,844 (187.278333ms)",
+       "TestLineComponents/5: ✔ docs/examples/python-client/checks.toml at 390,844 (165.932036ms)",
+       "TestLineComponents/6: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/6: ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (95.209466ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/checks.toml with no step at 390,844 (40.328386ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/auto-fix.toml at 390,844 (297.262871ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/checks.toml at 390,844 (303.067724ms)",
+       "TestLineComponents/7: AssertionError [ERR_ASSERTION]: ArrowRight",
+       "TestLineComponents/7: ✔ .agents/looprails/code-loop.toml with no step at 390,844 (81.75537ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/code-loop.toml at 390,844 (521.529305ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/implement.toml at 390,844 (335.472661ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/merge-main.toml at 390,844 (270.220987ms)"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -381,8 +563,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.8,
-     "evidence": [],
+     "s": 2.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/linemap/"
     }
    ],
@@ -405,10 +590,15 @@
      "outcome": "caught",
      "why": "it failed on a key with a modifier, another key, or a step off the line is no move",
      "exit": 1,
-     "s": 0.2,
-     "evidence": [
-      "a key with a modifier, another key, or a step off the line is no move: AssertionError shift"
-     ]
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a key with a modifier, another key, or a step off the line is no move: AssertionError: shift"
+      ],
+      "failures": [
+       "a key with a modifier, another key, or a step off the line is no move: AssertionError: shift"
+      ]
+     }
     },
     {
      "kind": "new",
@@ -416,10 +606,19 @@
      "outcome": "caught",
      "why": "it failed on TestLineModels: at the root: shift+ArrowRight",
      "exit": 1,
-     "s": 3.2,
-     "evidence": [
-      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: shift+ArrowRight | AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: shift+ArrowRight | AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: shift+ArrowRight"
-     ],
+     "s": 2.4,
+     "evidence": {
+      "matched": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: shift+ArrowRight"
+      ],
+      "failures": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: shift+ArrowRight",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: shift+ArrowRight",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: shift+ArrowRight",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at the root: shift+ArrowRight",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at the root: shift+ArrowRight"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -429,16 +628,53 @@
      "why": "it failed on TestLineComponents: the focus after shiftKey and ArrowRight is",
      "exit": 1,
      "s": 2.2,
-     "evidence": [
-      "TestLineComponents/0: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\" | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (162.826568ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (85.37385ms)",
-      "TestLineComponents/1: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\" | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (191.698879ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (94.191839ms)",
-      "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"schedule\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"clear\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
-      "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"fix\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"say\", want \"inputs\"",
-      "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"status\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"existing\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"claude\", want \"inputs\"",
-      "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"existing\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"hello\", want \"inputs\"",
-      "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"prepare\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"diff\", want \"inputs\"",
-      "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"start\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"code\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"merge\", want \"inputs\""
-     ],
+     "evidence": {
+      "matched": [
+       "TestLineComponents/0: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\""
+      ],
+      "failures": [
+       "TestLineComponents/0: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\"",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 390,844 (188.695078ms)",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (92.933814ms)",
+       "TestLineComponents/0: ℹ tests 2",
+       "TestLineComponents/0: ℹ suites 0",
+       "TestLineComponents/1: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\"",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (207.893504ms)",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (107.894836ms)",
+       "TestLineComponents/1: ℹ tests 2",
+       "TestLineComponents/1: ℹ suites 0",
+       "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"schedule\", want \"inputs\"",
+       "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"clear\", want \"inputs\"",
+       "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+       "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"format\", want \"inputs\"",
+       "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"say\", want \"inputs\"",
+       "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\"",
+       "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"fix\", want \"inputs\"",
+       "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"say\", want \"inputs\"",
+       "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"build\", want \"inputs\"",
+       "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"run\", want \"inputs\"",
+       "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"status\", want \"inputs\"",
+       "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"existing\", want \"inputs\"",
+       "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"claude\", want \"inputs\"",
+       "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"only\", want \"inputs\"",
+       "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"down\", want \"inputs\"",
+       "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+       "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"existing\", want \"inputs\"",
+       "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"hello\", want \"inputs\"",
+       "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"count\", want \"inputs\"",
+       "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"make\", want \"inputs\"",
+       "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+       "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"prepare\", want \"inputs\"",
+       "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"diff\", want \"inputs\"",
+       "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"duplicates\", want \"inputs\"",
+       "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"collect\", want \"inputs\"",
+       "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"start\", want \"inputs\"",
+       "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"code\", want \"inputs\"",
+       "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"merge\", want \"inputs\"",
+       "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"read\", want \"inputs\"",
+       "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"tally\", want \"inputs\""
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -447,17 +683,22 @@
      "outcome": "caught",
      "why": "it failed on TestTheKeyboardWalksTheLine: the focus after shiftKey and ArrowRight is",
      "exit": 1,
-     "s": 1.8,
-     "evidence": [
-      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,100228117552/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,844336228280/002/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10003567439924/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,8442373429605/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,1000901134524/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"one\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8442117079313/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"one\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10002813487019/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"a_step_with_a_rather_long_name_that_does_not_break\", want \"inputs\"",
-      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442218291995/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"a_step_with_a_rather_long_name_that_does_not_break\", want \"inputs\""
-     ],
+     "s": 2.1,
+     "evidence": {
+      "matched": [
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1003039933290/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\""
+      ],
+      "failures": [
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1003039933290/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8442333875084/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,1000334164639/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,844320161157/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10002174544300/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"one\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8444108014240/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"one\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10003404470937/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"a_step_with_a_rather_long_name_that_does_not_break\", want \"inputs\"",
+       "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442450473994/002/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"a_step_with_a_rather_long_name_that_does_not_break\", want \"inputs\""
+      ]
+     },
      "package": "./internal/front/linemap/"
     }
    ],
@@ -481,9 +722,14 @@
      "why": "it failed on a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of: AssertionError one"
-     ]
+     "evidence": {
+      "matched": [
+       "a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of: AssertionError: one"
+      ],
+      "failures": [
+       "a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of: AssertionError: one"
+      ]
+     }
     },
     {
      "kind": "new",
@@ -491,10 +737,19 @@
      "outcome": "caught",
      "why": "it failed on TestLineModels: at the root: the dive into",
      "exit": 1,
-     "s": 2.7,
-     "evidence": [
-      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: the dive into auto-fixes | AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at the root: the dive into implement | AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at the root: the dive into implement"
-     ],
+     "s": 3.0,
+     "evidence": {
+      "matched": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: the dive into auto-fixes"
+      ],
+      "failures": [
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: the dive into auto-fixes",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at the root: the dive into implement",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at the root: the dive into implement",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/implement.toml at the root: the dive into auto-fixes",
+       "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/merge-followups.toml at the root: the dive into file"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -503,17 +758,54 @@
      "outcome": "caught",
      "why": "it failed on TestLineComponents: the focus after Enter on a nested chip is false, want true",
      "exit": 1,
-     "s": 8.4,
-     "evidence": [
-      "TestLineComponents/0: Error: the focus after Enter on a nested chip is false, want true | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (579.864961ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (556.892521ms)",
-      "TestLineComponents/1: Error: the focus after Enter on a nested chip is false, want true | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (716.618941ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (604.172933ms)",
-      "TestLineComponents/2: Error: the focus after Enter on a nested chip is false, want true | ✖ .agents/looprails/ticket-batch.toml at 390,844 (616.861999ms) | ✔ docs/examples/implement-review/implement-review.toml at 390,844 (316.577947ms)",
-      "TestLineComponents/3: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/release.toml at 390,844 (604.479419ms) | ✖ .agents/looprails/ticket-waves.toml at 390,844 (403.96349ms)",
-      "TestLineComponents/4: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (100.300634ms) | ✖ .agents/looprails/ci-fix.toml at 390,844 (405.748957ms)",
-      "TestLineComponents/5: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/needs-scoping.toml at 390,844 (710.357169ms) | ✖ .agents/looprails/task-single.toml at 390,844 (543.019739ms)",
-      "TestLineComponents/6: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (89.859755ms) | ✔ .agents/looprails/checks.toml with no step at 390,844 (51.680344ms)",
-      "TestLineComponents/7: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/code-loop.toml with no step at 390,844 (90.107942ms) | ✖ .agents/looprails/code-loop.toml at 390,844 (411.571033ms)"
-     ],
+     "s": 7.2,
+     "evidence": {
+      "matched": [
+       "TestLineComponents/0: Error: the focus after Enter on a nested chip is false, want true"
+      ],
+      "failures": [
+       "TestLineComponents/0: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 390,844 (625.484256ms)",
+       "TestLineComponents/0: ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (574.874323ms)",
+       "TestLineComponents/0: ℹ tests 2",
+       "TestLineComponents/0: ℹ suites 0",
+       "TestLineComponents/1: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (681.288744ms)",
+       "TestLineComponents/1: ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (623.283675ms)",
+       "TestLineComponents/1: ℹ tests 2",
+       "TestLineComponents/1: ℹ suites 0",
+       "TestLineComponents/2: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/2: ✖ .agents/looprails/ticket-batch.toml at 390,844 (649.917653ms)",
+       "TestLineComponents/2: ✔ docs/examples/implement-review/implement-review.toml at 390,844 (352.756283ms)",
+       "TestLineComponents/2: ✔ docs/examples/tally/tally.toml at 390,844 (236.709026ms)",
+       "TestLineComponents/2: ✔ docs/examples/tidy/tidy.toml at 390,844 (212.962312ms)",
+       "TestLineComponents/3: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/3: ✔ .agents/looprails/release.toml at 390,844 (662.663487ms)",
+       "TestLineComponents/3: ✖ .agents/looprails/ticket-waves.toml at 390,844 (429.486727ms)",
+       "TestLineComponents/3: ✔ docs/examples/triage/fix.toml at 390,844 (194.668939ms)",
+       "TestLineComponents/3: ✔ testdata/ends/nooutput.toml at 390,844 (157.161502ms)",
+       "TestLineComponents/4: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/4: ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (92.379861ms)",
+       "TestLineComponents/4: ✖ .agents/looprails/ci-fix.toml at 390,844 (395.318642ms)",
+       "TestLineComponents/4: ✖ .agents/looprails/ticket-single.toml at 390,844 (599.421874ms)",
+       "TestLineComponents/4: ✔ docs/examples/hello-providers/hello-providers.toml at 390,844 (333.594025ms)",
+       "TestLineComponents/5: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/5: ✔ .agents/looprails/needs-scoping.toml at 390,844 (710.795186ms)",
+       "TestLineComponents/5: ✖ .agents/looprails/task-single.toml at 390,844 (576.464385ms)",
+       "TestLineComponents/5: ✔ docs/examples/hello-providers/hello-provider.toml at 390,844 (222.717549ms)",
+       "TestLineComponents/5: ✔ docs/examples/python-client/checks.toml at 390,844 (176.929368ms)",
+       "TestLineComponents/6: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/6: ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (94.300586ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/checks.toml with no step at 390,844 (54.922387ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/auto-fix.toml at 390,844 (339.031437ms)",
+       "TestLineComponents/6: ✔ .agents/looprails/checks.toml at 390,844 (349.878848ms)",
+       "TestLineComponents/7: Error: the focus after Enter on a nested chip is false, want true",
+       "TestLineComponents/7: ✔ .agents/looprails/code-loop.toml with no step at 390,844 (112.212511ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/code-loop.toml at 390,844 (407.794348ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/implement.toml at 390,844 (353.922737ms)",
+       "TestLineComponents/7: ✖ .agents/looprails/merge-main.toml at 390,844 (287.314651ms)"
+      ]
+     },
      "package": "./internal/front/linemap/"
     },
     {
@@ -522,11 +814,16 @@
      "outcome": "caught",
      "why": "it failed on TestTheKeyboardWalksTheLine: the focus after Enter on a nested chip is false, want true",
      "exit": 1,
-     "s": 3.7,
-     "evidence": [
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10001292877972/001/page.html?viewport=1440%2C1000: the focus after Enter on a nested chip is false, want true",
-      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8441745767726/001/page.html?viewport=390%2C844: the focus after Enter on a nested chip is false, want true"
-     ],
+     "s": 2.3,
+     "evidence": {
+      "matched": [
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,1000634061963/001/page.html?viewport=1440%2C1000: the focus after Enter on a nested chip is false, want true"
+      ],
+      "failures": [
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,1000634061963/001/page.html?viewport=1440%2C1000: the focus after Enter on a nested chip is false, want true",
+       "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,844630506115/001/page.html?viewport=390%2C844: the focus after Enter on a nested chip is false, want true"
+      ]
+     },
      "package": "./internal/front/linemap/"
     }
    ],
@@ -550,11 +847,16 @@
      "why": "it failed on Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError Expected values to be strictly deep-equal:",
-      "a refusal shows the server's reason, or says the run did not take the action, and the next action clears it: AssertionError Expected values to be strictly deep-equal:",
-      "a stale reply, to no action or to another, changes nothing: AssertionError Expected values to be strictly equal:"
-     ]
+     "evidence": {
+      "matched": [
+       "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError: Expected values to be strictly deep-equal:",
+       "a refusal shows the server's reason, or says the run did not take the action, and the next action clears it: AssertionError: Expected values to be strictly deep-equal:",
+       "a stale reply, to no action or to another, changes nothing: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -562,10 +864,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/shell: ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each",
      "exit": 1,
-     "s": 3.8,
-     "evidence": [
-      "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (244.631716ms) | ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (152.693512ms)"
-     ],
+     "s": 2.6,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/shell: ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (199.556227ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+       "TestLiveComponents/shell: ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (199.556227ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (107.092521ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (102.444572ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (244.350539ms)"
+      ]
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -589,10 +900,15 @@
      "why": "it failed on Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError Expected values to be strictly deep-equal:",
-      "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError Expected values to be strictly deep-equal:"
-     ]
+     "evidence": {
+      "matched": [
+       "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError: Expected values to be strictly deep-equal:",
+       "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -600,10 +916,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/shell: Stop… asked again while the kill was sent",
      "exit": 1,
-     "s": 4.2,
-     "evidence": [
-      "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Stop… asked again while the kill was sent | ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (332.741977ms) | ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (175.325835ms)"
-     ],
+     "s": 2.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Stop… asked again while the kill was sent"
+      ],
+      "failures": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Stop… asked again while the kill was sent",
+       "TestLiveComponents/shell: ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (271.774088ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (98.089458ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (91.843784ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (249.105615ms)"
+      ]
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -627,11 +952,16 @@
      "why": "it failed on Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "Stop… asks first: Keep running, Esc and the scrim post nothing, and the focus goes back to Stop…: AssertionError Expected values to be strictly deep-equal:",
-      "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError Expected values to be strictly deep-equal:",
-      "the controls show while the run goes and the server offers them, and the modal closes quietly when they leave: AssertionError the run ended while it asked"
-     ]
+     "evidence": {
+      "matched": [
+       "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Stop… asks first: Keep running, Esc and the scrim post nothing, and the focus goes back to Stop…: AssertionError: Expected values to be strictly deep-equal:",
+       "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError: Expected values to be strictly deep-equal:",
+       "the controls show while the run goes and the server offers them, and the modal closes quietly when they leave: AssertionError: the run ended while it asked"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -639,8 +969,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 3.9,
-     "evidence": [],
+     "s": 2.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -664,9 +997,14 @@
      "why": "it failed on a stale reply, to no action or to another, changes nothing",
      "exit": 1,
      "s": 0.1,
-     "evidence": [
-      "a stale reply, to no action or to another, changes nothing: AssertionError Expected values to be strictly deep-equal:"
-     ]
+     "evidence": {
+      "matched": [
+       "a stale reply, to no action or to another, changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a stale reply, to no action or to another, changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -674,8 +1012,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.1,
-     "evidence": [],
+     "s": 2.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -698,10 +1039,15 @@
      "outcome": "caught",
      "why": "it failed on a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window",
      "exit": 1,
-     "s": 0.2,
-     "evidence": [
-      "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:"
-     ]
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -709,10 +1055,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveStateViewTruncatedHistory: after the window moved merged says {\"missing\":3,\"changes\":12}",
      "exit": 1,
-     "s": 10.0,
-     "evidence": [
-      "TestLiveStateViewTruncatedHistory: Error: after the window moved merged says {\"missing\":3,\"changes\":12} | ✖ the scenario at 1440 (6216.637012ms) | ℹ tests 1"
-     ],
+     "s": 7.7,
+     "evidence": {
+      "matched": [
+       "TestLiveStateViewTruncatedHistory: Error: after the window moved merged says {\"missing\":3,\"changes\":12}"
+      ],
+      "failures": [
+       "TestLiveStateViewTruncatedHistory: Error: after the window moved merged says {\"missing\":3,\"changes\":12}",
+       "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (4561.398546ms)",
+       "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+       "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+       "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+      ]
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -735,12 +1090,17 @@
      "outcome": "caught",
      "why": "it failed on a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window",
      "exit": 1,
-     "s": 0.3,
-     "evidence": [
-      "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly deep-equal:",
-      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
-      "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
-     ]
+     "s": 0.2,
+     "evidence": {
+      "matched": [
+       "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly deep-equal:",
+       "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: Expected values to be strictly deep-equal:",
+       "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -748,10 +1108,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveStateViewTruncatedHistory: the history of open_tickets lacks 0",
      "exit": 1,
-     "s": 6.8,
-     "evidence": [
-      "TestLiveStateViewTruncatedHistory: Error: the history of open_tickets lacks 0 | ✖ the scenario at 1440 (2899.507275ms) | ℹ tests 1"
-     ],
+     "s": 5.2,
+     "evidence": {
+      "matched": [
+       "TestLiveStateViewTruncatedHistory: Error: the history of open_tickets lacks 0"
+      ],
+      "failures": [
+       "TestLiveStateViewTruncatedHistory: Error: the history of open_tickets lacks 0",
+       "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2075.254284ms)",
+       "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+       "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+       "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+      ]
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -774,10 +1143,15 @@
      "outcome": "caught",
      "why": "it failed on a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window",
      "exit": 1,
-     "s": 0.4,
-     "evidence": [
-      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError the reads asked for meanwhile share one"
-     ]
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: the reads asked for meanwhile share one"
+      ],
+      "failures": [
+       "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: the reads asked for meanwhile share one"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -785,8 +1159,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 7.9,
-     "evidence": [],
+     "s": 5.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -809,10 +1186,15 @@
      "outcome": "caught",
      "why": "it failed on a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window",
      "exit": 1,
-     "s": 0.4,
-     "evidence": [
-      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError the reads asked for meanwhile share one"
-     ]
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: the reads asked for meanwhile share one"
+      ],
+      "failures": [
+       "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: the reads asked for meanwhile share one"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -820,8 +1202,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 7.6,
-     "evidence": [],
+     "s": 5.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -844,10 +1229,15 @@
      "outcome": "caught",
      "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
      "exit": 1,
-     "s": 0.4,
-     "evidence": [
-      "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
-     ]
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "the changes that share a tick are all counted, and those after the view are not: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -855,10 +1245,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
      "exit": 1,
-     "s": 7.1,
-     "evidence": [
-      "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3356.019537ms) | ℹ tests 1"
-     ],
+     "s": 5.5,
+     "evidence": {
+      "matched": [
+       "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}"
+      ],
+      "failures": [
+       "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
+       "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2396.753625ms)",
+       "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+       "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+       "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+      ]
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -881,11 +1280,16 @@
      "outcome": "caught",
      "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
      "exit": 1,
-     "s": 0.4,
-     "evidence": [
-      "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError around=s4&limit=3",
-      "records that share a tick keep their order, and a repeated id is the first: AssertionError Expected values to be strictly deep-equal:"
-     ]
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: around=s4&limit=3"
+      ],
+      "failures": [
+       "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: around=s4&limit=3",
+       "records that share a tick keep their order, and a repeated id is the first: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -893,10 +1297,19 @@
      "outcome": "caught",
      "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake finds",
      "exit": 1,
-     "s": 1.1,
-     "evidence": [
-      "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:241: around=eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjIuMDAzMzM4NjU1WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=5: the fake finds [13 14 15 16 17], the server [14 15 16 17 18] | fakesearch_test.go:253: around=eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjIuMDAzMzM4NjU1WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=5: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjIuMDAzMzIwMDRaIiw"
-     ],
+     "s": 0.8,
+     "evidence": {
+      "matched": [
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:241: around=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=5: the fake finds [13 14 15 16 17], the server [14 15 16 17 18]"
+      ],
+      "failures": [
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:241: around=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=5: the fake finds [13 14 15 16 17], the server [14 15 16 17 18]",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: around=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=5: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTM4MDA4WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTI3MzI4WiIsInNlcSI6MTQsInN0ZXAiOiJkZXBsb3kvcHVzaCJ9\"",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: around=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=5: the fake's after is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTg0OTk2WiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTc1MjA4WiIsInNlcSI6MTgsInN0ZXAiOiJyZWdpb25bMF0ifQ\"",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:241: around=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=1: the fake finds [15], the server [16]",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: around=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=1: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTYyMzIzWiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjMuMjE4MTQ5NjRaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ\""
+      ]
+     },
      "package": "./internal/front/web/"
     }
    ],
@@ -915,13 +1328,18 @@
      "outcome": "caught",
      "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
      "exit": 1,
-     "s": 0.3,
-     "evidence": [
-      "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
-      "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
-      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
-      "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
-     ]
+     "s": 0.2,
+     "evidence": {
+      "matched": [
+       "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before"
+      ],
+      "failures": [
+       "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError: limit=3 before",
+       "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError: Expected values to be strictly equal:",
+       "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError: Expected values to be strictly deep-equal:",
+       "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -929,10 +1347,19 @@
      "outcome": "caught",
      "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
      "exit": 1,
-     "s": 1.1,
-     "evidence": [
-      "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjMuNDY0NzU3OTdaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjMuNDY0NTY0NjA3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjMuNDY0NjIwNjQyWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is "
-     ],
+     "s": 0.7,
+     "evidence": {
+      "matched": [
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mzg0MTNaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MjMxMjQzWiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+      ],
+      "failures": [
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mzg0MTNaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MjMxMjQzWiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mjc4MDMxWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MjY0ODk2WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MjMyODM2WiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mzg5OTYxWiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mzg4NDg4WiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mzg1NjAyWiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MDAyOTg1WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MTU2NzgzWiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MTMxMTA1WiIsInNlcSI6Miwic3RlcCI6InBsYW4ifQ\"",
+       "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mjc4MDMxWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3MzEzMTM3WiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6MjQuMTM3Mjg4NjQxWiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+      ]
+     },
      "package": "./internal/front/web/"
     },
     {
@@ -941,10 +1368,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
      "exit": 1,
-     "s": 5.2,
-     "evidence": [
-      "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1664.900312ms) | ℹ tests 1"
-     ],
+     "s": 4.3,
+     "evidence": {
+      "matched": [
+       "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}"
+      ],
+      "failures": [
+       "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+       "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1377.7056ms)",
+       "TestLiveStateViewTruncatedHistory: ℹ tests 1",
+       "TestLiveStateViewTruncatedHistory: ℹ suites 0",
+       "TestLiveStateViewTruncatedHistory: ℹ pass 0"
+      ]
+     },
      "package": "./internal/front/render/"
     }
    ],
@@ -963,10 +1399,15 @@
      "outcome": "caught",
      "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
      "exit": 1,
-     "s": 0.4,
-     "evidence": [
-      "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
-     ]
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
     },
     {
      "kind": "old",
@@ -974,8 +1415,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.1,
-     "evidence": [],
+     "s": 0.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/web/"
     },
     {
@@ -984,8 +1428,11 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 7.2,
-     "evidence": [],
+     "s": 5.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
      "package": "./internal/front/render/"
     }
    ],

@@ -33,10 +33,35 @@ gives the results.
         user and system CPU of its Node runs from the sample's trace, and
         what each pair saved.
 
+    web_faults.py parts OUT ROUNDS
+        Times, ROUNDS times each on CPUs 2 and 3 with GOMAXPROCS=2, the
+        tests of check web's run 1 the samples cannot split from it: the 18
+        fault checks and the lint of the pages' TypeScript, each in render's
+        test binary alone, and the binary with no test. Writes OUT.
+
+    web_faults.py budget OUT PARTS SAMPLE...
+        Writes OUT: what of each sample folder of web_baseline.py or
+        ts_toolchain.py the budget needs, PARTS, and each sample's CPU
+        split so its rows add up to its total, each process once: each
+        step of the check, and within it the tsc calls, the traced Node
+        runs, the parts measured apart and the rest. Prints the tables.
+
+    web_faults.py budget-table OUT
+        Computes the budget again from what OUT holds, fails when it is not
+        the one OUT records, and prints the tables.
+
+A run's tree records the revision, the changes to it and the Git tree id
+of looprail/ and nix/dev/ as the run found them, so the commit that holds
+the same content can be named. Each test's whole output goes to
+.tmp/web-faults/<OUT's name>.logs/, which Git ignores; OUT keeps the lines
+that matched the assertion named, and each failing test's first lines.
+
 A test's outcome is one of:
 
 - caught: it failed on each assertion the fault names for it, and on no
-  build, syntax, panic, timeout or stale script.
+  build, syntax, panic, timeout or stale script. Each failure is an
+  AssertionError, or a plain Error with the message the fault names, as
+  asserted says.
 - survived: it passed with the fault, as it did without it.
 - invalid: the run cannot say. It failed without the fault, the fault's
   text is not in its source once, it ran no test, or it failed on another
@@ -58,6 +83,7 @@ import json
 import os
 import re
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -92,8 +118,10 @@ GENERATED = [
     (MODULE / "sitegen" / "build", "ts_gen.go"),
 ]
 TIMEOUT_S = 600
+# EVIDENCE is how many lines of each failing test the evidence keeps, whole.
+EVIDENCE = 5
 # LOGS, when set, is the folder each test's whole output is written to,
-# as <fault or control>-<n>.txt.
+# as <fault or control>-<n>.txt: logs(OUT), under .tmp/.
 LOGS: Path | None = None
 OUTCOMES = ("caught", "survived", "invalid", "error", "not run")
 MARK = {
@@ -104,11 +132,17 @@ MARK = {
     "not run": "not run",
 }
 
-# ASSERTS are the errors a test fails on when it asserts: node:assert's,
-# and the Error the check scripts' helpers throw, as want and $ do. Any
-# other, such as a TypeError or a ReferenceError, or none, as a timeout,
-# is an error of the test, not a catch.
-ASSERTS = ("AssertionError", "Error")
+
+# A failure is an assertion when the test threw node:assert's
+# AssertionError, or a plain Error whose message is the assertion the fault
+# names: the check scripts' helpers, as want and $, assert by throwing one.
+# Any other error, a plain Error the fault does not name, or none, as a
+# timeout, is no catch. render's faults_test.go reads Node's output by the
+# same rule (caught).
+def asserted(f: dict[str, str], named: Callable[[str], bool]) -> bool:
+    return f["error"] == "AssertionError" or (f["error"] == "Error" and named(f["message"]))
+
+
 # What a Go test prints when the failure is not of its assertions.
 GO_ERRORS = [
     (
@@ -165,13 +199,17 @@ def threw(f: dict[str, str]) -> str:
 
 def judge_node(
     exit: int | None, out: str, want: list[dict[str, str]]
-) -> tuple[str, str, list[str]]:
+) -> tuple[str, str, dict[str, list[str]]]:
     """The outcome of a Node run of the tests a fault names: its exit, None
     when it timed out, what it printed, and the failures want of it, each a
     test and its assertion's message. It returns the outcome, why, and the
-    evidence: each failure, as its test, error and message."""
+    evidence: each failure, as its test, error and message, and the
+    failures that matched want."""
     fails = node_failures(out)
-    evidence = [f"{f['test']}: {f['error'] or 'no error'} {f['message']}".strip() for f in fails]
+    evidence: dict[str, list[str]] = {
+        "matched": [],
+        "failures": [f"{f['test']}: {f['error'] or 'no error'}: {f['message']}" for f in fails],
+    }
     if exit is None:
         return "error", "timed out", evidence
     if exit == 0:
@@ -180,19 +218,24 @@ def judge_node(
         return "survived", "it passed", evidence
     if not fails:
         return "error", "it failed with no failing test: " + first_line(out), evidence
-    other = [f for f in fails if f["error"] not in ASSERTS]
+
+    def named(message: str) -> bool:
+        return any(message.startswith(w["message"]) for w in want)
+
+    other = [f for f in fails if not asserted(f, named)]
     if other:
-        f = other[0]
         return (
             "error",
-            f"{f['test']} failed on {f['error'] or f['message'] or 'no error'}, not an assertion",
+            f"{other[0]['test']} failed on {threw(other[0])}, not an assertion",
             evidence,
         )
     if not want:
         return "invalid", "it failed, but the fault names no assertion for it", evidence
     for w in want:
-        if not any(f["test"] == w["test"] and f["message"].startswith(w["message"]) for f in fails):
+        hit = [f for f in fails if f["test"] == w["test"] and f["message"].startswith(w["message"])]
+        if not hit:
             return "invalid", f"it failed, but not on {w['test']!r}: {w['message']!r}", evidence
+        evidence["matched"].append(f"{hit[0]['test']}: {hit[0]['error']}: {hit[0]['message']}")
     return "caught", "it failed on " + "; ".join(w["test"] for w in want), evidence
 
 
@@ -242,17 +285,24 @@ def go_text(out: str) -> str:
 
 def judge_go(
     exit: int | None, out: str, run: str, want: list[dict[str, str]]
-) -> tuple[str, str, list[str]]:
+) -> tuple[str, str, dict[str, list[str]]]:
     """The outcome of a go test -json run of the pattern run: its exit,
     None when it timed out, what it printed, and the failures want of it,
     each a test, or a test whose subtests it names, and a line one of
     them prints on the assertion. A Node suite the test runs fails as
-    judge_node says: on an assertion, or on an error."""
+    judge_node says: on an assertion, or on an error. The evidence is the
+    first lines each failing test printed, whole, and the lines that
+    matched want."""
     tests = go_tests(out)
     text = go_text(out)
     failed = sorted(n for n, t in tests.items() if t["action"] == "fail")
     leaves = [n for n in failed if not any(o.startswith(n + "/") for o in failed)]
-    evidence = [f"{n}: " + " | ".join(said(tests[n]["output"])[:3])[:400] for n in leaves]
+    evidence: dict[str, list[str]] = {
+        "matched": [],
+        "failures": [
+            f"{n}: {line}" for n in leaves for line in said(tests[n]["output"])[:EVIDENCE]
+        ],
+    }
     if exit is None:
         return "error", "timed out", evidence
     if exit != 0:
@@ -260,12 +310,15 @@ def judge_go(
             m = pattern.search(text)
             if m:
                 return "error", f"{kind}: " + line_at(text, m.start()), evidence
-        other = [f for f in node_failures(text) if f["error"] not in ASSERTS]
+
+        def named(message: str) -> bool:
+            return any(w["line"] in message for w in want)
+
+        other = [f for f in node_failures(text) if not asserted(f, named)]
         if other:
-            f = other[0]
             return (
                 "error",
-                f"{f['test']} failed on {threw(f)}, not an assertion",
+                f"{other[0]['test']} failed on {threw(other[0])}, not an assertion",
                 evidence,
             )
     ran = [n for n, t in tests.items() if t["action"] in ("pass", "fail")]
@@ -282,8 +335,10 @@ def judge_go(
         return "invalid", "it failed, but the fault names no assertion for it", evidence
     for w in want:
         under = [n for n in failed if n == w["test"] or n.startswith(w["test"] + "/")]
-        if not any(w["line"] in x for n in under for x in tests[n]["output"]):
+        hit = [(n, x.strip()) for n in under for x in tests[n]["output"] if w["line"] in x]
+        if not hit:
             return "invalid", f"it failed, but not on {w['test']} printing {w['line']!r}", evidence
+        evidence["matched"].append(f"{hit[0][0]}: {hit[0][1]}")
     return (
         "caught",
         "it failed on " + "; ".join(f"{w['test']}: {w['line']}" for w in want),
@@ -395,7 +450,7 @@ def checks(f: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def judge(c: dict[str, Any], exit: int | None, out: str) -> tuple[str, str, list[str]]:
+def judge(c: dict[str, Any], exit: int | None, out: str) -> tuple[str, str, dict[str, list[str]]]:
     if c["kind"] == "node":
         return judge_node(exit, out, c["fails"])
     return judge_go(exit, out, c["test"], c["fails"])
@@ -441,19 +496,31 @@ def restore(snap: dict[Path, bytes]) -> list[str]:
     return changed
 
 
+# SOURCES are the folders whose content a run's outcomes rest on: the
+# pages, the tests, the faults and this script. tree records the Git tree id
+# of each as the run found it, committed or not, so the commit that holds
+# the same content can be found: `git rev-parse <commit>:looprail`.
+SOURCES = ("looprail", "nix/dev")
+
+
 def tree() -> dict[str, Any]:
-    def git(*args: str) -> str:
+    def git(*args: str, env: dict[str, str] | None = None) -> str:
         return subprocess.run(
-            ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False
+            ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False, env=env
         ).stdout
 
-    status = [
-        line[3:] for line in git("status", "--porcelain", "--untracked-files=no").splitlines()
-    ]
+    status = [line[3:] for line in git("status", "--porcelain").splitlines()]
+    with tempfile.TemporaryDirectory() as d:
+        # A copy of the index, so the real one is left as it is.
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
+        git("read-tree", "HEAD", env=env)
+        git("add", "-A", env=env)
+        trees = {f: git("write-tree", f"--prefix={f}/", env=env).strip() for f in SOURCES}
     return {
         "revision": git("rev-parse", "HEAD").strip(),
         "dirty": bool(status),
         "changed": status,
+        "trees": trees,
         "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "loadavg": Path("/proc/loadavg").read_text().strip()
         if Path("/proc/loadavg").exists()
@@ -462,6 +529,12 @@ def tree() -> dict[str, Any]:
             ["node", "--version"], capture_output=True, text=True, check=False
         ).stdout.strip(),
     }
+
+
+def logs(out: Path) -> Path:
+    """Where a run writing out keeps each test's whole output: under .tmp/,
+    which Git ignores, wherever out is."""
+    return ROOT / ".tmp" / "web-faults" / f"{out.stem}.logs"
 
 
 def build_all() -> None:
@@ -525,7 +598,7 @@ def skipped(f: dict[str, Any], why: str) -> dict[str, Any]:
     return {
         **head(f),
         "applied": False,
-        "tests": [row(c, "not run", why, None, 0.0, []) for c in checks(f)],
+        "tests": [row(c, "not run", why, None, 0.0, None) for c in checks(f)],
     }
 
 
@@ -534,7 +607,12 @@ def head(f: dict[str, Any]) -> dict[str, Any]:
 
 
 def row(
-    c: dict[str, Any], outcome: str, why: str, exit: int | None, s: float, evidence: list[str]
+    c: dict[str, Any],
+    outcome: str,
+    why: str,
+    exit: int | None,
+    s: float,
+    evidence: dict[str, list[str]] | None,
 ) -> dict[str, Any]:
     r = {
         "kind": c["kind"],
@@ -543,7 +621,7 @@ def row(
         "why": why,
         "exit": exit,
         "s": s,
-        "evidence": evidence,
+        "evidence": evidence or {"matched": [], "failures": []},
     }
     if "package" in c:
         r["package"] = c["package"]
@@ -564,7 +642,7 @@ def one(
     r: dict[str, Any] = {**head(f), "applied": False, "tests": []}
     if text.count(f["find"]) != 1:
         why = f"{f['find']!r} is not in {f['file']} once"
-        r["tests"] = [row(c, "invalid", why, None, 0.0, []) for c in checks(f)]
+        r["tests"] = [row(c, "invalid", why, None, 0.0, None) for c in checks(f)]
         return r
     pkg = page(f["file"])
     try:
@@ -575,13 +653,13 @@ def one(
             if not ok:
                 why = f"go generate {pkg} failed with the fault: " + first_line(out)
                 r["generate"] = "error"
-                r["tests"] = [row(c, "not run", why, None, 0.0, []) for c in checks(f)]
+                r["tests"] = [row(c, "not run", why, None, 0.0, None) for c in checks(f)]
                 return r
         for c in checks(f):
             ctl = control[key(c)]
             if not ctl["passed"]:
                 r["tests"].append(
-                    row(c, "invalid", "it fails with no fault: " + ctl["why"], None, 0.0, [])
+                    row(c, "invalid", "it fails with no fault: " + ctl["why"], None, 0.0, None)
                 )
                 continue
             code, out, s = run_check(c, f)
@@ -609,7 +687,7 @@ def load(ids: list[str]) -> list[dict[str, Any]]:
 
 def run(out: Path, ids: list[str]) -> int:
     global LOGS
-    LOGS = out.with_suffix(".logs")
+    LOGS = logs(out)
     faults = load(ids)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -672,7 +750,7 @@ def same(runs: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 def order(out: Path, ids: list[str]) -> int:
     global LOGS
-    LOGS = out.with_suffix(".logs")
+    LOGS = logs(out)
     faults = load(ids)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -812,6 +890,303 @@ def history_table(h: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
+# The check's budget on two CPUs.
+
+# PARTS are the tests of run 1, render's -skip ^TestLive[A-O], whose CPU
+# the samples cannot split from their run: they start no traced Node run.
+# parts runs each in render's test binary alone, and the binary with no
+# test, whose cost each includes.
+PARTS = {
+    "binary alone": "^$",
+    "fault checks": "^TestTheNodeTestsRejectTheirFaults$",
+    "lint": "^TestPageScriptsLint(CatchesEachRule)?$",
+}
+CPUS = "2,3"
+
+
+def parts(out: Path, rounds: int) -> int:
+    """Times PARTS in render's test binary, rounds times each, on CPUS with
+    GOMAXPROCS=2 and CI=true, as the pinned-2cpu profile runs the check."""
+    work = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()) / "web-faults-parts"
+    work.mkdir(parents=True, exist_ok=True)
+    binary = work / "render.test"
+    code, text, _ = execute(["go", "test", "-c", "-o", str(binary), "./internal/front/render"])
+    if code != 0:
+        raise SystemExit("go test -c ./internal/front/render:\n" + text)
+    env = {**os.environ, "GOMAXPROCS": "2", "CI": "true"}
+    result: dict[str, Any] = {"tree": tree(), "cpus": CPUS, "rounds": rounds, "parts": {}}
+    for _ in range(rounds):
+        for name, pattern in PARTS.items():
+            cmd = ["taskset", "-c", CPUS, str(binary), "-test.count=1", "-test.run", pattern]
+            began = time.perf_counter()
+            child = subprocess.Popen(
+                cmd,
+                cwd=FRONT / "render",
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _, status, usage = os.wait4(child.pid, 0)
+            p = result["parts"].setdefault(name, {"cpu_s": [], "wall_s": [], "exit": []})
+            p["cpu_s"].append(round(usage.ru_utime + usage.ru_stime, 3))
+            p["wall_s"].append(round(time.perf_counter() - began, 3))
+            p["exit"].append(os.waitstatus_to_exitcode(status))
+    write(out, result)
+    print(json.dumps(result["parts"]))
+    return 0
+
+
+def sample_of(d: Path) -> dict[str, Any]:
+    """What budget keeps of a sample folder of web_baseline.py or
+    ts_toolchain.py: its tree and load, its total, each go call, each Node
+    run of the trace and each tsc call, with their starts from the
+    sample's."""
+    r = json.loads((d / "sample.json").read_text())
+    env = json.loads((d / "environment.json").read_text())
+    m = r["measure"]
+    calls = (
+        [json.loads(line) for line in (d / "tsc.jsonl").read_text().splitlines() if line]
+        if (d / "tsc.jsonl").exists()
+        else []
+    )
+    return {
+        "id": r["id"],
+        "profile": r["profile"],
+        "cache": r["cache"],
+        "tree": {k: env.get(k) for k in ("revision", "dirty", "time", "loadavg")},
+        "exit": r["exit"],
+        "retried": r["retried"],
+        "wall_ms": round(m["wall_ms"], 1),
+        "cpu_ms": round(m["cpu_usage_ms"], 1),
+        "memory_peak_kib": m["memory_peak_kib"],
+        "browser": {k: r["browser"][k] for k in ("launches", "tabs", "navigations", "node_runs")},
+        "steps": [
+            {
+                k: round(g[k], 3) if isinstance(g[k], float) else g[k]
+                for k in ("args", "start_s", "end_s", "wall_ms", "cpu_ms")
+            }
+            for g in r["go_calls"]
+        ],
+        "node": [
+            {
+                "test": e["test"],
+                "binary": e["binary"],
+                "start_s": e["start"],
+                "cpu_ms": round(e["user_ms"] + e["sys_ms"], 1),
+            }
+            for e in r["trace"]
+            if e["kind"] == "node"
+        ],
+        "tsc": [
+            {
+                "args": c["args"][:3],
+                "start_s": round(c["start"] - m["start"], 3),
+                "cpu_ms": c["cpu_ms"],
+            }
+            for c in calls
+        ],
+    }
+
+
+# The page projects go generate builds, by the last two parts of the folder
+# its tsc call names, as ts_toolchain.py's PAGES.
+PAGE_TAILS = {
+    ("ts", "linemap"),
+    ("ts", "mcpapp"),
+    ("ts", "expert"),
+    ("ts", "simple"),
+    ("site", "ts"),
+}
+
+
+def page_build(args: list[str]) -> bool:
+    """Whether a tsc call is go generate's build of a page: -p and the page's
+    folder, relative, and nothing else, as ts_toolchain.py's generated."""
+    if len(args) != 2 or args[0] != "-p" or args[1].startswith(("<", "/")):
+        return False
+    return tuple(Path(args[1]).parts[-2:]) in PAGE_TAILS
+
+
+def step_name(args: str) -> str:
+    return re.sub(r"^test -count=1 -timeout=\S+ ", "", args)
+
+
+def budget_of(samples: list[dict[str, Any]], measured: dict[str, Any]) -> dict[str, Any]:
+    """Each sample's CPU split so the parts add up to its total: each step,
+    the go calls the check makes one after another, and within each the
+    tsc calls and the traced Node runs that started in it, and what is left,
+    the Go test binaries, Chromium, the site's build and every process the
+    trace does not see. Run 1's fault checks and lint, measured apart in
+    parts, are taken from what is left of it, net of the binary alone."""
+
+    def median(name: str) -> float:
+        return statistics.median(measured["parts"][name]["cpu_s"])
+
+    apart = {n: round(median(n) - median("binary alone"), 2) for n in ("fault checks", "lint")}
+    out = []
+    for smp in samples:
+        # Which step each tsc call and Node run belongs to. go generate's
+        # call ends after the next step starts, so a page build goes to it
+        # by its arguments, and anything else to the test step it started in.
+        def step_of(x: dict[str, Any], generation: bool = False) -> int | None:
+            for i, g in enumerate(smp["steps"]):
+                if (
+                    g["args"].startswith("generate") == generation
+                    and g["start_s"] <= x["start_s"] <= g["end_s"]
+                ):
+                    return i
+            return None
+
+        tsc_in: dict[int | None, float] = {}
+        for x in smp["tsc"]:
+            k = step_of(x, page_build(x["args"]))
+            tsc_in[k] = tsc_in.get(k, 0.0) + x["cpu_ms"] / 1e3
+        node_in: dict[int | None, float] = {}
+        for x in smp["node"]:
+            k = step_of(x)
+            node_in[k] = node_in.get(k, 0.0) + x["cpu_ms"] / 1e3
+        steps = []
+        for i, g in enumerate(smp["steps"]):
+            tsc, node = tsc_in.get(i, 0.0), node_in.get(i, 0.0)
+            cpu = g["cpu_ms"] / 1e3
+            parts_in = apart if "-skip ^TestLive[A-O]" in g["args"] else {}
+            steps.append(
+                {
+                    "step": step_name(g["args"]),
+                    "wall_s": round(g["wall_ms"] / 1e3, 2),
+                    "cpu_s": round(cpu, 2),
+                    "tsc_cpu_s": round(tsc, 2),
+                    "node_cpu_s": round(node, 2),
+                    **{f"{k}_cpu_s": v for k, v in parts_in.items()},
+                    "rest_cpu_s": round(cpu - tsc - node - sum(parts_in.values()), 2),
+                }
+            )
+        unplaced = round(tsc_in.get(None, 0.0) + node_in.get(None, 0.0), 2)
+        total = smp["cpu_ms"] / 1e3
+        out.append(
+            {
+                "id": smp["id"],
+                "wall_s": round(smp["wall_ms"] / 1e3, 2),
+                "cpu_s": round(total, 2),
+                "steps": steps,
+                "wrapping_cpu_s": round(total - sum(float(x["cpu_s"]) for x in steps), 2),
+                "steps_wall_s": round(sum(float(x["wall_s"]) for x in steps), 2),
+                # tsc and Node CPU that started in no step, so in the wrapping.
+                "unplaced_cpu_s": unplaced,
+            }
+        )
+    return {"apart": apart, "samples": out}
+
+
+def budget(dest: Path, measured_path: Path, dirs: list[Path]) -> int:
+    samples = [sample_of(d) for d in dirs]
+    measured = json.loads(measured_path.read_text())
+    write(dest, {"parts": measured, "samples": samples, "budget": budget_of(samples, measured)})
+    print(budget_table(json.loads(dest.read_text())))
+    return 0
+
+
+def budget_table(data: dict[str, Any]) -> str:
+    """The budget of the sample of median CPU, whose rows add up to its
+    total, with each row's range over every sample. It computes the budget
+    again from the samples data holds, and fails when that differs from
+    the one data records."""
+    b = budget_of(data["samples"], data["parts"])
+    if b != data["budget"]:
+        raise SystemExit("the budget computed from the samples is not the one recorded")
+    ss = sorted(b["samples"], key=lambda x: x["cpu_s"])
+    mid = ss[len(ss) // 2]
+
+    def span(values: list[float]) -> str:
+        return f"{min(values):.2f} to {max(values):.2f}"
+
+    def line(*cells: str) -> str:
+        return "| " + " | ".join(cells) + " |"
+
+    rows = [
+        f"Sample `{mid['id']}`, the median of {len(ss)} by CPU; the ranges are over all {len(ss)}.",
+        "",
+        line(
+            "Step, in order",
+            "Wall s",
+            "CPU s",
+            "tsc CPU s",
+            "Traced Node CPU s",
+            "Measured apart CPU s",
+            "The rest CPU s",
+            "CPU s, range",
+        ),
+        line(*["---"] * 8),
+    ]
+    for i, st in enumerate(mid["steps"]):
+        apart = (
+            "; ".join(
+                f"{k.removesuffix('_cpu_s')} {v:.2f}"
+                for k, v in st.items()
+                if k.endswith("_cpu_s") and k.removesuffix("_cpu_s") in b["apart"]
+            )
+            or "–"
+        )
+        rows.append(
+            line(
+                f"`{st['step']}`",
+                f"{st['wall_s']:.2f}",
+                f"{st['cpu_s']:.2f}",
+                f"{st['tsc_cpu_s']:.2f}",
+                f"{st['node_cpu_s']:.2f}",
+                apart,
+                f"{st['rest_cpu_s']:.2f}",
+                span([x["steps"][i]["cpu_s"] for x in ss]),
+            )
+        )
+    wrap = span([x["wrapping_cpu_s"] for x in ss])
+    rows.append(
+        line(
+            "The shell and the check's wrapping",
+            f"{mid['wall_s'] - mid['steps_wall_s']:.2f}",
+            f"{mid['wrapping_cpu_s']:.2f}",
+            *[""] * 4,
+            wrap,
+        )
+    )
+    total = span([x["cpu_s"] for x in ss])
+    rows.append(
+        line(
+            "**The whole check**",
+            f"**{mid['wall_s']:.2f}**",
+            f"**{mid['cpu_s']:.2f}**",
+            *[""] * 4,
+            total,
+        )
+    )
+    rows += ["", "| The same CPU by kind | CPU s | CPU s, range |", "| --- | --- | --- |"]
+    for name, value in kinds(mid).items():
+        rows.append(f"| {name} | {value:.2f} | {span([kinds(x)[name] for x in ss])} |")
+    return "\n".join(rows)
+
+
+def kinds(b: dict[str, Any]) -> dict[str, float]:
+    """A sample's budget by the kind of work, each process once: the rows add
+    up to its total."""
+    gen = b["steps"][0]
+    tests = b["steps"][1:]
+    out = {
+        "tsc: go generate's page builds": gen["tsc_cpu_s"],
+        "tsc: the tests' strict checks and suite builds": sum(x["tsc_cpu_s"] for x in tests),
+        "go generate's go, the stamp and the packs": gen["rest_cpu_s"],
+        "Node: the traced component and journey runs": sum(x["node_cpu_s"] for x in b["steps"]),
+        "Node: the 18 fault checks, measured apart": sum(
+            x.get("fault checks_cpu_s", 0.0) for x in tests
+        ),
+        "Biome's lint and its rules, measured apart": sum(x.get("lint_cpu_s", 0.0) for x in tests),
+        "The rest of the test steps: Go test binaries, Chromium, the site's build": sum(
+            x["rest_cpu_s"] for x in tests
+        ),
+        "The shell and the check's wrapping": b["wrapping_cpu_s"],
+    }
+    return {k: round(v, 2) for k, v in out.items()}
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -823,6 +1198,13 @@ def main(argv: list[str]) -> int:
         return order(Path(rest[0]).resolve(), rest[1:])
     if cmd == "table" and rest:
         print(tables([json.loads(Path(p).read_text()) for p in rest]))
+        return 0
+    if cmd == "parts" and len(rest) == 2:
+        return parts(Path(rest[0]).resolve(), int(rest[1]))
+    if cmd == "budget" and len(rest) > 2:
+        return budget(Path(rest[0]).resolve(), Path(rest[1]), [Path(p) for p in rest[2:]])
+    if cmd == "budget-table" and rest:
+        print(budget_table(json.loads(Path(rest[0]).read_text())))
         return 0
     if cmd == "history":
         h = history([Path(p) for p in rest])

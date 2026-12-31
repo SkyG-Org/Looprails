@@ -93,7 +93,7 @@
         "fails": [
           {
             "test": "TestEachRowIsDrawn/P8",
-            "line": "threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]"
+            "line": "Escape on the full card writes"
           }
         ]
       }

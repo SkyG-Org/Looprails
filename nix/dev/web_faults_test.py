@@ -64,9 +64,23 @@ class NodeOutcomeTest(unittest.TestCase):
         out = spec(block("End stops", "AssertionError [ERR_ASSERTION]: outputs ArrowRight"))
         self.assertEqual(self.outcome(1, out)[0], "caught")
 
-    def test_a_check_scripts_error_is_an_assertion_too(self) -> None:
+    def test_a_check_scripts_error_is_an_assertion_when_the_fault_names_it(self) -> None:
         out = spec(block("End stops", 'Error: outputs ArrowRight is "inputs"'))
         self.assertEqual(self.outcome(1, out)[0], "caught")
+        out = spec(
+            block("End stops", "AssertionError [ERR_ASSERTION]: outputs ArrowRight"),
+            block("Home stops", "Error: Cannot find module './nav.js'"),
+        )
+        self.assertEqual(
+            self.outcome(1, out), ("error", "Home stops failed on Error, not an assertion")
+        )
+
+    def test_the_evidence_is_whole_and_holds_what_matched(self) -> None:
+        message = "outputs ArrowRight " + "x" * 500
+        out = spec(block("End stops", "AssertionError [ERR_ASSERTION]: " + message))
+        _, _, evidence = faults.judge_node(1, out, NODE_WANT)
+        self.assertEqual(evidence["matched"], ["End stops: AssertionError: " + message])
+        self.assertEqual(evidence["failures"], evidence["matched"])
 
     def test_a_pass_survives(self) -> None:
         self.assertEqual(self.outcome(0, spec()), ("survived", "it passed"))
@@ -158,6 +172,25 @@ class GoOutcomeTest(unittest.TestCase):
         build = "# github.com/x/linemap\n./page.go:3:1: syntax error\nFAIL\tx [build failed]\n"
         self.assertEqual(self.outcome(1, build)[1].split(":")[0], "build")
         self.assertEqual(self.outcome(None, "")[0], "error")
+
+    def test_a_node_suite_failing_on_a_checks_assertion_is_a_catch(self) -> None:
+        out = events(
+            "TestWalk",
+            "fail",
+            "map_test.go:322: node --test walk.component.ts: exit status 1",
+            "    ✖ failing tests:",
+            "    test at walk.component.ts:173:5",
+            "    ✖ lines.toml at 390 (4.1ms)",
+            '      Error: the focus after End is "inputs", want "outputs"',
+        )
+        self.assertEqual(self.outcome(1, out)[0], "caught")
+        o, _, evidence = faults.judge_go(1, out, "^TestWalk$", GO_WANT)
+        self.assertEqual(
+            evidence["matched"],
+            ['TestWalk: Error: the focus after End is "inputs", want "outputs"'],
+        )
+        unnamed = out.replace("the focus after End is", "the scroll after End is")
+        self.assertEqual(self.outcome(1, unnamed)[0], "error")
 
     def test_a_node_suite_failing_on_an_error_is_an_error(self) -> None:
         out = events(
@@ -318,6 +351,110 @@ class IsolationTest(unittest.TestCase):
         r = faults.run_faults([f], self.check, self.regenerate)
         self.assertEqual({t["outcome"] for t in r["faults"][0]["tests"]}, {"invalid"})
         self.assertFalse(r["faults"][0]["applied"])
+
+
+RUN_1 = "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render"
+
+
+class BudgetTest(unittest.TestCase):
+    """budget_of splits a sample's CPU so each process counts once and the
+    rows add up to its total."""
+
+    def sample(self) -> dict[str, Any]:
+        return {
+            "id": "s",
+            "cpu_ms": 100_000.0,
+            "wall_ms": 60_000.0,
+            "steps": [
+                {
+                    "args": "generate ./...",
+                    "start_s": 0.0,
+                    "end_s": 4.0,
+                    "wall_ms": 4000.0,
+                    "cpu_ms": 6000.0,
+                },
+                {
+                    "args": "test -count=1 -timeout=9m -run ^TestLive[A-O] ./internal/front/render",
+                    "start_s": 3.5,
+                    "end_s": 30.0,
+                    "wall_ms": 26500.0,
+                    "cpu_ms": 50_000.0,
+                },
+                {
+                    "args": RUN_1,
+                    "start_s": 30.0,
+                    "end_s": 59.0,
+                    "wall_ms": 29000.0,
+                    "cpu_ms": 40_000.0,
+                },
+            ],
+            "tsc": [
+                {"args": ["-p", "../ts/expert"], "start_s": 0.5, "cpu_ms": 1000.0},
+                # A test's tsc while go generate's call is still ending.
+                {
+                    "args": ["-p", "<root>/x/testdata/checks", "--noEmit"],
+                    "start_s": 3.8,
+                    "cpu_ms": 500.0,
+                },
+                {"args": ["-p", "testdata/browser"], "start_s": 31.0, "cpu_ms": 250.0},
+            ],
+            "node": [
+                {
+                    "test": "TestLiveCore",
+                    "binary": "render.test",
+                    "start_s": 3.9,
+                    "cpu_ms": 20_000.0,
+                },
+                {
+                    "test": "TestLiveStateViewTruncatedHistory",
+                    "binary": "render.test",
+                    "start_s": 40.0,
+                    "cpu_ms": 6000.0,
+                },
+            ],
+        }
+
+    def test_the_rows_add_up_and_the_parts_come_from_run_1(self) -> None:
+        measured = {
+            "parts": {
+                "binary alone": {"cpu_s": [0.1, 0.1, 0.1]},
+                "fault checks": {"cpu_s": [3.6, 3.7, 3.8]},
+                "lint": {"cpu_s": [2.6, 2.7, 9.0]},
+            }
+        }
+        b = faults.budget_of([self.sample()], measured)
+        self.assertEqual(b["apart"], {"fault checks": 3.6, "lint": 2.6})
+        s = b["samples"][0]
+        gen, run0, run1 = s["steps"]
+        self.assertEqual((gen["tsc_cpu_s"], gen["rest_cpu_s"]), (1.0, 5.0))
+        self.assertEqual(
+            (run0["tsc_cpu_s"], run0["node_cpu_s"], run0["rest_cpu_s"]), (0.5, 20.0, 29.5)
+        )
+        self.assertEqual(
+            (run1["fault checks_cpu_s"], run1["lint_cpu_s"], run1["rest_cpu_s"]), (3.6, 2.6, 27.55)
+        )
+        self.assertEqual(s["wrapping_cpu_s"], 4.0)
+        self.assertAlmostEqual(sum(faults.kinds(s).values()), 100.0, places=1)
+        data = {"parts": measured, "samples": [self.sample()], "budget": b}
+        self.assertIn("**100.00**", faults.budget_table(data))
+        data["budget"] = {**b, "apart": {"fault checks": 1.0, "lint": 1.0}}
+        with self.assertRaises(SystemExit):
+            faults.budget_table(data)
+
+    def test_a_page_build_is_go_generates_alone(self) -> None:
+        self.assertTrue(faults.page_build(["-p", "../../../site/ts"]))
+        for args in (
+            ["-p", "testdata/browser"],
+            ["-p", "../ts/expert", "--declaration"],
+            ["-p", "<root>/site/ts"],
+        ):
+            self.assertFalse(faults.page_build(args), args)
+
+
+class TreeTest(unittest.TestCase):
+    def test_the_logs_stay_out_of_the_published_folder(self) -> None:
+        out = faults.ROOT / "docs" / "contributing" / "web-baseline" / "data" / "faults.json"
+        self.assertEqual(faults.logs(out), faults.ROOT / ".tmp" / "web-faults" / "faults.logs")
 
 
 class HistoryTest(unittest.TestCase):
