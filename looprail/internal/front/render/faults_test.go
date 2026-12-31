@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
@@ -229,7 +228,7 @@ func TestTheNodeTestsRejectTheirFaults(t *testing.T) {
 			for _, p := range f.Tests {
 				files = append(files, filepath.Join("..", "ts", filepath.FromSlash(p)))
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(t.Context(), browsertest.UnitTimeout)
 			defer cancel()
 			// The tests run as TestPageModulesInNode runs them, in a
 			// pure batch, with the fault in the one script.

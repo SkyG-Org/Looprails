@@ -335,6 +335,63 @@ func TestScriptEndsWhereItsCodeDoes(t *testing.T) {
 	}
 }
 
+// countingTSC is a stand-in for the tsc real that counts its runs, then
+// runs it, and the count so far.
+func countingTSC(t *testing.T, real string) (string, func() int) {
+	t.Helper()
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	tsc := filepath.Join(bin, "tsc")
+	if err := os.WriteFile(tsc, []byte("#!/bin/sh\necho run >> '"+calls+"'\nexec '"+real+"' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return tsc, func() int {
+		b, err := os.ReadFile(calls)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return strings.Count(string(b), "run")
+	}
+}
+
+// Two suites whose folders read alike once flattened, a/b_c and a_b/c,
+// keep a build each in the store: neither prunes the other's, so built
+// once, each is read again with no tsc run.
+func TestSuitesOfLikeNamesKeepTheirOwnBuilds(t *testing.T) {
+	t.Parallel()
+	tsc, runs := countingTSC(t, lookTSC(t))
+	module := t.TempDir()
+	writeTestFile(t, filepath.Join(module, "go.mod"), "module example.com/m\n")
+	var dirs []string
+	for _, d := range []string{"a/b_c", "a_b/c"} {
+		dir := filepath.Join(module, filepath.FromSlash(d))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(dir, "tsconfig.json"), `{"compilerOptions": {"strict": true, "target": "es2020", "lib": ["es2020"], "types": [], "noEmit": true, "noEmitOnError": true}, "include": ["**/*.ts"]}`)
+		writeTestFile(t, filepath.Join(dir, "check.ts"), "const mark: string = '"+d+"';\nvoid mark;\n")
+		dirs = append(dirs, dir)
+	}
+	if a, b := suiteName(module, dirs[0]), suiteName(module, dirs[1]); a == b {
+		t.Fatalf("both suites are named %s", a)
+	}
+	for round, want := range []int{2, 0} {
+		before := runs()
+		for i, dir := range dirs {
+			s, err := buildSuite(tsc, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mark := []string{"a/b_c", "a_b/c"}[i]; !strings.Contains(s.checks["check.ts"], mark) {
+				t.Errorf("%s gave %q", mark, s.checks["check.ts"])
+			}
+		}
+		if got := runs() - before; got != want {
+			t.Errorf("round %d ran tsc %d times, want %d", round, got, want)
+		}
+	}
+}
+
 // A suite's build is kept in the store of its module and read again while
 // nothing it is built from changes: tsc runs for the first build alone. A
 // changed shared source, a deleted check or another option builds it anew
@@ -358,20 +415,7 @@ func TestASuiteIsBuiltOnceAndNeverStale(t *testing.T) {
 	writeTestFile(t, filepath.Join(module, "kit", "kit.ts"), "namespace kit { export const mark = 'kit-one'; }\n")
 	writeTestFile(t, filepath.Join(module, "checks", "a.ts"), "const a: string = kit.mark + 'check-a';\nvoid a;\n")
 	writeTestFile(t, filepath.Join(module, "checks", "b.ts"), "const b: string = kit.mark + 'check-b';\nvoid b;\n")
-	// tsc is a stand-in that counts its runs, then runs tsc.
-	bin := t.TempDir()
-	calls := filepath.Join(bin, "calls")
-	tsc := filepath.Join(bin, "tsc")
-	if err := os.WriteFile(tsc, []byte("#!/bin/sh\necho run >> '"+calls+"'\nexec '"+real+"' \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	runs := func() int {
-		b, err := os.ReadFile(calls)
-		if err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-		return strings.Count(string(b), "run")
-	}
+	tsc, runs := countingTSC(t, real)
 	dir := filepath.Join(module, "checks")
 	build := func(what string, wantRuns int) *compiledSuite {
 		t.Helper()
@@ -410,14 +454,15 @@ func TestASuiteIsBuiltOnceAndNeverStale(t *testing.T) {
 	writeTestFile(t, filepath.Join(module, "checks", "tsconfig.json"), config(`, "noUnusedLocals": true`))
 	build("another option", 1)
 
-	entries, err := os.ReadDir(filepath.Join(module, filepath.FromSlash(StoreDir)))
+	builds := filepath.Join(module, filepath.FromSlash(StoreDir), suiteName(module, dir))
+	entries, err := os.ReadDir(builds)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 {
 		t.Errorf("the store keeps %d builds of one suite, want the last alone", len(entries))
 	}
-	script := filepath.Join(module, filepath.FromSlash(StoreDir), entries[0].Name(), "out", "checks", "a.js")
+	script := filepath.Join(builds, entries[0].Name(), "out", "checks", "a.js")
 	writeTestFile(t, script, "'tampered';\n")
 	if s := build("a script changed in the store", 1); strings.Contains(s.checks["a.ts"], "tampered") {
 		t.Error("a script changed in the store was read")
@@ -428,7 +473,7 @@ func TestASuiteIsBuiltOnceAndNeverStale(t *testing.T) {
 	if _, err := buildSuite(tsc, dir); err == nil || !strings.Contains(err.Error(), "TS2322") {
 		t.Errorf("a type error: %v", err)
 	}
-	after, err := os.ReadDir(filepath.Join(module, filepath.FromSlash(StoreDir)))
+	after, err := os.ReadDir(builds)
 	if err != nil {
 		t.Fatal(err)
 	}

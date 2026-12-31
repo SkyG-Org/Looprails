@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 )
@@ -96,7 +98,9 @@ func TestPageModulesInNode(t *testing.T) {
 			}
 			t.Skipf("LOOPRAIL_PAGE_MODULES not set, so these run in nix develop only: %s", strings.Join(drawn, ", "))
 		}
-		b, err := browsertest.RunWindows(t.Context(), node, "../ts", drawn)
+		ctx, cancel := context.WithTimeout(t.Context(), browsertest.UnitTimeout)
+		defer cancel()
+		b, err := browsertest.RunWindows(ctx, node, "../ts", drawn)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +122,9 @@ func TestThePureTestsHoldInAnyOrder(t *testing.T) {
 	want := pureBatch(t, node, pure).Ran()
 	reversed := slices.Clone(pure)
 	slices.Reverse(reversed)
-	b, err := browsertest.RunPure(t.Context(), node, "../ts", reversed)
+	ctx, cancel := context.WithTimeout(t.Context(), browsertest.UnitTimeout)
+	defer cancel()
+	b, err := browsertest.RunPure(ctx, node, "../ts", reversed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +145,11 @@ func pureBatch(t *testing.T, node string, files []string) *browsertest.UnitBatch
 		pureFiles = slices.Clone(files)
 		shuffled := slices.Clone(files)
 		rand.New(rand.NewPCG(1992, 1981)).Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-		pureRun, pureErr = browsertest.RunPure(context.Background(), node, "../ts", shuffled)
+		// It outlives the test that starts it, which another shares, so
+		// it has a deadline of its own rather than that test's context.
+		ctx, cancel := context.WithTimeout(context.Background(), browsertest.UnitTimeout)
+		defer cancel()
+		pureRun, pureErr = browsertest.RunPure(ctx, node, "../ts", shuffled)
 	})
 	if pureErr != nil {
 		t.Fatal(pureErr)
@@ -178,9 +188,10 @@ func diffRan(want, got map[string]string) string {
 // A unit batch fails on each thing that would let a test pass that should
 // not, as testdata/pure's files do, in one pure batch: a global a test
 // leaves on the process, a script its load names and no page builds, a
-// window on the pure path, a file with no test and a failing last case.
-// Two files that each change their own load and find it as built pass in
-// both orders.
+// window on the pure path, a file with no test and a failing last case;
+// and, in one of its own, a test that never ends, which fails the batch
+// once its deadline passes. Two files that each change their own load and
+// find it as built pass in both orders.
 func TestTheUnitBatchRejectsWhatItMust(t *testing.T) {
 	node := lookNode(t)
 	checkDeclarationFreshness(t)
@@ -201,19 +212,24 @@ func TestTheUnitBatchRejectsWhatItMust(t *testing.T) {
 		files []string
 		want  []string // a substring of a problem each; none for a pass
 		says  []string // in the output
+		limit time.Duration
 	}{
-		{"fresh state, poison first", []string{file("poison"), file("fresh")}, nil, nil},
-		{"fresh state, poison last", []string{file("fresh"), file("poison")}, nil, nil},
+		{"fresh state, poison first", []string{file("poison"), file("fresh")}, nil, nil, 0},
+		{"fresh state, poison last", []string{file("fresh"), file("poison")}, nil, nil, 0},
 		{
 			"each fault",
 			[]string{file("leak"), file("missing"), file("window"), file("empty"), file("fresh"), file("last")},
 			[]string{"failed: " + file("missing"), "ran no test: " + file("missing"), "failed: " + file("window"), "ran no test: " + file("empty"), "the last case fails"},
 			[]string{"added looprailLeft", "common/no-such-script", "a pure test opens no window", "✔ a load sees nothing another load changed"},
+			0,
 		},
+		{"a test that never ends", []string{file("fresh"), file("hang")}, []string{"the batch did not end: context deadline exceeded"}, nil, 3 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			b, err := browsertest.RunPure(t.Context(), node, "../ts", c.files)
+			ctx, cancel := context.WithTimeout(t.Context(), cmp.Or(c.limit, browsertest.UnitTimeout))
+			defer cancel()
+			b, err := browsertest.RunPure(ctx, node, "../ts", c.files)
 			if err != nil {
 				t.Fatal(err)
 			}

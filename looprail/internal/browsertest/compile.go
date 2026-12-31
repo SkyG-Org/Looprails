@@ -4,8 +4,8 @@
 //
 // A suite, the project of one check folder's tsconfig.json, is compiled
 // once for every test binary of the checkout: its compiled scripts are kept
-// in .tmp/tsbuild/ of the module's root under the hash of all it is built
-// from (suiteKey), and a binary that finds them there with that hash reads
+// in .tmp/tsbuild/<suite>/<key>/ of the module's root, key being the hash
+// of all it is built from (suiteKey), and a binary that finds them there with that hash reads
 // them, each held to the hash the build wrote of it, rather than run tsc.
 // Each suite keeps its own program, so its own types: one suite's check
 // cannot call what another declares.
@@ -330,7 +330,9 @@ func sum(b []byte) string {
 
 // compiler is the tsc of path with every link resolved, as
 // /nix/store/<hash>-typescript-7.0.2/lib/typescript/tsc: a path that names
-// its version and its build.
+// its version and its build. It resolves the path as tsbuild.Compiler does
+// for the pages' stamps; it repeats that code because this package imports
+// nothing of looprail, so any package's tests may use it.
 func compiler(tsc string) string {
 	if real, err := filepath.EvalSymlinks(tsc); err == nil {
 		tsc = real
@@ -406,12 +408,15 @@ func buildSuite(tsc, absDir string) (*compiledSuite, error) {
 	if err := os.MkdirAll(store, 0o755); err != nil {
 		return nil, err
 	}
-	name := suiteName(module, absDir)
-	dir := filepath.Join(store, name+"-"+key[:32])
+	suiteDir := filepath.Join(store, suiteName(module, absDir))
+	if err := os.MkdirAll(suiteDir, 0o755); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(suiteDir, key[:32])
 	if suite, err := readBuilt(absDir, l, dir, key); err == nil {
 		return suite, nil
 	}
-	tmp, err := os.MkdirTemp(store, name+".tmp-")
+	tmp, err := os.MkdirTemp(suiteDir, tmpPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +463,7 @@ func buildSuite(tsc, absDir string) (*compiledSuite, error) {
 			return suite, nil
 		}
 	}
-	prune(store, name, dir)
+	prune(suiteDir, dir)
 	return suite, nil
 }
 
@@ -479,29 +484,37 @@ func readBuilt(absDir string, l layout, dir, key string) (*compiledSuite, error)
 	return readSuite(absDir, l, filepath.Join(dir, "out"), b.Scripts)
 }
 
-// prune removes the store's other builds of the suite name, which no
-// source now gives, but keep.
-func prune(store, name, keep string) {
-	entries, err := os.ReadDir(store)
+// tmpPrefix starts the name of a build still being written in a suite's
+// folder of the store.
+const tmpPrefix = ".tmp-"
+
+// prune removes the other builds of the suite whose folder is suiteDir,
+// which no source now gives, but keep and those still being written.
+func prune(suiteDir, keep string) {
+	entries, err := os.ReadDir(suiteDir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		p := filepath.Join(store, e.Name())
-		rest, ok := strings.CutPrefix(e.Name(), name+"-")
-		if ok && p != keep && !strings.Contains(rest, ".") && !strings.Contains(rest, "-") {
+		p := filepath.Join(suiteDir, e.Name())
+		if p != keep && !strings.HasPrefix(e.Name(), tmpPrefix) {
 			os.RemoveAll(p)
 		}
 	}
 }
 
-// suiteName is the suite's folder from the module's root as one name.
+// suiteName is the name of the suite's folder of the store: its folder
+// from the module's root as one readable name, then the hash of that path,
+// so two folders whose readable names are alike, as a/b_c and a_b/c, keep
+// folders of their own.
 func suiteName(module, absDir string) string {
 	rel, err := filepath.Rel(module, absDir)
 	if err != nil {
 		rel = absDir
 	}
-	return strings.NewReplacer("/", "_", string(filepath.Separator), "_", ".", "_").Replace(filepath.ToSlash(rel))
+	rel = filepath.ToSlash(rel)
+	h := sha256.Sum256([]byte(rel))
+	return strings.NewReplacer("/", "_", ".", "_").Replace(rel) + "-" + hex.EncodeToString(h[:6])
 }
 
 // moduleOf is the root of the Go module that holds dir: the nearest folder

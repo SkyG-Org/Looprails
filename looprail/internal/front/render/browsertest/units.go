@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The batches of the unit tests: under LOOPRAIL_NODE_BATCH, batch.ts fails
@@ -48,7 +49,14 @@ type UnitBatch struct {
 	Output []byte
 	Err    error
 	Cases  []UnitCase
+	// Ended is why the context ended the process before it did, as a
+	// deadline passed, or nil.
+	Ended error
 }
+
+// UnitTimeout is how long a test gives a batch, as the faults' runs had:
+// a test that never ends fails its batch then, not the binary's timeout.
+const UnitTimeout = 2 * time.Minute
 
 // RunPure runs the pure tests of files, *.test.ts that open no window,
 // together in one Node process with no isolation, in the order given,
@@ -98,12 +106,14 @@ func runBatch(ctx context.Context, node, root, mode string, files, env []string)
 		cmd.Env = append(cmd.Env, kv)
 	}
 	cmd.Env = append(cmd.Env, append([]string{"LOOPRAIL_NODE_BATCH=" + mode, "NO_COLOR=1"}, env...)...)
+	// Once the context kills Node, its output is read for this long more.
+	cmd.WaitDelay = 5 * time.Second
 	out, runErr := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &exit) {
 		return nil, fmt.Errorf("node --test: %w\n%s", runErr, out)
 	}
-	b := &UnitBatch{Files: abs, Output: out, Err: runErr}
+	b := &UnitBatch{Files: abs, Output: out, Err: runErr, Ended: ctx.Err()}
 	raw, err := os.ReadFile(report)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -141,7 +151,8 @@ func (b *UnitBatch) Ran() map[string]string {
 // failed, a test found and not ended, ended and not found or found twice,
 // a file given that ran no test, a test of a file not given, and a process
 // that failed with no test failing, as when batch.ts finds a global left
-// behind or Node cannot start. A batch with none passed whole.
+// behind or Node cannot start, or that its context ended. A batch with
+// none passed whole.
 func (b *UnitBatch) Problems() []string {
 	var problems []string
 	found := map[string]int{}
@@ -192,6 +203,9 @@ func (b *UnitBatch) Problems() []string {
 		if perFile[f] == 0 {
 			problems = append(problems, "ran no test: "+f)
 		}
+	}
+	if b.Ended != nil {
+		problems = append(problems, fmt.Sprintf("the batch did not end: %v", b.Ended))
 	}
 	if b.Err != nil && !failed {
 		problems = append(problems, fmt.Sprintf("node exited with no test failing: %v", b.Err))
