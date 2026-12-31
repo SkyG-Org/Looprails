@@ -370,3 +370,29 @@ func FirstPage(home string, getenv func(string) string) (string, error) {
 	}
 	return v, nil
 }
+
+// WebHosts are the hosts web.allowed_hosts names in home's config file,
+// with LOOPRAIL_WEB_ALLOWED_HOSTS, which getenv reads, over it: none by
+// default. A file that does not load, or an entry that is no host, is an
+// error that says so.
+func WebHosts(home string, getenv func(string) string) ([]string, error) {
+	f, err := Load(home)
+	if err != nil {
+		return nil, err
+	}
+	k, _ := Lookup(KeyWebHosts)
+	s := f.Setting(k, Environment{Getenv: getenv})
+	v, ok := s.Value.(string)
+	if !ok {
+		return nil, nil
+	}
+	hosts, err := webHosts(v)
+	if err != nil {
+		err = fmt.Errorf("%s: %w", KeyWebHosts, err)
+		if s.Source.Kind == SourceEnv {
+			return nil, fmt.Errorf("%s=%s: %w", EnvWebHosts, v, err)
+		}
+		return nil, err
+	}
+	return hosts, nil
+}

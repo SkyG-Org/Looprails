@@ -383,7 +383,7 @@ type uploadReply struct {
 // them, and none while its answer is being sent. A human step's question
 // takes none.
 func (w *Web) serveUpload(rw http.ResponseWriter, r *http.Request) {
-	if err := sameOrigin(r); err != nil {
+	if err := w.sameOrigin(r); err != nil {
 		respond(rw, http.StatusForbidden, uploadReply{Error: err.Error()})
 		return
 	}
