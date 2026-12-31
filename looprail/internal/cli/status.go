@@ -44,7 +44,7 @@ func init() {
 			{2, "The invocation was wrong, or the run folder could not be read."},
 			{130, "Ctrl-C or SIGINT, SIGTERM or a hang-up stopped the terminal UI, --watch or --web, or with --std stdin ended. The run goes on."},
 		},
-		output:  outputAnyOf(outputOf[statusReport], outputOf[webAddress]),
+		output:  outputOf[statusReport],
 		aliases: []alias{{path: "status", until: "2027-06-04"}},
 		flags:   statusFlags,
 		oldFlags: func(fs *flag.FlagSet, opts any) {

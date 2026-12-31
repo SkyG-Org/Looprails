@@ -183,7 +183,6 @@ func init() {
 		conflicts: [][]string{{"web", "tui", "std", "detach"}, {"continue", "fresh"}, {"continue", "migrate"}, {"offer-migrate", "migrate"}, {"offer-migrate", "yes"}, {"offer-migrate", "unattended"}, {"offer-migrate", "continue"}},
 		requires:  map[string][]string{"addr": {"web"}, "no-open": {"web"}, "force": {"continue"}, "redo": {"continue"}, "offer-migrate": {"std"}, "stop-with-parent": {"std"}},
 		exits:     exitsRun,
-		output:    outputOf[webAddress],
 		flags:     newRunArgs,
 		run:       runCall,
 	})

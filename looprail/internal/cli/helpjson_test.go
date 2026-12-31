@@ -172,15 +172,6 @@ var outputCases = map[string][]outputCase{
 	},
 	"runs resume": {
 		{"a detached run", detachedResumeArgs, []string{""}},
-		{"a run followed on the page", func(t *testing.T) []string {
-			args := detachedResumeArgs(t)
-			return append([]string{"runs", "resume", "--web", "--no-open"}, args[4:]...)
-		}, []string{""}},
-	},
-	"run": {
-		{"a run followed on the page", func(t *testing.T) []string {
-			return []string{"run", "--web", "--no-open", "--yes", "--dir", filepath.Join(t.TempDir(), "run"), writeLooprail(t, schemaLooprail)}
-		}, []string{""}},
 	},
 	"runs status": {
 		{"a recorded run with a checkpoint", func(t *testing.T) []string {
@@ -205,11 +196,6 @@ run = ["exit 1"]
 			waitOpen(t, dir, 1)
 			return []string{"runs", "status", "--json", dir}
 		}, []string{"state.steps", "waiting"}},
-		{"a run followed on the page", func(t *testing.T) []string {
-			dir := filepath.Join(t.TempDir(), "dead-run")
-			writeDeadRun(t, dir)
-			return []string{"runs", "status", "--web", "--no-open", dir}
-		}, []string{""}},
 	},
 	"runs signal": {
 		{"a signal a recorded run refuses", func(t *testing.T) []string {
@@ -485,9 +471,12 @@ func TestHelpJSONNamesOneCommand(t *testing.T) {
 	if f := byName["--stop-with-parent"]; f.ValueCount != 0 || len(f.ValueNames) != 0 || !f.ValueOptional || f.ValueName != "grace" || f.Value != "string" {
 		t.Errorf("--stop-with-parent: %+v", f)
 	}
+	if run.JSONOutput != nil || len(run.Arguments) != 2 {
+		t.Errorf("run: json_output %v, arguments %+v", run.JSONOutput, run.Arguments)
+	}
 	// run prints JSON only with --web --no-open: the page's address.
-	if out := run.JSONOutput; out == nil || !slices.Equal(out.Required, []string{"url", "addr"}) || len(run.Arguments) != 2 {
-		t.Errorf("run: json_output %v, arguments %+v", out, run.Arguments)
+	if out := run.WebOutput; out == nil || !slices.Equal(out.Required, []string{"url", "addr"}) {
+		t.Errorf("run: web_output %v", out)
 	}
 	if f := byName["--no-open"]; !slices.Equal(f.Requires, []string{"--web"}) || f.Value != "bool" {
 		t.Errorf("--no-open: %+v", f)

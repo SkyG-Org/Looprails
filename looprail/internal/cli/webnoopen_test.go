@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 )
@@ -165,5 +169,66 @@ func TestStatusWebNoOpenPrintsTheAddress(t *testing.T) {
 	noOpenLine(t, stdout.String())
 	if strings.Contains(stderr.String(), "could not open a browser") {
 		t.Errorf("stderr %s", stderr.String())
+	}
+}
+
+// webOutputCases are a call with --web --no-open of each command whose
+// help --json has a web_output.
+var webOutputCases = map[string]func(t *testing.T) []string{
+	"run": func(t *testing.T) []string {
+		return []string{"run", "--web", "--no-open", "--yes", "--dir", filepath.Join(t.TempDir(), "run"), writeLooprail(t, schemaLooprail)}
+	},
+	"runs status": func(t *testing.T) []string {
+		dir := filepath.Join(t.TempDir(), "dead-run")
+		writeDeadRun(t, dir)
+		return []string{"runs", "status", "--web", "--no-open", dir}
+	},
+	"runs resume": func(t *testing.T) []string {
+		args := detachedResumeArgs(t)
+		return append([]string{"runs", "resume", "--web", "--no-open"}, args[4:]...)
+	},
+}
+
+// TestHelpJSONWebOutputSchemasFitTheOutput checks the line each command
+// with a web_output prints with --web --no-open against that schema, and
+// that the commands with one are those with --no-open, whose json_output it
+// leaves as it was.
+func TestHelpJSONWebOutputSchemasFitTheOutput(t *testing.T) {
+	schemas := map[string]*jsonschema.Schema{}
+	for _, c := range helpJSONDoc(t, "--json").Commands {
+		hasFlag := slices.ContainsFunc(c.Flags, func(f FlagDoc) bool { return f.Name == "--no-open" })
+		if (c.WebOutput != nil) != hasFlag {
+			t.Errorf("%s: a web_output is %v, a --no-open flag %v", c.Name, c.WebOutput != nil, hasFlag)
+		}
+		if c.WebOutput != nil {
+			schemas[c.Name] = c.WebOutput
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(schemas)) {
+		if webOutputCases[name] == nil {
+			t.Errorf("%s has a web_output and no case in webOutputCases", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(webOutputCases)) {
+		t.Run(name, func(t *testing.T) {
+			args := webOutputCases[name](t)
+			_, out, errOut := runCLI(t, args...)
+			line, _, _ := strings.Cut(out, "\n")
+			var got any
+			if err := json.Unmarshal([]byte(line), &got); err != nil {
+				t.Fatalf("%v: %v\n%s%s", args, err, out, errOut)
+			}
+			schema, ok := schemas[name]
+			if !ok {
+				t.Fatalf("%s has a case and no web_output", name)
+			}
+			r, err := schema.Resolve(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Validate(got); err != nil {
+				t.Errorf("%v does not fit its schema: %v\n%s", args, err, out)
+			}
+		})
 	}
 }

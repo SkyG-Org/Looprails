@@ -115,7 +115,7 @@ func init() {
 			{2, "The invocation was wrong, no resumable run matched, no mode was picked at the prompt, or the run could not continue, as when its looprail changed without --force, or the looprail, or one it runs, declares an older spec major, which run --fresh starts over."},
 			{130, "A person declined the run's inputs, before any step."},
 		},
-		output: outputAnyOf(outputOf[resumedRun], outputOf[webAddress]),
+		output: outputOf[resumedRun],
 		flags:  resumeFlags,
 		run:    func(c *call) int { return resumeRun(c, runCmd) },
 	})
