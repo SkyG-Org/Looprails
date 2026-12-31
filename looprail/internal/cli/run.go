@@ -481,7 +481,13 @@ func runCall(c *call) int {
 		drawOn(stderr).Error(err.Error())
 		return 2
 	}
-	if err := resolveName(&opts, stdin, stdout); err != nil {
+	// With --no-open, stdout holds the page's address alone, so the
+	// question of which looprail a bare name means goes to stderr.
+	picker := stdout
+	if opts.noOpen {
+		picker = stderr
+	}
+	if err := resolveName(&opts, stdin, picker); err != nil {
 		recordError(telemetry.ClassInvalidInvocation, whereRun)
 		drawOn(stderr).Error(err.Error())
 		return 2

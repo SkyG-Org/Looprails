@@ -44,13 +44,11 @@ type (
 		Arguments []ArgumentDoc `json:"arguments"`
 		Flags     []FlagDoc     `json:"flags"`
 		ExitCodes []ExitDoc     `json:"exit_codes"`
-		// JSONOutput is the JSON Schema of what --json prints, and null for
-		// a command with no --json.
+		// JSONOutput is the JSON Schema of what --json prints, or of the
+		// line --web --no-open prints once the page is up, the page's
+		// address; anyOf the two for a command with both, and null for a
+		// command with neither.
 		JSONOutput *jsonschema.Schema `json:"json_output"`
-		// WebOutput is the JSON Schema of the line --web --no-open prints
-		// once the page is up, the page's address, and null for a command
-		// with no --no-open.
-		WebOutput *jsonschema.Schema `json:"web_output"`
 		// Aliases are the old paths that still call the command until a
 		// date, or that were removed and only say what replaced them.
 		Aliases []AliasDoc `json:"aliases"`
@@ -202,25 +200,59 @@ func describeCommand(n *node) (CommandDoc, error) {
 	for _, a := range n.aliases {
 		d.Aliases = append(d.Aliases, AliasDoc{Name: a.path, Until: a.until, Removed: a.removed})
 	}
+	s, err := jsonOutput(n, fs.Lookup("no-open") != nil)
+	if err != nil {
+		return d, err
+	}
+	d.JSONOutput = s
+	return d, nil
+}
+
+// jsonOutput is the json_output of the command n: the schema of what --json
+// prints, the schema of the address --web --no-open prints when noOpen, anyOf
+// the two when it has both, and nil when it has neither.
+func jsonOutput(n *node, noOpen bool) (*jsonschema.Schema, error) {
+	var outs []*jsonschema.Schema
 	if n.output != nil {
 		s, err := n.output()
 		if err != nil {
-			return d, fmt.Errorf("the --json output of %s: %w", n.path, err)
+			return nil, fmt.Errorf("the --json output of %s: %w", n.path, err)
 		}
-		s.Schema = "https://json-schema.org/draft/2020-12/schema"
-		s.ID = "urn:looprail:json-output:" + strings.ReplaceAll(n.path, " ", "-")
-		d.JSONOutput = s
+		outs = append(outs, s)
 	}
-	if fs.Lookup("no-open") != nil {
+	if noOpen {
 		s, err := outputOf[webAddress]()
 		if err != nil {
-			return d, fmt.Errorf("the --no-open output of %s: %w", n.path, err)
+			return nil, fmt.Errorf("the --no-open output of %s: %w", n.path, err)
 		}
-		s.Schema = "https://json-schema.org/draft/2020-12/schema"
-		s.ID = "urn:looprail:web-output:" + strings.ReplaceAll(n.path, " ", "-")
-		d.WebOutput = s
+		s.Description = "What --web --no-open prints once the page is up, the page's address, as one line."
+		outs = append(outs, s)
 	}
-	return d, nil
+	var s *jsonschema.Schema
+	switch len(outs) {
+	case 0:
+		return nil, nil
+	case 1:
+		s = outs[0]
+	default:
+		if outs[0].Description == "" {
+			outs[0].Description = "What --json prints."
+		}
+		// A branch's $defs move to the root, where its #/$defs refs point.
+		s = &jsonschema.Schema{AnyOf: outs}
+		for _, o := range outs {
+			for k, v := range o.Defs {
+				if s.Defs == nil {
+					s.Defs = map[string]*jsonschema.Schema{}
+				}
+				s.Defs[k] = v
+			}
+			o.Defs = nil
+		}
+	}
+	s.Schema = "https://json-schema.org/draft/2020-12/schema"
+	s.ID = "urn:looprail:json-output:" + strings.ReplaceAll(n.path, " ", "-")
+	return s, nil
 }
 
 func describeFlag(f *flag.Flag, n *node) FlagDoc {

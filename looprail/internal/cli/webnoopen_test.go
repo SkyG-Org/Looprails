@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -172,8 +173,8 @@ func TestStatusWebNoOpenPrintsTheAddress(t *testing.T) {
 	}
 }
 
-// webOutputCases are a call with --web --no-open of each command whose
-// help --json has a web_output.
+// webOutputCases are a call with --web --no-open of each command with
+// --no-open, whose help --json declares the line as its json_output.
 var webOutputCases = map[string]func(t *testing.T) []string{
 	"run": func(t *testing.T) []string {
 		return []string{"run", "--web", "--no-open", "--yes", "--dir", filepath.Join(t.TempDir(), "run"), writeLooprail(t, schemaLooprail)}
@@ -190,23 +191,23 @@ var webOutputCases = map[string]func(t *testing.T) []string{
 }
 
 // TestHelpJSONWebOutputSchemasFitTheOutput checks the line each command
-// with a web_output prints with --web --no-open against that schema, and
-// that the commands with one are those with --no-open, whose json_output it
-// leaves as it was.
+// with --no-open prints with --web --no-open against the json_output help
+// --json gives for it, which each such command has.
 func TestHelpJSONWebOutputSchemasFitTheOutput(t *testing.T) {
 	schemas := map[string]*jsonschema.Schema{}
 	for _, c := range helpJSONDoc(t, "--json").Commands {
-		hasFlag := slices.ContainsFunc(c.Flags, func(f FlagDoc) bool { return f.Name == "--no-open" })
-		if (c.WebOutput != nil) != hasFlag {
-			t.Errorf("%s: a web_output is %v, a --no-open flag %v", c.Name, c.WebOutput != nil, hasFlag)
+		if !slices.ContainsFunc(c.Flags, func(f FlagDoc) bool { return f.Name == "--no-open" }) {
+			continue
 		}
-		if c.WebOutput != nil {
-			schemas[c.Name] = c.WebOutput
+		if c.JSONOutput == nil {
+			t.Errorf("%s has --no-open and no json_output", c.Name)
+			continue
 		}
+		schemas[c.Name] = c.JSONOutput
 	}
 	for _, name := range slices.Sorted(maps.Keys(schemas)) {
 		if webOutputCases[name] == nil {
-			t.Errorf("%s has a web_output and no case in webOutputCases", name)
+			t.Errorf("%s has --no-open and no case in webOutputCases", name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(webOutputCases)) {
@@ -220,7 +221,7 @@ func TestHelpJSONWebOutputSchemasFitTheOutput(t *testing.T) {
 			}
 			schema, ok := schemas[name]
 			if !ok {
-				t.Fatalf("%s has a case and no web_output", name)
+				t.Fatalf("%s has a case and no --no-open", name)
 			}
 			r, err := schema.Resolve(nil)
 			if err != nil {
@@ -230,5 +231,23 @@ func TestHelpJSONWebOutputSchemasFitTheOutput(t *testing.T) {
 				t.Errorf("%v does not fit its schema: %v\n%s", args, err, out)
 			}
 		})
+	}
+}
+
+// run --web --no-open asks on stderr which looprail a bare name of both the
+// project and the home means, so stdout holds the page's address alone.
+func TestWebNoOpenAsksWhichLooprailOnStderr(t *testing.T) {
+	f := newListFixture(t)
+	t.Chdir(f.project)
+	f.add(t, f.project, "checks.toml", schemaLooprail)
+	f.add(t, f.home, "checks.toml", schemaLooprail)
+	var stdout, stderr bytes.Buffer
+	args := []string{"run", "--web", "--no-open", "--yes", "--dir", filepath.Join(t.TempDir(), "run"), "checks"}
+	if code := Run(context.Background(), args, strings.NewReader("1\n"), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
+	}
+	noOpenLine(t, stdout.String())
+	if !strings.Contains(stderr.String(), "Run which looprail [1-2]? ") {
+		t.Errorf("stderr %s", stderr.String())
 	}
 }
