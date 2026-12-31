@@ -12,7 +12,7 @@ Each transition takes the state and one typed action, and gives the next state p
 | --- | --- | --- | --- |
 | Map navigation | `ts/linemap/nav.ts`, `looprail.linemap.nav.step(doc, place, order, action)`. It returns a `Move`: the place, whether to draw, history `push`, `replace` or `none`, scroll `top`, `spot` or `none`, and a focus intent | `app.ts` `move` and `apply`. `map.ts` sends the keys, presses and Escape. `select`, `dive`, `setLayer` and `setTouch` go through it | `ts/linemap/nav.test.ts`, hand-written outcomes on a document whose leaf is reached by two routes. A matrix in `ts/linemap/line/line.component.ts` covers every route of every looprail `TestLineModels` draws |
 | Run controls | `ts/expert/shell/live-control-model.ts`, `looprail.controlModel.step(state, action)` and `view(state, run, over)`. Actions: `toggle`, `stop`, `confirm`, `cancel`, `reply`, `shown`. Effects: post, modal `open`, `close` or `quiet`, focus `keep` or `kill` | `live-control.ts` `act`, through the existing `live.control` and `looprail.modal` | `ts/expert/shell/live-control-model.test.ts`. The replies come from the test itself, with no timer |
-| History paging | `ts/expert/state/live-state-model.ts`, `PAGE`, `PAGES`, `WINDOW`, `reading(window)` and `took(window, reading, page)`. They decide what each page keeps and asks next, and refuse a stale page | `live-state.ts` `read`, which drives `content('search')` with the model's asks | `ts/expert/state/live-state-paging.test.ts`, on typed records at the real cap, against the fake search |
+| History paging | `ts/expert/state/live-state-model.ts`, `PAGE`, `PAGES`, `WINDOW`, `reading(window)`, `took(window, reading, page)` and `inTurn(turn, start)`. They decide what each page keeps and asks next, and let one read of a run go at a time | `live-state.ts` `read`, which drives `content('search')` with the model's asks, and `caught`, which reads through `inTurn` | `ts/expert/state/live-state-paging.test.ts`, on typed records at the real cap, against the fake search |
 
 The fake search the live page's checks answer with, `render/testdata/checks/live-search.ts`, now indexes the record array. It keeps the place of each id and the matches of each filter, extended as records are added, and pages by binary search. `TestTheLivePreludeSearchesAsTheServerDoes` still holds it to the server's answers.
 
@@ -21,14 +21,9 @@ The fake search the live page's checks answer with, `render/testdata/checks/live
 - Checking the filter fields of every record at each query instead costs 138 ms at 50,000 records and 319 ms at 100,000 over 50 pages. Watching the fields with accessors costs about 350 ms per 100,000 records to set up. Either costs as much as the old scan.
 - `searchVisited` counts the records it reads to index them, and `searchCompared` the places it compares.
 
-### A change to production that is not an extraction
+### Extractions, not changes
 
-`took` refuses a page of a read that finds the window moved since it asked, as two reads of one run at once would keep the same records twice. The `read` of `live-state.ts` before this change had kept such pages. There are two cases:
-
-- A first read that ends to find the window already holds records forgets the pages it found, and asks after the newest kept. It leaves `c.cut` as the read that filled the window set it, since those are the records it describes. The old code had kept the pages, set `c.cut` from its own read and merged them under the records kept.
-- A page that answers a cursor older than the newest kept keeps nothing, and the read asks again after the newest.
-
-`caught` in `live-state.ts` lets one read of a run go at a time, so the page reaches neither case. Only `live-state-paging.test.ts` does, and the old jsdom journey cannot: its column in the table below says so.
+`reading`, `took` and `inTurn` are the decisions of `live-state.ts`'s `read` and `caught` as they were, moved into the model: the same pages asked, the same pages kept and the same `c.cut`. The page guards against a stale reply by letting one read of a run go at a time. A read asked for while one is under way waits for it, and those asked meanwhile share one read after it, so no reply ever answers an older window. `inTurn` holds that rule, and `live-state-paging.test.ts` drives two reads of one window with replies it releases itself. `took` keeps whatever page it is given, as `read` did.
 
 ## The old and new tests reject the same faults
 
@@ -37,7 +32,8 @@ The faults are `looprail/internal/front/render/testdata/faults.json`. Each chang
 - `looprail-dev check web` holds the Node tests to every fault: `TestTheNodeTestsRejectTheirFaults`, in `render`, puts each fault in the script the test runs, through `LOOPRAIL_FAULT` and `ts/load.ts`. The test must fail on an assertion.
   - It fails itself when a fault's text is no longer in the script once, when the test passes, or when it fails on no assertion.
   - The 18 faults, one Node process each, cost 4.6 to 6.5 CPU-s: 0.7 s of wall time locally, and 4.9 s pinned to two CPUs. Most of it is Node starting and the paging test building its 100,000 records again for each history fault. One Node process that applies the faults in turn would cost less, and is left to wave 4.
-- `nix/dev/web_faults.py` gives the whole table. It puts each fault in its source, builds the page again and runs every test the fault names, Go and Chromium ones too, then puts the source back. No check runs it, as each fault costs a build and up to a minute of journeys. The tables below are its output, on this branch.
+- `nix/dev/web_faults.py` gives the whole table, and a person decided to keep it that way. Holding the old journeys to every fault in `check web` would run them once per fault, with the fault put in the generated page. Measured, that adds about 100 CPU-s to a check that spends about 490 on two CPUs, against a target of 10. The old column below is therefore a recorded run of this script, which reproduces it.
+- `nix/dev/web_faults.py` It puts each fault in its source, builds the page again and runs every test the fault names, Go and Chromium ones too, then puts the source back. No check runs it, as each fault costs a build and up to a minute of journeys. The tables below are its output, on this branch.
 
 ### Map navigation
 
@@ -73,14 +69,16 @@ New test: `live-state-paging.test.ts`. Old tests: `render/testdata/checks/live-s
 | --- | --- | --- | --- |
 | The window doubled to 100,000 (doubled eviction cap) | ✓ | ✓ | |
 | A later read asks after the oldest kept, not the newest (wrong cursor) | ✓ | ✓ | |
-| A page that answers an older cursor is kept (stale reply) | ✓ | ✗ (its reads are serialized) | |
-| A first read that finds the window filled meanwhile keeps its pages (stale reply) | ✓ | ✗ (its reads are serialized) | |
+| A read asked for while another of the run is under way starts at once (stale reply) | ✓ | ✗ | |
+| Reads asked for meanwhile each read again, not once | ✓ | ✗ | |
 | Changes that share a tick count once (tied changes) | ✓ | ✓ | |
 | The fake's around gives the newer side the larger half | ✓ | | ✓ |
 | The fake's before cursor names the newest of the page | ✓ | ✓ | ✓ |
 | The fake keeps its index when a record is put in another's place (invalidation) | ✓ | ✓ | ✗ |
 
-In every group, each fault an old test rejects is also rejected by a new one. The `line.component.ts` matrix sends no dialog, so of the new tests only `nav.test.ts` holds Escape while a dialog is open. The new tests also reject six faults the jsdom journeys miss: Escape priority, a second kill, a stale control reply, both stale pages and Escape in a dialog.
+In every group, each fault an old test rejects is also rejected by a new one. The `line.component.ts` matrix sends no dialog, so of the new tests only `nav.test.ts` holds Escape while a dialog is open. The new tests also reject six faults the jsdom journeys miss. Chromium catches two of them, Escape priority and Escape in a dialog. No old test catches the other four: a second kill, a stale control reply, a read that does not wait its turn, and reads that do not share one.
+
+The jsdom history journey passes with two reads of one run at once, so no page test holds the rule that keeps a reply from answering an older window. Only `live-state-paging.test.ts` does.
 
 What stays only in a browser test: real focus and `:focus-visible`, the Theme dialog, the scroll after a dive, reduced motion, where the controls sit on both hosts (`#runbar` and the served `header.top .nowbox`), the modal's focus trap, and the posts' bodies. The old tests that hold these were kept.
 
@@ -101,17 +99,37 @@ These are measured in Node by `live-state-paging.test.ts`, which prints them wit
 
 ## The whole check on two CPUs
 
-One `pinned-2cpu` warm first attempt of `looprail-dev check web` was taken on each tree, five minutes apart, with `nix/dev/web_baseline.py sample`. The samples are in `data/state-transitions/`. The branch sample predates one change to `line.component.ts`, which shares one vm context per looprail across its tests. Measured locally three times each, `TestLineModels` took 4.0 to 4.6 user-s on the base and takes 3.9 now, with the matrix.
+Two pairs of `pinned-2cpu` warm first attempts of `looprail-dev check web` were taken with `nix/dev/web_baseline.py sample`. Each pair is a base and a branch tree, minutes apart, and every sample passed with no retry. The samples are in `data/state-transitions/`.
 
-| Tree | Clean first attempt | Wall s | CPU s | memory.peak MiB | Launches, contexts, tabs, loads | Protocol calls | Node runs |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Wave 1, `8ff632fa`, median of 5 | 5 of 5 | 200.62 | 357.4 | 1,579 | 6, 49, 87, 114 | 876 | 39 |
-| Base, `9958579d`, clean | yes | 288.61 | 508.66 | 1,616 | 6, 49, 87, 114 | 878 | 39 |
-| This branch | yes | 292.43 | 490.84 | 1,527 | 6, 49, 87, 114 | 878 | 39 |
+- The first pair, `20261230T2022` and `20261230T2017`, has base `9958579d`, clean, and the branch as the first review found it.
+- The second pair, `20261230T2136` and `20261230T2130`, has base `16f8dc32`, the main merged into the branch, taken by putting main's `looprail/` files in place. The branch is as it is now, with `TestTheNodeTestsRejectTheirFaults` and `inTurn`.
 
-- The base itself is 88 s and 151 CPU-s above wave 1. Main has grown since `8ff632fa`, and the host was loaded, so CPUs 2 and 3 were shared. Only the pair taken together compares the change.
-- Within the pair, the CPU fell by 17.8 CPU-s and the wall rose by 3.8 s, with one sample each, so both are within this host's noise. The go call `-run ^TestLive[A-O] ./internal/front/render` fell from 110.0 to 86.4 CPU-s, the history check's saving. The linemap go call without `TestLineComponents` rose from 143.5 to 154.4 CPU-s. Inside it, `TestEachRowIsDrawn`, whose code did not change, went from 58.7 to 67.5 s, which is noise of the same size.
-- No engine count changed: this slice adds Node tests to processes that already run, and no browser or page.
+Wave 1 is the median and range of its five `pinned-2cpu` warm samples, from `data/samples/`.
+
+| Tree | Load on 32 threads | Wall s | CPU s | memory.peak MiB |
+| --- | --- | --- | --- | --- |
+| Wave 1, `8ff632fa`, 5 samples | 4 to 33 | 200.62 (196.97 to 203.95) | 357.4 (354.4 to 359.4) | 1,579 |
+| Base `9958579d` | 35 to 58 | 288.61 | 508.66 | 1,616 |
+| Branch, first review | 35 to 58 | 292.43 | 490.84 | 1,527 |
+| Base `16f8dc32` | 64 to 68 | 403.56 | 626.03 | 1,658 |
+| Branch, now | 56 to 58 | 338.87 | 590.23 | 1,703 |
+
+The host carried other sessions and a VM on the two pinned CPUs throughout, at up to twice wave 1's load. The two bases differ by 115 s and 117 CPU-s with only main's change between them, so wall and CPU here measure the host's load, not this change. No sample of this page can be set against wave 1's for wall or CPU. The one comparison that holds is within the first pair, which ran at the same load: the go call `-run ^TestLive[A-O] ./internal/front/render`, which runs the history check, fell from 110.0 to 86.4 CPU-s.
+
+The engines and processes the check starts do not depend on load:
+
+| Tree | Launches, contexts, tabs, loads | Protocol calls | Node runs of the harness | Node, distinct | Chromium browsers, distinct | Test binaries | tsc | go | Compile | Peak processes at once |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Wave 1, median (range) | 6, 49, 87, 114 | 876 | 39 | 76 (71 to 77) | 18 (16 to 20) | 14 (14 to 16) | 22 (20 to 23) | 11 (11 to 13) | 12 (11 to 13) | 23 (22 to 23) |
+| Base `9958579d` | 6, 49, 87, 114 | 878 | 39 | 82 | 24 | 14 | 24 | 12 | 27 | 23 |
+| Branch, first review | 6, 49, 87, 114 | 878 | 39 | 83 | 16 | 14 | 24 | 13 | 14 | 23 |
+| Base `16f8dc32` | 6, 49, 87, 114 | 874 | 39 | 93 | 28 | 16 | 24 | 14 | 19 | 23 |
+| Branch, now | 6, 49, 87, 114 | 878 | 39 | 110 | 22 | 15 | 23 | 12 | 29 | 24 |
+
+- The launches, contexts, tabs, loads, protocol calls and the harness's Node runs come from the browser trace, and are exact. They did not change: the slice adds no browser, page or component suite.
+- The distinct counts come from polling the scope's processes, about four times a second. They are lower bounds that drift with how long each process lives, as wave 1's ranges show, and a loaded host keeps processes alive longer.
+- Node rose from 76 in wave 1 to 82 to 93 on the bases, from main's growth. The branch adds about 17 more Node processes against its own base, 110 against 93, and they are `TestTheNodeTestsRejectTheirFaults`' 18. The harness's count, 39, does not include them, since they start from `render`'s test binary.
+- The compile count follows how much of `GOCACHE` the other sessions left warm, from 14 to 29 across samples of one tree.
 
 ## Projection
 
@@ -124,4 +142,4 @@ One `pinned-2cpu` warm first attempt of `looprail-dev check web` was taken on ea
 - **Go:** migrate these features' remaining journeys in wave 4 with this shape. The decision goes in a pure transition with typed actions and explicit history, scroll, focus, modal and post effects. Reads and effects stay in small adapters. The transition is tested with no window, against hand-written outcomes. It needs no bundler and no module system. It is one more namespace script of the page, added to `linemap/page.go`'s list or picked up as a `live-*-model.js`.
 - **Conditions:** remove an old assertion only once a new test rejects every fault it rejected. From the tables above, the matrix must cover Escape while a dialog is open before the Chromium Escape check can shrink. Keep one browser integration per group for real focus, the Theme dialog, reduced motion, both host locations of the controls, and pagination tied to the shown truncation notice.
 - **Not enough alone:** this slice saves tens of CPU-seconds of a check that spends about 490 CPU-s on today's two CPUs, against a budget of 10. The browser floor and the per-process start-up costs that wave 1 measured still rule out five seconds without waves 3 and 5. Nothing found here widens the refactor beyond what #1978 plans.
-- **Gaps:** one two-CPU sample per tree, on a busy host, and no CI sample. Painting is not measured apart from the jsdom page. `check web` holds only the Node side of the fault table; the old journeys' side is `nix/dev/web_faults.py`, which no check runs. The two-CPU pair predates `TestTheNodeTestsRejectTheirFaults`, which adds about 5 CPU-s to the render package.
+- **Gaps:** two pairs of two-CPU samples on a busy host, which cannot be set against wave 1 for wall or CPU, and no CI sample. Painting is not measured apart from the jsdom page. `check web` holds only the Node side of the fault table, as decided; the old journeys' side is `nix/dev/web_faults.py`.

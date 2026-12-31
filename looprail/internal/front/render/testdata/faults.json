@@ -255,8 +255,8 @@
     "group": "history",
     "says": "A later read asks after the oldest kept, not the newest (wrong cursor)",
     "file": "ts/expert/state/live-state-model.ts",
-    "find": "ask: { after: c.newest } };",
-    "replace": "ask: { after: c.records[0].id } };",
+    "find": "? { after: c.newest } :",
+    "replace": "? { after: c.records[0].id } :",
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
@@ -269,12 +269,12 @@
     ]
   },
   {
-    "id": "history-stale-page",
+    "id": "history-turn-wait",
     "group": "history",
-    "says": "A page that answers an older cursor is kept (stale reply)",
+    "says": "A read asked for while another of the run is under way starts at once (stale reply)",
     "file": "ts/expert/state/live-state-model.ts",
-    "find": "if (r.asked !== c.newest) {",
-    "replace": "if (r.asked !== c.newest && !r.asked) {",
+    "find": "t.busy !== null",
+    "replace": "t.busy !== null && t.busy.constructor === Object",
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
@@ -287,12 +287,12 @@
     ]
   },
   {
-    "id": "history-stale-first-read",
+    "id": "history-turn-share",
     "group": "history",
-    "says": "A first read that finds the window filled meanwhile keeps its pages (stale reply)",
+    "says": "Reads asked for meanwhile each read again, not once",
     "file": "ts/expert/state/live-state-model.ts",
-    "find": "if (c.newest) {",
-    "replace": "if (c.newest && !c.newest) {",
+    "find": "t.next !== null",
+    "replace": "t.next !== null && t.next.constructor === Object",
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],

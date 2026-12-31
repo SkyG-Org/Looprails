@@ -65,7 +65,10 @@ def test(name: str, cmd: list[str]) -> dict[str, Any]:
 
 
 def generate(pkg: str) -> None:
-    subprocess.run(["go", "generate", pkg], cwd=MODULE, check=True, capture_output=True)
+    cmd = ["go", "generate", pkg]
+    done = subprocess.run(cmd, cwd=MODULE, capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise SystemExit(f"go generate {pkg}:\n{done.stdout}{done.stderr}")
 
 
 def run(f: dict[str, Any]) -> dict[str, Any]:

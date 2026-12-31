@@ -478,8 +478,7 @@ namespace looprail.state {
   // of newer pages keeps each page as it comes, so it never holds more than
   // the window and a page, however long the page was away, and one that
   // fails keeps the pages it read before, from which the next read goes on.
-  // The model's took decides each page, and keeps no page of a read that
-  // finds the window moved since it asked, which caught never lets happen.
+  // The model's took decides each page.
   function read(key: string, c: Kept): Promise<LooprailReply> {
     const params = { kind: 'state', limit: PAGE, step: key ? key.replace(/\/$/, '') : undefined };
     // The model decides each page: what it keeps and what it asks next.
@@ -504,19 +503,8 @@ namespace looprail.state {
       kept.set(key, c);
     }
     const k: Kept = c;
-    function start(): Promise<LooprailReply> {
-      k.next = null;
-      const p: Promise<LooprailReply> = read(key, k).then((res) => {
-        if (k.busy === p) k.busy = null;
-        return res;
-      });
-      k.busy = p;
-      return p;
-    }
-    let p: Promise<LooprailReply>;
-    if (k.next !== null) p = k.next;
-    else if (k.busy !== null) p = k.next = k.busy.then(start);
-    else p = start();
+    // The model's inTurn lets one read of the run go at a time.
+    const p = M.inTurn(k, () => read(key, k));
     return p.then((res) => ({ c: k, res: res }));
   }
 

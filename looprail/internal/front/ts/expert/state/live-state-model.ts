@@ -40,10 +40,10 @@
 //                         many changes a cut read lacks, and the changes.
 //   keep(c, page, window, size)
 //                         A page of records added to those kept.
-//   PAGE, PAGES, WINDOW, reading(c), took(c, r, page)
+//   PAGE, PAGES, WINDOW, reading(c), took(c, r, page), inTurn(t, start)
 //                         The read of a run's records, page by page: what
-//                         it asks for first, and what each page keeps and
-//                         asks for next.
+//                         it asks for first, what each page keeps and asks
+//                         for next, and one read of a run at a time.
 //   lines(nodes), find(tree, key), lineOf(all, node), chain(node)
 //                         The lines of the State view's list.
 //   plural(n, one, many), base(file), diff(before, after), spark(nums)
@@ -515,64 +515,66 @@ namespace looprail.stateModel {
 
   // Reading is a read of the records of one run under way: fresh while the
   // window holds none, which reads back from the newest and keeps what it
-  // found only once it is done, pages newest first; else a read of the
-  // pages newer than asked, the newest kept when it asked, which keeps
-  // each as it comes.
+  // found only once it is done, pages newest first, and cut once it stops
+  // with older records left; else a read of the pages newer than the
+  // newest kept, which keeps each as it comes.
   export interface Reading {
     fresh: boolean;
     pages: LooprailRecord[][];
     cut: boolean;
-    asked: string;
   }
 
   // reading starts a read of the records c lacks: at most PAGES pages back
   // from the newest while c holds none, else each page newer than its
   // newest.
   export function reading(c: Window): { r: Reading; ask: Ask } {
-    if (!c.newest) return { r: { fresh: true, pages: [], cut: false, asked: '' }, ask: {} };
-    return { r: { fresh: false, pages: [], cut: false, asked: c.newest }, ask: { after: c.newest } };
+    return { r: { fresh: !c.newest, pages: [], cut: false }, ask: c.newest ? { after: c.newest } : {} };
   }
 
   // took takes page, the search's answer to what r asked last, into c, and
   // is what r asks next, or null once it is done. A first read stops at
   // PAGES pages, cut when older records are left, and then keeps its
-  // pages, oldest first. A read of newer pages keeps each page as it comes,
-  // so it never holds more than the window and a page.
-  //
-  // Two reads of one window at once would keep the same records twice, so
-  // a read that finds the window moved since it asked is stale. The read
-  // live-state.ts's read before this model had kept such pages; here
-  // neither case keeps any, and both ask again after the newest kept:
-  //
-  //   - A first read that ends to find the window holds records forgets
-  //     the pages it found, and leaves c.cut as the read that filled the
-  //     window set it, which is what those records are cut by.
-  //   - A page after a cursor older than the newest kept keeps nothing.
-  //
-  // live-state.ts's caught lets one read of a run go at a time, so the page
-  // never reaches either: only live-state-paging.test.ts does.
+  // pages, oldest first, and says c is cut as it is. A read of newer pages
+  // keeps each page as it comes, so it never holds more than the window
+  // and a page. It keeps whatever it is given: two reads of one window at
+  // once would keep the same records twice, which inTurn rules out.
   export function took(c: Window, r: Reading, page: Page): Ask | null {
     if (r.fresh) {
       r.pages.push(page.records || []);
       if (page.before && r.pages.length >= PAGES) r.cut = true;
       if (page.before && !r.cut) return { before: page.before };
-      if (c.newest) {
-        r.fresh = false;
-        r.asked = c.newest;
-        return { after: c.newest };
-      }
       c.cut = r.cut;
       for (let p = r.pages.length - 1; p >= 0; p--) keep(c, r.pages[p], WINDOW, PAGE);
       return null;
     }
-    if (r.asked !== c.newest) {
-      r.asked = c.newest;
-      return { after: c.newest };
-    }
     keep(c, page.records || [], WINDOW, PAGE);
-    if (!page.after) return null;
-    r.asked = c.newest;
-    return { after: page.after };
+    return page.after ? { after: page.after } : null;
+  }
+
+  // Turn is what inTurn holds of one run: the read under way, and the one
+  // that waits for it, or null for none.
+  export interface Turn<T> {
+    busy: Promise<T> | null;
+    next: Promise<T> | null;
+  }
+
+  // inTurn runs start, a read of one run, one at a time for t: a call while
+  // a read is under way waits for it and reads once more after it, and the
+  // calls that come meanwhile share that one read. So a reply always
+  // answers the read that is under way, and never one of an older window.
+  export function inTurn<T>(t: Turn<T>, start: () => Promise<T>): Promise<T> {
+    function go(): Promise<T> {
+      t.next = null;
+      const p: Promise<T> = start().then((res) => {
+        if (t.busy === p) t.busy = null;
+        return res;
+      });
+      t.busy = p;
+      return p;
+    }
+    if (t.next !== null) return t.next;
+    if (t.busy !== null) return (t.next = t.busy.then(go));
+    return go();
   }
 
   // ---- the State view's list ----

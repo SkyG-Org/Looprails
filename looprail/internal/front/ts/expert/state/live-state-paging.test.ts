@@ -257,37 +257,77 @@ test("a read of a run's records reads only that run's, and one with fewer than t
   assert.equal(top.records.length, 45);
 });
 
-test('a stale page keeps nothing and asks again after the newest kept, and a first read that finds the window filled meanwhile reads on from it', () => {
-  const c: Window = { records: run(1, 3), newest: 's3', cut: false };
-  const { r } = M.reading(c);
-  // Another read kept s4 meanwhile; the page that answered after=s3 is
-  // stale.
-  M.keep(c, [record(4)], M.WINDOW, M.PAGE);
-  assert.deepEqual({ ...M.took(c, r, { records: [record(5), record(4)], after: '' }) }, { after: 's4' });
-  assert.deepEqual(
-    c.records.map((x) => x.id),
-    ['s1', 's2', 's3', 's4'],
-  );
-  assert.equal(M.took(c, r, { records: [record(5)], after: '' }), null);
-  assert.equal(c.newest, 's5');
+// flush lets every reply already given run on.
+const flush = (): Promise<void> => new Promise<void>((ok) => setImmediate(ok));
 
-  const fresh = empty();
-  const first = M.reading(fresh);
-  assert.deepEqual({ ...first.ask }, {});
-  // Another read filled the window, not cut, while this one found a page
-  // that has older records past PAGES: it keeps none of its pages, and the
-  // window is not cut by them.
-  M.keep(fresh, [record(2), record(1)], M.WINDOW, M.PAGE);
-  for (let p = 1; p < M.PAGES; p++) assert.ok(M.took(fresh, first.r, { records: [record(2)], before: 's2' }));
-  assert.deepEqual({ ...M.took(fresh, first.r, { records: [record(2), record(1)], before: 's1' }) }, { after: 's2' });
-  assert.equal(first.r.cut, true);
-  assert.equal(fresh.cut, false);
-  assert.deepEqual(
-    fresh.records.map((x) => x.id),
-    ['s1', 's2'],
-  );
-  assert.equal(M.took(fresh, first.r, { records: [], after: '' }), null);
-  assert.equal(fresh.records.length, 2);
+// reads is the run's reads on the window c as live-state.ts's caught and
+// read drive them, through inTurn and took, with each search waiting until
+// the test answers it from records: asked are the queries asked, oldest
+// first, and answer gives the oldest one that waits its page.
+function reads(c: Window, records: readonly Found[]) {
+  const asked: string[] = [];
+  const waiting: { q: URLSearchParams; give: (a: Answer) => void }[] = [];
+  const turn: looprail.stateModel.Turn<number> = { busy: null, next: null };
+  const search = (ask: looprail.stateModel.Ask): Promise<Answer> =>
+    new Promise<Answer>((give) => {
+      const q = new URLSearchParams({ kind: 'state', limit: String(M.PAGE), ...ask });
+      asked.push(q.toString());
+      waiting.push({ q, give });
+    });
+  const one = (): Promise<number> => {
+    const { r, ask } = M.reading(c);
+    const page = (at: looprail.stateModel.Ask): Promise<number> =>
+      search(at).then((a) => {
+        if (a.status !== 200) return a.status;
+        const next = M.took(c, r, a.body as looprail.stateModel.Page);
+        return next ? page(next) : 200;
+      });
+    return page(ask);
+  };
+  const answer = async (): Promise<void> => {
+    await flush();
+    const w = waiting.shift();
+    assert.ok(w, 'no search waits; asked ' + asked.join(' | '));
+    w.give(fake.fakeSearch(records, 10000, w.q));
+    await flush();
+  };
+  return { asked, waiting, read: () => M.inTurn(turn, one), answer };
+}
+
+test('a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window', async () => {
+  const records = run(1, 1500);
+  const c = empty();
+  const h = reads(c, records);
+  const first = h.read();
+  const second = h.read();
+  const third = h.read();
+  assert.equal(second, third, 'the reads asked for meanwhile share one');
+  await flush();
+  assert.deepEqual(h.asked, ['kind=state&limit=1000']);
+  assert.equal(h.waiting.length, 1);
+  // Records come while the first read is under way.
+  records.push(...run(1501, 1600));
+  await h.answer();
+  assert.deepEqual(h.asked.slice(1), ['kind=state&limit=1000&before=s601']);
+  assert.equal(h.waiting.length, 1, 'only the read under way asks');
+  await h.answer();
+  assert.equal(await first, 200);
+  assert.equal(c.records.length, 1600);
+  // Then the shared read, after the newest the first kept.
+  await flush();
+  assert.deepEqual(h.asked.slice(2), ['kind=state&limit=1000&after=s1600']);
+  await h.answer();
+  assert.equal(await second, 200);
+  assert.equal(h.waiting.length, 0);
+  assert.equal(new Set(c.records.map((x) => x.id)).size, 1600, 'a record kept twice');
+  assert.equal(c.cut, false);
+  // Once none is under way, a read starts at once.
+  const fourth = h.read();
+  await flush();
+  assert.deepEqual(h.asked.slice(3), ['kind=state&limit=1000&after=s1600']);
+  await h.answer();
+  assert.equal(await fourth, 200);
+  assert.equal(c.records.length, 1600);
 });
 
 test('a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before', () => {
