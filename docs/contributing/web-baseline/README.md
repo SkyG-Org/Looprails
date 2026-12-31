@@ -6,6 +6,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | --- | --- |
 | [report.md](report.md) | The results: the whole check, each run of `checks.web`, the critical path, the browser floor and what stays unmeasured |
 | [ledger.md](ledger.md) | What the columns of `ledger.tsv` mean, and the missing controls and overlaps it flags |
+| [toolchain.md](toolchain.md) | The trial of TypeScript compilers on the whole check, and its decision |
 | [state-transitions.md](state-transitions.md) | Wave 2's slice of #1988: the map's, the run controls' and the history's transitions moved out of the page, the faults the old and new tests reject, the large-history timings, a two-CPU pair against the base, and the go/no-go |
 | `data/state-transitions/<id>.json` | That pair's two samples, base and branch, each with its `tree` |
 | `ledger.tsv` | One row per Go test, component suite, page-module unit test, check script, visual row and replay group |
@@ -16,6 +17,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | `data/one-tab.json` | Whether `TestEachRowIsDrawnInOneTab`, and each of its rows, passed with every load in one tab, and the revision and tree it ran |
 | `data/floor-<profile>.json` | Each round of `TestBrowserFloor` |
 | `data/ci-web.json` | The `check web` jobs of the last main-checks runs on main: their revision, runner, step times and test lines |
+| `data/toolchain.json` | What `nix/dev/ts_toolchain.py` measured for [toolchain.md](toolchain.md): each part's distributions, each sample and its tsc calls, the slice and the faults |
 
 ## What it measures with
 
