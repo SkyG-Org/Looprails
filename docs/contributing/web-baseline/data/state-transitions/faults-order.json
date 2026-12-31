@@ -1,0 +1,551 @@
+{
+ "ids": [
+  "history-tied-changes",
+  "search-before-cursor",
+  "search-stale-index"
+ ],
+ "same": true,
+ "differ": {},
+ "runs": {
+  "forward": {
+   "tree": {
+    "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+    "dirty": true,
+    "changed": [
+     "looprail/internal/front/render/faults_test.go",
+     "looprail/internal/front/render/testdata/faults.json",
+     "nix/dev/looprail-dev/check_test.nu",
+     "nix/dev/ts_toolchain.py",
+     "nix/dev/ts_toolchain_test.py",
+     "nix/dev/web_faults.py"
+    ],
+    "time": "2026-12-31T00:42:04-0500",
+    "loadavg": "36.58 39.46 35.42 36/2186 2863049",
+    "node": "v24.22.3",
+    "end": "2026-12-31T00:42:37-0500"
+   },
+   "order": [
+    "history-tied-changes",
+    "search-before-cursor",
+    "search-stale-index"
+   ],
+   "control": {
+    "node --test --test-reporter=spec internal/front/ts/expert/state/live-state-paging.test.ts": {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.4,
+     "evidence": []
+    },
+    "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 7.2,
+     "evidence": []
+    },
+    "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
+     "kind": "old",
+     "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": []
+    }
+   },
+   "faults": [
+    {
+     "id": "history-tied-changes",
+     "group": "history",
+     "says": "Changes that share a tick count once (tied changes)",
+     "file": "ts/expert/state/live-state-model.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
+       "exit": 1,
+       "s": 0.4,
+       "evidence": [
+        "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "caught",
+       "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
+       "exit": 1,
+       "s": 7.2,
+       "evidence": [
+        "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3505.795326ms) | ℹ tests 1"
+       ],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": [
+      "looprail/internal/front/render/assets/gen/scripts.pack",
+      "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+      "looprail/internal/front/render/ts_gen.go"
+     ]
+    },
+    {
+     "id": "search-before-cursor",
+     "group": "history",
+     "says": "The fake's before cursor names the newest of the page",
+     "file": "render/testdata/checks/live-search.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
+       "exit": 1,
+       "s": 0.3,
+       "evidence": [
+        "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
+        "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
+        "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
+        "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+       "outcome": "caught",
+       "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
+       "exit": 1,
+       "s": 1.4,
+       "evidence": [
+        "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDI6MjIuNTQxNjA5NTc5WiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDI6MjIuNTQxMzYzNzU3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6NDI6MjIuNTQxNDM1MzgxWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before i"
+       ],
+       "package": "./internal/front/web/"
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "caught",
+       "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+       "exit": 1,
+       "s": 5.8,
+       "evidence": [
+        "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1916.008996ms) | ℹ tests 1"
+       ],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": []
+    },
+    {
+     "id": "search-stale-index",
+     "group": "history",
+     "says": "The fake keeps its index when a record is put in another's place (invalidation)",
+     "file": "render/testdata/checks/live-search.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
+       "exit": 1,
+       "s": 0.4,
+       "evidence": [
+        "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+       "outcome": "survived",
+       "why": "it passed",
+       "exit": 0,
+       "s": 1.2,
+       "evidence": [],
+       "package": "./internal/front/web/"
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "survived",
+       "why": "it passed",
+       "exit": 0,
+       "s": 7.3,
+       "evidence": [],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": []
+    }
+   ]
+  },
+  "alone": {
+   "tree": {
+    "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+    "dirty": true,
+    "changed": [
+     "looprail/internal/front/render/faults_test.go",
+     "looprail/internal/front/render/testdata/faults.json",
+     "nix/dev/looprail-dev/check_test.nu",
+     "nix/dev/ts_toolchain.py",
+     "nix/dev/ts_toolchain_test.py",
+     "nix/dev/web_faults.py"
+    ],
+    "time": "2026-12-31T00:42:37-0500",
+    "loadavg": "38.54 39.62 35.62 38/2165 2865236",
+    "node": "v24.22.3",
+    "end": "2026-12-31T00:42:53-0500"
+   },
+   "order": [
+    "history-tied-changes",
+    "search-before-cursor",
+    "search-stale-index"
+   ],
+   "control": {
+    "node --test --test-reporter=spec internal/front/ts/expert/state/live-state-paging.test.ts": {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.4,
+     "evidence": []
+    },
+    "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 7.0,
+     "evidence": []
+    },
+    "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
+     "kind": "old",
+     "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": []
+    }
+   },
+   "faults": [
+    {
+     "id": "history-tied-changes",
+     "group": "history",
+     "says": "Changes that share a tick count once (tied changes)",
+     "file": "ts/expert/state/live-state-model.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
+       "exit": 1,
+       "s": 0.4,
+       "evidence": [
+        "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "caught",
+       "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
+       "exit": 1,
+       "s": 6.4,
+       "evidence": [
+        "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3227.562814ms) | ℹ tests 1"
+       ],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": [
+      "looprail/internal/front/render/assets/gen/scripts.pack",
+      "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+      "looprail/internal/front/render/ts_gen.go"
+     ]
+    },
+    {
+     "id": "search-before-cursor",
+     "group": "history",
+     "says": "The fake's before cursor names the newest of the page",
+     "file": "render/testdata/checks/live-search.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
+       "exit": 1,
+       "s": 0.3,
+       "evidence": [
+        "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
+        "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
+        "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
+        "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+       "outcome": "caught",
+       "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
+       "exit": 1,
+       "s": 1.2,
+       "evidence": [
+        "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6MDMuMDY3NDQzMzNaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6MDMuMDY3MjM5NjI3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6MDMuMDY3MzAyMjg1WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is "
+       ],
+       "package": "./internal/front/web/"
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "caught",
+       "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+       "exit": 1,
+       "s": 5.1,
+       "evidence": [
+        "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1691.480316ms) | ℹ tests 1"
+       ],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": []
+    },
+    {
+     "id": "search-stale-index",
+     "group": "history",
+     "says": "The fake keeps its index when a record is put in another's place (invalidation)",
+     "file": "render/testdata/checks/live-search.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
+       "exit": 1,
+       "s": 0.4,
+       "evidence": [
+        "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+       "outcome": "survived",
+       "why": "it passed",
+       "exit": 0,
+       "s": 1.1,
+       "evidence": [],
+       "package": "./internal/front/web/"
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "survived",
+       "why": "it passed",
+       "exit": 0,
+       "s": 7.9,
+       "evidence": [],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": []
+    }
+   ]
+  },
+  "reverse": {
+   "tree": {
+    "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+    "dirty": true,
+    "changed": [
+     "looprail/internal/front/render/faults_test.go",
+     "looprail/internal/front/render/testdata/faults.json",
+     "nix/dev/looprail-dev/check_test.nu",
+     "nix/dev/ts_toolchain.py",
+     "nix/dev/ts_toolchain_test.py",
+     "nix/dev/web_faults.py"
+    ],
+    "time": "2026-12-31T00:43:26-0500",
+    "loadavg": "39.42 39.62 35.83 46/2357 2867992",
+    "node": "v24.22.3",
+    "end": "2026-12-31T00:44:04-0500"
+   },
+   "order": [
+    "search-stale-index",
+    "search-before-cursor",
+    "history-tied-changes"
+   ],
+   "control": {
+    "node --test --test-reporter=spec internal/front/ts/expert/state/live-state-paging.test.ts": {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.5,
+     "evidence": []
+    },
+    "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
+     "kind": "old",
+     "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.6,
+     "evidence": []
+    },
+    "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "passed": true,
+     "why": "it passed",
+     "exit": 0,
+     "s": 10.6,
+     "evidence": []
+    }
+   },
+   "faults": [
+    {
+     "id": "search-stale-index",
+     "group": "history",
+     "says": "The fake keeps its index when a record is put in another's place (invalidation)",
+     "file": "render/testdata/checks/live-search.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
+       "exit": 1,
+       "s": 0.6,
+       "evidence": [
+        "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+       "outcome": "survived",
+       "why": "it passed",
+       "exit": 0,
+       "s": 1.5,
+       "evidence": [],
+       "package": "./internal/front/web/"
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "survived",
+       "why": "it passed",
+       "exit": 0,
+       "s": 8.4,
+       "evidence": [],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": []
+    },
+    {
+     "id": "search-before-cursor",
+     "group": "history",
+     "says": "The fake's before cursor names the newest of the page",
+     "file": "render/testdata/checks/live-search.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
+       "exit": 1,
+       "s": 0.3,
+       "evidence": [
+        "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
+        "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
+        "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
+        "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+       "outcome": "caught",
+       "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
+       "exit": 1,
+       "s": 1.2,
+       "evidence": [
+        "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6NTAuNjY4MzUyNjRaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6NTAuNjY4MTYzOTk1WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6NDM6NTAuNjY4MjIxMDUyWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is "
+       ],
+       "package": "./internal/front/web/"
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "caught",
+       "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+       "exit": 1,
+       "s": 5.1,
+       "evidence": [
+        "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1677.140366ms) | ℹ tests 1"
+       ],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": []
+    },
+    {
+     "id": "history-tied-changes",
+     "group": "history",
+     "says": "Changes that share a tick count once (tied changes)",
+     "file": "ts/expert/state/live-state-model.ts",
+     "applied": true,
+     "tests": [
+      {
+       "kind": "node",
+       "test": "expert/state/live-state-paging.test.ts",
+       "outcome": "caught",
+       "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
+       "exit": 1,
+       "s": 0.4,
+       "evidence": [
+        "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
+       ]
+      },
+      {
+       "kind": "old",
+       "test": "^TestLiveStateViewTruncatedHistory$",
+       "outcome": "caught",
+       "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
+       "exit": 1,
+       "s": 6.6,
+       "evidence": [
+        "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3174.1303ms) | ℹ tests 1"
+       ],
+       "package": "./internal/front/render/"
+      }
+     ],
+     "restored": [
+      "looprail/internal/front/render/assets/gen/scripts.pack",
+      "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+      "looprail/internal/front/render/ts_gen.go"
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,995 @@
+{
+ "tree": {
+  "revision": "b9d627c45b690bfdd1dfb0808af3f6194f5e79bc",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/internal/front/render/testdata/faults.json",
+   "nix/dev/looprail-dev/check_test.nu",
+   "nix/dev/web_faults.py"
+  ],
+  "time": "2026-12-31T00:31:54-0500",
+  "loadavg": "42.62 44.22 31.49 39/2252 2767316",
+  "node": "v24.22.3",
+  "end": "2026-12-31T00:35:37-0500"
+ },
+ "order": [
+  "nav-end-clamp",
+  "nav-escape-card",
+  "nav-escape-dialog",
+  "nav-nested-key",
+  "nav-modifier",
+  "nav-back-focus",
+  "control-wrong-action",
+  "control-busy-guard",
+  "control-second-kill",
+  "control-stale-reply",
+  "history-doubled-cap",
+  "history-wrong-cursor",
+  "history-turn-wait",
+  "history-turn-share",
+  "history-tied-changes",
+  "search-around-split",
+  "search-before-cursor",
+  "search-stale-index"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/linemap/nav.test.ts": {
+   "kind": "node",
+   "test": "linemap/nav.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLineModels$ ./internal/front/linemap/": {
+   "kind": "new",
+   "test": "^TestLineModels$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.9,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLineComponents$ ./internal/front/linemap/": {
+   "kind": "old",
+   "test": "^TestLineComponents$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 15.0,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestTheKeyboardWalksTheLine$ ./internal/front/linemap/": {
+   "kind": "old",
+   "test": "^TestTheKeyboardWalksTheLine$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.4,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestEachRowIsDrawn$ ./internal/front/linemap/": {
+   "kind": "old",
+   "test": "^TestEachRowIsDrawn$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 4.9,
+   "evidence": []
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/shell/live-control-model.test.ts": {
+   "kind": "node",
+   "test": "expert/shell/live-control-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^shell$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^shell$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.6,
+   "evidence": []
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/state/live-state-paging.test.ts": {
+   "kind": "node",
+   "test": "expert/state/live-state-paging.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.4,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveStateViewTruncatedHistory$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveStateViewTruncatedHistory$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 7.2,
+   "evidence": []
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestTheLivePreludeSearchesAsTheServerDoes$ ./internal/front/web/": {
+   "kind": "old",
+   "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.8,
+   "evidence": []
+  }
+ },
+ "faults": [
+  {
+   "id": "nav-end-clamp",
+   "group": "map",
+   "says": "End goes one past the last stop (endpoint clamping)",
+   "file": "ts/linemap/nav.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "linemap/nav.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the arrows walk the line one stop at a time, held at both termini, and Home and End go to them",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError outputs ArrowRight",
+      "while a stop is picked the spotlight moves with the focus, in place in the address, and leaves the scroll: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "new",
+     "test": "^TestLineModels$",
+     "outcome": "caught",
+     "why": "it failed on TestLineModels: at the root: End from inputs",
+     "exit": 1,
+     "s": 2.7,
+     "evidence": [
+      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: End from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: End from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: End from inputs"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLineComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestLineComponents: the focus after End is \"inputs\", want \"outputs\"",
+     "exit": 1,
+     "s": 3.2,
+     "evidence": [
+      "TestLineComponents/0: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (389.267754ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (174.249677ms)",
+      "TestLineComponents/1: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (281.392939ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (162.308899ms)",
+      "TestLineComponents/2: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/ticket-batch.toml at 390,844 (335.4599ms) | ✖ docs/examples/implement-review/implement-review.toml at 390,844 (83.011084ms)",
+      "TestLineComponents/3: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/release.toml at 390,844 (261.813119ms) | ✖ .agents/looprails/ticket-waves.toml at 390,844 (114.430491ms)",
+      "TestLineComponents/4: Error: the focus after End is \"inputs\", want \"outputs\" | ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (144.351982ms) | ✖ .agents/looprails/ci-fix.toml at 390,844 (149.178585ms)",
+      "TestLineComponents/5: Error: the focus after End is \"inputs\", want \"outputs\" | ✖ .agents/looprails/needs-scoping.toml at 390,844 (238.401016ms) | ✖ .agents/looprails/task-single.toml at 390,844 (133.155713ms)",
+      "TestLineComponents/6: Error: the focus after End is \"inputs\", want \"outputs\" | ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (143.695096ms) | ✔ .agents/looprails/checks.toml with no step at 390,844 (68.233134ms)",
+      "TestLineComponents/7: Error: the focus after End is \"inputs\", want \"outputs\" | ✔ .agents/looprails/code-loop.toml with no step at 390,844 (136.078568ms) | ✖ .agents/looprails/code-loop.toml at 390,844 (187.770295ms)"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheKeyboardWalksTheLine$",
+     "outcome": "caught",
+     "why": "it failed on TestTheKeyboardWalksTheLine: the focus after End is \"inputs\", want \"outputs\"",
+     "exit": 1,
+     "s": 2.6,
+     "evidence": [
+      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1003105798681/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8443154500662/002/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10003018157690/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,844234805063/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10001557695425/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8444145950516/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10001217820436/001/page.html?viewport=1440%2C1000: the focus after End is \"inputs\", want \"outputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8441785580818/001/page.html?viewport=390%2C844: the focus after End is \"inputs\", want \"outputs\""
+     ],
+     "package": "./internal/front/linemap/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/linemap/assets/gen/scripts.pack",
+    "looprail/internal/front/linemap/assets/gen/linemap/nav.js",
+    "looprail/internal/front/linemap/ts_gen.go"
+   ]
+  },
+  {
+   "id": "nav-escape-card",
+   "group": "map",
+   "says": "Escape ends the spotlight before it closes the full card (Escape priority)",
+   "file": "ts/linemap/nav.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "linemap/nav.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError the card closes first"
+     ]
+    },
+    {
+     "kind": "new",
+     "test": "^TestLineModels$",
+     "outcome": "caught",
+     "why": "it failed on TestLineModels: at the root: Escape on the card of inputs",
+     "exit": 1,
+     "s": 3.8,
+     "evidence": [
+      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: Escape on the card of inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: Escape on the card of inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: Escape on the card of inputs"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLineComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 14.7,
+     "evidence": [],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheKeyboardWalksTheLine$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.7,
+     "evidence": [],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestEachRowIsDrawn$",
+     "outcome": "caught",
+     "why": "it failed on TestEachRowIsDrawn/P8: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]",
+     "exit": 1,
+     "s": 5.3,
+     "evidence": [
+      "TestEachRowIsDrawn/P8: page_test.go:470: nested/ at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"] | page_test.go:470: nested/ at 1440,1000: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"] | page_test.go:470: layers/layers.toml at 390,844: threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]"
+     ],
+     "package": "./internal/front/linemap/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/linemap/assets/gen/scripts.pack",
+    "looprail/internal/front/linemap/assets/gen/linemap/nav.js",
+    "looprail/internal/front/linemap/ts_gen.go"
+   ]
+  },
+  {
+   "id": "nav-escape-dialog",
+   "group": "map",
+   "says": "Escape acts while a dialog is open",
+   "file": "ts/linemap/nav.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "linemap/nav.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key: AssertionError a dialog is open"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLineComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 13.0,
+     "evidence": [],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheKeyboardWalksTheLine$",
+     "outcome": "caught",
+     "why": "it failed on TestTheKeyboardWalksTheLine: the pick after Escape in the Theme dialog is null",
+     "exit": 1,
+     "s": 3.8,
+     "evidence": [
+      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,1004181061041/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"plan\"",
+      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,844461015678/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"plan\"",
+      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10004191613979/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"list\"",
+      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,844443653335/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"list\"",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10004131895195/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"one\"",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8444003030840/001/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"one\"",
+      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,1000637196648/001/page.html?viewport=1440%2C1000: the pick after Escape in the Theme dialog is null, want \"a_step_with_a_rather_long_name_that_does_not_break\"",
+      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442331284789/002/page.html?viewport=390%2C844: the pick after Escape in the Theme dialog is null, want \"a_step_with_a_rather_long_name_that_does_not_break\""
+     ],
+     "package": "./internal/front/linemap/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/linemap/assets/gen/scripts.pack",
+    "looprail/internal/front/linemap/assets/gen/linemap/nav.js",
+    "looprail/internal/front/linemap/ts_gen.go"
+   ]
+  },
+  {
+   "id": "nav-nested-key",
+   "group": "map",
+   "says": "A key's stop drops the steps dived through (nested address)",
+   "file": "ts/linemap/nav.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "linemap/nav.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the arrows walk the line one stop at a time, held at both termini, and Home and End go to them",
+     "exit": 1,
+     "s": 0.2,
+     "evidence": [
+      "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them: AssertionError inputs ArrowRight",
+      "while a stop is picked the spotlight moves with the focus, in place in the address, and leaves the scroll: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "new",
+     "test": "^TestLineModels$",
+     "outcome": "caught",
+     "why": "it failed on TestLineModels: at auto-fixes: ArrowRight from inputs",
+     "exit": 1,
+     "s": 4.3,
+     "evidence": [
+      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at auto-fixes: ArrowRight from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at implement: ArrowRight from inputs | AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at implement: ArrowRight from inputs"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLineComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestLineComponents: AssertionError [ERR_ASSERTION]: ArrowRight",
+     "exit": 1,
+     "s": 13.8,
+     "evidence": [
+      "TestLineComponents/0: AssertionError [ERR_ASSERTION]: ArrowRight | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (1605.511498ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (1248.498211ms)",
+      "TestLineComponents/1: AssertionError [ERR_ASSERTION]: ArrowRight | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (1592.857949ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (1489.629709ms)",
+      "TestLineComponents/2: AssertionError [ERR_ASSERTION]: ArrowRight | ✖ .agents/looprails/ticket-batch.toml at 390,844 (1027.521221ms) | ✔ docs/examples/implement-review/implement-review.toml at 390,844 (583.648684ms)",
+      "TestLineComponents/3: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/release.toml at 390,844 (1135.067743ms) | ✖ .agents/looprails/ticket-waves.toml at 390,844 (819.988864ms)",
+      "TestLineComponents/4: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (144.909886ms) | ✖ .agents/looprails/ci-fix.toml at 390,844 (1036.31794ms)",
+      "TestLineComponents/5: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/needs-scoping.toml at 390,844 (1325.216541ms) | ✖ .agents/looprails/task-single.toml at 390,844 (1289.295221ms)",
+      "TestLineComponents/6: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (166.323935ms) | ✔ .agents/looprails/checks.toml with no step at 390,844 (95.857716ms)",
+      "TestLineComponents/7: AssertionError [ERR_ASSERTION]: ArrowRight | ✔ .agents/looprails/code-loop.toml with no step at 390,844 (150.537166ms) | ✖ .agents/looprails/code-loop.toml at 390,844 (919.784973ms)"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheKeyboardWalksTheLine$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.8,
+     "evidence": [],
+     "package": "./internal/front/linemap/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/linemap/assets/gen/scripts.pack",
+    "looprail/internal/front/linemap/assets/gen/linemap/nav.js",
+    "looprail/internal/front/linemap/ts_gen.go"
+   ]
+  },
+  {
+   "id": "nav-modifier",
+   "group": "map",
+   "says": "An arrow key with Shift still moves (shortcut suppression)",
+   "file": "ts/linemap/nav.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "linemap/nav.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a key with a modifier, another key, or a step off the line is no move",
+     "exit": 1,
+     "s": 0.2,
+     "evidence": [
+      "a key with a modifier, another key, or a step off the line is no move: AssertionError shift"
+     ]
+    },
+    {
+     "kind": "new",
+     "test": "^TestLineModels$",
+     "outcome": "caught",
+     "why": "it failed on TestLineModels: at the root: shift+ArrowRight",
+     "exit": 1,
+     "s": 3.2,
+     "evidence": [
+      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/auto-fix.toml at the root: shift+ArrowRight | AssertionError [ERR_ASSERTION]: .agents/looprails/checks.toml at the root: shift+ArrowRight | AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: shift+ArrowRight"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLineComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestLineComponents: the focus after shiftKey and ArrowRight is",
+     "exit": 1,
+     "s": 2.2,
+     "evidence": [
+      "TestLineComponents/0: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\" | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (162.826568ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (85.37385ms)",
+      "TestLineComponents/1: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\" | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (191.698879ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (94.191839ms)",
+      "TestLineComponents/2: Error: the focus after shiftKey and ArrowRight is \"schedule\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"clear\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+      "TestLineComponents/3: Error: the focus after shiftKey and ArrowRight is \"pending-ci\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"fix\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"say\", want \"inputs\"",
+      "TestLineComponents/4: Error: the focus after shiftKey and ArrowRight is \"status\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"existing\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"claude\", want \"inputs\"",
+      "TestLineComponents/5: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"existing\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"hello\", want \"inputs\"",
+      "TestLineComponents/6: Error: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"prepare\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"diff\", want \"inputs\"",
+      "TestLineComponents/7: Error: the focus after shiftKey and ArrowRight is \"start\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"code\", want \"inputs\" | Error: the focus after shiftKey and ArrowRight is \"merge\", want \"inputs\""
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheKeyboardWalksTheLine$",
+     "outcome": "caught",
+     "why": "it failed on TestTheKeyboardWalksTheLine: the focus after shiftKey and ArrowRight is",
+     "exit": 1,
+     "s": 1.8,
+     "evidence": [
+      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@1440,100228117552/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,844336228280/002/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"plan\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@1440,10003567439924/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,8442373429605/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"list\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,1000901134524/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"one\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8442117079313/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"one\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@1440,10002813487019/001/page.html?viewport=1440%2C1000: the focus after shiftKey and ArrowRight is \"a_step_with_a_rather_long_name_that_does_not_break\", want \"inputs\"",
+      "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442218291995/001/page.html?viewport=390%2C844: the focus after shiftKey and ArrowRight is \"a_step_with_a_rather_long_name_that_does_not_break\", want \"inputs\""
+     ],
+     "package": "./internal/front/linemap/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/linemap/assets/gen/scripts.pack",
+    "looprail/internal/front/linemap/assets/gen/linemap/nav.js",
+    "looprail/internal/front/linemap/ts_gen.go"
+   ]
+  },
+  {
+   "id": "nav-back-focus",
+   "group": "map",
+   "says": "A dive puts the focus on the first stop, not Back",
+   "file": "ts/linemap/nav.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "linemap/nav.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of: AssertionError one"
+     ]
+    },
+    {
+     "kind": "new",
+     "test": "^TestLineModels$",
+     "outcome": "caught",
+     "why": "it failed on TestLineModels: at the root: the dive into",
+     "exit": 1,
+     "s": 2.7,
+     "evidence": [
+      "TestLineModels: AssertionError [ERR_ASSERTION]: .agents/looprails/ci-fix.toml at the root: the dive into auto-fixes | AssertionError [ERR_ASSERTION]: .agents/looprails/code-loop.toml at the root: the dive into implement | AssertionError [ERR_ASSERTION]: .agents/looprails/docs-sync.toml at the root: the dive into implement"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLineComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestLineComponents: the focus after Enter on a nested chip is false, want true",
+     "exit": 1,
+     "s": 8.4,
+     "evidence": [
+      "TestLineComponents/0: Error: the focus after Enter on a nested chip is false, want true | ✖ .agents/looprails/planned-next-simple.toml at 390,844 (579.864961ms) | ✖ .agents/looprails/planned-next-simple.toml at 1440,1000 (556.892521ms)",
+      "TestLineComponents/1: Error: the focus after Enter on a nested chip is false, want true | ✖ .agents/looprails/ticket-single-waves.toml at 390,844 (716.618941ms) | ✖ .agents/looprails/ticket-single-waves.toml at 1440,1000 (604.172933ms)",
+      "TestLineComponents/2: Error: the focus after Enter on a nested chip is false, want true | ✖ .agents/looprails/ticket-batch.toml at 390,844 (616.861999ms) | ✔ docs/examples/implement-review/implement-review.toml at 390,844 (316.577947ms)",
+      "TestLineComponents/3: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/release.toml at 390,844 (604.479419ms) | ✖ .agents/looprails/ticket-waves.toml at 390,844 (403.96349ms)",
+      "TestLineComponents/4: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/ci-fix.toml with no step at 390,844 (100.300634ms) | ✖ .agents/looprails/ci-fix.toml at 390,844 (405.748957ms)",
+      "TestLineComponents/5: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/needs-scoping.toml at 390,844 (710.357169ms) | ✖ .agents/looprails/task-single.toml at 390,844 (543.019739ms)",
+      "TestLineComponents/6: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/auto-fix.toml with no step at 390,844 (89.859755ms) | ✔ .agents/looprails/checks.toml with no step at 390,844 (51.680344ms)",
+      "TestLineComponents/7: Error: the focus after Enter on a nested chip is false, want true | ✔ .agents/looprails/code-loop.toml with no step at 390,844 (90.107942ms) | ✖ .agents/looprails/code-loop.toml at 390,844 (411.571033ms)"
+     ],
+     "package": "./internal/front/linemap/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheKeyboardWalksTheLine$",
+     "outcome": "caught",
+     "why": "it failed on TestTheKeyboardWalksTheLine: the focus after Enter on a nested chip is false, want true",
+     "exit": 1,
+     "s": 3.7,
+     "evidence": [
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10001292877972/001/page.html?viewport=1440%2C1000: the focus after Enter on a nested chip is false, want true",
+      "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844: map_test.go:177: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8441745767726/001/page.html?viewport=390%2C844: the focus after Enter on a nested chip is false, want true"
+     ],
+     "package": "./internal/front/linemap/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/linemap/assets/gen/scripts.pack",
+    "looprail/internal/front/linemap/assets/gen/linemap/nav.js",
+    "looprail/internal/front/linemap/ts_gen.go"
+   ]
+  },
+  {
+   "id": "control-wrong-action",
+   "group": "controls",
+   "says": "Pause posts resume (wrong action)",
+   "file": "ts/expert/shell/live-control-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-control-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError Expected values to be strictly deep-equal:",
+      "a refusal shows the server's reason, or says the run did not take the action, and the next action clears it: AssertionError Expected values to be strictly deep-equal:",
+      "a stale reply, to no action or to another, changes nothing: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/shell: ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each",
+     "exit": 1,
+     "s": 3.8,
+     "evidence": [
+      "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: | ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (244.631716ms) | ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (152.693512ms)"
+     ],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-control-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "control-busy-guard",
+   "group": "controls",
+   "says": "Stop… opens the modal while a kill is sent (missing busy guard)",
+   "file": "ts/expert/shell/live-control-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-control-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply: AssertionError Expected values to be strictly deep-equal:",
+      "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError Expected values to be strictly deep-equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/shell: Stop… asked again while the kill was sent",
+     "exit": 1,
+     "s": 4.2,
+     "evidence": [
+      "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Stop… asked again while the kill was sent | ✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (332.741977ms) | ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (175.325835ms)"
+     ],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-control-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "control-second-kill",
+   "group": "controls",
+   "says": "Stop the run posts kill again, or with no modal open",
+   "file": "ts/expert/shell/live-control-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-control-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "Stop… asks first: Keep running, Esc and the scrim post nothing, and the focus goes back to Stop…: AssertionError Expected values to be strictly deep-equal:",
+      "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply: AssertionError Expected values to be strictly deep-equal:",
+      "the controls show while the run goes and the server offers them, and the modal closes quietly when they leave: AssertionError the run ended while it asked"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.9,
+     "evidence": [],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-control-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "control-stale-reply",
+   "group": "controls",
+   "says": "A reply to no action, or to another action, is taken",
+   "file": "ts/expert/shell/live-control-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-control-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a stale reply, to no action or to another, changes nothing",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": [
+      "a stale reply, to no action or to another, changes nothing: AssertionError Expected values to be strictly deep-equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.1,
+     "evidence": [],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-control-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "history-doubled-cap",
+   "group": "history",
+   "says": "The window doubled to 100,000 (doubled eviction cap)",
+   "file": "ts/expert/state/live-state-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window",
+     "exit": 1,
+     "s": 0.2,
+     "evidence": [
+      "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveStateViewTruncatedHistory: after the window moved merged says {\"missing\":3,\"changes\":12}",
+     "exit": 1,
+     "s": 10.0,
+     "evidence": [
+      "TestLiveStateViewTruncatedHistory: Error: after the window moved merged says {\"missing\":3,\"changes\":12} | ✖ the scenario at 1440 (6216.637012ms) | ℹ tests 1"
+     ],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "history-wrong-cursor",
+   "group": "history",
+   "says": "A later read asks after the oldest kept, not the newest (wrong cursor)",
+   "file": "ts/expert/state/live-state-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window",
+     "exit": 1,
+     "s": 0.3,
+     "evidence": [
+      "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly deep-equal:",
+      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
+      "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveStateViewTruncatedHistory: the history of open_tickets lacks 0",
+     "exit": 1,
+     "s": 6.8,
+     "evidence": [
+      "TestLiveStateViewTruncatedHistory: Error: the history of open_tickets lacks 0 | ✖ the scenario at 1440 (2899.507275ms) | ℹ tests 1"
+     ],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "history-turn-wait",
+   "group": "history",
+   "says": "A read asked for while another of the run is under way starts at once (stale reply)",
+   "file": "ts/expert/state/live-state-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window",
+     "exit": 1,
+     "s": 0.4,
+     "evidence": [
+      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError the reads asked for meanwhile share one"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 7.9,
+     "evidence": [],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "history-turn-share",
+   "group": "history",
+   "says": "Reads asked for meanwhile each read again, not once",
+   "file": "ts/expert/state/live-state-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window",
+     "exit": 1,
+     "s": 0.4,
+     "evidence": [
+      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError the reads asked for meanwhile share one"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 7.6,
+     "evidence": [],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "history-tied-changes",
+   "group": "history",
+   "says": "Changes that share a tick count once (tied changes)",
+   "file": "ts/expert/state/live-state-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the changes that share a tick are all counted, and those after the view are not",
+     "exit": 1,
+     "s": 0.4,
+     "evidence": [
+      "the changes that share a tick are all counted, and those after the view are not: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
+     "exit": 1,
+     "s": 7.1,
+     "evidence": [
+      "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11} | ✖ the scenario at 1440 (3356.019537ms) | ℹ tests 1"
+     ],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/state/live-state-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "search-around-split",
+   "group": "history",
+   "says": "The fake's around gives the newer side the larger half",
+   "file": "render/testdata/checks/live-search.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
+     "exit": 1,
+     "s": 0.4,
+     "evidence": [
+      "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError around=s4&limit=3",
+      "records that share a tick keep their order, and a repeated id is the first: AssertionError Expected values to be strictly deep-equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+     "outcome": "caught",
+     "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake finds",
+     "exit": 1,
+     "s": 1.1,
+     "evidence": [
+      "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:241: around=eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjIuMDAzMzM4NjU1WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=5: the fake finds [13 14 15 16 17], the server [14 15 16 17 18] | fakesearch_test.go:253: around=eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjIuMDAzMzM4NjU1WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=5: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjIuMDAzMzIwMDRaIiw"
+     ],
+     "package": "./internal/front/web/"
+    }
+   ],
+   "restored": []
+  },
+  {
+   "id": "search-before-cursor",
+   "group": "history",
+   "says": "The fake's before cursor names the newest of the page",
+   "file": "render/testdata/checks/live-search.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the search pages before, after and around a record, newest first, with the cursors to what is left",
+     "exit": 1,
+     "s": 0.3,
+     "evidence": [
+      "the search pages before, after and around a record, newest first, with the cursors to what is left: AssertionError limit=3 before",
+      "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window: AssertionError Expected values to be strictly equal:",
+      "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window: AssertionError Expected values to be strictly deep-equal:",
+      "a refused cursor ends the read: a first read keeps nothing, a later one keeps the pages it read before: AssertionError Expected values to be strictly equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+     "outcome": "caught",
+     "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
+     "exit": 1,
+     "s": 1.1,
+     "evidence": [
+      "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjMuNDY0NzU3OTdaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjMuNDY0NTY0NjA3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\" | fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDU6MzU6MjMuNDY0NjIwNjQyWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is "
+     ],
+     "package": "./internal/front/web/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
+     "exit": 1,
+     "s": 5.2,
+     "evidence": [
+      "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null} | ✖ the scenario at 1440 (1664.900312ms) | ℹ tests 1"
+     ],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": []
+  },
+  {
+   "id": "search-stale-index",
+   "group": "history",
+   "says": "The fake keeps its index when a record is put in another's place (invalidation)",
+   "file": "render/testdata/checks/live-search.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/state/live-state-paging.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
+     "exit": 1,
+     "s": 0.4,
+     "evidence": [
+      "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place: AssertionError Expected values to be strictly deep-equal:"
+     ]
+    },
+    {
+     "kind": "old",
+     "test": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": [],
+     "package": "./internal/front/web/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateViewTruncatedHistory$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 7.2,
+     "evidence": [],
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": []
+  }
+ ]
+}

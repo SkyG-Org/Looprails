@@ -856,6 +856,19 @@ def "test the web baseline records the tree each run measured" [] {
   assert equal $run.exit_code 0 $run.stderr
 }
 
+# The fault matrix of the state transitions' slice takes a test's failure
+# as a catch only on the assertion the fault names, not on a build, a
+# syntax error, a panic, a timeout or stale scripts, puts back each fault's
+# source and generated files, so the faults' order changes no outcome, and
+# sums the history check's CPU from the trace. web_faults_test.py holds the
+# cases.
+def "test the fault matrix needs the intended assertion and isolates each fault" [] {
+  let py = python-tool python3
+  let tests = $looprail_dev | path join .. web_faults_test.py
+  let run = ^$py -P $tests | complete
+  assert equal $run.exit_code 0 $run.stderr
+}
+
 # The toolchain trial hides the checkout's, the temp folder's and the home
 # folder's paths and no other slash, reads a tsconfig as tsc does, cuts a
 # sample at the check's retry and rewrites the slice into modules.
@@ -2254,6 +2267,7 @@ def main [] {
     { name: "the web ledger isolation scan reads code, not names", run: { test the web ledger isolation scan reads code, not names } }
     { name: "the web baseline records the tree each run measured", run: { test the web baseline records the tree each run measured } }
     { name: "the toolchain trial reads, cuts and publishes as tsc and the check do", run: { test the toolchain trial reads, cuts and publishes as tsc and the check do } }
+    { name: "the fault matrix needs the intended assertion and isolates each fault", run: { test the fault matrix needs the intended assertion and isolates each fault } }
     { name: "the python-dist check passes a new module and fails on a forbidden file", run: { test the python-dist check passes a new module and fails on a forbidden file } }
     { name: "every workflow job runs on the nix runners, and the python release has no python-v tag", run: { test every workflow job runs on the nix runners, and the python release has no python-v tag } }
     { name: "nix-build skips a change that reaches no source and refuses an untracked source", run: { test nix-build skips a change that reaches no source and refuses an untracked source } }

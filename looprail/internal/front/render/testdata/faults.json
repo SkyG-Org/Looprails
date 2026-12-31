@@ -9,20 +9,44 @@
     "tests": [
       "linemap/nav.test.ts"
     ],
+    "fails": [
+      {
+        "test": "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them",
+        "message": "outputs ArrowRight"
+      }
+    ],
     "new": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineModels$"
+        "run": "^TestLineModels$",
+        "fails": [
+          {
+            "test": "TestLineModels",
+            "line": "at the root: End from inputs"
+          }
+        ]
       }
     ],
     "old": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineComponents$"
+        "run": "^TestLineComponents$",
+        "fails": [
+          {
+            "test": "TestLineComponents",
+            "line": "the focus after End is \"inputs\", want \"outputs\""
+          }
+        ]
       },
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestTheKeyboardWalksTheLine$"
+        "run": "^TestTheKeyboardWalksTheLine$",
+        "fails": [
+          {
+            "test": "TestTheKeyboardWalksTheLine",
+            "line": "the focus after End is \"inputs\", want \"outputs\""
+          }
+        ]
       }
     ]
   },
@@ -36,10 +60,22 @@
     "tests": [
       "linemap/nav.test.ts"
     ],
+    "fails": [
+      {
+        "test": "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key",
+        "message": "the card closes first"
+      }
+    ],
     "new": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineModels$"
+        "run": "^TestLineModels$",
+        "fails": [
+          {
+            "test": "TestLineModels",
+            "line": "at the root: Escape on the card of inputs"
+          }
+        ]
       }
     ],
     "old": [
@@ -53,7 +89,13 @@
       },
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestEachRowIsDrawn$"
+        "run": "^TestEachRowIsDrawn$",
+        "fails": [
+          {
+            "test": "TestEachRowIsDrawn/P8",
+            "line": "threw missing element: #lmap-page-map .spot [data-card][data-view=\"toml\"]"
+          }
+        ]
       }
     ]
   },
@@ -67,6 +109,12 @@
     "tests": [
       "linemap/nav.test.ts"
     ],
+    "fails": [
+      {
+        "test": "Escape yields to a dialog and to the other pages, then closes the card, then ends the spotlight, then clears a state key",
+        "message": "a dialog is open"
+      }
+    ],
     "new": [],
     "old": [
       {
@@ -75,7 +123,13 @@
       },
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestTheKeyboardWalksTheLine$"
+        "run": "^TestTheKeyboardWalksTheLine$",
+        "fails": [
+          {
+            "test": "TestTheKeyboardWalksTheLine",
+            "line": "the pick after Escape in the Theme dialog is null"
+          }
+        ]
       }
     ]
   },
@@ -89,16 +143,34 @@
     "tests": [
       "linemap/nav.test.ts"
     ],
+    "fails": [
+      {
+        "test": "the arrows walk the line one stop at a time, held at both termini, and Home and End go to them",
+        "message": "inputs ArrowRight"
+      }
+    ],
     "new": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineModels$"
+        "run": "^TestLineModels$",
+        "fails": [
+          {
+            "test": "TestLineModels",
+            "line": "at auto-fixes: ArrowRight from inputs"
+          }
+        ]
       }
     ],
     "old": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineComponents$"
+        "run": "^TestLineComponents$",
+        "fails": [
+          {
+            "test": "TestLineComponents",
+            "line": "AssertionError [ERR_ASSERTION]: ArrowRight"
+          }
+        ]
       },
       {
         "package": "./internal/front/linemap/",
@@ -116,20 +188,44 @@
     "tests": [
       "linemap/nav.test.ts"
     ],
+    "fails": [
+      {
+        "test": "a key with a modifier, another key, or a step off the line is no move",
+        "message": "shift"
+      }
+    ],
     "new": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineModels$"
+        "run": "^TestLineModels$",
+        "fails": [
+          {
+            "test": "TestLineModels",
+            "line": "at the root: shift+ArrowRight"
+          }
+        ]
       }
     ],
     "old": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineComponents$"
+        "run": "^TestLineComponents$",
+        "fails": [
+          {
+            "test": "TestLineComponents",
+            "line": "the focus after shiftKey and ArrowRight is"
+          }
+        ]
       },
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestTheKeyboardWalksTheLine$"
+        "run": "^TestTheKeyboardWalksTheLine$",
+        "fails": [
+          {
+            "test": "TestTheKeyboardWalksTheLine",
+            "line": "the focus after shiftKey and ArrowRight is"
+          }
+        ]
       }
     ]
   },
@@ -143,20 +239,44 @@
     "tests": [
       "linemap/nav.test.ts"
     ],
+    "fails": [
+      {
+        "test": "a dive ends what was picked, is a new entry from the top, and puts the focus on Back; Back at the root gives it to the chip it came out of",
+        "message": "one"
+      }
+    ],
     "new": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineModels$"
+        "run": "^TestLineModels$",
+        "fails": [
+          {
+            "test": "TestLineModels",
+            "line": "at the root: the dive into"
+          }
+        ]
       }
     ],
     "old": [
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestLineComponents$"
+        "run": "^TestLineComponents$",
+        "fails": [
+          {
+            "test": "TestLineComponents",
+            "line": "the focus after Enter on a nested chip is false, want true"
+          }
+        ]
       },
       {
         "package": "./internal/front/linemap/",
-        "run": "^TestTheKeyboardWalksTheLine$"
+        "run": "^TestTheKeyboardWalksTheLine$",
+        "fails": [
+          {
+            "test": "TestTheKeyboardWalksTheLine",
+            "line": "the focus after Enter on a nested chip is false, want true"
+          }
+        ]
       }
     ]
   },
@@ -170,11 +290,23 @@
     "tests": [
       "expert/shell/live-control-model.test.ts"
     ],
+    "fails": [
+      {
+        "test": "Pause posts pause and Resume resume, one at a time, and the toggle waits for the reply",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^shell$"
+        "run": "^TestLiveComponents$/^shell$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/shell",
+            "line": "✖ the run bar offers Pause, Resume and Stop… while the run goes, and posts each"
+          }
+        ]
       }
     ]
   },
@@ -188,11 +320,23 @@
     "tests": [
       "expert/shell/live-control-model.test.ts"
     ],
+    "fails": [
+      {
+        "test": "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^shell$"
+        "run": "^TestLiveComponents$/^shell$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/shell",
+            "line": "Stop… asked again while the kill was sent"
+          }
+        ]
       }
     ]
   },
@@ -205,6 +349,12 @@
     "replace": "if (s.asking && !s.asking)",
     "tests": [
       "expert/shell/live-control-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Stop the run posts kill exactly once, keeps the focus on Stop…, marked busy, and Stop… takes no click until the reply",
+        "message": "Expected values to be strictly deep-equal:"
+      }
     ],
     "new": [],
     "old": [
@@ -224,6 +374,12 @@
     "tests": [
       "expert/shell/live-control-model.test.ts"
     ],
+    "fails": [
+      {
+        "test": "a stale reply, to no action or to another, changes nothing",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
     "new": [],
     "old": [
       {
@@ -242,11 +398,23 @@
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
+    "fails": [
+      {
+        "test": "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveStateViewTruncatedHistory$"
+        "run": "^TestLiveStateViewTruncatedHistory$",
+        "fails": [
+          {
+            "test": "TestLiveStateViewTruncatedHistory",
+            "line": "after the window moved merged says {\"missing\":3,\"changes\":12}"
+          }
+        ]
       }
     ]
   },
@@ -260,11 +428,23 @@
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
+    "fails": [
+      {
+        "test": "a first read reads PAGES pages back from the newest and is cut, and the next reads only the newer pages, forgetting the oldest past the window",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveStateViewTruncatedHistory$"
+        "run": "^TestLiveStateViewTruncatedHistory$",
+        "fails": [
+          {
+            "test": "TestLiveStateViewTruncatedHistory",
+            "line": "the history of open_tickets lacks 0"
+          }
+        ]
       }
     ]
   },
@@ -277,6 +457,12 @@
     "replace": "t.busy !== null && t.busy.constructor === Object",
     "tests": [
       "expert/state/live-state-paging.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window",
+        "message": "the reads asked for meanwhile share one"
+      }
     ],
     "new": [],
     "old": [
@@ -296,6 +482,12 @@
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
+    "fails": [
+      {
+        "test": "a read asked for while one of the run is under way waits for it, and those asked meanwhile share one read after it, so no page answers an older window",
+        "message": "the reads asked for meanwhile share one"
+      }
+    ],
     "new": [],
     "old": [
       {
@@ -314,11 +506,23 @@
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
+    "fails": [
+      {
+        "test": "the changes that share a tick are all counted, and those after the view are not",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveStateViewTruncatedHistory$"
+        "run": "^TestLiveStateViewTruncatedHistory$",
+        "fails": [
+          {
+            "test": "TestLiveStateViewTruncatedHistory",
+            "line": "with two changes in one tick merged says"
+          }
+        ]
       }
     ]
   },
@@ -332,11 +536,23 @@
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
+    "fails": [
+      {
+        "test": "the search pages before, after and around a record, newest first, with the cursors to what is left",
+        "message": "around=s4&limit=3"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/web/",
-        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$"
+        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+        "fails": [
+          {
+            "test": "TestTheLivePreludeSearchesAsTheServerDoes",
+            "line": "the fake finds"
+          }
+        ]
       }
     ]
   },
@@ -350,15 +566,33 @@
     "tests": [
       "expert/state/live-state-paging.test.ts"
     ],
+    "fails": [
+      {
+        "test": "the search pages before, after and around a record, newest first, with the cursors to what is left",
+        "message": "limit=3 before"
+      }
+    ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/web/",
-        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$"
+        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$",
+        "fails": [
+          {
+            "test": "TestTheLivePreludeSearchesAsTheServerDoes",
+            "line": "the fake's before is"
+          }
+        ]
       },
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveStateViewTruncatedHistory$"
+        "run": "^TestLiveStateViewTruncatedHistory$",
+        "fails": [
+          {
+            "test": "TestLiveStateViewTruncatedHistory",
+            "line": "the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}"
+          }
+        ]
       }
     ]
   },
@@ -371,6 +605,12 @@
     "replace": "same = !!x.seen[i];",
     "tests": [
       "expert/state/live-state-paging.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place",
+        "message": "Expected values to be strictly deep-equal:"
+      }
     ],
     "new": [],
     "old": [

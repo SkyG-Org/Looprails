@@ -1,0 +1,369 @@
+"""What web_faults.py decides that the state transitions' fault tables rest
+on: which outcome a test's output is, caught, survived, invalid, error or
+not run; that each fault runs alone, its source and every generated file
+put back even when a step fails, so the order of the faults changes no
+outcome; and the history check's CPU from a sample's trace. check_test.nu
+runs it: python3 -P web_faults_test.py.
+"""
+
+import importlib.util
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+# Loading the script writes no __pycache__ into the checkout.
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location(
+    "web_faults", Path(__file__).with_name("web_faults.py")
+)
+assert _spec is not None and _spec.loader is not None
+faults = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(faults)
+
+
+def spec(*blocks: str) -> str:
+    """What node --test's spec reporter prints with the failures blocks."""
+    head = "✔ another (0.1ms)\nℹ tests 3\n"
+    if not blocks:
+        return head
+    return head + "\n✖ failing tests:\n\n" + "\n".join(blocks)
+
+
+def block(name: str, thrown: str) -> str:
+    return f"test at a.test.ts:1:1\n✖ {name} (1.5ms)\n  {thrown}\n      at x (a.test.ts:9:9)\n"
+
+
+def events(test: str, action: str, *lines: str, pkg: str = "p") -> str:
+    """go test -json's events of one test that prints lines and ends with
+    action."""
+    out = [{"Action": "run", "Package": pkg, "Test": test}]
+    out += [
+        {"Action": "output", "Package": pkg, "Test": test, "Output": line + "\n"} for line in lines
+    ]
+    out.append({"Action": action, "Package": pkg, "Test": test})
+    return "\n".join(json.dumps(e) for e in out) + "\n"
+
+
+NODE_WANT = [{"test": "End stops", "message": "outputs ArrowRight"}]
+GO_WANT = [{"test": "TestWalk", "line": 'the focus after End is "inputs"'}]
+
+
+class NodeOutcomeTest(unittest.TestCase):
+    def outcome(
+        self, exit: int | None, out: str, want: list[dict[str, str]] = NODE_WANT
+    ) -> tuple[str, str]:
+        o, why, _ = faults.judge_node(exit, out, want)
+        return o, why
+
+    def test_the_assertion_named_is_a_catch(self) -> None:
+        out = spec(block("End stops", "AssertionError [ERR_ASSERTION]: outputs ArrowRight"))
+        self.assertEqual(self.outcome(1, out)[0], "caught")
+
+    def test_a_check_scripts_error_is_an_assertion_too(self) -> None:
+        out = spec(block("End stops", 'Error: outputs ArrowRight is "inputs"'))
+        self.assertEqual(self.outcome(1, out)[0], "caught")
+
+    def test_a_pass_survives(self) -> None:
+        self.assertEqual(self.outcome(0, spec()), ("survived", "it passed"))
+
+    def test_no_test_run_is_invalid(self) -> None:
+        self.assertEqual(self.outcome(0, "ℹ tests 0\nℹ pass 0\n"), ("invalid", "it ran no test"))
+
+    def test_another_assertion_is_invalid(self) -> None:
+        for out in (
+            spec(block("Home stops", "AssertionError [ERR_ASSERTION]: outputs ArrowRight")),
+            spec(block("End stops", "AssertionError [ERR_ASSERTION]: inputs ArrowLeft")),
+        ):
+            self.assertEqual(self.outcome(1, out)[0], "invalid", out)
+
+    def test_a_failure_with_no_assertion_named_is_invalid(self) -> None:
+        out = spec(block("End stops", "AssertionError [ERR_ASSERTION]: outputs ArrowRight"))
+        self.assertEqual(self.outcome(1, out, [])[0], "invalid")
+
+    def test_syntax_type_load_and_timeout_failures_are_errors(self) -> None:
+        for thrown in (
+            "SyntaxError: Unexpected token ')'",
+            "TypeError [Error]: Cannot read properties of null (reading 'x')",
+            "ReferenceError: loopback is not defined",
+            "'test failed'",
+            "'test timed out after 50ms'",
+        ):
+            out = spec(
+                block("End stops", "AssertionError [ERR_ASSERTION]: outputs ArrowRight"),
+                block("x", thrown),
+            )
+            self.assertEqual(self.outcome(1, out)[0], "error", thrown)
+        self.assertEqual(self.outcome(None, ""), ("error", "timed out"))
+        self.assertEqual(self.outcome(9, "node: bad option\n")[0], "error")
+
+    def test_a_test_listed_as_it_runs_is_no_failure(self) -> None:
+        # A failure is read from the list, after the place of its test.
+        out = "✖ End stops (1ms)\n✖ failing tests:\n\n" + block(
+            "Home stops", "AssertionError [ERR_ASSERTION]: x"
+        )
+        self.assertEqual([f["test"] for f in faults.node_failures(out)], ["Home stops"])
+
+
+class GoOutcomeTest(unittest.TestCase):
+    def outcome(
+        self, exit: int | None, out: str, want: list[dict[str, str]] = GO_WANT
+    ) -> tuple[str, str]:
+        o, why, _ = faults.judge_go(exit, out, "^TestWalk$", want)
+        return o, why
+
+    def test_the_line_named_under_the_test_is_a_catch(self) -> None:
+        out = (
+            events("TestWalk", "run")
+            + events(
+                "TestWalk/lines.toml@390",
+                "fail",
+                'map_test.go:177: page: the focus after End is "inputs", want "outputs"',
+            )
+            + events("TestWalk", "fail")
+        )
+        self.assertEqual(self.outcome(1, out)[0], "caught")
+
+    def test_a_pass_survives_and_a_skip_is_not_run(self) -> None:
+        self.assertEqual(self.outcome(0, events("TestWalk", "pass"))[0], "survived")
+        self.assertEqual(
+            self.outcome(0, events("TestWalk", "skip", "map_test.go:12: no Chromium")),
+            ("not run", "it skipped: map_test.go:12: no Chromium"),
+        )
+        self.assertEqual(self.outcome(0, "testing: warning: no tests to run\n")[0], "invalid")
+
+    def test_a_generic_fail_is_invalid(self) -> None:
+        out = events("TestWalk", "fail", "map_test.go:180: the scroll is 3, want 0")
+        self.assertEqual(self.outcome(1, out)[0], "invalid")
+
+    def test_build_panic_timeout_and_stale_scripts_are_errors(self) -> None:
+        stale = events(
+            "TestWalk",
+            "fail",
+            "panic: linemap: the page's scripts are not built: the sources of"
+            " internal/front/ts/linemap changed since the last build [recovered]",
+            'the focus after End is "inputs"',
+        )
+        self.assertEqual(self.outcome(2, stale)[1].split(":")[0], "stale scripts")
+        panic = events(
+            "TestWalk", "fail", "panic: runtime error: index out of range [3] with length 3"
+        )
+        self.assertEqual(self.outcome(2, panic)[1].split(":")[0], "panic")
+        timeout = events("TestWalk", "fail", "panic: test timed out after 9m30s")
+        self.assertEqual(self.outcome(2, timeout)[1].split(":")[0], "timeout")
+        build = "# github.com/x/linemap\n./page.go:3:1: syntax error\nFAIL\tx [build failed]\n"
+        self.assertEqual(self.outcome(1, build)[1].split(":")[0], "build")
+        self.assertEqual(self.outcome(None, "")[0], "error")
+
+    def test_a_node_suite_failing_on_an_error_is_an_error(self) -> None:
+        out = events(
+            "TestWalk",
+            "fail",
+            "map_test.go:322: node --test walk.component.ts: exit status 1",
+            "    ✖ failing tests:",
+            "    test at walk.component.ts:173:5",
+            "    ✖ lines.toml at 390 (4.1ms)",
+            "      TypeError [Error]: Cannot read properties of null (reading 'x')",
+            '    the focus after End is "inputs"',
+        )
+        self.assertEqual(self.outcome(1, out)[0], "error")
+
+
+class IsolationTest(unittest.TestCase):
+    """run_faults on a checkout of its own, with go generate and the tests
+    stood in for: a fault's build writes its page's generated files, which
+    each test reads."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        module = self.root / "looprail"
+        front = module / "internal" / "front"
+        for name in ("a", "b"):
+            (front / "ts" / name).mkdir(parents=True)
+            (front / "ts" / name / "x.ts").write_text(f"{name}: keep\n")
+            gen = front / name / "assets" / "gen"
+            gen.mkdir(parents=True)
+            (gen / "x.js").write_text(f"{name}: keep\n")
+            (front / name / "ts_gen.go").write_text(f"built {name}: keep\n")
+        self.front = front
+        pages = {"ts/a/": "a", "ts/b/": "b"}
+        patches = [
+            mock.patch.object(faults, "ROOT", self.root),
+            mock.patch.object(faults, "MODULE", module),
+            mock.patch.object(faults, "FRONT", front),
+            mock.patch.object(faults, "PAGES", pages),
+            mock.patch.object(
+                faults, "GENERATED", [(front, "**/assets/gen/**/*"), (front, "**/ts_gen.go")]
+            ),
+            mock.patch.object(faults, "tree", lambda: {"revision": "r", "dirty": False}),
+            mock.patch.object(faults, "LOGS", None),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.faults = [
+            self.fault("fa", "a"),
+            self.fault("fb", "b"),
+            self.fault("fc", "a", fails_build=True),
+        ]
+
+    def fault(self, id: str, page: str, fails_build: bool = False) -> dict[str, Any]:
+        return {
+            "id": id,
+            "group": "map",
+            "says": id,
+            "file": f"ts/{page}/x.ts",
+            "find": "keep",
+            "replace": "BROKEN" if fails_build else id,
+            "tests": [f"{page}.test.ts"],
+            "fails": [{"test": "t", "message": "faulted"}],
+            "new": [],
+            "old": [{"package": "./" + p, "run": f"^Test{p.upper()}$"} for p in ("a", "b")],
+        }
+
+    def regenerate(self, pkg: str) -> tuple[bool, str]:
+        """go generate of the page pkg: it compiles the source into the
+        generated script and stamps it, and fails on BROKEN, having
+        written half of it."""
+        src = (self.front / "ts" / pkg / "x.ts").read_text()
+        (self.front / pkg / "assets" / "gen" / "x.js").write_text(src)
+        (self.front / pkg / "assets" / "gen" / "extra.js").write_text("left over\n")
+        if "BROKEN" in src:
+            return False, "error TS1005: ';' expected"
+        (self.front / pkg / "ts_gen.go").write_text(f"built {pkg}: " + src.split(": ")[1])
+        return True, ""
+
+    def check(self, c: dict[str, Any], _f: object) -> tuple[int | None, str, float]:
+        """A test of a page: stale when its stamp is not its source's,
+        caught when its script holds a fault, passing otherwise."""
+        page = c["test"][0] if c["kind"] == "node" else c["test"].strip("^$")[-1].lower()
+        src = (self.front / "ts" / page / "x.ts").read_text()
+        stamp = (self.front / page / "ts_gen.go").read_text()
+        script = (self.front / page / "assets" / "gen" / "x.js").read_text()
+        if stamp.split(": ")[1] != src.split(": ")[1]:
+            return (
+                2,
+                events("TestX", "fail", "panic: render: the page's scripts are not built"),
+                0.1,
+            )
+        if script.split(": ")[1].strip() != "keep":
+            if c["kind"] == "node":
+                return 1, spec(block("t", "AssertionError [ERR_ASSERTION]: faulted")), 0.1
+            return 1, events("TestX", "fail", "faulted"), 0.1
+        if c["kind"] == "node":
+            return 0, spec(), 0.1
+        return 0, events("TestX", "pass"), 0.1
+
+    def state(self) -> dict[str, str]:
+        return {
+            str(p.relative_to(self.root)): p.read_text()
+            for p in sorted(self.root.rglob("*"))
+            if p.is_file()
+        }
+
+    def test_each_fault_is_put_back_with_its_generated_files(self) -> None:
+        before = self.state()
+        r = faults.run_faults(self.faults, self.check, self.regenerate)
+        self.assertEqual(self.state(), before)
+        out = {f["id"]: [t["outcome"] for t in f["tests"]] for f in r["faults"]}
+        # The node test and the old test of its own page catch it; the
+        # other page's old test passes, as its scripts are not stale.
+        self.assertEqual(out["fa"], ["caught", "invalid", "survived"])
+        self.assertEqual(out["fb"], ["caught", "survived", "invalid"])
+        self.assertEqual(out["fc"], ["not run", "not run", "not run"])
+        self.assertIn("looprail/internal/front/a/assets/gen/extra.js", r["faults"][2]["restored"])
+
+    def test_the_order_changes_no_outcome(self) -> None:
+        runs = {
+            "forward": faults.run_faults(self.faults, self.check, self.regenerate),
+            "reverse": faults.run_faults(list(reversed(self.faults)), self.check, self.regenerate),
+        }
+        alone = [faults.run_faults([f], self.check, self.regenerate) for f in self.faults]
+        runs["alone"] = {**alone[0], "faults": [r for a in alone for r in a["faults"]]}
+        self.assertEqual(faults.same(runs), {"same": True, "differ": {}})
+
+    def test_a_stopped_run_puts_back_the_fault_and_runs_no_other(self) -> None:
+        before = self.state()
+        calls = []
+
+        def stopped(c: dict[str, Any], f: object) -> tuple[int | None, str, float]:
+            if f is not None and c["kind"] == "old":
+                raise faults.Stopped("SIGTERM")
+            calls.append(c["test"])
+            return self.check(c, f)
+
+        r = faults.run_faults(self.faults, stopped, self.regenerate)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(
+            [t["outcome"] for f in r["faults"][1:] for t in f["tests"]], ["not run"] * 6
+        )
+
+    def test_a_test_that_fails_with_no_fault_is_invalid(self) -> None:
+        def broken(c: dict[str, Any], f: object) -> tuple[int | None, str, float]:
+            if c["kind"] == "node" and c["test"] == "a.test.ts":
+                return 1, spec(block("t", "AssertionError [ERR_ASSERTION]: faulted")), 0.1
+            return self.check(c, f)
+
+        r = faults.run_faults(self.faults[:1], broken, self.regenerate)
+        self.assertFalse(r["control"][faults.key(faults.checks(self.faults[0])[0])]["passed"])
+        self.assertEqual(r["faults"][0]["tests"][0]["outcome"], "invalid")
+
+    def test_a_fault_whose_text_is_gone_is_invalid(self) -> None:
+        f = {**self.faults[0], "find": "gone"}
+        r = faults.run_faults([f], self.check, self.regenerate)
+        self.assertEqual({t["outcome"] for t in r["faults"][0]["tests"]}, {"invalid"})
+        self.assertFalse(r["faults"][0]["applied"])
+
+
+class HistoryTest(unittest.TestCase):
+    def sample(self, id: str, runs: list[tuple[float, float]], live: float) -> dict[str, Any]:
+        trace = [
+            {
+                "kind": "node",
+                "test": faults.HISTORY,
+                "user_ms": u,
+                "sys_ms": s,
+                "wall_ms": u + s + 1,
+            }
+            for u, s in runs
+        ]
+        trace.append(
+            {"kind": "node", "test": "TestLiveState", "user_ms": 999.0, "sys_ms": 1.0, "wall_ms": 1}
+        )
+        return {
+            "id": id,
+            "tree": {"revision": "abcdef0123", "dirty": False},
+            "trace": trace,
+            "go_calls": [
+                {
+                    "args": "test -count=1 -run ^TestLive[A-O] ./internal/front/render",
+                    "cpu_ms": live,
+                }
+            ],
+            "measure": {"cpu_usage_ms": 5e5, "wall_ms": 3e5},
+        }
+
+    def test_the_history_check_is_its_node_runs_user_and_system_cpu(self) -> None:
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        (d / "base.json").write_text(json.dumps(self.sample("base", [(5900.0, 445.2)], 109971.0)))
+        (d / "branch.json").write_text(
+            json.dumps(self.sample("branch", [(2916.1, 184.9)], 86426.0))
+        )
+        h = faults.history([d / "base.json", d / "branch.json"])
+        p = h["pairs"][0]
+        self.assertEqual((p["base"]["cpu_ms"], p["branch"]["cpu_ms"]), (6345.2, 3101.0))
+        self.assertEqual(p["saved_cpu_s"], 3.24)
+        # The go call named TestLive[A-O] is kept apart: it runs no history.
+        self.assertEqual(p["base"]["live_a_to_o_cpu_ms"], 109971.0)
+        with self.assertRaises(SystemExit):
+            faults.history([d / "base.json"])
+
+
+if __name__ == "__main__":
+    unittest.main()

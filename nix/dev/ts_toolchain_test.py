@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 # Loading the scripts writes no __pycache__ into the checkout.
@@ -256,6 +257,98 @@ class SliceTest(unittest.TestCase):
         self.assertIn(f'content="{esm.POLICY}"', page)
         self.assertIn("<script>var looprail = 1;</script>", page)
         self.assertIn("securitypolicyviolation", page)
+
+
+class GenerationTest(unittest.TestCase):
+    """generation counts go generate's five page builds alone: not sitegen's
+    -p testdata/browser, which a test runs from its package with the same
+    shape, nor the tests' builds and checks of the pages."""
+
+    def call(self, *args: str, cpu: float = 100.0, **extra: bool) -> dict[str, Any]:
+        return {
+            "args": list(args),
+            "wall_ms": cpu,
+            "cpu_ms": cpu,
+            "rss_kib": 1024 * cpu,
+            "exit": 0,
+            **extra,
+        }
+
+    def test_the_page_builds_and_no_test_call(self) -> None:
+        pages = [
+            self.call("-p", p, cpu=500.0)
+            for p in (
+                "../ts/linemap",
+                "../ts/mcpapp",
+                "../ts/expert",
+                "../../ts/simple",
+                "../../../site/ts",
+            )
+        ]
+        tests = [
+            self.call("-p", "testdata/browser", cpu=250.0),
+            self.call("-p", "testdata/node", "--typeRoots", "x", cpu=200.0),
+            self.call("-p", "../ts/expert", "--declaration", "--emitDeclarationOnly", cpu=900.0),
+            self.call("-p", "<root>/site/ts", "--noEmit", cpu=480.0),
+            self.call("--version", cpu=3.0),
+        ]
+        self.assertEqual([toolchain.generated(c) for c in pages], [True] * 5)
+        self.assertEqual([toolchain.generated(c) for c in tests], [False] * 5)
+        sample = {
+            "id": "20261230T204430-pinned-2cpu-warm",
+            "tree": {
+                "revision": "7598425f00",
+                "dirty": False,
+                "loadavg": "9.12 19.57 28.92 4/2235 1",
+            },
+            "exit": 0,
+            "retried": False,
+            "first_attempt_only": False,
+            "wall_s": 206.3,
+            "cpu_s": 362.6,
+            "runs": [{"args": "generate ./...", "wall_s": 3.2, "cpu_s": 4.6, "exit": 0}],
+            "tsc": [*pages, *tests],
+        }
+        # tsc -b builds the five in the first call; the others do nothing.
+        batched = {
+            **sample,
+            "tsc": [
+                self.call("-p", "../ts/linemap", cpu=3800.0),
+                *(self.call("-p", "../ts/mcpapp", cpu=0.0, skipped=True) for _ in range(4)),
+                *tests,
+            ],
+        }
+        g = toolchain.generation(
+            {
+                "samples": {
+                    "p/warm/tsc@7598425f": {"each": [sample]},
+                    "p/warm/tsc-b@7598425f": {"each": [batched]},
+                }
+            }
+        )
+        tsc, tsc_b = g["p/warm/tsc@7598425f"]["each"][0], g["p/warm/tsc-b@7598425f"]["each"][0]
+        self.assertEqual(
+            (tsc["generate_tsc_cpu_s"], tsc["generate_tsc_processes"], tsc["other_tsc_cpu_s"]),
+            (2.5, 5, 1.83),
+        )
+        self.assertEqual((tsc_b["generate_tsc_cpu_s"], tsc_b["generate_tsc_processes"]), (3.8, 1))
+        self.assertTrue(tsc["clean"])
+        self.assertIn("| 9.12 |", toolchain.generation_table(g))
+
+    def test_a_sample_not_clean_has_no_distribution(self) -> None:
+        sample = {
+            "id": "x",
+            "tree": {"revision": "r", "dirty": False},
+            "exit": 1,
+            "retried": True,
+            "first_attempt_only": False,
+            "wall_s": 1.0,
+            "cpu_s": 1.0,
+            "runs": [],
+            "tsc": [],
+        }
+        g = toolchain.generation({"samples": {"p/warm/swc@r": {"each": [sample]}}})
+        self.assertEqual((g["p/warm/swc@r"]["clean"], g["p/warm/swc@r"]["wall_s"]), (0, None))
 
 
 if __name__ == "__main__":

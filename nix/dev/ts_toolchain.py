@@ -36,6 +36,14 @@ builds in a module of its own there.
         Writes that summary to DEST, its paths without the checkout's, the
         temp folder's or the home folder's.
 
+    ts_toolchain.py generation DATA
+        Prints, as JSON then Markdown, what go generate's tsc cost in each
+        sample of DATA, a published summary such as
+        docs/contributing/web-baseline/data/toolchain.json: the five page
+        builds alone, not the tests' tsc calls beside them, such as
+        sitegen's -p testdata/browser, and each sample's wall, CPU, load
+        and whether it passed clean, with each sampled tree's median.
+
     ts_toolchain.py tsc ARGS...
         The stand-in.
 """
@@ -1121,6 +1129,96 @@ def scrub(text: str, root: str, tmp: str, home: str) -> str:
     return re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/…-", text)
 
 
+def generated(call: dict[str, Any]) -> bool:
+    """Whether a tsc call of a sample is go generate's build of a page: the
+    stand-in records `-p` and the page's folder, relative to the package
+    go generate runs it in, and nothing else. A test's call names its
+    project another way, absolute or under its testdata/, and adds flags."""
+    args = call["args"]
+    if len(args) != 2 or args[0] != "-p" or args[1].startswith(("<", "/")):
+        return False
+    project = Path(args[1])
+    return any(project.parts[-2:] == p.parts[-2:] for p in PAGES)
+
+
+def generation(data: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, row in data["samples"].items():
+        each: list[dict[str, Any]] = []
+        for e in row["each"]:
+            gen = [c for c in e["tsc"] if generated(c)]
+            ran = [c for c in gen if not c.get("skipped") and c["cpu_ms"] > 0]
+            each.append(
+                {
+                    "id": e["id"],
+                    "revision": e["tree"]["revision"][:8],
+                    "dirty": e["tree"]["dirty"],
+                    "loadavg": e["tree"].get("loadavg"),
+                    "clean": e["exit"] == 0 and not e["retried"] and not e["first_attempt_only"],
+                    "wall_s": e["wall_s"],
+                    "cpu_s": e["cpu_s"],
+                    "generate_tsc_cpu_s": round(sum(c["cpu_ms"] for c in gen) / 1e3, 2),
+                    "generate_tsc_processes": len(ran),
+                    "generate_tsc_rss_mib": round(
+                        max((c["rss_kib"] for c in gen), default=0) / 1024
+                    ),
+                    "other_tsc_cpu_s": round(
+                        sum(c["cpu_ms"] for c in e["tsc"] if not generated(c)) / 1e3, 2
+                    ),
+                    "go_generate_cpu_s": next(
+                        (r["cpu_s"] for r in e["runs"] if r["args"].startswith("generate")), None
+                    ),
+                }
+            )
+        clean = [x for x in each if x["clean"]]
+        out[key] = {
+            "n": len(each),
+            "clean": len(clean),
+            **{
+                k: dist([x[k] for x in clean]) if clean else None
+                for k in (
+                    "wall_s",
+                    "cpu_s",
+                    "generate_tsc_cpu_s",
+                    "generate_tsc_rss_mib",
+                    "other_tsc_cpu_s",
+                )
+            },
+            "each": each,
+        }
+    return out
+
+
+def generation_table(g: dict[str, Any]) -> str:
+    rows = [
+        "| Sample | Clean | Load, 1 min | Wall s | CPU s | go generate's tsc CPU s"
+        " | Its processes | Its largest RSS MiB | The tests' tsc CPU s |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for key, row in g.items():
+        if not key.split("/")[-1].startswith(("tsc@", "tsc-b@")):
+            continue
+        for x in row["each"]:
+            cells = [
+                f"{key} `{x['id'][:15]}`",
+                "yes" if x["clean"] else "no",
+                (x["loadavg"] or "not recorded").split()[0],
+                *(
+                    str(x[k])
+                    for k in (
+                        "wall_s",
+                        "cpu_s",
+                        "generate_tsc_cpu_s",
+                        "generate_tsc_processes",
+                        "generate_tsc_rss_mib",
+                        "other_tsc_cpu_s",
+                    )
+                ),
+            ]
+            rows.append("| " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -1143,6 +1241,11 @@ def main(argv: list[str]) -> int:
         return publish(Path(rest[0]), Path(rest[1]))
     if cmd == "summary":
         print(json.dumps(summarize(Path(rest[0])), indent=1))
+        return 0
+    if cmd == "generation":
+        g = generation(json.loads(Path(rest[0]).read_text()))
+        print(json.dumps(g, indent=1))
+        print(generation_table(g))
         return 0
     print(__doc__)
     return 2
