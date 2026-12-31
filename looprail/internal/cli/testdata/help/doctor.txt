@@ -41,9 +41,11 @@ Flags
                                  its llm rows, the models a step could switch
                                  to, and nix
   --project path                 the project whose install and looprails are
-                                 checked, and whose harness records, beside its
-                                 runs folder where login --project and its runs
-                                 keep them, are read and written (default .)
+                                 checked, in which the harnesses are started as
+                                 login --project starts them, and whose harness
+                                 records, beside its runs folder where login
+                                 --project and its runs keep them, are read and
+                                 written (default .)
   --set step|*|@agent key=V,...  set an agent step's idle_limit or env.NAME, or
                                  a named agent's model, provider, command, llm
                                  or config.OPTION, which the operator and every

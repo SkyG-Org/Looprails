@@ -115,11 +115,11 @@ type rowChecker struct {
 	probe func(context.Context, *namedUse, spec.LLM, *doctorProbe) rowResult
 }
 
-// newRowChecker checks each row as a run starts it, noting what it found
-// of the harness's sign-in in records.
-func newRowChecker(records harnessauth.Store) rowChecker {
+// newRowChecker checks each row as a run starts it, in the project folder
+// dir, noting what it found of the harness's sign-in in records.
+func newRowChecker(records harnessauth.Store, dir string) rowChecker {
 	return rowChecker{probe: func(ctx context.Context, u *namedUse, row spec.LLM, p *doctorProbe) rowResult {
-		return doctorRow(ctx, u, row, p, records)
+		return doctorRow(ctx, u, row, dir, p, records)
 	}}
 }
 
@@ -203,10 +203,11 @@ func harnessMap(f *spec.File) map[string][]string {
 	return out
 }
 
-// doctorRow starts an llm row's harness with its model, config and env, as
-// a run does, with its output in the probe's log, notes in records whether
-// it took a session, and returns the command it started.
-func doctorRow(ctx context.Context, u *namedUse, row spec.LLM, p *doctorProbe, records harnessauth.Store) rowResult {
+// doctorRow starts an llm row's harness with its model, config and env in
+// the project folder dir, as a run does, with its output in the probe's log,
+// notes in records whether it took a session, and returns the command it
+// started.
+func doctorRow(ctx context.Context, u *namedUse, row spec.LLM, dir string, p *doctorProbe, records harnessauth.Store) rowResult {
 	command, err := harness.ResolveCommand(row.Provider, row.Command, harnessMap(u.file))
 	if err != nil {
 		return rowResult{err: err}
@@ -226,7 +227,7 @@ func doctorRow(ctx context.Context, u *namedUse, row spec.LLM, p *doctorProbe, r
 	ctx, cancel := context.WithTimeout(ctx, doctorWait)
 	defer cancel()
 	s, err := harness.Start(ctx, harness.Spec{
-		Command: command, Model: model, Config: config, Stderr: &p.log,
+		Command: command, Model: model, Config: config, Cwd: dir, Stderr: &p.log,
 		Env: harness.MergeEnv(harness.MergeEnv(os.Environ(), env), u.env),
 	})
 	noteSignIn(records, command, s, err)
