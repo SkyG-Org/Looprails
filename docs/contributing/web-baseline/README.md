@@ -6,6 +6,8 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | --- | --- |
 | [report.md](report.md) | The results: the whole check, each run of `checks.web`, the critical path, the browser floor and what stays unmeasured |
 | [ledger.md](ledger.md) | What the columns of `ledger.tsv` mean, and the missing controls and overlaps it flags |
+| [state-transitions.md](state-transitions.md) | Wave 2's slice of #1988: the map's, the run controls' and the history's transitions moved out of the page, the faults the old and new tests reject, the large-history timings, a two-CPU pair against the base, and the go/no-go |
+| `data/state-transitions/<id>.json` | That pair's two samples, base and branch, each with its `tree` |
 | `ledger.tsv` | One row per Go test, component suite, page-module unit test, check script, visual row and replay group |
 | `data/samples/<id>.json` | One sample each: the scope's CPU and memory, every go call, the go test events and the browser and Node trace. These predate `tree`, below, so they do not record their revision |
 | `data/summary.json` | The distributions `web_baseline.py summary` computes from the samples |

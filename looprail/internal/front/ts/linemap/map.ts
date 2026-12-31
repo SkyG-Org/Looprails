@@ -18,7 +18,6 @@
 // strip's ✕.
 namespace looprail.linemap.map {
   type FileDef = looprail.linemap.data.FileDef;
-  const layout = looprail.linemap.layout;
   const marks = looprail.linemap.marks;
   const spotlight = looprail.linemap.spotlight;
 
@@ -99,34 +98,10 @@ namespace looprail.linemap.map {
     for (const el of document.querySelectorAll<SVGElement>('.lmap-map .e[data-a]')) el.classList.toggle('near', !!id && (el.dataset.a === id || el.dataset.b === id));
   }
 
-  // focusStop puts the keyboard's focus on the stop of key.
-  function focusStop(key: string): void {
-    const el = [...document.querySelectorAll<HTMLElement>('.lmap-map .st.stop[data-key]')].find((x) => x.dataset.key === key);
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }
-
-  // steps are the moves of the keys along the line's order.
-  const steps = new Map<string, number>([
-    ['ArrowRight', 1],
-    ['ArrowDown', 1],
-    ['ArrowLeft', -1],
-    ['ArrowUp', -1],
-    ['Home', -Infinity],
-    ['End', Infinity],
-  ]);
-
   // end ends the spotlight, and puts the focus back on its stop; with no
   // stop picked it clears the marks of a state key.
   function end(): void {
-    const sel = app().current().sel;
-    if (!sel && app().current().touch) {
-      app().setTouch(null);
-      return;
-    }
-    app().select(null, { still: true });
-    if (sel) focusStop(sel);
+    app().apply(app().move({ type: 'end' }));
   }
 
   let listening = false;
@@ -140,9 +115,7 @@ namespace looprail.linemap.map {
       const st = stopOf(t);
       if (st) {
         e.preventDefault();
-        const key = st.dataset.key!;
-        if (app().current().sel === key) end();
-        else app().select(key);
+        app().apply(app().move({ type: 'press', key: st.dataset.key! }));
         return;
       }
       if (!t.closest('#lmap-page-map')) return;
@@ -162,29 +135,21 @@ namespace looprail.linemap.map {
         // never links to its own stop, so a link that had the focus hands
         // it to the stop it named.
         const had = document.activeElement === el;
-        if (marks.followStep(e, el) && had) focusStop(el.dataset.key!);
+        if (marks.followStep(e, el) && had) app().apply({ place: app().current(), draw: false, history: 'none', scroll: 'none', focus: { to: 'stop', key: el.dataset.key! } });
       } else if (app().current().sel && hit('#lmap-mhost') && !hit('.st, .spot, button, a')) end();
     });
+    // The keys are nav.ts's moves: an arrow key, Home or End on a stop,
+    // and Escape, which yields to an open dialog.
     document.addEventListener('keydown', (e: KeyboardEvent) => {
       const from = stopOf(e.target);
-      const d = steps.get(e.key);
-      if (from && d && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        const f = app().shown();
-        if (!f) return;
-        const order = layout.of(f).order;
-        const i = order.indexOf(from.dataset.step!);
-        const to = marks.key(app().current().at, order[Math.max(0, Math.min(order.length - 1, i + d))]);
-        e.preventDefault();
-        if (app().current().sel) app().select(to, { still: true });
-        focusStop(to);
-        return;
-      }
-      if (e.key !== 'Escape' || document.querySelector('dialog[open]') || app().current().page !== 'map') return;
-      const place = app().current();
-      if (place.sel && place.card) {
-        app().select(place.sel, { still: true });
-        document.querySelector<HTMLElement>('#lmap-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
-      } else if (place.sel || place.touch) end();
+      const m =
+        from && e.key !== 'Escape'
+          ? app().move({ type: 'key', key: e.key, from: from.dataset.step || '', alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey })
+          : e.key === 'Escape'
+            ? app().move({ type: 'escape', dialog: !!document.querySelector('dialog[open]') })
+            : null;
+      if (m && e.key !== 'Escape') e.preventDefault();
+      app().apply(m);
     });
     document.addEventListener('pointerover', (e: PointerEvent) => near(stopOf(e.target)?.dataset.step || null));
     document.addEventListener('focusin', (e: FocusEvent) => {

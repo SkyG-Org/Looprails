@@ -25,11 +25,11 @@ namespace looprail.control {
   }
 
   const live = looprail.live;
+  const M = looprail.controlModel;
   let ui: Parts | null = null;
   let modal: LooprailModalPart | null = null;
   let keep: HTMLButtonElement | null = null;
-  let refused = '';
-  let busy = false;
+  let state = M.start();
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
@@ -38,32 +38,38 @@ namespace looprail.control {
     return e;
   }
 
-  function send(action: string): void {
-    busy = true;
-    refused = '';
+  // act takes a to the next state and carries out its effects: the modal
+  // first, which gives the focus back to Stop… as it closes, then the
+  // paint, then the post, whose reply is the next action.
+  function act(a: looprail.controlModel.Action): void {
+    const { state: next, effects } = M.step(state, a);
+    state = next;
+    // Another modal may hold the page, and then Stop… asks nothing.
+    if (effects.modal === 'open' && modal && ui) {
+      if (!modal.open(ui.kill)) return act({ type: 'cancel' });
+    } else if (effects.modal && modal && modal.isOpen()) modal.close(effects.modal === 'quiet');
     paint();
-    void live.control(action).then((r) => {
-      busy = false;
-      refused = r.status === 200 ? '' : (r.body && r.body.error) || 'The run did not take the ' + action + '.';
-      paint();
-    });
+    if (effects.focus === 'kill' && ui && !ui.box.hidden && document.activeElement !== ui.kill) ui.kill.focus({ preventScroll: true });
+    const action = effects.post;
+    if (action) void live.control(action).then((r) => act({ type: 'reply', action, status: r.status, error: r.body && r.body.error }));
   }
 
   function paint(): void {
     if (!ui) return;
     const { box, toggle, kill, note } = ui;
     const run = live.run();
-    box.hidden = live.over() || !run.controls;
-    toggle.textContent = run.pause ? 'Resume' : 'Pause';
-    toggle.title = run.pause ? 'Start new steps again' : 'Let the running steps finish, and start no new one';
-    toggle.disabled = busy;
+    const v = M.view(state, run, live.over());
+    box.hidden = v.hidden;
+    toggle.textContent = v.toggle.text;
+    toggle.title = v.toggle.title;
+    toggle.disabled = v.toggle.disabled;
     // A disabled button drops focus to body: Kill stays enabled while busy.
-    if (busy) kill.setAttribute('aria-disabled', 'true');
+    if (v.busy) kill.setAttribute('aria-disabled', 'true');
     else kill.removeAttribute('aria-disabled');
-    note.textContent = refused || run.control_note || '';
-    note.classList.toggle('refused', !!refused);
+    note.textContent = v.note.text;
+    note.classList.toggle('refused', v.note.refused);
     note.hidden = !note.textContent;
-    if (box.hidden && modal && modal.isOpen()) modal.close(true);
+    if (v.hidden && state.asking) act({ type: 'shown', shown: false });
   }
 
   // makeModal makes the modal Kill asks in, with its words in the head and
@@ -75,6 +81,8 @@ namespace looprail.control {
       describe: 'runkill-words',
       cls: { sheet: 'runkillsheet', head: 'runkillhead', body: 'runkillbody', foot: 'runkillfoot' },
       first: () => keep,
+      // Esc and the scrim close it themselves.
+      onClose: () => act({ type: 'cancel' }),
     });
     if (!m) return;
     modal = m;
@@ -89,13 +97,8 @@ namespace looprail.control {
     m.head.append(title);
     m.body.append(words);
     m.foot.append(no, yes);
-    no.addEventListener('click', () => {
-      m.close();
-    });
-    yes.addEventListener('click', () => {
-      m.close();
-      send('kill');
-    });
+    no.addEventListener('click', () => act({ type: 'cancel' }));
+    yes.addEventListener('click', () => act({ type: 'confirm' }));
   }
 
   looprail.kit.ready(() => {
@@ -115,11 +118,9 @@ namespace looprail.control {
     host.append(box);
     ui = { box, toggle, kill, note };
     if (looprail.modal) makeModal();
-    toggle.addEventListener('click', () => {
-      send(live.run().pause ? 'resume' : 'pause');
-    });
+    toggle.addEventListener('click', () => act({ type: 'toggle', paused: !!live.run().pause }));
     kill.addEventListener('click', () => {
-      if (!busy && modal) modal.open(kill);
+      if (modal) act({ type: 'stop' });
     });
     live.onPaint(paint);
   });
