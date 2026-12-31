@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/render/browsertest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
@@ -224,16 +225,20 @@ func TestTheNodeTestsRejectTheirFaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"--max-old-space-size=384", "--test", "--test-reporter=spec"}
+			var files []string
 			for _, p := range f.Tests {
-				args = append(args, filepath.Join("..", "ts", filepath.FromSlash(p)))
+				files = append(files, filepath.Join("..", "ts", filepath.FromSlash(p)))
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, node, args...)
-			cmd.Env = append(os.Environ(), "LOOPRAIL_FAULT="+string(spec), "NO_COLOR=1")
-			out, err := cmd.CombinedOutput()
-			why := caught(string(out), err, f.Fails)
+			// The tests run as TestPageModulesInNode runs them, in a
+			// pure batch, with the fault in the one script.
+			b, err := browsertest.RunPure(ctx, node, filepath.Join("..", "ts"), files, "LOOPRAIL_FAULT="+string(spec))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := b.Output
+			why := caught(string(out), b.Err, f.Fails)
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				why = "it timed out"
 			}

@@ -7,7 +7,8 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const M = load('expert/model/live-loopback', 'expert/model/live-model').items;
+const lr = load('expert/model/live-loopback', 'expert/model/live-model');
+const M = lr.items;
 
 function runWindow(cur: boolean, started?: string, finished?: string): looprail.items.Run {
   return {
@@ -327,7 +328,7 @@ type PageStubRoot = {
 // draws, and removes them afterwards. Its Line throws on an id or a path
 // that is not a string, as a guard the model dropped would pass one.
 function page<T>(views: LooprailStepView[], design: LooprailDesignStep[], fn: () => T): T {
-  const L = (globalThis as unknown as PageStubRoot).looprail;
+  const L = lr as unknown as PageStubRoot['looprail'];
   const str = (what: string, x: unknown): void => {
     if (typeof x !== 'string') throw new TypeError(what + ' called with ' + String(x));
   };

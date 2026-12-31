@@ -126,24 +126,16 @@ func TestPageScriptsTypeCheck(t *testing.T) {
 
 // declarations are the files that declare what a test script may call:
 // what the Expert page's TypeScript, in ../ts/expert/ and ../ts/common/,
-// declares.
-func declarations(t *testing.T, tsc string) []string {
+// declares. They are the declarations go generate's tsc wrote beside the
+// page's scripts, in builtDir, held to their sources and to the tsc that
+// wrote them (checkDeclarationFreshness), and the hand-written ones under
+// ../ts/, which tsc reads but never emits: the page is compiled once, by
+// go generate, and its declarations read from there.
+func declarations(t *testing.T) []string {
 	t.Helper()
-	return emitDeclarations(t, tsc)
-}
-
-// emitDeclarations has tsc build the Expert page's TypeScript as
-// declarations alone, in a temporary folder, with the paths the files have
-// under ../ts/. It returns those, and the hand-written declarations under
-// ../ts/, which tsc reads but never emits.
-func emitDeclarations(t *testing.T, tsc string) []string {
-	t.Helper()
-	dir := t.TempDir()
-	if out, err := exec.Command(tsc, "-p", filepath.Join("..", "ts", "expert"), "--declaration", "--emitDeclarationOnly", "--outDir", dir).CombinedOutput(); err != nil {
-		t.Fatalf("tsc on the page's TypeScript: %v\n%s", err, out)
-	}
+	checkDeclarationFreshness(t)
 	var files []string
-	for _, root := range []string{dir, filepath.Join("..", "ts", "common"), filepath.Join("..", "ts", "expert")} {
+	for _, root := range []string{filepath.Join(builtDir, "common"), filepath.Join(builtDir, "expert"), filepath.Join("..", "ts", "common"), filepath.Join("..", "ts", "expert")} {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".d.ts") {
 				files = append(files, p)
@@ -165,7 +157,7 @@ func emitDeclarations(t *testing.T, tsc string) []string {
 // what looprail.kit, looprail.live and the views live returns do not.
 func TestPageScriptsTypeCheckCatchesAnUnknownCall(t *testing.T) {
 	tsc := lookTSC(t)
-	decls := declarations(t, tsc)
+	decls := declarations(t)
 	for _, call := range []string{"looprail.nope();", "looprail.kit.nope();", "looprail.live.nope();", "looprail.live.run().nope;"} {
 		bad := filepath.Join(t.TempDir(), "bad.ts")
 		if err := os.WriteFile(bad, []byte(call+"\n"), 0o600); err != nil {

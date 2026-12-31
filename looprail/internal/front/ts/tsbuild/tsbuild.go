@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -170,8 +171,37 @@ func Hash(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Stale says why the scripts built from the tsconfig in dir, with the hash
-// built, are not those of its sources now, or nil when they are.
+// Compiler is the tsc the dev shell puts first on PATH, by the file it is
+// with every link resolved, as /nix/store/<hash>-typescript-7.0.2/bin/tsc:
+// a path that names its version and its build. It is "" with no tsc.
+func Compiler() string {
+	p, err := exec.LookPath("tsc")
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	return abs
+}
+
+// Stamp is what stamp writes as builtFrom for the tsconfig in dir: its
+// Hash, then the Compiler that compiled it, after a space.
+func Stamp(dir string) (string, error) {
+	h, err := Hash(dir)
+	if err != nil {
+		return "", err
+	}
+	return h + " " + Compiler(), nil
+}
+
+// Stale says why the scripts built from the tsconfig in dir, with the
+// stamp built, are not those of its sources and its compiler now, or nil
+// when they are. With no tsc on PATH it holds them to their sources alone.
 func Stale(dir, built string) error { return stale(dir, filepath.ToSlash(dir), built) }
 
 func stale(dir, name, built string) error {
@@ -179,15 +209,19 @@ func stale(dir, name, built string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", NotBuilt, err)
 	}
-	if now != built {
+	hash, by, _ := strings.Cut(built, " ")
+	if now != hash {
 		return fmt.Errorf("%s: the sources of %s changed since the last build", NotBuilt, name)
+	}
+	if tsc := Compiler(); tsc != "" && tsc != by {
+		return fmt.Errorf("%s: %s was compiled by %q, and tsc is now %q", NotBuilt, name, by, tsc)
 	}
 	return nil
 }
 
 // Fresh is Stale for the package that carries a page's scripts, which calls
 // it as it loads them: sources is the page's tsconfig folder from the root
-// of the module, and built the hash stamp wrote. In a test binary it finds
+// of the module, and built the stamp stamp wrote. In a test binary it finds
 // the module's root with packfs.Checkout, so a test of any package that
 // loads the scripts, itself or through another package, fails on scripts
 // older than their sources. Outside a test it checks nothing: a

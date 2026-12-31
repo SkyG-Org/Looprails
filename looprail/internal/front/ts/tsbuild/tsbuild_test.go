@@ -44,7 +44,7 @@ func TestATestOfAnyPackageFailsOnStaleScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := Hash(filepath.Join(module, "internal", "front", "ts", "expert"))
+	built, err := Stamp(filepath.Join(module, "internal", "front", "ts", "expert"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestTheHashFollowsTheSourcesAPageCompiles(t *testing.T) {
 	if got, want := c.Out(), filepath.Join(filepath.Dir(filepath.Dir(dir)), "out", "gen"); got != want {
 		t.Errorf("Out = %s, want %s", got, want)
 	}
-	before, err := Hash(dir)
+	before, err := Stamp(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,5 +101,79 @@ func TestTheHashFollowsTheSourcesAPageCompiles(t *testing.T) {
 		if err := os.WriteFile(p, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A source deleted, or one added, makes the scripts stale, as a change to
+// one does.
+func TestADeletedOrAddedSourceMakesTheScriptsStale(t *testing.T) {
+	dir := page(t)
+	before, err := Stamp(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(dir, "sub", "b.ts")
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stale(dir, before); err == nil || !strings.Contains(err.Error(), "changed since the last build") {
+		t.Errorf("a deleted source: %v", err)
+	}
+	if err := os.WriteFile(gone, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stale(dir, before); err != nil {
+		t.Errorf("the source back as it was: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "new.ts"), []byte("n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stale(dir, before); err == nil || !strings.Contains(err.Error(), "changed since the last build") {
+		t.Errorf("an added source: %v", err)
+	}
+}
+
+// The stamp names the tsc that compiled the scripts, by its resolved path,
+// and another tsc on PATH makes them stale; with none, the sources alone
+// are held.
+func TestAnotherCompilerMakesTheScriptsStale(t *testing.T) {
+	dir := page(t)
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tsc := filepath.Join(bin, "tsc")
+	if err := os.WriteFile(tsc, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	built, err := Stamp(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(tsc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, by, _ := strings.Cut(built, " "); by != real {
+		t.Fatalf("the stamp %q names %q, want %q", built, by, real)
+	}
+	if err := Stale(dir, built); err != nil {
+		t.Errorf("the same tsc: %v", err)
+	}
+	other := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "tsc"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", other)
+	if err := Stale(dir, built); err == nil || !strings.Contains(err.Error(), "tsc is now") {
+		t.Errorf("another tsc: %v", err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := Stale(dir, built); err != nil {
+		t.Errorf("no tsc on PATH: %v", err)
 	}
 }

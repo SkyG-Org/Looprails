@@ -8,7 +8,7 @@
 // step link's address is its key.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { load } from '../load.ts';
+import { globalsOf, load } from '../load.ts';
 
 const lr = load('common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight', 'linemap/map-narrow');
 const { narrow, marks, layout } = lr.linemap;
@@ -38,7 +38,7 @@ const all = (html: string, re: RegExp): string[] => [...html.matchAll(re)].map((
 
 const child = file([step('one'), step('two')], { path: 'b.toml', name: 'B' });
 const def: Definition = { version: '1', root: 'a.toml', files: { 'b.toml': child }, hidden: '‹hidden›' };
-Object.assign(globalThis, {
+Object.assign(globalsOf(lr), {
   document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: JSON.stringify(def) } : null) },
   getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
 });

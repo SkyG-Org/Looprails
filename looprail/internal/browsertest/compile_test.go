@@ -334,3 +334,105 @@ func TestScriptEndsWhereItsCodeDoes(t *testing.T) {
 		t.Errorf("Script gave %s, want %s", got, want)
 	}
 }
+
+// A suite's build is kept in the store of its module and read again while
+// nothing it is built from changes: tsc runs for the first build alone. A
+// changed shared source, a deleted check or another option builds it anew
+// with what changed in it; a type error builds nothing and keeps nothing;
+// a script changed in the store is not read but built again.
+func TestASuiteIsBuiltOnceAndNeverStale(t *testing.T) {
+	t.Parallel()
+	real := lookTSC(t)
+	module := t.TempDir()
+	writeTestFile(t, filepath.Join(module, "go.mod"), "module example.com/m\n")
+	for _, d := range []string{"kit", "checks"} {
+		if err := os.MkdirAll(filepath.Join(module, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := func(extra string) string {
+		// No DOM, so each build is cheap: it reads ES2020's declarations alone.
+		return `{"compilerOptions": {"strict": true, "target": "es2020", "lib": ["es2020"], "types": [], "rootDir": "..", "noEmit": true, "newLine": "lf", "removeComments": true, "noEmitOnError": true` + extra + `}, "include": ["**/*.ts", "../kit/**/*.ts"]}`
+	}
+	writeTestFile(t, filepath.Join(module, "checks", "tsconfig.json"), config(""))
+	writeTestFile(t, filepath.Join(module, "kit", "kit.ts"), "namespace kit { export const mark = 'kit-one'; }\n")
+	writeTestFile(t, filepath.Join(module, "checks", "a.ts"), "const a: string = kit.mark + 'check-a';\nvoid a;\n")
+	writeTestFile(t, filepath.Join(module, "checks", "b.ts"), "const b: string = kit.mark + 'check-b';\nvoid b;\n")
+	// tsc is a stand-in that counts its runs, then runs tsc.
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	tsc := filepath.Join(bin, "tsc")
+	if err := os.WriteFile(tsc, []byte("#!/bin/sh\necho run >> '"+calls+"'\nexec '"+real+"' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runs := func() int {
+		b, err := os.ReadFile(calls)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return strings.Count(string(b), "run")
+	}
+	dir := filepath.Join(module, "checks")
+	build := func(what string, wantRuns int) *compiledSuite {
+		t.Helper()
+		before := runs()
+		s, err := buildSuite(tsc, dir)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if got := runs() - before; got != wantRuns {
+			t.Errorf("%s ran tsc %d times, want %d", what, got, wantRuns)
+		}
+		return s
+	}
+	joined := func(s *compiledSuite) string { return strings.Join(s.shared, "\n") + strings.Join(s.checkOrder, ",") }
+
+	fresh := build("the first build", 1)
+	if got := joined(fresh); !strings.Contains(got, "kit-one") || !strings.Contains(got, "a.ts,b.ts") {
+		t.Errorf("the first build gave %q", got)
+	}
+	if again := build("a build with nothing changed", 0); joined(again) != joined(fresh) || again.checks["a.ts"] != fresh.checks["a.ts"] {
+		t.Error("a build with nothing changed gave other scripts")
+	}
+
+	writeTestFile(t, filepath.Join(module, "kit", "kit.ts"), "namespace kit { export const mark = 'kit-two'; }\n")
+	if got := joined(build("a changed shared source", 1)); !strings.Contains(got, "kit-two") || strings.Contains(got, "kit-one") {
+		t.Errorf("a changed shared source gave %q", got)
+	}
+
+	if err := os.Remove(filepath.Join(module, "checks", "b.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if s := build("a deleted check", 1); strings.Join(s.checkOrder, ",") != "a.ts" {
+		t.Errorf("a deleted check left %v", s.checkOrder)
+	}
+
+	writeTestFile(t, filepath.Join(module, "checks", "tsconfig.json"), config(`, "noUnusedLocals": true`))
+	build("another option", 1)
+
+	entries, err := os.ReadDir(filepath.Join(module, filepath.FromSlash(StoreDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("the store keeps %d builds of one suite, want the last alone", len(entries))
+	}
+	script := filepath.Join(module, filepath.FromSlash(StoreDir), entries[0].Name(), "out", "checks", "a.js")
+	writeTestFile(t, script, "'tampered';\n")
+	if s := build("a script changed in the store", 1); strings.Contains(s.checks["a.ts"], "tampered") {
+		t.Error("a script changed in the store was read")
+	}
+	build("the build that replaced it", 0)
+
+	writeTestFile(t, filepath.Join(module, "checks", "a.ts"), "const n: number = 'not a number';\nvoid n;\n")
+	if _, err := buildSuite(tsc, dir); err == nil || !strings.Contains(err.Error(), "TS2322") {
+		t.Errorf("a type error: %v", err)
+	}
+	after, err := os.ReadDir(filepath.Join(module, filepath.FromSlash(StoreDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after[0].Name() != entries[0].Name() {
+		t.Errorf("a type error left the store holding %v, want %s alone", after, entries[0].Name())
+	}
+}

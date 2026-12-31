@@ -16,10 +16,10 @@
 //     reads its scripts.
 //   - builtSources, the page's tsconfig folder from the root of the module
 //     of the package, as ../site/ts when it lies outside it.
-//   - builtFrom, the hash of the sources the scripts were compiled from,
-//     which the package recomputes from builtSources as it loads its
-//     scripts in a test binary (tsbuild.Fresh), so no test runs on stale
-//     scripts.
+//   - builtFrom, the hash of the sources the scripts were compiled from
+//     and the tsc that compiled them (tsbuild.Stamp), which the package
+//     recomputes from builtSources and PATH as it loads its scripts in a
+//     test binary (tsbuild.Fresh), so no test runs on stale scripts.
 //   - builtPack, the compiled scripts as one pack (packfs.Pack), with the
 //     files and folders named after the tsconfig folder, of the package's
 //     folder, which it writes beside the scripts as scripts.pack and
@@ -87,7 +87,7 @@ func stamp() error {
 	if err := prune(c.Root(), out); err != nil {
 		return err
 	}
-	hash, err := tsbuild.Hash(dir)
+	hash, err := tsbuild.Stamp(dir)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ const builtDir = %[2]q
 const builtSources = %[5]q
 
 // builtFrom is the hash of the sources the scripts in builtDir were
-// compiled from, as tsbuild.Hash gives it.
+// compiled from and the tsc that compiled them, as tsbuild.Stamp gives it.
 const builtFrom = %[4]q
 
 // builtPacked are the folders and files builtPack holds: builtDir's
