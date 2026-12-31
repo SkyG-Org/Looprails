@@ -180,7 +180,7 @@ func doctorFlags(fs *flag.FlagSet) any {
 	o := &doctorOptions{sets: spec.Sets{}}
 	fs.BoolVar(&o.asJSON, "json", false, "print the report as JSON: the same checks as one object, with the harnesses and the ways each offers to sign in, each named agent with its llm rows, the models a step could switch to, and nix")
 	fs.BoolVar(&o.verbose, "verbose", false, "show under each check the harness's path, how long it took, its raw error and its own log lines; with --json the log lines go to stderr")
-	fs.StringVar(&o.project, "project", ".", "`path` the project whose install and looprails are checked, and whose harness records, beside its runs folder where login --project and its runs keep them, are read and written")
+	fs.StringVar(&o.project, "project", ".", "`path` the project whose install and looprails are checked, in which the harnesses are started as login --project starts them, and whose harness records, beside its runs folder where login --project and its runs keep them, are read and written")
 	o.parseSets = setFlag(fs, o.sets, nil)
 	return o
 }
@@ -240,11 +240,11 @@ func doctorCmd(c *call) int {
 	var rows []*rowProbe
 	records := env.harnessRecords(project)
 	if f != nil {
-		named, rows = newRowChecker(records).plan(f)
+		named, rows = newRowChecker(records, project).plan(f)
 	}
 	var checks []*harnessCheck
 	if o.asJSON || f == nil {
-		checks = harnessChecks(f, named, records)
+		checks = harnessChecks(f, named, records, project)
 	}
 	for _, p := range spec.Providers {
 		r.Providers = append(r.Providers, providerReportOf(p))
@@ -407,8 +407,9 @@ type harnessCheck struct {
 
 // harnessChecks plans a check of each known harness and each one the
 // looprail names, in a step, a named agent's row or under [harnesses],
-// each noting what it found of the harness's sign-in in records.
-func harnessChecks(f *spec.File, named []*namedUse, records harnessauth.Store) []*harnessCheck {
+// each started in the project folder dir and noting what it found of the
+// harness's sign-in in records.
+func harnessChecks(f *spec.File, named []*namedUse, records harnessauth.Store, dir string) []*harnessCheck {
 	commands := knownHarnesses()
 	add := func(cmd []string) {
 		if len(cmd) > 0 && !slices.ContainsFunc(commands, func(c []string) bool { return slices.Equal(c, cmd) }) {
@@ -435,7 +436,7 @@ func harnessChecks(f *spec.File, named []*namedUse, records harnessauth.Store) [
 			c.report.Error = c.err.Error()
 		} else {
 			c.probe = newProbe(strings.Join(cmd, " "), func(ctx context.Context, p *doctorProbe) {
-				c.report, c.err = probeHarness(ctx, cmd, path, p, records)
+				c.report, c.err = probeHarness(ctx, cmd, path, dir, p, records)
 			})
 		}
 		out = append(out, c)
@@ -443,20 +444,21 @@ func harnessChecks(f *spec.File, named []*namedUse, records harnessauth.Store) [
 	return out
 }
 
-// probeHarness starts the harness cmd, and notes in records whether it
-// took a session. One that refused it for want of a sign-in is started
-// again, to sign in, for every way it offers.
-func probeHarness(ctx context.Context, cmd []string, path string, p *doctorProbe, records harnessauth.Store) (harnessReport, error) {
+// probeHarness starts the harness cmd in the project folder dir, as login
+// --project does, and notes in records whether it took a session. One that
+// refused it for want of a sign-in is started again, to sign in, for every
+// way it offers.
+func probeHarness(ctx context.Context, cmd []string, path, dir string, p *doctorProbe, records harnessauth.Store) (harnessReport, error) {
 	h := harnessReport{Command: cmd, Models: []modelReport{}, Found: true, Path: path}
 	ctx, cancel := context.WithTimeout(ctx, doctorWait)
 	defer cancel()
-	s, err := harness.Start(ctx, harness.Spec{Command: cmd, Stderr: &p.log})
+	s, err := harness.Start(ctx, harness.Spec{Command: cmd, Cwd: dir, Stderr: &p.log})
 	noteSignIn(records, cmd, s, err)
 	if err != nil {
 		h.Error = err.Error()
 		if harness.IsAuthRequired(err) {
 			p.setPhase("reading its sign-in methods")
-			h.AuthMethods = authMethodReports(signInMethods(ctx, cmd, p))
+			h.AuthMethods = authMethodReports(signInMethods(ctx, cmd, dir, p))
 		}
 		return h, err
 	}
@@ -470,10 +472,11 @@ func probeHarness(ctx context.Context, cmd []string, path string, p *doctorProbe
 	return h, nil
 }
 
-// signInMethods are the ways the harness cmd offers to sign in, as it
-// gives them to a client that signs in, or none when it does not start.
-func signInMethods(ctx context.Context, cmd []string, p *doctorProbe) []harness.AuthMethod {
-	s, err := harness.Start(ctx, harness.Spec{Command: cmd, Stderr: &p.log, AuthOnly: true})
+// signInMethods are the ways the harness cmd, started in dir, offers to
+// sign in, as it gives them to a client that signs in, or none when it does
+// not start.
+func signInMethods(ctx context.Context, cmd []string, dir string, p *doctorProbe) []harness.AuthMethod {
+	s, err := harness.Start(ctx, harness.Spec{Command: cmd, Cwd: dir, Stderr: &p.log, AuthOnly: true})
 	if err != nil {
 		return nil
 	}

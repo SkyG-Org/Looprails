@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,6 +201,58 @@ brief = "brief.md"
 	}
 	if _, err := os.Stat(filepath.Join(env.wd, filepath.Dir(rundir.DefaultRunDir))); err == nil {
 		t.Error("a records folder was made in the working directory")
+	}
+}
+
+// doctor --project starts every harness it probes in the project, as login
+// --project does, whatever folder it runs from: the check of each harness,
+// the read of its sign-in methods once it refuses, and the check of an llm
+// row.
+func TestDoctorProbesHarnessesInTheProject(t *testing.T) {
+	bin := t.TempDir()
+	cwds := filepath.Join(t.TempDir(), "cwds")
+	var words []string
+	for _, a := range acptest.Command(t, "TestFakeAgent", "-auth-required", "-auth-methods", acptest.AuthDevice) {
+		words = append(words, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'")
+	}
+	script := fmt.Sprintf("#!/bin/sh\npwd -P >> '%s'\nexec %s\n", cwds, strings.Join(words, " "))
+	if err := os.WriteFile(filepath.Join(bin, "claude-agent-acp"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv(rundir.RunDirEnv, "")
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, "brief.md"), "Code.")
+	writeFile(t, filepath.Join(project, "loop.toml"), `[metadata]
+spec_version = "1.2.6"
+name = "loop"
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "claude"
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+agent = { name = "coder" }
+brief = "brief.md"
+`)
+	t.Chdir(t.TempDir())
+
+	doctorJSON(t, "--project", project, filepath.Join(project, "loop.toml"))
+	data, err := os.ReadFile(cwds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The harness check starts it twice, to open a session and to read its
+	// sign-in methods, and the row check once.
+	if got := strings.Fields(string(data)); len(got) != 3 || slices.ContainsFunc(got, func(d string) bool { return d != project }) {
+		t.Errorf("doctor --project %s started the harness in %q, want it in the project each time", project, got)
 	}
 }
 
