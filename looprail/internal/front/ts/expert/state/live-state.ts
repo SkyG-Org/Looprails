@@ -231,12 +231,11 @@ namespace looprail.state {
   }
 
   const L = source();
-  // PAGE is how many records one page of the search reads, and PAGES the
-  // most pages a history reads.
-  const PAGE = 1000;
-  const PAGES = 50;
-  // WINDOW is the most records kept of one run.
-  const WINDOW = PAGE * PAGES;
+  // PAGE is how many records one page of the search reads. The model's
+  // PAGES is the most pages a first read reads, and its WINDOW the most
+  // records kept of one run, which the comments here call PAGES and
+  // WINDOW.
+  const PAGE = M.PAGE;
   // RETRIES is how many more times a history of a cut read reads the newer
   // records while they lag the run's view, first after WAIT ms and twice as
   // long each time after.
@@ -479,43 +478,19 @@ namespace looprail.state {
   // of newer pages keeps each page as it comes, so it never holds more than
   // the window and a page, however long the page was away, and one that
   // fails keeps the pages it read before, from which the next read goes on.
+  // The model's took decides each page.
   function read(key: string, c: Kept): Promise<LooprailReply> {
     const params = { kind: 'state', limit: PAGE, step: key ? key.replace(/\/$/, '') : undefined };
-    // keep adds page, the records of one page newest first, to those kept,
-    // and forgets the oldest down to WINDOW once they pass it by a page.
-    function keep(page: LooprailRecord[]): void {
-      M.keep(c, page, WINDOW, PAGE);
-    }
-    // pages are the pages the first read found, newest first, the records
-    // of each newest first too: PAGES of them at most, the window.
-    const pages: LooprailRecord[][] = [];
-    let cut = false;
-    function older(at: string | undefined, n: number): Promise<LooprailReply> {
-      return content('search', Object.assign({}, params, { before: at })).then((res) => {
+    // The model decides each page: what it keeps and what it asks next.
+    const { r, ask } = M.reading(c);
+    function page(at: looprail.stateModel.Ask): Promise<LooprailReply> {
+      return content('search', Object.assign({}, params, at)).then((res) => {
         if (res.status !== 200) return res;
-        const body = res.body || {};
-        pages.push(body.records || []);
-        if (body.before && n + 1 >= PAGES) cut = true;
-        return body.before && !cut ? older(body.before, n + 1) : res;
+        const next = M.took(c, r, res.body || {});
+        return next ? page(next) : res;
       });
     }
-    function newer(at: string): Promise<LooprailReply> {
-      return content('search', Object.assign({}, params, { after: at })).then((res) => {
-        if (res.status !== 200) return res;
-        const body = res.body || {};
-        keep(body.records || []);
-        return body.after ? newer(body.after) : res;
-      });
-    }
-    const fresh = !c.newest;
-    return (fresh ? older(undefined, 0) : newer(c.newest))
-      .then((res) => {
-        if (res.status !== 200 || !fresh) return res;
-        c.cut = cut;
-        for (let p = pages.length - 1; p >= 0; p--) keep(pages[p]);
-        return res;
-      })
-      .catch((err: unknown): LooprailReply => ({ status: 0, body: { error: err instanceof Error ? err.message : String(err) } }));
+    return page(ask).catch((err: unknown): LooprailReply => ({ status: 0, body: { error: err instanceof Error ? err.message : String(err) } }));
   }
 
   // caught brings what is kept of the run key up to date: a call while a
@@ -528,19 +503,8 @@ namespace looprail.state {
       kept.set(key, c);
     }
     const k: Kept = c;
-    function start(): Promise<LooprailReply> {
-      k.next = null;
-      const p: Promise<LooprailReply> = read(key, k).then((res) => {
-        if (k.busy === p) k.busy = null;
-        return res;
-      });
-      k.busy = p;
-      return p;
-    }
-    let p: Promise<LooprailReply>;
-    if (k.next !== null) p = k.next;
-    else if (k.busy !== null) p = k.next = k.busy.then(start);
-    else p = start();
+    // The model's inTurn lets one read of the run go at a time.
+    const p = M.inTurn(k, () => read(key, k));
     return p.then((res) => ({ c: k, res: res }));
   }
 

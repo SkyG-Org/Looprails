@@ -7,7 +7,8 @@
 // every stop (B4, P1-P8), each worked out from the document on its own. Each definition gets a context
 // of its own, since data.doc reads the page's block once. What only a
 // page holds, the clicks, the keys, the dives and what the maps draw by
-// measuring, is walk.component.ts.
+// measuring, is walk.component.ts. The moves of the keys, Escape, a pick
+// and a dive at every route are nav.ts's, held here with no page too.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -32,7 +33,7 @@ function built(name: string): string {
   const { compilerOptions: o } = JSON.parse(fs.readFileSync(path.join(page, 'tsconfig.json'), 'utf8')) as { compilerOptions: { rootDir: string; outDir: string } };
   return path.join(page, o.outDir, path.relative(path.join(page, o.rootDir), path.join(ts, name)) + '.js');
 }
-const modules = ['common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight', 'linemap/map-wide', 'linemap/map-narrow'];
+const modules = ['common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/nav', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight', 'linemap/map-wide', 'linemap/map-narrow'];
 const scripts = modules.map((name) => new vm.Script(fs.readFileSync(built(name), 'utf8'), { filename: built(name) }));
 
 // linemap runs the modules in a context of their own, as the unit tests
@@ -51,6 +52,18 @@ function linemap(d: Definition): Linemap {
   const lm = (context as unknown as { looprail: typeof looprail }).looprail.linemap;
   // A step link's address is the app's, which reads the page's place.
   Object.assign(lm, { app: { addressOf: (k: string) => '#sel=' + k } });
+  return lm;
+}
+
+// linemapOf is linemap(d) for the looprail name, made once and shared by
+// its tests, which read it and change nothing in it.
+const contexts = new Map<string, Linemap>();
+function linemapOf(name: string, d: Definition): Linemap {
+  let lm = contexts.get(name);
+  if (!lm) {
+    lm = linemap(d);
+    contexts.set(name, lm);
+  }
   return lm;
 }
 
@@ -99,7 +112,7 @@ test('the looprail that reaches one leaf by two routes is drawn', () => {
 });
 
 for (const [name, d] of Object.entries(definitions)) {
-  const lm = linemap(d);
+  const lm = linemapOf(name, d);
   const { address, data, layout, marks, wide, narrow } = lm;
   const reached = routes(d);
 
@@ -211,6 +224,82 @@ for (const [name, d] of Object.entries(definitions)) {
   });
 }
 
+// keyTo is where the key k takes the focus from the stop at i of a line
+// of n stops, worked out by hand: one along, held at the termini, or to a
+// terminus.
+const keyTo: Record<string, (i: number, n: number) => number> = {
+  ArrowRight: (i, n) => Math.min(i + 1, n - 1),
+  ArrowDown: (i, n) => Math.min(i + 1, n - 1),
+  ArrowLeft: (i) => Math.max(i - 1, 0),
+  ArrowUp: (i) => Math.max(i - 1, 0),
+  Home: () => 0,
+  End: (_i, n) => n - 1,
+};
+
+for (const [name, d] of Object.entries(definitions)) {
+  const { address, layout, nav } = linemapOf(name, d);
+
+  test(name + ': at every route the keys walk the line, Escape ends what is picked in order, and a dive and Back come back, with no page', () => {
+    const seen: string[] = [];
+    for (const { at } of routes(d)) {
+      seen.push(at.join('/'));
+      const f = fileAt(d, at);
+      const order = [...layout.of(f).order];
+      const where = name + ' at ' + (at.join('/') || 'the root') + ': ';
+      const here = { ...address.start(d), at };
+      const k = (id: string): string => [...at, id].join('/');
+      for (const [i, id] of order.entries()) {
+        for (const [key, to] of Object.entries(keyTo)) {
+          const want = k(order[to(i, order.length)]);
+          const free = nav.step(d, here, order, { type: 'key', key, from: id });
+          assert.deepEqual({ ...free?.focus }, { to: 'stop', key: want }, where + key + ' from ' + id);
+          assert.equal(free?.draw, false, where + key + ' from ' + id + ' draws');
+          const held = nav.step(d, { ...here, sel: k(id) }, order, { type: 'key', key, from: id });
+          assert.equal(held?.place.sel, want, where + key + ' from the picked ' + id);
+          assert.deepEqual([...(held?.place.at ?? [])], at, where + key + ' from the picked ' + id);
+          assert.equal(held?.history, 'replace', where + key + ' from the picked ' + id);
+          assert.equal(nav.step(d, here, order, { type: 'key', key, from: id, shift: true }), null, where + 'shift+' + key);
+        }
+        // Escape: the card, then the spotlight, with the address read
+        // back at each.
+        const card = nav.step(d, { ...here, sel: k(id), card: true }, order, { type: 'escape', dialog: false });
+        assert.ok(card, where + 'Escape on the card of ' + id);
+        assert.equal(card.place.sel, k(id), where + 'Escape on the card of ' + id);
+        assert.equal(card.place.card, false, where + 'Escape on the card of ' + id);
+        const end = nav.step(d, card.place, order, { type: 'escape', dialog: false });
+        assert.equal(end?.place.sel, null, where + 'Escape on ' + id);
+        assert.deepEqual({ ...end?.focus }, { to: 'stop', key: k(id) }, where + 'Escape on ' + id);
+        assert.equal(address.read(address.write(card.place, d), d).sel, k(id), where + 'the address of ' + id);
+      }
+      // Each nested chip dives with the focus on Back, and Back comes
+      // back with it on Back, or at the root on the chip.
+      for (const s of f.steps) {
+        if (!s.runs || !d.files[s.runs.file]) continue;
+        const into = [...at, s.name];
+        const m = nav.step(d, { ...here, sel: k('inputs') }, order, { type: 'dive', at: into });
+        assert.ok(m, where + 'the dive into ' + s.name);
+        assert.deepEqual([...m.place.at], into, where + 'the dive into ' + s.name);
+        assert.equal(m.place.sel, null, where + 'the dive into ' + s.name);
+        assert.deepEqual({ ...m.focus }, { to: 'back' }, where + 'the dive into ' + s.name);
+        assert.deepEqual([...address.read(address.write(m.place, d), d).at], into, where + 'the address of the dive into ' + s.name);
+        const back = nav.step(d, m.place, [...layout.of(fileAt(d, into)).order], { type: 'dive', at });
+        assert.deepEqual([...(back?.place.at ?? [])], at, where + 'Back from ' + s.name);
+        assert.deepEqual({ ...back?.focus }, at.length ? { to: 'back' } : { to: 'nest', key: into.join('/') }, where + 'Back from ' + s.name);
+      }
+    }
+    if (name === shared) assert.ok(seen.includes('one/down') && seen.includes('two/down'), 'the moves at both routes to the shared leaf');
+  });
+}
+
+// fileAt is the file of d at the end of the dive at, which the walk of
+// routes found.
+function fileAt(d: Definition, at: string[]): FileDef {
+  let f = d.files[d.root];
+  for (const name of at) f = d.files[f.steps.find((s) => s.name === name)?.runs?.file ?? ''];
+  assert.ok(f, 'no file at ' + at.join('/'));
+  return f;
+}
+
 type StepDef = looprail.linemap.data.StepDef;
 
 // stagesOf are the stages of the steps of f, worked out from the needs
@@ -256,7 +345,7 @@ function remarkText(s: StepDef, k: string): string {
 }
 
 for (const [name, d] of Object.entries(definitions)) {
-  const lm = linemap(d);
+  const lm = linemapOf(name, d);
   const { layout, marks, narrow, spotlight } = lm;
   const none = marks.shownOf([]);
 

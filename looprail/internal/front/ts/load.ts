@@ -5,6 +5,7 @@
 // node --test, which TestPageModulesInNode runs.
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as vm from 'node:vm';
@@ -32,10 +33,43 @@ function built(name: string): string {
   return path.join(page, o.outDir, rel + '.js');
 }
 
+// Fault is a change to one script that its tests must reject, which
+// render's TestTheNodeTestsRejectTheirFaults puts in LOOPRAIL_FAULT as
+// JSON: file, the TypeScript file under internal/front/ it changes, and
+// find and replace, the text of the script a test runs and what goes in
+// its place, once. Unset, nothing is changed.
+interface Fault {
+  file: string;
+  find: string;
+  replace: string;
+}
+const fault: Fault | null = process.env.LOOPRAIL_FAULT ? (JSON.parse(process.env.LOOPRAIL_FAULT) as Fault) : null;
+const front = path.join(here, '..');
+
+// faulted is text, the script of the TypeScript file source, with the
+// fault in it when it is that file's. It fails when the fault's text is
+// not in it once, so a fault that no longer applies cannot pass.
+function faulted(source: string, text: string): string {
+  if (!fault || path.resolve(front, fault.file) !== path.resolve(source)) return text;
+  const n = text.split(fault.find).length - 1;
+  if (n !== 1) throw new Error('LOOPRAIL_FAULT: ' + JSON.stringify(fault.find) + ' is in ' + fault.file + ' ' + n + ' times, not once');
+  return text.replace(fault.find, () => fault.replace);
+}
+
+// withFault is the path a test imports the TypeScript file source by: the
+// file itself, or with the fault in it, a copy that holds it.
+export function withFault(source: string): string {
+  if (!fault || path.resolve(front, fault.file) !== path.resolve(source)) return source;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'looprail-fault-'));
+  const copy = path.join(dir, path.basename(source));
+  fs.writeFileSync(copy, faulted(source, fs.readFileSync(source, 'utf8')));
+  return copy;
+}
+
 export function load(...names: string[]): typeof looprail {
   for (const name of names) {
     const file = built(name);
-    vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
+    vm.runInThisContext(faulted(path.join(here, name + '.ts'), fs.readFileSync(file, 'utf8')), { filename: file });
   }
   return (globalThis as unknown as { looprail: typeof looprail }).looprail;
 }
