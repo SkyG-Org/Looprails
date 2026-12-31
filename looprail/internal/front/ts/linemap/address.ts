@@ -84,7 +84,9 @@ namespace looprail.linemap.address {
     return out;
   };
 
-  const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
+  // same says a and b name the same steps, in order: two dives, or two
+  // paths of a key.
+  export const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
 
   // viewed says p shows a full card that has a view: the open full card of
   // the stop in the spotlight, or the overview, which the Line map shows
