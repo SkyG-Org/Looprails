@@ -1,0 +1,3402 @@
+{
+ "parts": {
+  "tree": {
+   "revision": "ff31db1e65855a494087b4261d2cf1de15e9e3e7",
+   "dirty": true,
+   "changed": [
+    "docs/contributing/web-baseline/data/state-transitions/faults-order.json",
+    "docs/contributing/web-baseline/data/state-transitions/faults.json",
+    "nix/dev/looprail-dev/check_test.nu",
+    "nix/dev/ts_toolchain.py",
+    "nix/dev/web_faults.py",
+    "nix/dev/web_faults_test.py",
+    "docs/contributing/web-baseline/data/state-transitions/split/"
+   ],
+   "trees": {
+    "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
+    "nix/dev": "16a140cddf48a7fa3ebc34b93fe9743421397459"
+   },
+   "time": "2026-12-31T02:21:12-0500",
+   "loadavg": "5.06 6.50 7.13 4/2092 3613746",
+   "node": "v24.22.3"
+  },
+  "cpus": "2,3",
+  "rounds": 5,
+  "parts": {
+   "binary alone": {
+    "cpu_s": [
+     0.004,
+     0.003,
+     0.003,
+     0.003,
+     0.003
+    ],
+    "wall_s": [
+     0.005,
+     0.004,
+     0.004,
+     0.004,
+     0.004
+    ],
+    "exit": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "fault checks": {
+    "cpu_s": [
+     3.726,
+     3.731,
+     3.745,
+     3.672,
+     3.786
+    ],
+    "wall_s": [
+     1.895,
+     1.903,
+     1.914,
+     1.897,
+     1.938
+    ],
+    "exit": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "lint": {
+    "cpu_s": [
+     2.725,
+     2.704,
+     2.71,
+     3.217,
+     2.747
+    ],
+    "wall_s": [
+     1.606,
+     1.618,
+     1.599,
+     1.845,
+     1.613
+    ],
+    "exit": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   }
+  }
+ },
+ "samples": [
+  {
+   "id": "20261231T005905-pinned-2cpu-warm",
+   "profile": "pinned-2cpu",
+   "cache": "warm",
+   "tree": {
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "dirty": false,
+    "time": "2026-12-31T00:59:05-0500",
+    "loadavg": "4.83 20.45 28.38 3/2077 3158521"
+   },
+   "exit": 0,
+   "retried": false,
+   "wall_ms": 200390.4,
+   "cpu_ms": 354680.8,
+   "memory_peak_kib": 1607176,
+   "browser": {
+    "launches": 6,
+    "tabs": 87,
+    "navigations": 114,
+    "node_runs": 39
+   },
+   "steps": [
+    {
+     "args": "generate ./...",
+     "start_s": 0.081,
+     "end_s": 2.977,
+     "wall_ms": 2895.38,
+     "cpu_ms": 4359.159
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+     "start_s": 3.014,
+     "end_s": 44.257,
+     "wall_ms": 41242.759,
+     "cpu_ms": 74264.612
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+     "start_s": 44.296,
+     "end_s": 69.906,
+     "wall_ms": 25609.915,
+     "cpu_ms": 45349.716
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 69.946,
+     "end_s": 107.947,
+     "wall_ms": 38001.617,
+     "cpu_ms": 72226.486
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 107.986,
+     "end_s": 158.936,
+     "wall_ms": 50950.6,
+     "cpu_ms": 91580.792
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/browsertest",
+     "start_s": 158.976,
+     "end_s": 159.852,
+     "wall_ms": 875.775,
+     "cpu_ms": 1385.046
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/progress",
+     "start_s": 159.887,
+     "end_s": 160.143,
+     "wall_ms": 256.673,
+     "cpu_ms": 310.032
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+     "start_s": 160.179,
+     "end_s": 169.752,
+     "wall_ms": 9572.743,
+     "cpu_ms": 12625.16
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+     "start_s": 169.79,
+     "end_s": 175.124,
+     "wall_ms": 5334.17,
+     "cpu_ms": 8336.444
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./sitegen/...",
+     "start_s": 175.164,
+     "end_s": 200.379,
+     "wall_ms": 25215.368,
+     "cpu_ms": 39129.22
+    }
+   ],
+   "node": [
+    {
+     "test": "TestStatusWebPageDrawsARunWhoseFileIsGone/the_Expert_page_switches_views",
+     "binary": "cli.test",
+     "start_s": 171.276,
+     "cpu_ms": 621.4
+    },
+    {
+     "test": "TestStatusWebPageDrawsTheRecordedStateRun/pages",
+     "binary": "cli.test",
+     "start_s": 171.281,
+     "cpu_ms": 2551.6
+    },
+    {
+     "test": "TestStatusWebShowsAFailureAsRunWebDoes/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 173.682,
+     "cpu_ms": 537.1
+    },
+    {
+     "test": "TestStatusWebShowsWhatRunWebShows/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 174.479,
+     "cpu_ms": 592.5
+    },
+    {
+     "test": "TestLineComponents/1",
+     "binary": "linemap.test",
+     "start_s": 70.839,
+     "cpu_ms": 33632.2
+    },
+    {
+     "test": "TestLineComponents/0",
+     "binary": "linemap.test",
+     "start_s": 70.841,
+     "cpu_ms": 37396.6
+    },
+    {
+     "test": "TestShellComponents",
+     "binary": "linemap.test",
+     "start_s": 119.742,
+     "cpu_ms": 724.4
+    },
+    {
+     "test": "TestLineModels",
+     "binary": "linemap.test",
+     "start_s": 118.048,
+     "cpu_ms": 3038.2
+    },
+    {
+     "test": "TestRowComponents/batches/0",
+     "binary": "linemap.test",
+     "start_s": 126.506,
+     "cpu_ms": 28773.5
+    },
+    {
+     "test": "TestRowComponents/batches/1",
+     "binary": "linemap.test",
+     "start_s": 128.812,
+     "cpu_ms": 29055.5
+    },
+    {
+     "test": "TestLiveLoops/ship",
+     "binary": "render.test",
+     "start_s": 3.696,
+     "cpu_ms": 563.5
+    },
+    {
+     "test": "TestLiveLoops/rows",
+     "binary": "render.test",
+     "start_s": 3.696,
+     "cpu_ms": 841.1
+    },
+    {
+     "test": "TestLiveNodes",
+     "binary": "render.test",
+     "start_s": 4.581,
+     "cpu_ms": 1006.5
+    },
+    {
+     "test": "TestLiveElementsAreFoundByTheirName",
+     "binary": "render.test",
+     "start_s": 6.427,
+     "cpu_ms": 565.5
+    },
+    {
+     "test": "TestLiveFaviconFollowsTheRun",
+     "binary": "render.test",
+     "start_s": 4.581,
+     "cpu_ms": 1145.4
+    },
+    {
+     "test": "TestLiveCore",
+     "binary": "render.test",
+     "start_s": 9.068,
+     "cpu_ms": 1010.8
+    },
+    {
+     "test": "TestLiveOpensTheNodeOfItsAddress",
+     "binary": "render.test",
+     "start_s": 10.701,
+     "cpu_ms": 554.2
+    },
+    {
+     "test": "TestLiveDetailItems",
+     "binary": "render.test",
+     "start_s": 16.807,
+     "cpu_ms": 531.6
+    },
+    {
+     "test": "TestLiveDetail",
+     "binary": "render.test",
+     "start_s": 16.467,
+     "cpu_ms": 2111.5
+    },
+    {
+     "test": "TestLiveComponents/confirm",
+     "binary": "render.test",
+     "start_s": 17.331,
+     "cpu_ms": 2612.3
+    },
+    {
+     "test": "TestLiveComponents/trail",
+     "binary": "render.test",
+     "start_s": 20.092,
+     "cpu_ms": 3942.1
+    },
+    {
+     "test": "TestLiveComponents/requests",
+     "binary": "render.test",
+     "start_s": 19.022,
+     "cpu_ms": 5515.5
+    },
+    {
+     "test": "TestLiveComponents/notes",
+     "binary": "render.test",
+     "start_s": 25.524,
+     "cpu_ms": 945.6
+    },
+    {
+     "test": "TestLiveComponents/shell",
+     "binary": "render.test",
+     "start_s": 23.99,
+     "cpu_ms": 3160.6
+    },
+    {
+     "test": "TestLiveComponents/op",
+     "binary": "render.test",
+     "start_s": 26.54,
+     "cpu_ms": 4028.9
+    },
+    {
+     "test": "TestLiveComponents/core",
+     "binary": "render.test",
+     "start_s": 27.531,
+     "cpu_ms": 16689.3
+    },
+    {
+     "test": "TestLiveSetup",
+     "binary": "render.test",
+     "start_s": 54.555,
+     "cpu_ms": 588.7
+    },
+    {
+     "test": "TestLiveState",
+     "binary": "render.test",
+     "start_s": 54.553,
+     "cpu_ms": 827.0
+    },
+    {
+     "test": "TestLiveStateViewOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 57.253,
+     "cpu_ms": 528.6
+    },
+    {
+     "test": "TestLiveStateOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 58.136,
+     "cpu_ms": 507.0
+    },
+    {
+     "test": "TestLiveStateOnTheLineOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 58.657,
+     "cpu_ms": 500.4
+    },
+    {
+     "test": "TestLiveStateOnTheLine",
+     "binary": "render.test",
+     "start_s": 59.954,
+     "cpu_ms": 1105.5
+    },
+    {
+     "test": "TestLiveStateIOOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 61.009,
+     "cpu_ms": 605.0
+    },
+    {
+     "test": "TestLiveStateIOOfAnAgentStep",
+     "binary": "render.test",
+     "start_s": 61.638,
+     "cpu_ms": 1119.9
+    },
+    {
+     "test": "TestLiveStateViewTruncatedHistory",
+     "binary": "render.test",
+     "start_s": 57.802,
+     "cpu_ms": 4764.4
+    },
+    {
+     "test": "TestLiveStateIO",
+     "binary": "render.test",
+     "start_s": 63.185,
+     "cpu_ms": 1760.1
+    },
+    {
+     "test": "TestLiveRows",
+     "binary": "render.test",
+     "start_s": 64.094,
+     "cpu_ms": 1431.3
+    },
+    {
+     "test": "TestLiveRecords",
+     "binary": "render.test",
+     "start_s": 65.872,
+     "cpu_ms": 734.5
+    },
+    {
+     "test": "TestSimpleComponents",
+     "binary": "simple.test",
+     "start_s": 166.737,
+     "cpu_ms": 1091.6
+    }
+   ],
+   "tsc": [
+    {
+     "args": [
+      "--version"
+     ],
+     "start_s": -0.079,
+     "cpu_ms": 3.3
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/linemap"
+     ],
+     "start_s": 0.203,
+     "cpu_ms": 510.23
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/mcpapp"
+     ],
+     "start_s": 0.571,
+     "cpu_ms": 452.48
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert"
+     ],
+     "start_s": 0.956,
+     "cpu_ms": 966.66
+    },
+    {
+     "args": [
+      "-p",
+      "../../ts/simple"
+     ],
+     "start_s": 1.643,
+     "cpu_ms": 456.63
+    },
+    {
+     "args": [
+      "-p",
+      "../../../site/ts"
+     ],
+     "start_s": 2.66,
+     "cpu_ms": 448.5
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 3.363,
+     "cpu_ms": 535.65
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 46.637,
+     "cpu_ms": 568.93
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/tsconfig.test.json",
+      "--noEmit"
+     ],
+     "start_s": 51.385,
+     "cpu_ms": 631.83
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert",
+      "--declaration"
+     ],
+     "start_s": 51.765,
+     "cpu_ms": 916.41
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.308,
+     "cpu_ms": 51.62
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.39,
+     "cpu_ms": 49.06
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.473,
+     "cpu_ms": 49.0
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.552,
+     "cpu_ms": 45.11
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 70.523,
+     "cpu_ms": 383.1
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 109.362,
+     "cpu_ms": 392.88
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/ts/testkit",
+      "--noEmit"
+     ],
+     "start_s": 159.132,
+     "cpu_ms": 230.63
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors3883904590/001",
+      "--noEmit"
+     ],
+     "start_s": 159.353,
+     "cpu_ms": 239.29
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors3883904590/003",
+      "--noEmit"
+     ],
+     "start_s": 159.614,
+     "cpu_ms": 221.37
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/web/simple/testdata",
+      "--noEmit"
+     ],
+     "start_s": 160.89,
+     "cpu_ms": 292.08
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 164.535,
+     "cpu_ms": 542.36
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 170.685,
+     "cpu_ms": 580.35
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/cli/testdata",
+      "--noEmit"
+     ],
+     "start_s": 171.08,
+     "cpu_ms": 248.75
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/node",
+      "--typeRoots"
+     ],
+     "start_s": 177.665,
+     "cpu_ms": 205.79
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/site/ts",
+      "--noEmit"
+     ],
+     "start_s": 177.668,
+     "cpu_ms": 460.7
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/browser"
+     ],
+     "start_s": 177.913,
+     "cpu_ms": 242.42
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/sitegen/sitetest/testdata/browser",
+      "--noEmit"
+     ],
+     "start_s": 178.622,
+     "cpu_ms": 259.65
+    }
+   ]
+  },
+  {
+   "id": "20261231T010234-pinned-2cpu-warm",
+   "profile": "pinned-2cpu",
+   "cache": "warm",
+   "tree": {
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "dirty": false,
+    "time": "2026-12-31T01:02:34-0500",
+    "loadavg": "7.11 13.99 24.20 13/2207 3170797"
+   },
+   "exit": 0,
+   "retried": false,
+   "wall_ms": 200095.4,
+   "cpu_ms": 357048.9,
+   "memory_peak_kib": 1605564,
+   "browser": {
+    "launches": 6,
+    "tabs": 87,
+    "navigations": 114,
+    "node_runs": 39
+   },
+   "steps": [
+    {
+     "args": "generate ./...",
+     "start_s": 0.116,
+     "end_s": 4.047,
+     "wall_ms": 3931.012,
+     "cpu_ms": 5803.5
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+     "start_s": 4.095,
+     "end_s": 45.182,
+     "wall_ms": 41087.734,
+     "cpu_ms": 72716.464
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+     "start_s": 45.224,
+     "end_s": 72.124,
+     "wall_ms": 26899.933,
+     "cpu_ms": 46584.171
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 72.163,
+     "end_s": 109.759,
+     "wall_ms": 37596.079,
+     "cpu_ms": 71807.209
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 109.797,
+     "end_s": 160.743,
+     "wall_ms": 50945.308,
+     "cpu_ms": 94339.571
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/browsertest",
+     "start_s": 160.786,
+     "end_s": 161.703,
+     "wall_ms": 917.512,
+     "cpu_ms": 1440.115
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/progress",
+     "start_s": 161.739,
+     "end_s": 161.995,
+     "wall_ms": 256.102,
+     "cpu_ms": 314.183
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+     "start_s": 162.031,
+     "end_s": 171.113,
+     "wall_ms": 9081.934,
+     "cpu_ms": 12705.203
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+     "start_s": 171.154,
+     "end_s": 176.069,
+     "wall_ms": 4914.911,
+     "cpu_ms": 7914.423
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./sitegen/...",
+     "start_s": 176.114,
+     "end_s": 200.082,
+     "wall_ms": 23968.688,
+     "cpu_ms": 39005.621
+    }
+   ],
+   "node": [
+    {
+     "test": "TestStatusWebPageDrawsARunWhoseFileIsGone/the_Expert_page_switches_views",
+     "binary": "cli.test",
+     "start_s": 172.606,
+     "cpu_ms": 610.5
+    },
+    {
+     "test": "TestStatusWebPageDrawsTheRecordedStateRun/pages",
+     "binary": "cli.test",
+     "start_s": 172.61,
+     "cpu_ms": 2395.0
+    },
+    {
+     "test": "TestStatusWebShowsAFailureAsRunWebDoes/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 174.931,
+     "cpu_ms": 492.9
+    },
+    {
+     "test": "TestStatusWebShowsWhatRunWebShows/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 175.477,
+     "cpu_ms": 591.7
+    },
+    {
+     "test": "TestLineComponents/1",
+     "binary": "linemap.test",
+     "start_s": 73.079,
+     "cpu_ms": 33371.4
+    },
+    {
+     "test": "TestLineComponents/0",
+     "binary": "linemap.test",
+     "start_s": 73.079,
+     "cpu_ms": 37214.9
+    },
+    {
+     "test": "TestShellComponents",
+     "binary": "linemap.test",
+     "start_s": 121.71,
+     "cpu_ms": 712.8
+    },
+    {
+     "test": "TestLineModels",
+     "binary": "linemap.test",
+     "start_s": 119.891,
+     "cpu_ms": 2998.8
+    },
+    {
+     "test": "TestRowComponents/batches/0",
+     "binary": "linemap.test",
+     "start_s": 128.235,
+     "cpu_ms": 28830.3
+    },
+    {
+     "test": "TestRowComponents/batches/1",
+     "binary": "linemap.test",
+     "start_s": 130.512,
+     "cpu_ms": 29168.3
+    },
+    {
+     "test": "TestLiveLoops/ship",
+     "binary": "render.test",
+     "start_s": 4.992,
+     "cpu_ms": 623.8
+    },
+    {
+     "test": "TestLiveLoops/rows",
+     "binary": "render.test",
+     "start_s": 4.992,
+     "cpu_ms": 958.6
+    },
+    {
+     "test": "TestLiveNodes",
+     "binary": "render.test",
+     "start_s": 6.022,
+     "cpu_ms": 1103.8
+    },
+    {
+     "test": "TestLiveElementsAreFoundByTheirName",
+     "binary": "render.test",
+     "start_s": 7.994,
+     "cpu_ms": 513.2
+    },
+    {
+     "test": "TestLiveFaviconFollowsTheRun",
+     "binary": "render.test",
+     "start_s": 6.02,
+     "cpu_ms": 1228.4
+    },
+    {
+     "test": "TestLiveCore",
+     "binary": "render.test",
+     "start_s": 10.511,
+     "cpu_ms": 1023.5
+    },
+    {
+     "test": "TestLiveOpensTheNodeOfItsAddress",
+     "binary": "render.test",
+     "start_s": 12.718,
+     "cpu_ms": 541.5
+    },
+    {
+     "test": "TestLiveDetailItems",
+     "binary": "render.test",
+     "start_s": 18.595,
+     "cpu_ms": 556.7
+    },
+    {
+     "test": "TestLiveDetail",
+     "binary": "render.test",
+     "start_s": 18.302,
+     "cpu_ms": 2098.6
+    },
+    {
+     "test": "TestLiveComponents/confirm",
+     "binary": "render.test",
+     "start_s": 19.151,
+     "cpu_ms": 2613.7
+    },
+    {
+     "test": "TestLiveComponents/trail",
+     "binary": "render.test",
+     "start_s": 21.906,
+     "cpu_ms": 4034.7
+    },
+    {
+     "test": "TestLiveComponents/requests",
+     "binary": "render.test",
+     "start_s": 20.832,
+     "cpu_ms": 5624.8
+    },
+    {
+     "test": "TestLiveComponents/notes",
+     "binary": "render.test",
+     "start_s": 27.559,
+     "cpu_ms": 858.4
+    },
+    {
+     "test": "TestLiveComponents/shell",
+     "binary": "render.test",
+     "start_s": 25.81,
+     "cpu_ms": 2901.0
+    },
+    {
+     "test": "TestLiveComponents/op",
+     "binary": "render.test",
+     "start_s": 28.474,
+     "cpu_ms": 3394.2
+    },
+    {
+     "test": "TestLiveComponents/core",
+     "binary": "render.test",
+     "start_s": 28.939,
+     "cpu_ms": 16833.5
+    },
+    {
+     "test": "TestLiveState",
+     "binary": "render.test",
+     "start_s": 56.761,
+     "cpu_ms": 919.2
+    },
+    {
+     "test": "TestLiveSetup",
+     "binary": "render.test",
+     "start_s": 58.088,
+     "cpu_ms": 646.5
+    },
+    {
+     "test": "TestLiveStateViewOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 60.447,
+     "cpu_ms": 540.2
+    },
+    {
+     "test": "TestLiveStateOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 61.066,
+     "cpu_ms": 518.4
+    },
+    {
+     "test": "TestLiveStateOnTheLineOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 62.05,
+     "cpu_ms": 492.1
+    },
+    {
+     "test": "TestLiveStateOnTheLine",
+     "binary": "render.test",
+     "start_s": 63.305,
+     "cpu_ms": 1072.9
+    },
+    {
+     "test": "TestLiveStateIOOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 64.268,
+     "cpu_ms": 543.6
+    },
+    {
+     "test": "TestLiveStateIOOfAnAgentStep",
+     "binary": "render.test",
+     "start_s": 64.79,
+     "cpu_ms": 1017.4
+    },
+    {
+     "test": "TestLiveStateViewTruncatedHistory",
+     "binary": "render.test",
+     "start_s": 60.608,
+     "cpu_ms": 4866.0
+    },
+    {
+     "test": "TestLiveRecords",
+     "binary": "render.test",
+     "start_s": 66.469,
+     "cpu_ms": 679.4
+    },
+    {
+     "test": "TestLiveStateIO",
+     "binary": "render.test",
+     "start_s": 66.213,
+     "cpu_ms": 1656.8
+    },
+    {
+     "test": "TestLiveRows",
+     "binary": "render.test",
+     "start_s": 67.374,
+     "cpu_ms": 1462.7
+    },
+    {
+     "test": "TestSimpleComponents",
+     "binary": "simple.test",
+     "start_s": 168.16,
+     "cpu_ms": 1067.6
+    }
+   ],
+   "tsc": [
+    {
+     "args": [
+      "--version"
+     ],
+     "start_s": -0.088,
+     "cpu_ms": 3.83
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/linemap"
+     ],
+     "start_s": 0.266,
+     "cpu_ms": 650.51
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/mcpapp"
+     ],
+     "start_s": 0.762,
+     "cpu_ms": 630.07
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert"
+     ],
+     "start_s": 1.27,
+     "cpu_ms": 1371.13
+    },
+    {
+     "args": [
+      "-p",
+      "../../ts/simple"
+     ],
+     "start_s": 2.228,
+     "cpu_ms": 589.52
+    },
+    {
+     "args": [
+      "-p",
+      "../../../site/ts"
+     ],
+     "start_s": 3.623,
+     "cpu_ms": 562.78
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 4.566,
+     "cpu_ms": 646.24
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 47.937,
+     "cpu_ms": 714.17
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/tsconfig.test.json",
+      "--noEmit"
+     ],
+     "start_s": 53.486,
+     "cpu_ms": 624.61
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert",
+      "--declaration"
+     ],
+     "start_s": 53.869,
+     "cpu_ms": 971.41
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.498,
+     "cpu_ms": 55.32
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.582,
+     "cpu_ms": 51.2
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.664,
+     "cpu_ms": 51.19
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.747,
+     "cpu_ms": 52.51
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 72.75,
+     "cpu_ms": 389.1
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 111.264,
+     "cpu_ms": 381.48
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/ts/testkit",
+      "--noEmit"
+     ],
+     "start_s": 160.958,
+     "cpu_ms": 249.74
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors2422073567/001",
+      "--noEmit"
+     ],
+     "start_s": 161.206,
+     "cpu_ms": 225.72
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors2422073567/003",
+      "--noEmit"
+     ],
+     "start_s": 161.456,
+     "cpu_ms": 231.41
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/web/simple/testdata",
+      "--noEmit"
+     ],
+     "start_s": 162.62,
+     "cpu_ms": 279.8
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 165.989,
+     "cpu_ms": 544.47
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 172.017,
+     "cpu_ms": 564.57
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/cli/testdata",
+      "--noEmit"
+     ],
+     "start_s": 172.407,
+     "cpu_ms": 249.67
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/node",
+      "--typeRoots"
+     ],
+     "start_s": 178.513,
+     "cpu_ms": 185.19
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/browser"
+     ],
+     "start_s": 178.759,
+     "cpu_ms": 243.45
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/site/ts",
+      "--noEmit"
+     ],
+     "start_s": 178.514,
+     "cpu_ms": 481.58
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/sitegen/sitetest/testdata/browser",
+      "--noEmit"
+     ],
+     "start_s": 179.489,
+     "cpu_ms": 262.04
+    }
+   ]
+  },
+  {
+   "id": "20261231T010557-pinned-2cpu-warm",
+   "profile": "pinned-2cpu",
+   "cache": "warm",
+   "tree": {
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "dirty": false,
+    "time": "2026-12-31T01:05:57-0500",
+    "loadavg": "6.47 10.50 20.80 5/2082 3183082"
+   },
+   "exit": 0,
+   "retried": false,
+   "wall_ms": 200750.1,
+   "cpu_ms": 357451.0,
+   "memory_peak_kib": 1632416,
+   "browser": {
+    "launches": 6,
+    "tabs": 87,
+    "navigations": 114,
+    "node_runs": 39
+   },
+   "steps": [
+    {
+     "args": "generate ./...",
+     "start_s": 0.083,
+     "end_s": 3.188,
+     "wall_ms": 3105.09,
+     "cpu_ms": 4683.741
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+     "start_s": 3.224,
+     "end_s": 43.706,
+     "wall_ms": 40481.614,
+     "cpu_ms": 73343.943
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+     "start_s": 43.746,
+     "end_s": 69.404,
+     "wall_ms": 25658.206,
+     "cpu_ms": 45307.101
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 69.442,
+     "end_s": 108.572,
+     "wall_ms": 39129.71,
+     "cpu_ms": 74696.429
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 108.612,
+     "end_s": 159.704,
+     "wall_ms": 51092.187,
+     "cpu_ms": 95682.267
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/browsertest",
+     "start_s": 159.748,
+     "end_s": 160.628,
+     "wall_ms": 879.847,
+     "cpu_ms": 1396.459
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/progress",
+     "start_s": 160.664,
+     "end_s": 160.911,
+     "wall_ms": 247.048,
+     "cpu_ms": 309.81
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+     "start_s": 160.947,
+     "end_s": 170.378,
+     "wall_ms": 9430.882,
+     "cpu_ms": 13264.389
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+     "start_s": 170.413,
+     "end_s": 176.587,
+     "wall_ms": 6174.427,
+     "cpu_ms": 8046.772
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./sitegen/...",
+     "start_s": 176.626,
+     "end_s": 200.736,
+     "wall_ms": 24109.308,
+     "cpu_ms": 39066.391
+    }
+   ],
+   "node": [
+    {
+     "test": "TestStatusWebPageDrawsARunWhoseFileIsGone/the_Expert_page_switches_views",
+     "binary": "cli.test",
+     "start_s": 171.862,
+     "cpu_ms": 609.0
+    },
+    {
+     "test": "TestStatusWebPageDrawsTheRecordedStateRun/pages",
+     "binary": "cli.test",
+     "start_s": 171.867,
+     "cpu_ms": 2480.7
+    },
+    {
+     "test": "TestStatusWebShowsAFailureAsRunWebDoes/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 174.172,
+     "cpu_ms": 503.4
+    },
+    {
+     "test": "TestStatusWebShowsWhatRunWebShows/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 175.011,
+     "cpu_ms": 617.0
+    },
+    {
+     "test": "TestLineComponents/1",
+     "binary": "linemap.test",
+     "start_s": 70.339,
+     "cpu_ms": 34637.8
+    },
+    {
+     "test": "TestLineComponents/0",
+     "binary": "linemap.test",
+     "start_s": 70.34,
+     "cpu_ms": 38875.2
+    },
+    {
+     "test": "TestShellComponents",
+     "binary": "linemap.test",
+     "start_s": 120.35,
+     "cpu_ms": 718.1
+    },
+    {
+     "test": "TestLineModels",
+     "binary": "linemap.test",
+     "start_s": 118.524,
+     "cpu_ms": 2938.2
+    },
+    {
+     "test": "TestRowComponents/batches/0",
+     "binary": "linemap.test",
+     "start_s": 127.161,
+     "cpu_ms": 29210.9
+    },
+    {
+     "test": "TestRowComponents/batches/1",
+     "binary": "linemap.test",
+     "start_s": 129.241,
+     "cpu_ms": 29621.9
+    },
+    {
+     "test": "TestLiveLoops/ship",
+     "binary": "render.test",
+     "start_s": 3.949,
+     "cpu_ms": 568.9
+    },
+    {
+     "test": "TestLiveLoops/rows",
+     "binary": "render.test",
+     "start_s": 3.949,
+     "cpu_ms": 866.1
+    },
+    {
+     "test": "TestLiveNodes",
+     "binary": "render.test",
+     "start_s": 4.825,
+     "cpu_ms": 1019.8
+    },
+    {
+     "test": "TestLiveElementsAreFoundByTheirName",
+     "binary": "render.test",
+     "start_s": 6.727,
+     "cpu_ms": 530.6
+    },
+    {
+     "test": "TestLiveFaviconFollowsTheRun",
+     "binary": "render.test",
+     "start_s": 4.824,
+     "cpu_ms": 1168.7
+    },
+    {
+     "test": "TestLiveCore",
+     "binary": "render.test",
+     "start_s": 9.641,
+     "cpu_ms": 975.7
+    },
+    {
+     "test": "TestLiveOpensTheNodeOfItsAddress",
+     "binary": "render.test",
+     "start_s": 12.261,
+     "cpu_ms": 553.3
+    },
+    {
+     "test": "TestLiveDetailItems",
+     "binary": "render.test",
+     "start_s": 16.939,
+     "cpu_ms": 582.0
+    },
+    {
+     "test": "TestLiveDetail",
+     "binary": "render.test",
+     "start_s": 17.355,
+     "cpu_ms": 2104.2
+    },
+    {
+     "test": "TestLiveComponents/confirm",
+     "binary": "render.test",
+     "start_s": 17.592,
+     "cpu_ms": 2587.9
+    },
+    {
+     "test": "TestLiveComponents/trail",
+     "binary": "render.test",
+     "start_s": 20.276,
+     "cpu_ms": 3751.9
+    },
+    {
+     "test": "TestLiveComponents/op",
+     "binary": "render.test",
+     "start_s": 19.836,
+     "cpu_ms": 3331.4
+    },
+    {
+     "test": "TestLiveComponents/shell",
+     "binary": "render.test",
+     "start_s": 23.737,
+     "cpu_ms": 2737.0
+    },
+    {
+     "test": "TestLiveComponents/requests",
+     "binary": "render.test",
+     "start_s": 25.664,
+     "cpu_ms": 5351.6
+    },
+    {
+     "test": "TestLiveComponents/notes",
+     "binary": "render.test",
+     "start_s": 32.126,
+     "cpu_ms": 867.0
+    },
+    {
+     "test": "TestLiveComponents/core",
+     "binary": "render.test",
+     "start_s": 26.527,
+     "cpu_ms": 16972.3
+    },
+    {
+     "test": "TestLiveStateOnTheLineOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 54.277,
+     "cpu_ms": 495.5
+    },
+    {
+     "test": "TestLiveState",
+     "binary": "render.test",
+     "start_s": 54.271,
+     "cpu_ms": 897.5
+    },
+    {
+     "test": "TestLiveStateOnTheLine",
+     "binary": "render.test",
+     "start_s": 55.475,
+     "cpu_ms": 1269.8
+    },
+    {
+     "test": "TestLiveStateIOOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 56.19,
+     "cpu_ms": 548.8
+    },
+    {
+     "test": "TestLiveStateIOOfAnAgentStep",
+     "binary": "render.test",
+     "start_s": 56.726,
+     "cpu_ms": 1113.3
+    },
+    {
+     "test": "TestLiveStateIO",
+     "binary": "render.test",
+     "start_s": 57.449,
+     "cpu_ms": 1785.1
+    },
+    {
+     "test": "TestLiveRows",
+     "binary": "render.test",
+     "start_s": 58.552,
+     "cpu_ms": 1364.1
+    },
+    {
+     "test": "TestLiveSetup",
+     "binary": "render.test",
+     "start_s": 60.474,
+     "cpu_ms": 556.0
+    },
+    {
+     "test": "TestLiveRecords",
+     "binary": "render.test",
+     "start_s": 60.164,
+     "cpu_ms": 689.2
+    },
+    {
+     "test": "TestLiveStateViewOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 63.829,
+     "cpu_ms": 504.9
+    },
+    {
+     "test": "TestLiveStateOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 64.32,
+     "cpu_ms": 483.0
+    },
+    {
+     "test": "TestLiveStateViewTruncatedHistory",
+     "binary": "render.test",
+     "start_s": 61.927,
+     "cpu_ms": 4788.1
+    },
+    {
+     "test": "TestSimpleComponents",
+     "binary": "simple.test",
+     "start_s": 167.342,
+     "cpu_ms": 1222.6
+    }
+   ],
+   "tsc": [
+    {
+     "args": [
+      "--version"
+     ],
+     "start_s": -0.08,
+     "cpu_ms": 3.22
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/linemap"
+     ],
+     "start_s": 0.209,
+     "cpu_ms": 541.81
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/mcpapp"
+     ],
+     "start_s": 0.621,
+     "cpu_ms": 486.89
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert"
+     ],
+     "start_s": 1.009,
+     "cpu_ms": 1021.91
+    },
+    {
+     "args": [
+      "-p",
+      "../../ts/simple"
+     ],
+     "start_s": 1.755,
+     "cpu_ms": 435.58
+    },
+    {
+     "args": [
+      "-p",
+      "../../../site/ts"
+     ],
+     "start_s": 2.812,
+     "cpu_ms": 553.58
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 3.593,
+     "cpu_ms": 538.34
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 46.193,
+     "cpu_ms": 519.65
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/tsconfig.test.json",
+      "--noEmit"
+     ],
+     "start_s": 51.03,
+     "cpu_ms": 562.88
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert",
+      "--declaration"
+     ],
+     "start_s": 51.379,
+     "cpu_ms": 889.5
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 51.978,
+     "cpu_ms": 50.71
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.066,
+     "cpu_ms": 52.64
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.152,
+     "cpu_ms": 51.27
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 52.234,
+     "cpu_ms": 50.9
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 70.029,
+     "cpu_ms": 361.88
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 109.94,
+     "cpu_ms": 377.04
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/ts/testkit",
+      "--noEmit"
+     ],
+     "start_s": 159.915,
+     "cpu_ms": 225.27
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors1691599429/001",
+      "--noEmit"
+     ],
+     "start_s": 160.139,
+     "cpu_ms": 216.61
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors1691599429/003",
+      "--noEmit"
+     ],
+     "start_s": 160.38,
+     "cpu_ms": 234.16
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/web/simple/testdata",
+      "--noEmit"
+     ],
+     "start_s": 161.565,
+     "cpu_ms": 307.18
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 165.028,
+     "cpu_ms": 573.76
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 171.279,
+     "cpu_ms": 525.79
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/cli/testdata",
+      "--noEmit"
+     ],
+     "start_s": 171.658,
+     "cpu_ms": 258.47
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/node",
+      "--typeRoots"
+     ],
+     "start_s": 179.092,
+     "cpu_ms": 188.47
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/site/ts",
+      "--noEmit"
+     ],
+     "start_s": 179.092,
+     "cpu_ms": 454.98
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/browser"
+     ],
+     "start_s": 179.334,
+     "cpu_ms": 259.38
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/sitegen/sitetest/testdata/browser",
+      "--noEmit"
+     ],
+     "start_s": 180.117,
+     "cpu_ms": 261.51
+    }
+   ]
+  },
+  {
+   "id": "20261231T010927-pinned-2cpu-warm",
+   "profile": "pinned-2cpu",
+   "cache": "warm",
+   "tree": {
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "dirty": false,
+    "time": "2026-12-31T01:09:27-0500",
+    "loadavg": "7.81 9.06 18.12 10/2253 3195747"
+   },
+   "exit": 0,
+   "retried": false,
+   "wall_ms": 200740.0,
+   "cpu_ms": 354807.6,
+   "memory_peak_kib": 1625852,
+   "browser": {
+    "launches": 6,
+    "tabs": 87,
+    "navigations": 114,
+    "node_runs": 39
+   },
+   "steps": [
+    {
+     "args": "generate ./...",
+     "start_s": 0.103,
+     "end_s": 3.728,
+     "wall_ms": 3624.494,
+     "cpu_ms": 5278.385
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+     "start_s": 3.765,
+     "end_s": 46.726,
+     "wall_ms": 42960.889,
+     "cpu_ms": 73256.476
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+     "start_s": 46.764,
+     "end_s": 72.288,
+     "wall_ms": 25523.408,
+     "cpu_ms": 45577.906
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 72.327,
+     "end_s": 109.393,
+     "wall_ms": 37066.159,
+     "cpu_ms": 70619.464
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 109.433,
+     "end_s": 160.894,
+     "wall_ms": 51461.679,
+     "cpu_ms": 96451.141
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/browsertest",
+     "start_s": 160.933,
+     "end_s": 161.856,
+     "wall_ms": 923.118,
+     "cpu_ms": 1426.825
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/progress",
+     "start_s": 161.891,
+     "end_s": 162.137,
+     "wall_ms": 246.033,
+     "cpu_ms": 308.39
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+     "start_s": 162.172,
+     "end_s": 171.509,
+     "wall_ms": 9337.551,
+     "cpu_ms": 12959.502
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+     "start_s": 171.548,
+     "end_s": 176.7,
+     "wall_ms": 5151.394,
+     "cpu_ms": 8271.876
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./sitegen/...",
+     "start_s": 176.749,
+     "end_s": 200.724,
+     "wall_ms": 23974.665,
+     "cpu_ms": 38921.7
+    }
+   ],
+   "node": [
+    {
+     "test": "TestStatusWebPageDrawsARunWhoseFileIsGone/the_Expert_page_switches_views",
+     "binary": "cli.test",
+     "start_s": 173.036,
+     "cpu_ms": 644.2
+    },
+    {
+     "test": "TestStatusWebPageDrawsTheRecordedStateRun/pages",
+     "binary": "cli.test",
+     "start_s": 173.042,
+     "cpu_ms": 2511.2
+    },
+    {
+     "test": "TestStatusWebShowsAFailureAsRunWebDoes/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 175.368,
+     "cpu_ms": 521.8
+    },
+    {
+     "test": "TestStatusWebShowsWhatRunWebShows/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 176.118,
+     "cpu_ms": 596.9
+    },
+    {
+     "test": "TestLineComponents/1",
+     "binary": "linemap.test",
+     "start_s": 73.314,
+     "cpu_ms": 32404.4
+    },
+    {
+     "test": "TestLineComponents/0",
+     "binary": "linemap.test",
+     "start_s": 73.313,
+     "cpu_ms": 36975.0
+    },
+    {
+     "test": "TestShellComponents",
+     "binary": "linemap.test",
+     "start_s": 121.409,
+     "cpu_ms": 717.1
+    },
+    {
+     "test": "TestLineModels",
+     "binary": "linemap.test",
+     "start_s": 119.581,
+     "cpu_ms": 2957.2
+    },
+    {
+     "test": "TestRowComponents/batches/0",
+     "binary": "linemap.test",
+     "start_s": 128.12,
+     "cpu_ms": 29507.9
+    },
+    {
+     "test": "TestRowComponents/batches/1",
+     "binary": "linemap.test",
+     "start_s": 130.255,
+     "cpu_ms": 29951.7
+    },
+    {
+     "test": "TestLiveLoops/ship",
+     "binary": "render.test",
+     "start_s": 4.523,
+     "cpu_ms": 566.1
+    },
+    {
+     "test": "TestLiveLoops/rows",
+     "binary": "render.test",
+     "start_s": 4.523,
+     "cpu_ms": 857.0
+    },
+    {
+     "test": "TestLiveNodes",
+     "binary": "render.test",
+     "start_s": 5.401,
+     "cpu_ms": 1033.7
+    },
+    {
+     "test": "TestLiveFaviconFollowsTheRun",
+     "binary": "render.test",
+     "start_s": 5.401,
+     "cpu_ms": 1198.2
+    },
+    {
+     "test": "TestLiveDetailItems",
+     "binary": "render.test",
+     "start_s": 11.796,
+     "cpu_ms": 586.4
+    },
+    {
+     "test": "TestLiveElementsAreFoundByTheirName",
+     "binary": "render.test",
+     "start_s": 13.905,
+     "cpu_ms": 545.5
+    },
+    {
+     "test": "TestLiveDetail",
+     "binary": "render.test",
+     "start_s": 12.426,
+     "cpu_ms": 2207.1
+    },
+    {
+     "test": "TestLiveCore",
+     "binary": "render.test",
+     "start_s": 16.82,
+     "cpu_ms": 1026.6
+    },
+    {
+     "test": "TestLiveOpensTheNodeOfItsAddress",
+     "binary": "render.test",
+     "start_s": 18.846,
+     "cpu_ms": 554.7
+    },
+    {
+     "test": "TestLiveComponents/confirm",
+     "binary": "render.test",
+     "start_s": 22.287,
+     "cpu_ms": 2732.0
+    },
+    {
+     "test": "TestLiveComponents/trail",
+     "binary": "render.test",
+     "start_s": 23.027,
+     "cpu_ms": 4003.6
+    },
+    {
+     "test": "TestLiveComponents/shell",
+     "binary": "render.test",
+     "start_s": 25.446,
+     "cpu_ms": 2891.4
+    },
+    {
+     "test": "TestLiveComponents/requests",
+     "binary": "render.test",
+     "start_s": 27.149,
+     "cpu_ms": 5335.6
+    },
+    {
+     "test": "TestLiveComponents/notes",
+     "binary": "render.test",
+     "start_s": 32.853,
+     "cpu_ms": 775.4
+    },
+    {
+     "test": "TestLiveComponents/op",
+     "binary": "render.test",
+     "start_s": 28.934,
+     "cpu_ms": 3358.2
+    },
+    {
+     "test": "TestLiveComponents/core",
+     "binary": "render.test",
+     "start_s": 33.552,
+     "cpu_ms": 15735.2
+    },
+    {
+     "test": "TestLiveStateOnTheLineOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 57.034,
+     "cpu_ms": 505.5
+    },
+    {
+     "test": "TestLiveState",
+     "binary": "render.test",
+     "start_s": 57.03,
+     "cpu_ms": 885.8
+    },
+    {
+     "test": "TestLiveStateOnTheLine",
+     "binary": "render.test",
+     "start_s": 58.17,
+     "cpu_ms": 1223.8
+    },
+    {
+     "test": "TestLiveStateIOOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 58.922,
+     "cpu_ms": 562.9
+    },
+    {
+     "test": "TestLiveStateIOOfAnAgentStep",
+     "binary": "render.test",
+     "start_s": 59.446,
+     "cpu_ms": 1084.8
+    },
+    {
+     "test": "TestLiveStateIO",
+     "binary": "render.test",
+     "start_s": 60.262,
+     "cpu_ms": 1818.7
+    },
+    {
+     "test": "TestLiveRows",
+     "binary": "render.test",
+     "start_s": 61.099,
+     "cpu_ms": 1412.7
+    },
+    {
+     "test": "TestLiveSetup",
+     "binary": "render.test",
+     "start_s": 63.294,
+     "cpu_ms": 571.2
+    },
+    {
+     "test": "TestLiveRecords",
+     "binary": "render.test",
+     "start_s": 62.878,
+     "cpu_ms": 702.3
+    },
+    {
+     "test": "TestLiveStateViewOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 66.708,
+     "cpu_ms": 496.3
+    },
+    {
+     "test": "TestLiveStateOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 67.19,
+     "cpu_ms": 517.4
+    },
+    {
+     "test": "TestLiveStateViewTruncatedHistory",
+     "binary": "render.test",
+     "start_s": 64.705,
+     "cpu_ms": 4958.3
+    },
+    {
+     "test": "TestSimpleComponents",
+     "binary": "simple.test",
+     "start_s": 168.37,
+     "cpu_ms": 1120.3
+    }
+   ],
+   "tsc": [
+    {
+     "args": [
+      "--version"
+     ],
+     "start_s": -0.079,
+     "cpu_ms": 3.79
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/linemap"
+     ],
+     "start_s": 0.275,
+     "cpu_ms": 782.65
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/mcpapp"
+     ],
+     "start_s": 0.834,
+     "cpu_ms": 525.49
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert"
+     ],
+     "start_s": 1.299,
+     "cpu_ms": 1215.48
+    },
+    {
+     "args": [
+      "-p",
+      "../../ts/simple"
+     ],
+     "start_s": 2.183,
+     "cpu_ms": 499.38
+    },
+    {
+     "args": [
+      "-p",
+      "../../../site/ts"
+     ],
+     "start_s": 3.388,
+     "cpu_ms": 482.58
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 4.164,
+     "cpu_ms": 568.04
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 49.096,
+     "cpu_ms": 533.04
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/tsconfig.test.json",
+      "--noEmit"
+     ],
+     "start_s": 53.867,
+     "cpu_ms": 613.85
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert",
+      "--declaration"
+     ],
+     "start_s": 54.24,
+     "cpu_ms": 887.67
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.777,
+     "cpu_ms": 46.22
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.86,
+     "cpu_ms": 45.17
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.938,
+     "cpu_ms": 59.27
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 55.025,
+     "cpu_ms": 51.05
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 73.0,
+     "cpu_ms": 369.97
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 110.807,
+     "cpu_ms": 388.99
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/ts/testkit",
+      "--noEmit"
+     ],
+     "start_s": 161.111,
+     "cpu_ms": 233.96
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors3964147940/001",
+      "--noEmit"
+     ],
+     "start_s": 161.34,
+     "cpu_ms": 242.7
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors3964147940/003",
+      "--noEmit"
+     ],
+     "start_s": 161.62,
+     "cpu_ms": 240.58
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/web/simple/testdata",
+      "--noEmit"
+     ],
+     "start_s": 162.769,
+     "cpu_ms": 285.03
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 166.18,
+     "cpu_ms": 534.71
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 172.451,
+     "cpu_ms": 533.69
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/cli/testdata",
+      "--noEmit"
+     ],
+     "start_s": 172.836,
+     "cpu_ms": 260.18
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/node",
+      "--typeRoots"
+     ],
+     "start_s": 179.296,
+     "cpu_ms": 226.2
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/site/ts",
+      "--noEmit"
+     ],
+     "start_s": 179.267,
+     "cpu_ms": 472.35
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/browser"
+     ],
+     "start_s": 179.585,
+     "cpu_ms": 256.36
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/sitegen/sitetest/testdata/browser",
+      "--noEmit"
+     ],
+     "start_s": 180.298,
+     "cpu_ms": 266.96
+    }
+   ]
+  },
+  {
+   "id": "20261231T011250-pinned-2cpu-warm",
+   "profile": "pinned-2cpu",
+   "cache": "warm",
+   "tree": {
+    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "dirty": false,
+    "time": "2026-12-31T01:12:50-0500",
+    "loadavg": "7.54 8.27 16.04 4/2099 3206536"
+   },
+   "exit": 0,
+   "retried": false,
+   "wall_ms": 200405.5,
+   "cpu_ms": 357259.9,
+   "memory_peak_kib": 1627600,
+   "browser": {
+    "launches": 6,
+    "tabs": 87,
+    "navigations": 114,
+    "node_runs": 39
+   },
+   "steps": [
+    {
+     "args": "generate ./...",
+     "start_s": 0.082,
+     "end_s": 2.959,
+     "wall_ms": 2877.388,
+     "cpu_ms": 4397.438
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+     "start_s": 2.994,
+     "end_s": 45.829,
+     "wall_ms": 42834.52,
+     "cpu_ms": 75057.044
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+     "start_s": 45.867,
+     "end_s": 71.686,
+     "wall_ms": 25818.894,
+     "cpu_ms": 45864.952
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 71.726,
+     "end_s": 110.263,
+     "wall_ms": 38537.056,
+     "cpu_ms": 73524.189
+    },
+    {
+     "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+     "start_s": 110.302,
+     "end_s": 160.631,
+     "wall_ms": 50329.118,
+     "cpu_ms": 95060.225
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/browsertest",
+     "start_s": 160.67,
+     "end_s": 161.508,
+     "wall_ms": 838.597,
+     "cpu_ms": 1426.097
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/progress",
+     "start_s": 161.544,
+     "end_s": 161.8,
+     "wall_ms": 256.351,
+     "cpu_ms": 309.774
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+     "start_s": 161.835,
+     "end_s": 171.13,
+     "wall_ms": 9294.589,
+     "cpu_ms": 12959.502
+    },
+    {
+     "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+     "start_s": 171.173,
+     "end_s": 176.158,
+     "wall_ms": 4985.831,
+     "cpu_ms": 8008.097
+    },
+    {
+     "args": "test -count=1 -timeout=10m ./sitegen/...",
+     "start_s": 176.202,
+     "end_s": 200.396,
+     "wall_ms": 24194.493,
+     "cpu_ms": 38951.46
+    }
+   ],
+   "node": [
+    {
+     "test": "TestStatusWebPageDrawsARunWhoseFileIsGone/the_Expert_page_switches_views",
+     "binary": "cli.test",
+     "start_s": 172.645,
+     "cpu_ms": 603.4
+    },
+    {
+     "test": "TestStatusWebPageDrawsTheRecordedStateRun/pages",
+     "binary": "cli.test",
+     "start_s": 172.645,
+     "cpu_ms": 2423.6
+    },
+    {
+     "test": "TestStatusWebShowsAFailureAsRunWebDoes/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 175.058,
+     "cpu_ms": 494.0
+    },
+    {
+     "test": "TestStatusWebShowsWhatRunWebShows/the_page_draws_it",
+     "binary": "cli.test",
+     "start_s": 175.527,
+     "cpu_ms": 610.1
+    },
+    {
+     "test": "TestLineComponents/1",
+     "binary": "linemap.test",
+     "start_s": 72.7,
+     "cpu_ms": 33930.3
+    },
+    {
+     "test": "TestLineComponents/0",
+     "binary": "linemap.test",
+     "start_s": 72.698,
+     "cpu_ms": 38301.2
+    },
+    {
+     "test": "TestLineModels",
+     "binary": "linemap.test",
+     "start_s": 120.017,
+     "cpu_ms": 2953.9
+    },
+    {
+     "test": "TestShellComponents",
+     "binary": "linemap.test",
+     "start_s": 123.295,
+     "cpu_ms": 774.6
+    },
+    {
+     "test": "TestRowComponents/batches/0",
+     "binary": "linemap.test",
+     "start_s": 129.833,
+     "cpu_ms": 29131.9
+    },
+    {
+     "test": "TestRowComponents/batches/1",
+     "binary": "linemap.test",
+     "start_s": 130.088,
+     "cpu_ms": 29256.8
+    },
+    {
+     "test": "TestLiveLoops/ship",
+     "binary": "render.test",
+     "start_s": 3.706,
+     "cpu_ms": 563.6
+    },
+    {
+     "test": "TestLiveLoops/rows",
+     "binary": "render.test",
+     "start_s": 3.706,
+     "cpu_ms": 821.3
+    },
+    {
+     "test": "TestLiveNodes",
+     "binary": "render.test",
+     "start_s": 4.564,
+     "cpu_ms": 1013.3
+    },
+    {
+     "test": "TestLiveFaviconFollowsTheRun",
+     "binary": "render.test",
+     "start_s": 4.563,
+     "cpu_ms": 1189.3
+    },
+    {
+     "test": "TestLiveDetailItems",
+     "binary": "render.test",
+     "start_s": 10.626,
+     "cpu_ms": 593.9
+    },
+    {
+     "test": "TestLiveElementsAreFoundByTheirName",
+     "binary": "render.test",
+     "start_s": 13.017,
+     "cpu_ms": 541.0
+    },
+    {
+     "test": "TestLiveDetail",
+     "binary": "render.test",
+     "start_s": 11.388,
+     "cpu_ms": 2227.5
+    },
+    {
+     "test": "TestLiveCore",
+     "binary": "render.test",
+     "start_s": 16.096,
+     "cpu_ms": 1035.7
+    },
+    {
+     "test": "TestLiveOpensTheNodeOfItsAddress",
+     "binary": "render.test",
+     "start_s": 17.696,
+     "cpu_ms": 566.2
+    },
+    {
+     "test": "TestLiveComponents/confirm",
+     "binary": "render.test",
+     "start_s": 21.325,
+     "cpu_ms": 2751.3
+    },
+    {
+     "test": "TestLiveComponents/trail",
+     "binary": "render.test",
+     "start_s": 24.501,
+     "cpu_ms": 4062.5
+    },
+    {
+     "test": "TestLiveComponents/requests",
+     "binary": "render.test",
+     "start_s": 21.932,
+     "cpu_ms": 5570.3
+    },
+    {
+     "test": "TestLiveComponents/notes",
+     "binary": "render.test",
+     "start_s": 28.592,
+     "cpu_ms": 885.9
+    },
+    {
+     "test": "TestLiveComponents/shell",
+     "binary": "render.test",
+     "start_s": 28.479,
+     "cpu_ms": 3214.5
+    },
+    {
+     "test": "TestLiveComponents/op",
+     "binary": "render.test",
+     "start_s": 29.58,
+     "cpu_ms": 4131.8
+    },
+    {
+     "test": "TestLiveComponents/core",
+     "binary": "render.test",
+     "start_s": 31.957,
+     "cpu_ms": 16437.7
+    },
+    {
+     "test": "TestLiveSetup",
+     "binary": "render.test",
+     "start_s": 56.297,
+     "cpu_ms": 569.8
+    },
+    {
+     "test": "TestLiveState",
+     "binary": "render.test",
+     "start_s": 56.293,
+     "cpu_ms": 858.8
+    },
+    {
+     "test": "TestLiveStateViewOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 59.013,
+     "cpu_ms": 521.3
+    },
+    {
+     "test": "TestLiveStateOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 60.068,
+     "cpu_ms": 496.5
+    },
+    {
+     "test": "TestLiveStateOnTheLineOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 60.584,
+     "cpu_ms": 515.6
+    },
+    {
+     "test": "TestLiveStateOnTheLine",
+     "binary": "render.test",
+     "start_s": 61.852,
+     "cpu_ms": 1129.8
+    },
+    {
+     "test": "TestLiveStateIOOfALooprailWithNone",
+     "binary": "render.test",
+     "start_s": 62.885,
+     "cpu_ms": 539.9
+    },
+    {
+     "test": "TestLiveStateIOOfAnAgentStep",
+     "binary": "render.test",
+     "start_s": 63.392,
+     "cpu_ms": 1042.8
+    },
+    {
+     "test": "TestLiveStateViewTruncatedHistory",
+     "binary": "render.test",
+     "start_s": 59.547,
+     "cpu_ms": 4823.6
+    },
+    {
+     "test": "TestLiveStateIO",
+     "binary": "render.test",
+     "start_s": 64.937,
+     "cpu_ms": 1909.3
+    },
+    {
+     "test": "TestLiveRows",
+     "binary": "render.test",
+     "start_s": 65.738,
+     "cpu_ms": 1372.1
+    },
+    {
+     "test": "TestLiveRecords",
+     "binary": "render.test",
+     "start_s": 67.339,
+     "cpu_ms": 730.6
+    },
+    {
+     "test": "TestSimpleComponents",
+     "binary": "simple.test",
+     "start_s": 168.056,
+     "cpu_ms": 1132.3
+    }
+   ],
+   "tsc": [
+    {
+     "args": [
+      "--version"
+     ],
+     "start_s": -0.076,
+     "cpu_ms": 3.28
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/linemap"
+     ],
+     "start_s": 0.214,
+     "cpu_ms": 536.79
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/mcpapp"
+     ],
+     "start_s": 0.611,
+     "cpu_ms": 457.18
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert"
+     ],
+     "start_s": 0.97,
+     "cpu_ms": 991.29
+    },
+    {
+     "args": [
+      "-p",
+      "../../ts/simple"
+     ],
+     "start_s": 1.662,
+     "cpu_ms": 456.93
+    },
+    {
+     "args": [
+      "-p",
+      "../../../site/ts"
+     ],
+     "start_s": 2.659,
+     "cpu_ms": 445.42
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 3.362,
+     "cpu_ms": 531.83
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 48.196,
+     "cpu_ms": 522.41
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/tsconfig.test.json",
+      "--noEmit"
+     ],
+     "start_s": 53.034,
+     "cpu_ms": 643.45
+    },
+    {
+     "args": [
+      "-p",
+      "../ts/expert",
+      "--declaration"
+     ],
+     "start_s": 53.422,
+     "cpu_ms": 1008.25
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.049,
+     "cpu_ms": 51.71
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.134,
+     "cpu_ms": 49.56
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.216,
+     "cpu_ms": 51.62
+    },
+    {
+     "args": [
+      "--strict",
+      "--noEmit",
+      "--noResolve"
+     ],
+     "start_s": 54.297,
+     "cpu_ms": 50.31
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 72.313,
+     "cpu_ms": 421.47
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/linemap/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 111.64,
+     "cpu_ms": 375.73
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/ts/testkit",
+      "--noEmit"
+     ],
+     "start_s": 160.83,
+     "cpu_ms": 225.07
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors2106376959/001",
+      "--noEmit"
+     ],
+     "start_s": 160.851,
+     "cpu_ms": 242.94
+    },
+    {
+     "args": [
+      "-p",
+      "<tmp>/TestCompileChecksConsumerAndRejectsStrictErrors2106376959/003",
+      "--noEmit"
+     ],
+     "start_s": 161.161,
+     "cpu_ms": 243.68
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/web/simple/testdata",
+      "--noEmit"
+     ],
+     "start_s": 162.411,
+     "cpu_ms": 295.83
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 165.818,
+     "cpu_ms": 546.08
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/front/render/testdata/checks",
+      "--noEmit"
+     ],
+     "start_s": 172.034,
+     "cpu_ms": 558.75
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/internal/cli/testdata",
+      "--noEmit"
+     ],
+     "start_s": 172.435,
+     "cpu_ms": 254.16
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/node",
+      "--typeRoots"
+     ],
+     "start_s": 178.637,
+     "cpu_ms": 224.41
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/site/ts",
+      "--noEmit"
+     ],
+     "start_s": 178.635,
+     "cpu_ms": 489.1
+    },
+    {
+     "args": [
+      "-p",
+      "testdata/browser"
+     ],
+     "start_s": 179.009,
+     "cpu_ms": 241.9
+    },
+    {
+     "args": [
+      "-p",
+      "<root>/looprail/sitegen/sitetest/testdata/browser",
+      "--noEmit"
+     ],
+     "start_s": 179.873,
+     "cpu_ms": 267.07
+    }
+   ]
+  }
+ ],
+ "budget": {
+  "apart": {
+   "fault checks": 3.73,
+   "lint": 2.72
+  },
+  "samples": [
+   {
+    "id": "20261231T005905-pinned-2cpu-warm",
+    "wall_s": 200.39,
+    "cpu_s": 354.68,
+    "steps": [
+     {
+      "step": "generate ./...",
+      "wall_s": 2.9,
+      "cpu_s": 4.36,
+      "tsc_cpu_s": 2.83,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 1.52
+     },
+     {
+      "step": "-run ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 41.24,
+      "cpu_s": 74.26,
+      "tsc_cpu_s": 0.54,
+      "node_cpu_s": 45.22,
+      "rest_cpu_s": 28.5
+     },
+     {
+      "step": "-skip ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 25.61,
+      "cpu_s": 45.35,
+      "tsc_cpu_s": 2.31,
+      "node_cpu_s": 14.47,
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.12
+     },
+     {
+      "step": "-run ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 38.0,
+      "cpu_s": 72.23,
+      "tsc_cpu_s": 0.38,
+      "node_cpu_s": 71.03,
+      "rest_cpu_s": 0.81
+     },
+     {
+      "step": "-skip ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 50.95,
+      "cpu_s": 91.58,
+      "tsc_cpu_s": 0.39,
+      "node_cpu_s": 61.59,
+      "rest_cpu_s": 29.6
+     },
+     {
+      "step": "./internal/browsertest",
+      "wall_s": 0.88,
+      "cpu_s": 1.39,
+      "tsc_cpu_s": 0.69,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.69
+     },
+     {
+      "step": "./internal/front/progress",
+      "wall_s": 0.26,
+      "cpu_s": 0.31,
+      "tsc_cpu_s": 0.0,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.31
+     },
+     {
+      "step": "./internal/front/web/simple",
+      "wall_s": 9.57,
+      "cpu_s": 12.63,
+      "tsc_cpu_s": 0.83,
+      "node_cpu_s": 1.09,
+      "rest_cpu_s": 10.7
+     },
+     {
+      "step": "-run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+      "wall_s": 5.33,
+      "cpu_s": 8.34,
+      "tsc_cpu_s": 0.83,
+      "node_cpu_s": 4.3,
+      "rest_cpu_s": 3.2
+     },
+     {
+      "step": "./sitegen/...",
+      "wall_s": 25.22,
+      "cpu_s": 39.13,
+      "tsc_cpu_s": 1.17,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 37.96
+     }
+    ],
+    "wrapping_cpu_s": 5.1,
+    "steps_wall_s": 199.96,
+    "unplaced_cpu_s": 0.0
+   },
+   {
+    "id": "20261231T010234-pinned-2cpu-warm",
+    "wall_s": 200.1,
+    "cpu_s": 357.05,
+    "steps": [
+     {
+      "step": "generate ./...",
+      "wall_s": 3.93,
+      "cpu_s": 5.8,
+      "tsc_cpu_s": 3.8,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 2.0
+     },
+     {
+      "step": "-run ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 41.09,
+      "cpu_s": 72.72,
+      "tsc_cpu_s": 0.65,
+      "node_cpu_s": 44.91,
+      "rest_cpu_s": 27.16
+     },
+     {
+      "step": "-skip ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 26.9,
+      "cpu_s": 46.58,
+      "tsc_cpu_s": 2.52,
+      "node_cpu_s": 14.42,
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 23.2
+     },
+     {
+      "step": "-run ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 37.6,
+      "cpu_s": 71.81,
+      "tsc_cpu_s": 0.39,
+      "node_cpu_s": 70.59,
+      "rest_cpu_s": 0.83
+     },
+     {
+      "step": "-skip ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 50.95,
+      "cpu_s": 94.34,
+      "tsc_cpu_s": 0.38,
+      "node_cpu_s": 61.71,
+      "rest_cpu_s": 32.25
+     },
+     {
+      "step": "./internal/browsertest",
+      "wall_s": 0.92,
+      "cpu_s": 1.44,
+      "tsc_cpu_s": 0.71,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.73
+     },
+     {
+      "step": "./internal/front/progress",
+      "wall_s": 0.26,
+      "cpu_s": 0.31,
+      "tsc_cpu_s": 0.0,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.31
+     },
+     {
+      "step": "./internal/front/web/simple",
+      "wall_s": 9.08,
+      "cpu_s": 12.71,
+      "tsc_cpu_s": 0.82,
+      "node_cpu_s": 1.07,
+      "rest_cpu_s": 10.81
+     },
+     {
+      "step": "-run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+      "wall_s": 4.91,
+      "cpu_s": 7.91,
+      "tsc_cpu_s": 0.81,
+      "node_cpu_s": 4.09,
+      "rest_cpu_s": 3.01
+     },
+     {
+      "step": "./sitegen/...",
+      "wall_s": 23.97,
+      "cpu_s": 39.01,
+      "tsc_cpu_s": 1.17,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 37.83
+     }
+    ],
+    "wrapping_cpu_s": 4.42,
+    "steps_wall_s": 199.61,
+    "unplaced_cpu_s": 0.0
+   },
+   {
+    "id": "20261231T010557-pinned-2cpu-warm",
+    "wall_s": 200.75,
+    "cpu_s": 357.45,
+    "steps": [
+     {
+      "step": "generate ./...",
+      "wall_s": 3.11,
+      "cpu_s": 4.68,
+      "tsc_cpu_s": 3.04,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 1.64
+     },
+     {
+      "step": "-run ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 40.48,
+      "cpu_s": 73.34,
+      "tsc_cpu_s": 0.54,
+      "node_cpu_s": 43.97,
+      "rest_cpu_s": 28.84
+     },
+     {
+      "step": "-skip ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 25.66,
+      "cpu_s": 45.31,
+      "tsc_cpu_s": 2.18,
+      "node_cpu_s": 14.5,
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.18
+     },
+     {
+      "step": "-run ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 39.13,
+      "cpu_s": 74.7,
+      "tsc_cpu_s": 0.36,
+      "node_cpu_s": 73.51,
+      "rest_cpu_s": 0.82
+     },
+     {
+      "step": "-skip ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 51.09,
+      "cpu_s": 95.68,
+      "tsc_cpu_s": 0.38,
+      "node_cpu_s": 62.49,
+      "rest_cpu_s": 32.82
+     },
+     {
+      "step": "./internal/browsertest",
+      "wall_s": 0.88,
+      "cpu_s": 1.4,
+      "tsc_cpu_s": 0.68,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.72
+     },
+     {
+      "step": "./internal/front/progress",
+      "wall_s": 0.25,
+      "cpu_s": 0.31,
+      "tsc_cpu_s": 0.0,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.31
+     },
+     {
+      "step": "./internal/front/web/simple",
+      "wall_s": 9.43,
+      "cpu_s": 13.26,
+      "tsc_cpu_s": 0.88,
+      "node_cpu_s": 1.22,
+      "rest_cpu_s": 11.16
+     },
+     {
+      "step": "-run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+      "wall_s": 6.17,
+      "cpu_s": 8.05,
+      "tsc_cpu_s": 0.78,
+      "node_cpu_s": 4.21,
+      "rest_cpu_s": 3.05
+     },
+     {
+      "step": "./sitegen/...",
+      "wall_s": 24.11,
+      "cpu_s": 39.07,
+      "tsc_cpu_s": 1.16,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 37.9
+     }
+    ],
+    "wrapping_cpu_s": 1.65,
+    "steps_wall_s": 200.31,
+    "unplaced_cpu_s": 0.0
+   },
+   {
+    "id": "20261231T010927-pinned-2cpu-warm",
+    "wall_s": 200.74,
+    "cpu_s": 354.81,
+    "steps": [
+     {
+      "step": "generate ./...",
+      "wall_s": 3.62,
+      "cpu_s": 5.28,
+      "tsc_cpu_s": 3.51,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 1.77
+     },
+     {
+      "step": "-run ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 42.96,
+      "cpu_s": 73.26,
+      "tsc_cpu_s": 0.57,
+      "node_cpu_s": 43.41,
+      "rest_cpu_s": 29.28
+     },
+     {
+      "step": "-skip ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 25.52,
+      "cpu_s": 45.58,
+      "tsc_cpu_s": 2.24,
+      "node_cpu_s": 14.74,
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.15
+     },
+     {
+      "step": "-run ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 37.07,
+      "cpu_s": 70.62,
+      "tsc_cpu_s": 0.37,
+      "node_cpu_s": 69.38,
+      "rest_cpu_s": 0.87
+     },
+     {
+      "step": "-skip ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 51.46,
+      "cpu_s": 96.45,
+      "tsc_cpu_s": 0.39,
+      "node_cpu_s": 63.13,
+      "rest_cpu_s": 32.93
+     },
+     {
+      "step": "./internal/browsertest",
+      "wall_s": 0.92,
+      "cpu_s": 1.43,
+      "tsc_cpu_s": 0.72,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.71
+     },
+     {
+      "step": "./internal/front/progress",
+      "wall_s": 0.25,
+      "cpu_s": 0.31,
+      "tsc_cpu_s": 0.0,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.31
+     },
+     {
+      "step": "./internal/front/web/simple",
+      "wall_s": 9.34,
+      "cpu_s": 12.96,
+      "tsc_cpu_s": 0.82,
+      "node_cpu_s": 1.12,
+      "rest_cpu_s": 11.02
+     },
+     {
+      "step": "-run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+      "wall_s": 5.15,
+      "cpu_s": 8.27,
+      "tsc_cpu_s": 0.79,
+      "node_cpu_s": 4.27,
+      "rest_cpu_s": 3.2
+     },
+     {
+      "step": "./sitegen/...",
+      "wall_s": 23.97,
+      "cpu_s": 38.92,
+      "tsc_cpu_s": 1.22,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 37.7
+     }
+    ],
+    "wrapping_cpu_s": 1.73,
+    "steps_wall_s": 200.26,
+    "unplaced_cpu_s": 0.0
+   },
+   {
+    "id": "20261231T011250-pinned-2cpu-warm",
+    "wall_s": 200.41,
+    "cpu_s": 357.26,
+    "steps": [
+     {
+      "step": "generate ./...",
+      "wall_s": 2.88,
+      "cpu_s": 4.4,
+      "tsc_cpu_s": 2.89,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 1.51
+     },
+     {
+      "step": "-run ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 42.83,
+      "cpu_s": 75.06,
+      "tsc_cpu_s": 0.53,
+      "node_cpu_s": 45.61,
+      "rest_cpu_s": 28.92
+     },
+     {
+      "step": "-skip ^TestLive[A-O] ./internal/front/render",
+      "wall_s": 25.82,
+      "cpu_s": 45.86,
+      "tsc_cpu_s": 2.38,
+      "node_cpu_s": 14.51,
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.53
+     },
+     {
+      "step": "-run ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 38.54,
+      "cpu_s": 73.52,
+      "tsc_cpu_s": 0.42,
+      "node_cpu_s": 72.23,
+      "rest_cpu_s": 0.87
+     },
+     {
+      "step": "-skip ^TestLineComponents$ ./internal/front/linemap",
+      "wall_s": 50.33,
+      "cpu_s": 95.06,
+      "tsc_cpu_s": 0.38,
+      "node_cpu_s": 62.12,
+      "rest_cpu_s": 32.57
+     },
+     {
+      "step": "./internal/browsertest",
+      "wall_s": 0.84,
+      "cpu_s": 1.43,
+      "tsc_cpu_s": 0.71,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.71
+     },
+     {
+      "step": "./internal/front/progress",
+      "wall_s": 0.26,
+      "cpu_s": 0.31,
+      "tsc_cpu_s": 0.0,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 0.31
+     },
+     {
+      "step": "./internal/front/web/simple",
+      "wall_s": 9.29,
+      "cpu_s": 12.96,
+      "tsc_cpu_s": 0.84,
+      "node_cpu_s": 1.13,
+      "rest_cpu_s": 10.99
+     },
+     {
+      "step": "-run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+      "wall_s": 4.99,
+      "cpu_s": 8.01,
+      "tsc_cpu_s": 0.81,
+      "node_cpu_s": 4.13,
+      "rest_cpu_s": 3.06
+     },
+     {
+      "step": "./sitegen/...",
+      "wall_s": 24.19,
+      "cpu_s": 38.95,
+      "tsc_cpu_s": 1.22,
+      "node_cpu_s": 0.0,
+      "rest_cpu_s": 37.73
+     }
+    ],
+    "wrapping_cpu_s": 1.7,
+    "steps_wall_s": 199.97,
+    "unplaced_cpu_s": 0.0
+   }
+  ]
+ }
+}

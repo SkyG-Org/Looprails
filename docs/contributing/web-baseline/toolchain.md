@@ -7,13 +7,14 @@ This page compares compilers for the pages' TypeScript on the whole web check, f
 | Question | Answer |
 | --- | --- |
 | The compiler | tsc 7, tsgo, stays the one compiler and checker. No transpiler replaces its emit of the namespace scripts. |
-| The fastest compatible build | tsc as today: five `tsc -p` runs in `go generate`, one a page, and tsc's checks of the suites in the tests. It costs the least memory and nothing to keep. |
-| The fallback | `tsc -b` of the five page projects in one process, in `go generate`. It passes the whole check, 3 of 3 first attempts on each profile, at the same CPU on two CPUs with one tsc process for five. It needs 732 MiB at its peak, not 295, and its build info removed, which the stamp would pack. |
+| The fastest compatible build observed | `tsc -b` of the five page projects in one process, in `go generate`: a two-CPU median of 202.6 s against `tsc -p`'s 206.3 s, three clean first attempts each, at loads of 7 to 42. It is an observation, not a ranking: the 3.7 s is more than its own build explains, and the loads differ. |
+| The recommendation | tsc as today: five `tsc -p` runs in `go generate`, one a page, and tsc's checks of the suites in the tests. It needs 270 to 295 MiB at its peak, not 679 to 732, nothing to keep beside it, and no claim that rests on noise. |
+| The fallback | `tsc -b`. It passes the whole check, 3 of 3 first attempts on each profile, with one tsc process for five, at 2.9 to 3.9 CPU-s against 3.0 to 3.2. It needs its build info removed, which the stamp would pack. |
 | Without tsc | None is compatible with today's scripts: every per-file transpiler fails the check. Leaving tsc 7 means the module change below first. |
 | A per-file transpiler on today's scripts | No-go. The check fails 41 to 67 tests on each one's output, and each one costs more CPU, as below. |
-| Broad migration on this wave | No-go. No candidate saves CPU on today's scripts. The parts a module change would speed up, the unit tests and the page checks, cost 10.3 CPU-s, 2.8% of the two-CPU check, of which it would save about 7. |
+| Broad migration on this wave | No-go. No candidate saves CPU on today's scripts. The parts a module change could speed up, the unit tests and the page checks, cost 10.3 CPU-s, 2.8% of the two-CPU check. No saving is credited to them: the one-process runs of the unit tests found 408 of the 465 tests and failed 7. |
 | A change of module format | Justified, but only as part of the build-once work of #1981, as [Changing the module format](#changing-the-module-format) says. |
-| Its toolchain | tsc checks and declares, as now. esbuild's Go API, run by the stamp, joins each page's modules into one script: a new Go module, and no new process. Node runs the tests from their sources; Bun would save 0.4 CPU-s for a second runtime. |
+| Its toolchain | tsc checks and declares, as now. esbuild's Go API, run by the stamp, joins each page's modules into one script: a new Go module, and no new process. Node runs the tests from their sources; Bun's one-process run was as incomplete as Node's, so it earns no credit for a second runtime. |
 
 ## What was measured
 
@@ -56,7 +57,7 @@ Most of the trial ran on `7598425f` with no tracked file changed, on 30 December
 | local, Oxc | 0 of 1: 67 tests fail | 198 | 1,274 | 8,944 | 22,555 |
 
 - The trial's revision ran 1% to 3% slower than wave 1 on two CPUs, in wall time and CPU, with other sessions on the host. The second tsc sample of `d0e448d1` ran while another job used about 14 CPUs, and measures that job as much as the check.
-- `tsc -b`'s samples ran 3.7 s faster in median, more than its own build explains. `go generate`'s tsc takes 3.1 to 4.1 CPU-s with it and 3.3 to 3.5 without, and the host's load differed between samples.
+- `tsc -b`'s samples ran 3.7 s faster in median, more than its own build explains. `go generate`'s tsc takes 2.9 to 3.9 CPU-s with it and 3.0 to 3.2 without, and the host's load differed between samples, from 7 to 42 at the start.
 - The local transpiler samples ran the check twice, as it runs a failed check once more, so they hold both attempts.
 
 On two CPUs the check runs its `go test` runs one after another and stops at the first that fails. A transpiler's sample there is cut where the check starts its second attempt: a stand-in for `looprail-dev` ends its process group, so the scope's CPU and processes are the first attempt's.
@@ -80,13 +81,15 @@ On two CPUs the check runs its `go test` runs one after another and stops at the
 | --- | --- | --- | --- |
 | tsc processes, by the stand-in | Not recorded | 27 | 23 |
 | Their CPU s | Not recorded | 10.4 to 10.6 | 10.2 to 11.3 |
-| `go generate`'s tsc CPU s | Not recorded | 3.29 to 3.46, five processes | 3.11 to 4.13, one |
-| The largest tsc's RSS MiB | Not recorded | 295 | 732 |
+| `go generate`'s tsc CPU s | Not recorded | 3.04 to 3.22, five processes | 2.87 to 3.88, one |
+| The largest tsc's RSS MiB, `go generate`'s | Not recorded | 270 to 295 | 679 to 732 |
+| The tests' tsc CPU s | Not recorded | 7.25 to 7.56 | 7.32 to 7.45 |
 | Distinct processes sampled: Node, Chromium, test binaries, compilers, go | 76, 18, 14, 12, 11 | 79, 16, 14, 12, 12 | 75, 17, 14, 11, 12 |
 | Chromium launches, navigations, Node runs, by the trace | 6, 114, 39 | 6, 114, 39 | 6, 114, 39 |
 
 - tsc takes 10.5 of the check's 362 CPU-s on two CPUs, 2.9%. Of its 27 calls, 17 emit JavaScript, about 7.6 CPU-s: the five page builds of `go generate` and 12 compiles of check suites in the test binaries, one of which fails on purpose. The other 10 only check or declare, and no transpiler takes their place.
 - The sampler reads processes every quarter second, so it misses short ones. The stand-in's counts are exact.
+- `ts_toolchain.py generation data/toolchain.json` computes the rows of `go generate` from each sample's tsc calls: the five calls of `-p` and a page's folder alone. An earlier version of this page counted sitegen's `-p testdata/browser` too, which a test runs with the same shape, 0.24 to 0.26 CPU-s a sample, and gave 3.29 to 3.46 and 3.11 to 4.13.
 
 ## Why the transpilers fail
 
@@ -175,7 +178,7 @@ The last two rows ran three times and twice by `taskset` on CPUs 2 and 3, outsid
 
 - The page reports from its last script, which `--dump-dom` reads, and hears each refusal of the policy from its first. Chromium enforces the policy, as the controls show; jsdom, which an earlier run of the trial used, enforces none.
 - A bundler that ran the modules in its entry's order would run `json` first, and the order row would fail.
-- Today's 53 unit test files run in one Node process each, 6.7 CPU-s on two CPUs. In one process, `node --test --test-isolation=none` takes 1.2 CPU-s and `bun test` 0.8. Both then fail 7 tests and register 408 of the 465, because the files share the one global `looprail` that `load.ts` fills.
+- Today's 53 unit test files run in one Node process each, 6.7 CPU-s on two CPUs. In one process, `node --test --test-isolation=none` took 1.2 CPU-s and `bun test` 0.8, but both found only 408 of the 465 tests and failed 7, because the files share the one global `looprail` that `load.ts` fills. Those times are of a run that is not the same work, so no saving is drawn from them.
 - The slice's modules hold no global, so its tests can share a process. The slice proves that only for its three files.
 
 ## Faults each test rejects
@@ -192,7 +195,7 @@ The whole check is a test of each candidate too: it rejects all four, as [The wh
 
 ## Changing the module format
 
-- **What it buys.** A per-file transpiler becomes safe: `isolatedModules` can then guard it, which TS1280 rules out for namespace scripts. The unit tests can share a process: 6.7 CPU-s falls to 0.8 to 1.2 on two CPUs. One tsc program can check every page once, as the four pages' 1.6 to 1.8 CPU-s against five programs' 4.3 to 4.9 suggests.
+- **What it buys.** A per-file transpiler becomes safe: `isolatedModules` can then guard it, which TS1280 rules out for namespace scripts. The unit tests could share a process, but a gain counts only once a batched run finds every test the separate runs do, passes them, runs each as isolated as before and fails on a stale script. One tsc program can check every page once, as the four pages' 1.6 to 1.8 CPU-s against five programs' 4.3 to 4.9 suggests.
 - **What it keeps.** Each page imports what it uses, so its program still refuses a call to a script it does not carry. The bundle keeps the one global, the order and one copy of each shared module, as the slice's four modules showed.
 - **What it costs.** Every namespace file and the bare reads above become imports, `load.ts` and `dom.ts` load modules, and the tests that read compiled text read the bundles. The Go side joins one bundle a page in place of a list of scripts.
 - **Why not now.** The toolchain's share of the check is small: tsc's 10.5 CPU-s and the unit tests' 6.7 of the 362 CPU-s on two CPUs. The rest is Node's component suites and Chromium. A change worth that work goes with #1981, which builds once for every test.
@@ -225,10 +228,11 @@ for c in tsc tsc-b tsc tsc-b tsc tsc-b; do python3 nix/dev/ts_toolchain.py sampl
 for c in esbuild esbuild-go swc oxc; do python3 nix/dev/ts_toolchain.py sample local warm $c .tmp/ts-toolchain/run --whole; done
 for c in esbuild esbuild-go swc oxc tsc; do python3 nix/dev/ts_toolchain.py sample pinned-2cpu warm $c .tmp/ts-toolchain/run; done
 python3 nix/dev/ts_toolchain.py publish .tmp/ts-toolchain/run docs/contributing/web-baseline/data/toolchain.json
+python3 nix/dev/ts_toolchain.py generation docs/contributing/web-baseline/data/toolchain.json
 ```
 
 - `tools` needs the network once, for the flake's nixpkgs and the esbuild module. Nothing after it does.
 - A bench round takes about 80 s on two CPUs and 55 s locally; with 0 rounds a bench runs the slice and the faults alone.
 - A sample takes what [the baseline's](README.md#run-it) does. A transpiler's stops at the check's retry, about 40 s on two CPUs; with `--whole` it runs both attempts.
 - Each sample with a candidate runs `go generate` with tsc after it, so the checkout's pages are tsc's again.
-- `nix/dev/ts_toolchain_test.py` holds the cases of what the two scripts decide: the paths `publish` hides, a tsconfig's files, the stand-in's arguments, the cut at the retry, the summary and the slice's rewrite. The `tooling` check runs it.
+- `nix/dev/ts_toolchain_test.py` holds the cases of what the two scripts decide: the paths `publish` hides, a tsconfig's files, the stand-in's arguments, the cut at the retry, the summary, the calls `generation` counts as `go generate`'s and the slice's rewrite. The `tooling` check runs it.
