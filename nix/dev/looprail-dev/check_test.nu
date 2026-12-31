@@ -856,6 +856,17 @@ def "test the web baseline records the tree each run measured" [] {
   assert equal $run.exit_code 0 $run.stderr
 }
 
+# The toolchain trial hides the checkout's, the temp folder's and the home
+# folder's paths and no other slash, reads a tsconfig as tsc does, cuts a
+# sample at the check's retry and rewrites the slice into modules.
+# ts_toolchain_test.py holds the cases.
+def "test the toolchain trial reads, cuts and publishes as tsc and the check do" [] {
+  let py = python-tool python3
+  let tests = $looprail_dev | path join .. ts_toolchain_test.py
+  let run = ^$py -P $tests | complete
+  assert equal $run.exit_code 0 $run.stderr
+}
+
 # The check itself builds a copy of python/ and the license, with the CLI of
 # each release target built from looprail/. A module no rule names passes,
 # and a file of a forbidden kind fails. go generate compiles the site's
@@ -2242,6 +2253,7 @@ def main [] {
     { name: "the archive rules refuse a bad platform wheel", run: { test the archive rules refuse a bad platform wheel } }
     { name: "the web ledger isolation scan reads code, not names", run: { test the web ledger isolation scan reads code, not names } }
     { name: "the web baseline records the tree each run measured", run: { test the web baseline records the tree each run measured } }
+    { name: "the toolchain trial reads, cuts and publishes as tsc and the check do", run: { test the toolchain trial reads, cuts and publishes as tsc and the check do } }
     { name: "the python-dist check passes a new module and fails on a forbidden file", run: { test the python-dist check passes a new module and fails on a forbidden file } }
     { name: "every workflow job runs on the nix runners, and the python release has no python-v tag", run: { test every workflow job runs on the nix runners, and the python release has no python-v tag } }
     { name: "nix-build skips a change that reaches no source and refuses an untracked source", run: { test nix-build skips a change that reaches no source and refuses an untracked source } }

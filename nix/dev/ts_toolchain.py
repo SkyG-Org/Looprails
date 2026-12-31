@@ -446,15 +446,10 @@ def tsc_shim(args: list[str]) -> int:
     else:
         p = Path(project)
         js, _ = emits(p, args)
-        rest = [a for i, a in enumerate(args) if a != "-p" and (i == 0 or args[i - 1] != "-p")]
-        outdir, rootdir = flag(rest, "--outDir"), flag(rest, "--rootDir")
         if not js:
             r = timed([real, *args], Path.cwd())
         else:
-            for name in ("--outDir", "--rootDir"):
-                if name in rest:
-                    i = rest.index(name)
-                    del rest[i : i + 2]
+            outdir, rootdir, rest = split_args(args)
             r = build(
                 candidate,
                 p,
@@ -469,6 +464,18 @@ def tsc_shim(args: list[str]) -> int:
     with open(out / "tsc.jsonl", "a") as f:
         f.write(json.dumps(record) + "\n")
     return int(r["exit"])
+
+
+def split_args(args: list[str]) -> tuple[str | None, str | None, list[str]]:
+    """A tsc call's --outDir and --rootDir, and its other arguments but -p
+    and its project, which build passes on to tsc's check."""
+    rest = [a for i, a in enumerate(args) if a != "-p" and (i == 0 or args[i - 1] != "-p")]
+    outdir, rootdir = flag(rest, "--outDir"), flag(rest, "--rootDir")
+    for name in ("--outDir", "--rootDir"):
+        if name in rest:
+            i = rest.index(name)
+            del rest[i : i + 2]
+    return outdir, rootdir, rest
 
 
 def from_generate() -> bool:
@@ -1094,17 +1101,24 @@ def publish(out: Path, dest: Path) -> int:
     """Writes the summary to dest with the checkout, the temp folder and the
     home folder in its paths as <root>, <tmp> and ~."""
     text = json.dumps(summarize(out), indent=1)
-    for real, shown in (
-        (str(ROOT), "<root>"),
-        (os.path.realpath(os.environ.get("TMPDIR", "/tmp")), "<tmp>"),
-        (os.path.dirname(os.environ.get("TMPDIR", "/tmp")), "<tmp>"),
-        (str(Path.home()), "~"),
-    ):
-        text = text.replace(real, shown)
-    text = re.sub(r"/run/user/\d+/[\w.-]+/\d+", "<tmp>", text)
-    text = re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/…-", text)
-    dest.write_text(text + "\n")
+    tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    dest.write_text(scrub(text, str(ROOT), tmp, str(Path.home())) + "\n")
     return 0
+
+
+def scrub(text: str, root: str, tmp: str, home: str) -> str:
+    """text with the checkout, the temp folder, by its path and through its
+    symlinks, and the home folder as <root>, <tmp> and ~, the longest
+    first, so a folder inside another keeps its own name. A path of no
+    folder, such as /, is never replaced: it is in every path."""
+    pairs = [(root, "<root>"), (os.path.realpath(tmp), "<tmp>"), (tmp, "<tmp>"), (home, "~")]
+    for real, shown in sorted(pairs, key=lambda p: -len(p[0])):
+        real = real.rstrip("/")
+        if real:
+            text = text.replace(real, shown)
+    # The run's temp folders of other steps, and the store's hashes.
+    text = re.sub(r"/run/user/\d+/[\w.-]+/\d+", "<tmp>", text)
+    return re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/…-", text)
 
 
 def main(argv: list[str]) -> int:

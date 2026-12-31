@@ -7,8 +7,9 @@ This page compares compilers for the pages' TypeScript on the whole web check, f
 | Question | Answer |
 | --- | --- |
 | The compiler | tsc 7, tsgo, stays the one compiler and checker. No transpiler replaces its emit of the namespace scripts. |
-| The fastest compatible build | tsc as today. `tsc -b` of the five page projects in one process passes the whole check too, but saves no CPU on two CPUs. |
-| The fallback | The five `tsc -p` runs `go generate` makes today. |
+| The fastest compatible build | tsc as today: five `tsc -p` runs in `go generate`, one a page, and tsc's checks of the suites in the tests. It costs the least memory and nothing to keep. |
+| The fallback | `tsc -b` of the five page projects in one process, in `go generate`. It passes the whole check, 3 of 3 first attempts on each profile, at the same CPU on two CPUs with one tsc process for five. It needs 732 MiB at its peak, not 295, and its build info removed, which the stamp would pack. |
+| Without tsc | None is compatible with today's scripts: every per-file transpiler fails the check. Leaving tsc 7 means the module change below first. |
 | A per-file transpiler on today's scripts | No-go. The check fails 41 to 67 tests on each one's output, and each one costs more CPU, as below. |
 | Broad migration on this wave | No-go. No candidate saves CPU on today's scripts. The parts a module change would speed up, the unit tests and the page checks, cost 10.3 CPU-s, 2.8% of the two-CPU check, of which it would save about 7. |
 | A change of module format | Justified, but only as part of the build-once work of #1981, as [Changing the module format](#changing-the-module-format) says. |
@@ -230,3 +231,4 @@ python3 nix/dev/ts_toolchain.py publish .tmp/ts-toolchain/run docs/contributing/
 - A bench round takes about 80 s on two CPUs and 55 s locally; with 0 rounds a bench runs the slice and the faults alone.
 - A sample takes what [the baseline's](README.md#run-it) does. A transpiler's stops at the check's retry, about 40 s on two CPUs; with `--whole` it runs both attempts.
 - Each sample with a candidate runs `go generate` with tsc after it, so the checkout's pages are tsc's again.
+- `nix/dev/ts_toolchain_test.py` holds the cases of what the two scripts decide: the paths `publish` hides, a tsconfig's files, the stand-in's arguments, the cut at the retry, the summary and the slice's rewrite. The `tooling` check runs it.
