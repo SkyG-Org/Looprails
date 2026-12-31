@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -95,7 +96,9 @@ type Page struct {
 // Web is the front end. Its zero value is not usable: make one with New.
 type Web struct {
 	token string
-	hosts []string
+	// hosts are the server's loopback hosts, and proxies the hosts a
+	// reverse proxy serves the pages on, as AllowHosts names them.
+	hosts, proxies []string
 	// ready is called once the page is up, with its address.
 	ready func(url string)
 	url   string
@@ -252,6 +255,12 @@ func New(addr, token string, ready func(url string)) *Web {
 	w.view.run = runView{State: events.RunRunning}
 	return w
 }
+
+// AllowHosts has the server also answer a request whose Host is one of
+// hosts, each as the Host header carries it, as a reverse proxy on this
+// machine sends it, and take a post from its page over http or https. It
+// is called before the server serves.
+func (w *Web) AllowHosts(hosts []string) { w.proxies = slices.Clone(hosts) }
 
 // PageURL is the address of the page a server listening on addr serves
 // under token.

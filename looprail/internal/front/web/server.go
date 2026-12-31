@@ -119,8 +119,9 @@ func (w *Web) sendRaw(b []byte) {
 // /token/expert and its events at /token/events,
 // takes what a person does on the page at /token/reply and the files they
 // send with an answer at /token/upload, and serves what the events point to
-// at /token/content. It refuses a request whose Host is not
-// this server's loopback address, and a post from another site.
+// at /token/content. It refuses a request whose Host is neither this
+// server's loopback address nor one AllowHosts named, and a post from
+// another site.
 func (w *Web) Handler() http.Handler {
 	return http.HandlerFunc(w.serve)
 }
@@ -132,7 +133,7 @@ var routes = map[string]string{"": http.MethodGet, "simple": http.MethodGet, "ex
 
 func (w *Web) serve(rw http.ResponseWriter, r *http.Request) {
 	if !w.hostOK(r.Host) {
-		http.Error(rw, "this server answers only on its loopback address", http.StatusMisdirectedRequest)
+		http.Error(rw, "this server answers only on its loopback address and the hosts web.allowed_hosts names", http.StatusMisdirectedRequest)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/")
@@ -167,12 +168,16 @@ func (w *Web) serve(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (w *Web) hostOK(host string) bool {
-	for _, h := range w.hosts {
-		if strings.EqualFold(host, h) {
-			return true
-		}
-	}
-	return false
+	return hostIn(host, w.hosts) || hostIn(host, w.proxies)
+}
+
+// proxied says whether host is one of the hosts AllowHosts named, those a
+// reverse proxy serves the pages on, and not a loopback one.
+func (w *Web) proxied(host string) bool { return hostIn(host, w.proxies) && !hostIn(host, w.hosts) }
+
+// hostIn says whether host is one of hosts, without regard to case.
+func hostIn(host string, hosts []string) bool {
+	return slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(host, h) })
 }
 
 func (w *Web) servePage(rw http.ResponseWriter) {
@@ -396,7 +401,7 @@ func respond(rw http.ResponseWriter, code int, v any) {
 // site in Sec-Fetch-Site. The JSON body also needs a content type no plain
 // form can send.
 func (w *Web) sameSite(r *http.Request) error {
-	if err := sameOrigin(r); err != nil {
+	if err := w.sameOrigin(r); err != nil {
 		return err
 	}
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
@@ -406,9 +411,12 @@ func (w *Web) sameSite(r *http.Request) error {
 }
 
 // sameOrigin holds when the browser names no other site as the post's
-// origin.
-func sameOrigin(r *http.Request) error {
-	if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, "http://"+r.Host) {
+// origin: http://Host, or https://Host too when Host is one a reverse
+// proxy serves the pages on, which may serve them over TLS.
+func (w *Web) sameOrigin(r *http.Request) error {
+	o := r.Header.Get("Origin")
+	same := o == "" || strings.EqualFold(o, "http://"+r.Host) || w.proxied(r.Host) && strings.EqualFold(o, "https://"+r.Host)
+	if !same {
 		return fmt.Errorf("a post from %s is refused: only the run's own page may answer", o)
 	}
 	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {

@@ -1,6 +1,6 @@
 # The `--web` server
 
-This page covers the routes the server of `run --web` and `runs status --web` answers, which serves the [Simple page](glossary.md#simple-page) and the [Expert page](glossary.md#expert-page), the replies and content its pages send and read, the page a run shows before its file loads, and the address it prints for a program. What the pages show, and how to run them, is in [In a browser](running.md#in-a-browser).
+This page covers the routes the server of `run --web` and `runs status --web` answers, which serves the [Simple page](glossary.md#simple-page) and the [Expert page](glossary.md#expert-page), and the replies and content its pages send and read. It also covers serving them through a reverse proxy, the page a run shows before its file loads, and the address it prints for a program. What the pages show, and how to run them, is in [In a browser](running.md#in-a-browser).
 
 ## Routes
 
@@ -73,6 +73,22 @@ The server answers these routes under the address, and any other is status 404:
 - `content?of=state&path=<start_state>` answers the `start-state.json` a step event named in `start_state` as `{"state": {...}}`. That is what that run of the step, or of an item, saw of the run state at its start.
 - `output`, `brief` and `state` are status 404 for a file the run does not name.
 - `GET <address>content?of=attachment&id=<question>&index=<n>` answers the file the open typed question, an agent's or a `human` step's, shows at index `n`, read from the path the question holds, so a `path` the page sends is never read. An image goes out in place with its media type, any other file as `application/octet-stream` with a download disposition. It is status 404 once the question closed, for an index out of range, and for a question that is not typed.
+
+## Through a reverse proxy
+
+The server listens on a loopback address only, and answers a request only when its `Host` header is that address. Any other host is status 421. To follow and answer a run from another machine, put a reverse proxy on the machine that runs it, and name the hosts it serves the pages on in `web.allowed_hosts`:
+
+```toml
+[web]
+allowed_hosts = "looprail.example.com,build-host.example.com:8443"
+```
+
+- Each entry is a host as the `Host` header carries it, with its port when that is not the default of the proxy's scheme. An entry with a scheme, a path, a space or a wildcard is refused, naming the entry. `LOOPRAIL_WEB_ALLOWED_HOSTS` outranks the file.
+- The server answers a request on one of these hosts, whatever its case, as it answers on its loopback address. A post from its page may come over `http` or `https`. On the loopback address, a post is still taken from `http` only.
+- The proxy forwards each request to the address looprail prints, keeping the `Host` the browser sent. It serves the pages at the root of its host, since the server redirects to `/<token>/`: a path prefix does not work.
+- The proxy must not buffer `events` and `view`, which stream as server-sent events.
+- `--addr` still takes a loopback address only, and looprail still prints and opens the loopback address.
+- Anyone who can reach the proxy and has the address can answer and control the run, as a person at the machine can. Serve it to the people who may.
 
 ## Before the file loads
 

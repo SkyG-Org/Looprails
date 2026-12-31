@@ -707,11 +707,17 @@ type eventStream struct {
 
 func streamOf(t *testing.T, w *Web) *eventStream {
 	t.Helper()
+	return streamOn(t, w, "127.0.0.1:1")
+}
+
+// streamOn is streamOf with the Host header host.
+func streamOn(t *testing.T, w *Web, host string) *eventStream {
+	t.Helper()
 	srv := httptest.NewServer(w.Handler())
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/test/events", nil)
-	req.Host = "127.0.0.1:1"
+	req.Host = host
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		cancel()
