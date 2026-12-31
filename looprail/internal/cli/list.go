@@ -84,7 +84,7 @@ func listCmd(c *call) int {
 		errOut.Error(err.Error())
 		return 2
 	}
-	res.Logins(env.grants(), env.harnessRecords(), env.lookup)
+	res.Logins(env.grants(project), env.harnessRecords(project), env.lookup)
 	if o.asJSON {
 		stdout.Write(res.JSON())
 		return 0
@@ -178,7 +178,7 @@ func shortPath(file, project, home string) string {
 // screen draws on the terminal out, and errOut writes errors.
 func browseLooprails(ctx context.Context, env environ, project, home string, global bool, screen *ui.Out, in, out *os.File, errOut *ui.Out) int {
 	stderr := errOut.W
-	mark := func(res *catalog.Listing) { res.Logins(env.grants(), env.harnessRecords(), env.lookup) }
+	mark := func(res *catalog.Listing) { res.Logins(env.grants(project), env.harnessRecords(project), env.lookup) }
 	load := func() ([]listEntry, []catalog.Clash, error) { return loadLooprails(project, home, global, mark) }
 	v := newListView(project, home, global, screen, load)
 	acts := listActs{

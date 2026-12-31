@@ -36,6 +36,7 @@ The form lists each server with its address, its authorization server and its sc
 ## Where grants are kept
 
 - In the `auth` folder beside the [runs folder](run-folder.md#the-runs-folder), so it follows `LOOPRAIL_RUN_DIR` and `run.dir`. Clearing the runs leaves it.
+- A run keeps them beside the runs folder that holds it, and `list` and `login` given `--project` use that project's runs folder, so an `mcp --project` server started from another folder and its runs share one `auth` folder.
 - One file per grant, keyed by the server's address and the client, readable by you only. It holds the tokens, when they expire, the scopes granted, the authorization server and, for a client looprail registered itself, that registration.
 - A server with no `client` gets one registration, with the redirect address above. A client registered ahead of time must allow that address.
 - When the authorization server refuses that registration, at its token endpoint or in its answer to the browser, the sign-in registers once again and shows a new link. When the browser shows the authorization server's error page instead, ask for a new link: that registers again too.

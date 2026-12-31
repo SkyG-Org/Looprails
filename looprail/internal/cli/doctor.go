@@ -231,7 +231,7 @@ func doctorCmd(c *call) int {
 	}
 	var named []*namedUse
 	var rows []*rowProbe
-	records := env.harnessRecords()
+	records := env.harnessRecords("")
 	if f != nil {
 		named, rows = newRowChecker(records).plan(f)
 	}

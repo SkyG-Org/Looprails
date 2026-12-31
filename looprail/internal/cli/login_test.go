@@ -47,7 +47,7 @@ description = "Codes."
 agent = { name = "coder" }
 brief = "brief.md"
 `)
-	records := processEnviron().harnessRecords()
+	records := processEnviron().harnessRecords("")
 	key := harnessauth.Key([]string{"claude-agent-acp"})
 
 	code, r := doctorJSON(t)
@@ -137,7 +137,7 @@ func TestLoginSignsInToAHarnessThatTellsOnlyAtAPrompt(t *testing.T) {
 	fakePath(t, flags...)
 	t.Setenv("LOOPRAIL_RUN_DIR", t.TempDir())
 	t.Setenv("COLUMNS", "1000")
-	records := processEnviron().harnessRecords()
+	records := processEnviron().harnessRecords("")
 
 	Run(context.Background(), []string{"doctor"}, nil, io.Discard, io.Discard)
 	if rec, err := records.Load(harnessauth.Key([]string{"claude-agent-acp"})); err != nil || rec == nil || rec.State != harnessauth.StateUnconfirmed {

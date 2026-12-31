@@ -101,6 +101,10 @@ type Options struct {
 	// EnvKillAfter does for a run an MCP server started: run --std
 	// --stop-with-parent.
 	KillAfter time.Duration `json:"kill_after,omitempty"`
+	// Auth is the folder the run keeps its grants and harness records in,
+	// beside the runs folder its run folder is in, as Spawn sets it. Empty,
+	// the run takes the one beside the runs folder of its working directory.
+	Auth string `json:"auth,omitempty"`
 
 	// claim takes the run folder once runFile knows it, opened hears that
 	// the run's record is open, and closed that flow is done with it. The
@@ -389,7 +393,7 @@ func runFile(ctx context.Context, opts Options, stdin io.Reader, front Front, st
 	}
 	code, err := flow.Run(ctx, flow.Config{
 		File: f, Static: static, Sets: opts.Sets, Dir: dir, Mode: opts.Mode, Force: opts.Force, Redo: opts.Redo,
-		Unattended: opts.Unattended, NoSignIn: opts.NoSignIn, Resume: resume, Reports: opts.Gen, GenSettings: opts.GenSettings, OnProviderError: opts.OnProviderError,
+		Unattended: opts.Unattended, NoSignIn: opts.NoSignIn, AuthDir: opts.Auth, Resume: resume, Reports: opts.Gen, GenSettings: opts.GenSettings, OnProviderError: opts.OnProviderError,
 		Limits:    spec.ResolveLimits(f.Limits, f.ChildLimits(), opts.Limits),
 		KindSlots: KindSlots(opts.Kinds),
 		Gate:      ctl.gate,

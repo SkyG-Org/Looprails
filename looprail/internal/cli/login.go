@@ -95,7 +95,7 @@ func loginCmd(c *call) int {
 		out.Line(noHarnesses(pos, dashed))
 		return 0
 	}
-	records := env.harnessRecords()
+	records := env.harnessRecords(project)
 	via := &askVia{}
 	s := harnessauth.New(harnessauth.Options{Store: records, Ask: via, File: file, Env: env.vars, Cwd: env.wd, Recheck: true})
 	if o.logout {
