@@ -98,6 +98,7 @@ func TestConfigListShowsTheFile(t *testing.T) {
 		"agent 2 (file)",
 		"shell 20 (file)",
 		"api 50 (file)",
+		"allowed_hosts none (default)",
 	} {
 		if !slices.Contains(squeezedLines(out), want) {
 			t.Errorf("list lacks %q:\n%s", want, out)

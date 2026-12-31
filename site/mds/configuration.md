@@ -33,6 +33,7 @@ agent = 2
 - `run.on_provider_error` is what a named agent does when its llm row fails with a [provider error](glossary.md#provider-error) and it has a next row: `ask`, the default, asks you whether to switch, `switch` switches without asking, and `fail` fails the step. An unattended run switches in place of asking, as [Setting up agents](agent-setup.md#before-any-backend) says. Any other value is refused, in the file, in `config set` and in `LOOPRAIL_ON_PROVIDER_ERROR` when a run starts, with an error that names the three.
 - `web.first_page` is the page `run --web` and `runs status --web` open first: exactly `simple`, the [Simple page](glossary.md#simple-page), or `expert`, the [Expert page](glossary.md#expert-page). Each page links to the other, as [The Simple and Expert pages](running.md#the-simple-and-expert-pages) says. Any other value, `Expert` too, is refused, in the file, in `config set` and in `LOOPRAIL_WEB_FIRST_PAGE`, with an error that names the two.
 - If you ran `--web` before, you now land on the Simple page. `looprail config set web.first_page expert` keeps the Expert page first.
+- `web.allowed_hosts` names the hosts a reverse proxy on this machine serves the `--web` pages on, comma-separated, such as `looprail.example.com,build-host.example.com:8443`. [Through a reverse proxy](web-server.md#through-a-reverse-proxy) says what it takes and what it lets in.
 - `web.theme_mode`, `web.theme_style` and `web.color_vision` are the look of the run pages, which their [Theme dialog](looprail-page.md#the-views) sets as you pick. `theme_mode` takes `auto`, which follows the device, `light` or `dark`. `theme_style` takes `autumn`, `hearth`, `oat`, `ink-and-cream`, `clay`, `moss`, `plum`, `harbour`, `tidewater`, `kingfisher` or `letterpress`. `color_vision` takes `none`, `protanopia`, `deuteranopia` or `tritanopia`. Any other value is refused, with an error that names the ones it takes. The dialog unsets a key you set back to its default.
 - `tui.emoji` takes `auto`, `on` or `off`: whether the terminal screen and the commands mark states and step kinds with emoji, as [Colour and emoji](#colour-and-emoji) says.
 - `install.auto_update` keeps outdated global and project installs updated automatically; `looprail install --auto-update on|off` sets it. `install.harnesses` is `all` or a comma-separated list of `<id>` or `<id>:<mode>` entries (such as `claude:mcp,codex`) that `looprail install`, `--check`, `doctor`, and auto-update manage.
@@ -53,6 +54,7 @@ agent = 2
 | `run.dir` | none | `LOOPRAIL_RUN_DIR` | each project's own runs folder |
 | `run.on_provider_error` | none | `LOOPRAIL_ON_PROVIDER_ERROR` | `ask`; or `switch`, `fail` |
 | `web.first_page` | none | `LOOPRAIL_WEB_FIRST_PAGE` | `simple` |
+| `web.allowed_hosts` | none | `LOOPRAIL_WEB_ALLOWED_HOSTS` | none |
 | `tui.emoji` | none | `LOOPRAIL_EMOJI=1` or `0` | `auto` |
 | `web.theme_mode` | none | none | `auto` |
 | `web.theme_style` | none | none | `autumn` |
