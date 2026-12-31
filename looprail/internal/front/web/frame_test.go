@@ -27,20 +27,37 @@ import (
 
 // framed is a run's page served on a loopback port, with web.frame_ancestors
 // naming the embedder's origin, and the embedder's pages, each an iframe of
-// the Expert page.
+// the Expert page or, with ?page=simple, the Simple page.
 type framed struct {
 	w *Web
-	// page is the Expert page's address, allowed the origin of the
+	// page is the Expert page's address, base the address of the run's
+	// pages, allowed the origin of the
 	// embedder at http://localhost:<port>, and other the embedder's same
 	// server at http://127.0.0.1:<port>, an origin it does not name.
-	page, allowed, other string
+	page, base, allowed, other string
 	// replies are the answers the page posted, as the run got them.
 	replies chan map[string]any
 
 	mu sync.Mutex
-	// asked are the routes the page's server was asked for, in order.
-	asked []string
+	// asked are the routes the page's server was asked for, in order, and
+	// answered each request's method, route and status, as "OPTIONS reply 405".
+	asked    []string
+	answered []string
 }
+
+// frameStatus keeps the status the page's server answers with, and lets the
+// events stream flush through it.
+type frameStatus struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *frameStatus) WriteHeader(code int) {
+	s.code = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *frameStatus) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func serveFramed(t *testing.T) *framed {
 	t.Helper()
@@ -53,7 +70,8 @@ func serveFramed(t *testing.T) *framed {
 		t.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(embed.Addr().String())
-	f := &framed{w: New(ln.Addr().String(), "tok", nil), page: "http://" + ln.Addr().String() + "/tok/expert",
+	base := "http://" + ln.Addr().String() + "/tok/"
+	f := &framed{w: New(ln.Addr().String(), "tok", nil), page: base + "expert", base: base,
 		allowed: "http://localhost:" + port, other: "http://127.0.0.1:" + port, replies: make(chan map[string]any, 4)}
 	f.w.tailEvery = time.Hour
 	// The run closes a question with the reply that answers it, as a
@@ -73,17 +91,26 @@ func serveFramed(t *testing.T) *framed {
 		t.Fatal(err)
 	}
 	page := &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		route := strings.TrimPrefix(r.URL.Path, "/tok/")
 		f.mu.Lock()
-		f.asked = append(f.asked, strings.TrimPrefix(r.URL.Path, "/tok/"))
+		f.asked = append(f.asked, route)
 		f.mu.Unlock()
-		f.w.Handler().ServeHTTP(rw, r)
+		rec := &frameStatus{ResponseWriter: rw, code: http.StatusOK}
+		f.w.Handler().ServeHTTP(rec, r)
+		f.mu.Lock()
+		f.answered = append(f.answered, fmt.Sprintf("%s %s %d", r.Method, route, rec.code))
+		f.mu.Unlock()
 	})}
 	embedder := &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		sandbox := ""
 		if s := r.URL.Query().Get("sandbox"); s != "" {
 			sandbox = fmt.Sprintf(` sandbox="%s"`, s)
 		}
-		fmt.Fprintf(rw, `<!doctype html><title>An app</title><iframe width="1200" height="760" src="%s"%s></iframe>`, f.page, sandbox)
+		src := f.page
+		if r.URL.Query().Get("page") == "simple" {
+			src = f.base + "simple"
+		}
+		fmt.Fprintf(rw, `<!doctype html><title>An app</title><iframe width="1200" height="760" src="%s"%s></iframe>`, src, sandbox)
 	})}
 	go page.Serve(ln)
 	go embedder.Serve(embed)
@@ -111,6 +138,52 @@ func (f *framed) routes() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.asked)
+}
+
+// posted are the posts and preflights the page's server answered.
+func (f *framed) posted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, a := range f.answered {
+		if !strings.HasPrefix(a, http.MethodGet+" ") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// frameTarget waits for the target of the frame that loaded url, which a
+// frame of another site gets of its own, and drives it.
+func frameTarget(t *testing.T, ctx context.Context, url string) (context.Context, context.CancelFunc) {
+	t.Helper()
+	var frame target.ID
+	waitfor.WaitFor(t, "the frame's own target", func() bool {
+		targets, err := chromedp.Targets(ctx)
+		for _, tg := range targets {
+			if err == nil && tg.Type == "iframe" && tg.URL == url {
+				frame = tg.TargetID
+			}
+		}
+		return frame != ""
+	})
+	return chromedp.NewContext(ctx, chromedp.WithTargetID(frame))
+}
+
+// evaluate is the value of the script js, a promise of a string, run in
+// the page of ctx.
+func evaluate(ctx context.Context, js string) (string, error) {
+	return chromedp.Run(ctx, func(ctx context.Context, tg *chromedp.Target) (string, error) {
+		res, err := cdp.Call(ctx, tg, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: js, AwaitPromise: new(true), ReturnByValue: new(true)})
+		if err != nil {
+			return "", err
+		}
+		if res.ExceptionDetails != nil {
+			return "", errors.New(res.ExceptionDetails.Text + " " + res.ExceptionDetails.Exception.Description)
+		}
+		var s string
+		return s, json.Unmarshal(res.Result.Value, &s)
+	})
 }
 
 // followers is how many pages follow the run's events.
@@ -143,11 +216,31 @@ const answerInFrame = `(async () => {
   return self.origin;
 })()`
 
+// opaqueInFrame answers, as JSON, the framed page's origin, how its own
+// events and view streams end, how a post to reply and to upload ends, what
+// local storage does, and whether the page shows the run's step: the
+// Expert page's card, or any of the Simple page's text.
+const opaqueInFrame = `(async () => {
+  const out = { origin: self.origin };
+  const stream = (path) => new Promise((ok) => { const s = new EventSource(path); s.onopen = () => { s.close(); ok('open'); }; s.onerror = () => { s.close(); ok('error'); }; });
+  out.events = await stream('events');
+  out.view = await stream('view');
+  const post = async (path, type, body) => { try { return String((await fetch(path, { method: 'POST', headers: { 'Content-Type': type }, body })).status); } catch (e) { return e.name; } };
+  out.reply = await post('reply', 'application/json', '{"reply":"answer","id":"q0","text":"no"}');
+  out.upload = await post('upload?id=q0&name=a.txt', 'application/octet-stream', 'x');
+  try { localStorage.length; out.storage = 'ok'; } catch (e) { out.storage = e.name; }
+  out.card = !!document.querySelector('article.card[data-path="review"]');
+  out.run = document.body.innerText.includes('review');
+  return JSON.stringify(out);
+})()`
+
 // A page of the one origin web.frame_ancestors names shows the Expert page
 // in a frame with no sandbox, or a sandbox that keeps allow-same-origin: the
 // frame keeps the page's own origin, follows the run live and answers its
 // question under the rule every post follows, as a page of the run's own.
-// A page of any other origin gets an empty frame, whose page never runs.
+// A sandbox of allow-scripts alone leaves the frame unable to follow or
+// answer the run. A page of any other origin gets an empty frame, whose
+// page never runs.
 func TestOnlyTheNamedOriginShowsThePageInAFrame(t *testing.T) {
 	browsertest.Chromium(t)
 	f := serveFramed(t)
@@ -162,29 +255,9 @@ func TestOnlyTheNamedOriginShowsThePageInAFrame(t *testing.T) {
 			// page shows it live, from its events.
 			waitfor.WaitFor(t, "the framed page to follow the run", func() bool { return f.followers() > before })
 			f.event(events.Question{Event: "question", ID: id, Step: "review", Ask: "Ship it?"})
-			var frame target.ID
-			waitfor.WaitFor(t, "the frame's own target", func() bool {
-				targets, err := chromedp.Targets(ctx)
-				for _, tg := range targets {
-					if err == nil && tg.Type == "iframe" && tg.URL == f.page {
-						frame = tg.TargetID
-					}
-				}
-				return frame != ""
-			})
-			fctx, cancel := chromedp.NewContext(ctx, chromedp.WithTargetID(frame))
+			fctx, cancel := frameTarget(t, ctx, f.page)
 			defer cancel()
-			origin, err := chromedp.Run(fctx, func(ctx context.Context, tg *chromedp.Target) (string, error) {
-				res, err := cdp.Call(ctx, tg, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: strings.ReplaceAll(answerInFrame, "ID", id), AwaitPromise: new(true), ReturnByValue: new(true)})
-				if err != nil {
-					return "", err
-				}
-				if res.ExceptionDetails != nil {
-					return "", errors.New(res.ExceptionDetails.Text + " " + res.ExceptionDetails.Exception.Description)
-				}
-				var s string
-				return s, json.Unmarshal(res.Result.Value, &s)
-			})
+			origin, err := evaluate(fctx, strings.ReplaceAll(answerInFrame, "ID", id))
 			if err != nil {
 				return fmt.Errorf("sandbox %q: %w", sandbox, err)
 			}
@@ -201,6 +274,43 @@ func TestOnlyTheNamedOriginShowsThePageInAFrame(t *testing.T) {
 		default:
 			t.Errorf("sandbox %q: the run got no answer", sandbox)
 		}
+	}
+
+	// A sandbox of allow-scripts alone gives the frame an opaque origin: the
+	// browser refuses events and view for want of CORS headers, so the
+	// Expert page draws none of the run while the Simple page shows it as
+	// the server drew it; each post fails its preflight, which the server
+	// answers 405, so none reaches it; and local storage is refused.
+	for _, pg := range []string{"expert", "simple"} {
+		browsertest.Drive(t, time.Minute, func(ctx context.Context) error {
+			posted := len(f.posted())
+			if err := chromedp.Do(ctx, chromedp.Navigate(f.allowed+"/?sandbox=allow-scripts&page="+pg)); err != nil {
+				return err
+			}
+			fctx, cancel := frameTarget(t, ctx, f.base+pg)
+			defer cancel()
+			out, err := evaluate(fctx, opaqueInFrame)
+			if err != nil {
+				return fmt.Errorf("the %s page under allow-scripts: %w", pg, err)
+			}
+			var got struct {
+				Origin, Events, View, Reply, Upload, Storage string
+				Card, Run                                    bool
+			}
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				return err
+			}
+			if got.Origin != "null" || got.Events != "error" || got.View != "error" || got.Reply != "TypeError" || got.Upload != "TypeError" || got.Storage != "SecurityError" {
+				t.Errorf("the %s page under allow-scripts: %s", pg, out)
+			}
+			if pg == "expert" && got.Card || pg == "simple" && !got.Run {
+				t.Errorf("the %s page under allow-scripts draws the run %v, its step card %v", pg, got.Run, got.Card)
+			}
+			if p := f.posted()[posted:]; !slices.Equal(p, []string{"OPTIONS reply 405", "OPTIONS upload 405"}) {
+				t.Errorf("the %s page under allow-scripts sent %v, not the two preflights", pg, p)
+			}
+			return nil
+		})
 	}
 
 	// A frame of another origin is refused by the page's policy, so the
