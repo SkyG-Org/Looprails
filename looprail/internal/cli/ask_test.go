@@ -230,7 +230,17 @@ run = ["if [ -f %[2]s/tried ]; then touch %[2]s/passed; else touch %[2]s/tried; 
 	if code, out, errOut := signalUntilTaken(t, "--project", project, "flaky-1", "ok"); code != 0 {
 		t.Fatalf("runs signal --project: exit %d, %s %s", code, out, errOut)
 	}
-	q := waitOpen(t, dir, 1)[0]
+	// The wait step ok shows as open until the record that closes it lands,
+	// which can come after the signal is taken: wait for ci's question.
+	var q rundir.Question
+	waitfor.WaitFor(t, "the question of step ci", func() bool {
+		act, err := rundir.ReadActivity(dir)
+		if err != nil || len(act.Open) != 1 || act.Open[0].Step != "ci" {
+			return false
+		}
+		q = act.Open[0]
+		return true
+	})
 	code, out, errOut := cli("runs", "ask", "--project", project, "flaky-1", "What is going on?")
 	if code != 0 || !strings.Contains(out, "ci failed on its first try.") {
 		t.Fatalf("runs ask --project: exit %d, %q %s", code, out, errOut)
