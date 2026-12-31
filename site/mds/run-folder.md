@@ -11,6 +11,7 @@ This page covers what a run leaves on disk and the commands that read it: the ru
 - The `auth` folder beside it holds the [grants](glossary.md#grant) of [MCP servers with `auth`](mcp-sign-in.md#where-grants-are-kept): one file per grant, keyed by the server's address and client, readable by its owner only. It follows `LOOPRAIL_RUN_DIR` and `run.dir` too, and clearing the runs leaves it. Its `harnesses/` folder holds the [harness records](harness-sign-in.md#what-looprail-keeps), one per harness command, which hold no token.
 - A `looprail` [step](glossary.md#step)'s [looprail](glossary.md#looprail) gets its own run folder.
 - `run`, `runs`, `runs resume`, `runs status` by run id, `statusline`, `hook post-tool-use` and `mcp` all look for runs there.
+- With neither set, `runs`, `runs status`, `runs resume`, `runs answer`, `runs signal`, `runs ask` and `runs reflect` given `--project` look in that project's own `.tmp/agents/looprail/runs`, wherever they run from. With either set, they use that one folder, whatever `--project` names.
 
 Set it to an absolute path and every project shares the folder, and `runs` and `statusline` then show all their runs.
 

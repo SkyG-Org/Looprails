@@ -467,3 +467,55 @@ func TestACancelledRunReadsCancelled(t *testing.T) {
 		t.Errorf("the status line: %q", got)
 	}
 }
+
+// TestProjectFromAnotherDir runs each command that looks a run up by its id
+// from a folder other than the project, with --project naming it and no
+// shared runs folder: each finds the run in the project's own runs folder,
+// and a run it has not names that folder, not the working directory's.
+func TestProjectFromAnotherDir(t *testing.T) {
+	project, elsewhere := t.TempDir(), t.TempDir()
+	t.Setenv(rundir.RunDirEnv, "")
+	t.Setenv("HOME", t.TempDir())
+	runs := filepath.Join(project, rundir.DefaultRunDir)
+	dir := filepath.Join(runs, "x-abc")
+	writeFile(t, filepath.Join(dir, rundir.StateFile), `{"loop":"x","file":"x.toml","project":"`+project+`","started":"2026-11-09T10:00:00Z","steps":[{"name":"a","status":"failed"}]}`)
+	writeFile(t, filepath.Join(dir, "checkpoint.json"), `{"loop":"x","hash":"h","briefs":{},"inputs":{"k":"v"},"saved":"2026-11-09T10:05:00Z","steps":{}}`)
+	t.Chdir(elsewhere)
+
+	code, out, errs := cli("runs", "--json", "--project", project)
+	if code != 0 || !strings.Contains(out, `"x-abc"`) {
+		t.Errorf("runs --json --project: exit %d, %s%s", code, out, errs)
+	}
+	code, out, errs = cli("runs", "status", "--json", "--project="+project, "x-abc")
+	if code != 0 || !strings.Contains(out, `"loop": "x"`) && !strings.Contains(out, `"loop":"x"`) {
+		t.Errorf("runs status --project: exit %d, %s%s", code, out, errs)
+	}
+	for _, args := range [][]string{
+		{"answer", "--project", project, "x-abc", "retry"},
+		{"signal", "--project", project, "x-abc", "a"},
+		{"ask", "--project", project, "x-abc", "why?"},
+		{"reflect", "--project", project, "x-abc"},
+	} {
+		if _, _, errs := cli(append([]string{"runs"}, args...)...); strings.Contains(errs, "neither a run folder") {
+			t.Errorf("runs %s did not find the run: %s", args[0], errs)
+		}
+	}
+	code, out, errs = cli("runs", "--json")
+	if code != 0 || strings.Contains(out, "x-abc") {
+		t.Errorf("runs --json without --project listed the project's run: exit %d, %s%s", code, out, errs)
+	}
+	code, _, errs = cli("runs", "status", "--project", project, "x-nope")
+	if code != 2 || !strings.Contains(errs, runs) {
+		t.Errorf("an unknown run: exit %d, %s, want it to name %s", code, errs, runs)
+	}
+	var got []string
+	start := func(_ context.Context, args []string, _ io.Reader, _, _ io.Writer) int {
+		got = args
+		return 0
+	}
+	// runs resume moves to the project, so it goes last.
+	var errb bytes.Buffer
+	if code := resumeWith(t.Context(), []string{"--std", "--project", project, "x-abc"}, strings.NewReader(""), io.Discard, &errb, start); code != 0 || !slices.Contains(got, dir) {
+		t.Errorf("runs resume --project: exit %d, ran %q: %s", code, got, errb.String())
+	}
+}
