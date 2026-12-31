@@ -442,3 +442,42 @@ func TestStatusLineOfARecordWithNoEnd(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// With neither LOOPRAIL_RUN_DIR nor run.dir set, each project has its own
+// runs folder: the status line and the hook of a session in a subfolder find
+// the project's, and the project's runs in the home's, where a global
+// server keeps them, and not another project's there.
+func TestStatusLineProjectRunsFolders(t *testing.T) {
+	t.Setenv(rundir.RunDirEnv, "")
+	project, home, other := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	writeLiveRun(t, project, "single-ticket-1", ticketRun(), true)
+	mine := docsRun()
+	mine.File = filepath.Join(project, ".agents/looprails/docs-sync.toml")
+	writeLiveRun(t, home, "docs-sync-1", mine, true)
+	theirs := docsRun()
+	theirs.File = filepath.Join(other, "docs-sync.toml")
+	writeLiveRun(t, home, "docs-sync-2", theirs, true)
+	if _, err := os.Stat(filepath.Join(project, rundir.DefaultRunDir, "single-ticket-1")); err != nil {
+		t.Fatalf("the project's run is not in its own runs folder: %v", err)
+	}
+	sub := filepath.Join(project, "example", "cmd")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := statusLineFor(t, `{"cwd": "`+sub+`"}`, home), "⚙ 2 runs: single-ticket 3/5, docs-sync 1/3\n"; got != want {
+		t.Errorf("status line: got %q, want %q", got, want)
+	}
+	got := hookFor(t, map[string]any{
+		"tool_name":  "mcp__looprail__get_looprail_status",
+		"tool_input": map[string]any{"run_id": "single-ticket-1"},
+		"cwd":        sub,
+	}, home)
+	if got != ticketMessage {
+		t.Errorf("named run:\n got\n%s\nwant\n%s", got, ticketMessage)
+	}
+	got = hookFor(t, map[string]any{"tool_name": "mcp__looprail__get_looprail_status", "cwd": sub}, home)
+	if want := "⚙ single-ticket-1: single-ticket 3/5 · review (claude sonnet) 2m10s · 160.0k tok\n⚙ docs-sync-1: docs-sync 1/3 · write 50s"; got != want {
+		t.Errorf("every run: got %q, want %q", got, want)
+	}
+}

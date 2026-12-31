@@ -516,6 +516,25 @@ func TestMCPInputsThenRun(t *testing.T) {
 	h.fails("provide_looprail_input", map[string]any{"run_id": st.ID, "inputs": map[string]any{}})
 }
 
+// mcp --project, served from another folder with no shared runs folder,
+// keeps its runs in the project's own runs folder, where runs --project
+// looks for them, not in the working directory's.
+func TestMCPProjectRunsFolderFromAnotherDir(t *testing.T) {
+	t.Parallel()
+	env := homeEnviron(t, rundir.RunDirEnv+"=")
+	env.wd = t.TempDir()
+	project := t.TempDir()
+	writeProjectLooprail(t, project, "greet.toml", inputsLooprail)
+	h := startMCPIn(t, env, project)
+	st := h.start(map[string]any{"file": ".agents/looprails/greet.toml"})
+	if want := filepath.Join(project, rundir.DefaultRunDir, st.ID); st.Dir != want {
+		t.Errorf("run folder %s, want %s", st.Dir, want)
+	}
+	if _, err := os.Stat(filepath.Join(env.wd, rundir.DefaultRunDir)); err == nil {
+		t.Error("the server made a runs folder in its working directory")
+	}
+}
+
 func TestMCPQuestionsByID(t *testing.T) {
 	t.Parallel()
 	env := homeEnviron(t)

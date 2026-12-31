@@ -61,6 +61,22 @@ func (e environ) runsDir() string {
 	return rundir.SharedRunsDirIn(rundir.ConfiguredRunDir(e.get(rundir.RunDirEnv), home), e.wd)
 }
 
+// runsDirOf is the folder that holds project's run folders, as
+// rundir.RunsDir says it in this environment: the one LOOPRAIL_RUN_DIR or
+// the config file's run.dir names, against the working directory, whatever
+// the project, else rundir.DefaultRunDir in project.
+func (e environ) runsDirOf(project string) string {
+	home, _ := e.home()
+	if dir := rundir.ConfiguredRunDir(e.get(rundir.RunDirEnv), home); dir != "" {
+		return rundir.SharedRunsDirIn(dir, e.wd)
+	}
+	abs, err := e.abs(project)
+	if err != nil {
+		abs = project
+	}
+	return rundir.SharedRunsDirIn("", abs)
+}
+
 // lookup is the value of key, and whether it is set.
 func (e environ) lookup(key string) (string, bool) {
 	for i := len(e.vars) - 1; i >= 0; i-- {

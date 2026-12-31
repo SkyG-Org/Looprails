@@ -226,17 +226,22 @@ const RunDirEnv = "LOOPRAIL_RUN_DIR"
 // to the working directory like any RunDirEnv value.
 const DefaultRunDir = ".tmp/agents/looprail/runs"
 
-// RunsDir is the folder that holds a project's run folders. It is
-// SharedRunsDir for every project, so the project picks none.
-func RunsDir(_ string) string { return SharedRunsDir() }
-
-// SharedRunsDir is the absolute folder RunDirEnv names, else the config
-// file's run.dir, resolved against the working directory, or DefaultRunDir
-// when neither names one.
-func SharedRunsDir() string {
+// RunsDir is the absolute folder that holds project's run folders: the one
+// folder RunDirEnv or the config file's run.dir names, whatever the project,
+// else the project's own DefaultRunDir. A relative project is resolved
+// against the working directory, and an empty one is the working directory.
+func RunsDir(project string) string {
 	home, _ := os.UserHomeDir()
-	return SharedRunsDirIn(ConfiguredRunDir(os.Getenv(RunDirEnv), home), "")
+	if dir := ConfiguredRunDir(os.Getenv(RunDirEnv), home); dir != "" {
+		return SharedRunsDirIn(dir, "")
+	}
+	return SharedRunsDirIn("", project)
 }
+
+// SharedRunsDir is RunsDir of the working directory: the absolute folder
+// RunDirEnv names, else the config file's run.dir, resolved against the
+// working directory, or DefaultRunDir there when neither names one.
+func SharedRunsDir() string { return RunsDir("") }
 
 // ConfiguredRunDir is the runs folder RunDirEnv's value env names, else the
 // one home's config file names, or "" for neither. A config file that
@@ -251,7 +256,7 @@ func ConfiguredRunDir(env, home string) string {
 
 // SharedRunsDirIn is SharedRunsDir for the RunDirEnv value env and the
 // working directory wd, for a caller that holds its own environment. An
-// empty wd is this process's.
+// empty wd is this process's, and a relative one is resolved against it.
 func SharedRunsDirIn(env, wd string) string {
 	if env == "" {
 		env = DefaultRunDir
