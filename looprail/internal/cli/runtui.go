@@ -67,6 +67,7 @@ func runFront(ctx context.Context, opts runOptions, in io.Reader, out, stderr io
 	telemetry.Notice(stderr)
 	update.Start()
 	update.Notice(stderr)
+	stderr = syncStderr(stderr)
 	runnerErr := &offScreen{w: stderr}
 	opts.confirm = opts.confirms()
 	opts.offer = opts.migrates()
