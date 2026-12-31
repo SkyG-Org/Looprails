@@ -121,6 +121,63 @@ namespace looprail.linemap.app {
     still?: boolean;
   }
 
+  // order is the line of the looprail shown, in the order the arrow keys
+  // walk it, and none when no file is shown.
+  export function order(): readonly string[] {
+    const f = shown();
+    return f ? looprail.linemap.layout.of(f).order : [];
+  }
+
+  // move is the Move action makes from the place shown (nav.ts), null for
+  // none.
+  export function move(action: looprail.linemap.nav.Action): looprail.linemap.nav.Move | null {
+    return looprail.linemap.nav.step(data.doc(), place, order(), action);
+  }
+
+  // apply carries a Move out: it shows its place, writes it in the
+  // address as its history says, brings what its scroll says into view and
+  // puts the focus where it says. It does nothing for null, and says
+  // whether it moved.
+  export function apply(m: looprail.linemap.nav.Move | null): boolean {
+    if (!m) return false;
+    if (m.draw) {
+      place = m.place;
+      render(true);
+      if (m.history !== 'none') write(m.history === 'push');
+      if (m.scroll === 'top') settle(true);
+      else if (m.scroll === 'spot') inView();
+    }
+    focus(m.focus);
+    return true;
+  }
+
+  // focusStop puts the keyboard's focus on the stop of key, and brings it
+  // into view.
+  function focusStop(key: string): void {
+    const el = [...document.querySelectorAll<HTMLElement>('.lmap-map .st.stop[data-key]')].find((x) => x.dataset.key === key);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  // focus puts the keyboard's focus where f says: a nested chip that is
+  // not there, or Back that is not, gives it to the chip, then to the
+  // first stop.
+  function focus(f: looprail.linemap.nav.Focus): void {
+    if (!f) return;
+    if (f.to === 'stop') return focusStop(f.key);
+    if (f.to === 'card') {
+      document.querySelector<HTMLElement>('#lmap-page-map .spot [data-card]:not([data-view])')?.focus({ preventScroll: true });
+      return;
+    }
+    if (f.to === 'block') return toBlock(true);
+    const to =
+      (f.to === 'back' ? document.querySelector<HTMLElement>('#lmap-trail .lmap-back') : null) ||
+      (f.to === 'nest' ? [...document.querySelectorAll<HTMLElement>('#lmap-page-map .nest[data-nest]')].find((el) => el.dataset.nest === f.key) : null) ||
+      document.querySelector<HTMLElement>('#lmap-page-map .st.stop');
+    to?.focus({ preventScroll: true });
+  }
+
   // select puts the stop of key, the steps it sits in and its name joined
   // by /, in the spotlight, or ends the spotlight for null, which closes
   // its full card too. A full card that is not open has no view, so the
@@ -130,31 +187,10 @@ namespace looprail.linemap.app {
   // ends the spotlight. It shows the Line map, as a new entry of the
   // history when another page or looprail showed, from its top; else it
   // brings the stop and its card into view, unless o.still is set. What a
-  // pick shows is drawn from place.sel.
+  // pick shows is drawn from place.sel. nav.ts decides it.
   export function select(key: string | null, o: Select = {}): void {
-    const was = place.page;
-    const parts = key ? key.split('/') : [];
-    const at = parts.slice(0, -1);
-    const f = data.at(data.doc(), place.file, at);
-    if (!f || !data.isStop(f, parts[parts.length - 1] || '')) key = null;
-    const moved = !!key && !same(at, place.at);
-    if (moved) {
-      place.at = at;
-      place.state = null;
-      place.block = null;
-    }
-    place.sel = key;
-    place.card = !!key && !!o.card;
-    place.view = place.card ? o.view || place.view : 'card';
-    if (key) place.touch = null;
-    place.page = 'map';
-    render(true);
-    write(was !== 'map' || moved);
-    if (was !== 'map' || moved) settle(true);
-    else if (!o.still) inView();
+    apply(move({ type: 'select', key, ...o }));
   }
-
-  const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
 
   // dive shows the looprail at the end of at, the steps dived through from
   // the file the page starts from, or the root for at that names none:
@@ -164,35 +200,12 @@ namespace looprail.linemap.app {
   // history, from the top, at once. The focus goes to Back, or at the
   // root to the chip of the step it came out of. With block, it shows the
   // Setup page of the looprail dived into at that block, with the focus
-  // on the block's heading.
+  // on the block's heading. nav.ts decides it.
   export function dive(at: string[], block?: string): void {
-    const from = place.at;
-    place.at = data.at(data.doc(), place.file, at) ? at : [];
-    place.sel = null;
-    place.touch = null;
-    place.state = null;
-    place.card = false;
-    place.view = 'card';
-    place.block = null;
-    const f = shown();
-    if (block && f && data.blocks(f).includes(block)) {
-      place.page = 'setup';
-      place.block = block;
-    }
-    render(true);
-    write(true);
-    settle(true);
-    if (place.block) {
-      toBlock(true);
-      return;
-    }
-    const out = from.length > place.at.length && same(from.slice(0, place.at.length), place.at) ? looprail.linemap.marks.key(place.at, from[place.at.length]) : null;
-    const to =
-      document.querySelector<HTMLElement>('#lmap-trail .lmap-back') ||
-      (out ? [...document.querySelectorAll<HTMLElement>('#lmap-page-map .nest[data-nest]')].find((el) => el.dataset.nest === out) : null) ||
-      document.querySelector<HTMLElement>('#lmap-page-map .st.stop');
-    to?.focus({ preventScroll: true });
+    apply(move({ type: 'dive', at, block }));
   }
+
+  const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
 
   // setView shows the full card in view, Card or TOML: with a stop in the
   // spotlight, its full card opens in it; with none, the overview shows
@@ -228,12 +241,7 @@ namespace looprail.linemap.app {
   // place: the spotlight, the marks of a state key and the full card stay,
   // and the stop in the spotlight stays in view.
   export function setLayer(id: string): void {
-    if (!address.layers.includes(id)) return;
-    const on = !place.layers.includes(id);
-    place.layers = address.layers.filter((l) => (l === id ? on : place.layers.includes(l)));
-    render(true);
-    write(false);
-    inView();
+    apply(move({ type: 'layer', id }));
   }
 
   // setState shows the State page at the state key k.
@@ -247,19 +255,7 @@ namespace looprail.linemap.app {
   // Line map, as a new entry of the history. For null it clears the
   // marks, in place.
   export function setTouch(k: string | null): void {
-    const f = shown();
-    place.touch = k && f && data.isState(f, k) ? k : null;
-    if (place.touch) {
-      place.sel = null;
-      place.card = false;
-      place.view = 'card';
-    }
-    if (place.touch && place.page !== 'map') {
-      setPage('map');
-      return;
-    }
-    render(true);
-    write(false);
+    apply(move({ type: 'touch', key: k }));
   }
 
   // setBlock shows the block of the Setup page a table link names: of the

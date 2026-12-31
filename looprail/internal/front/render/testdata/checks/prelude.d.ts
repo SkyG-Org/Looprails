@@ -24,6 +24,7 @@ interface Window {
 
 // live-search.ts's.
 declare var fakeSearch: (records: readonly SearchRecord[], cap: number, params: URLSearchParams) => SearchAnswer;
+declare var searchVisited: number;
 
 // live-prelude.ts's.
 declare var liveDesign: () => LooprailDesignEvent;

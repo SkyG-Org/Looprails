@@ -36,10 +36,33 @@ interface SearchAnswer {
   };
 }
 
+// SearchIndex is what fakeSearch keeps of one array of records between
+// queries, so a run of many pages reads each record once rather than at
+// every page: seen, the records it indexed, in order, ids the place of
+// each id's first record, and hits, for each filter, the places of the
+// records that match it, oldest first, and how far it looked.
+interface SearchIndex {
+  seen: SearchRecord[];
+  ids: Map<string, number>;
+  hits: Map<string, { upto: number; at: number[] }>;
+}
+const searchIndexes = new WeakMap<readonly SearchRecord[], SearchIndex>();
+
+// searchVisited counts the records fakeSearch looked at, to index them or
+// to check what it answers, so a test can tell a page from a scan.
+globalThis.searchVisited = 0;
+
 // fakeSearch answers params from records, the run's records oldest first,
 // as the search contract says. It stops counting at cap, as the server
 // does at 10000. It lies on globalThis, as prelude.d.ts declares it, for
 // live-prelude.ts and web's driver.
+//
+// It indexes records as they are added to the array, and the records each
+// filter matches, and pages by place. It indexes again from nothing when
+// the array is shorter than it indexed, or when a record it answers with,
+// or the cursor's, is no longer the one it indexed or no longer matches.
+// A check that changes a record it never answered with so that it newly
+// matches gives the search a new array.
 globalThis.fakeSearch = (records: readonly SearchRecord[], cap: number, params: URLSearchParams): SearchAnswer => {
   const bad = (error: string): SearchAnswer => ({ status: 400, body: { error } });
   const get = (k: string): string => params.get(k) ?? '';
@@ -54,8 +77,6 @@ globalThis.fakeSearch = (records: readonly SearchRecord[], cap: number, params: 
   if (!(limit >= 1 && limit <= 1000)) return bad('limit is a number from 1 to 1000');
   const ways = ['before', 'after', 'around'].filter((k) => params.has(k));
   if (ways.length > 1) return bad('at most one of before, after and around');
-  const at = ways.length ? records.findIndex((r) => r.id === get(ways[0])) : -1;
-  if (ways.length && at < 0) return bad(`${ways[0]} is no record id`);
   const q = get('q').toLowerCase();
   const step = get('step');
   const src = params.has('source') ? list(get('source')) : () => true;
@@ -65,39 +86,84 @@ globalThis.fakeSearch = (records: readonly SearchRecord[], cap: number, params: 
   // checks@2[1]/probe, picks by the loop path.
   const within = (name: string | undefined): boolean =>
     !!name && (name === step || name.startsWith(`${step}/`) || name.startsWith(`${step}[`));
-  const hits = records
-    .map((r, i) => ({ r, i }))
-    .filter(
-      ({ r }) =>
-        (!q || r.text.toLowerCase().includes(q)) &&
-        src(r.source) &&
-        kind(r.kind) &&
-        (!step || within(r.step) || within(r.loop_path)) &&
-        (!params.has('item') || r.item === Number(get('item'))) &&
-        (!params.has('loop') || r.loop === Number(get('loop'))),
-    );
-  const older = hits.filter((h) => h.i < at).reverse();
-  const newer = hits.filter((h) => h.i > at);
-  let got: typeof hits;
-  if (ways[0] === 'before') got = older.slice(0, limit);
-  else if (ways[0] === 'after') got = newer.slice(0, limit);
-  else if (ways[0] === 'around') {
-    // The record and the older matches take the larger half, the newer
-    // matches the rest, and each side takes what the other leaves.
-    const upto = hits.filter((h) => h.i <= at).reverse();
-    let o = Math.min(upto.length, Math.ceil(limit / 2));
-    const n = Math.min(newer.length, limit - o);
-    o = Math.min(upto.length, limit - n);
-    got = upto.slice(0, o).concat(newer.slice(0, n));
-  } else got = hits.slice(-limit);
-  got.sort((a, b) => b.i - a.i);
-  const oldest = got.length ? got[got.length - 1].i : -1;
-  const newest = got.length ? got[0].i : -1;
-  const body: SearchAnswer['body'] = {
-    records: got.map((h) => h.r),
-    before: got.length && hits.some((h) => h.i < oldest) ? got[got.length - 1].r.id : '',
-    after: got.length && hits.some((h) => h.i > newest) ? got[0].r.id : '',
+  const matches = (r: SearchRecord): boolean =>
+    (!q || r.text.toLowerCase().includes(q)) &&
+    src(r.source) &&
+    kind(r.kind) &&
+    (!step || within(r.step) || within(r.loop_path)) &&
+    (!params.has('item') || r.item === Number(get('item'))) &&
+    (!params.has('loop') || r.loop === Number(get('loop')));
+  const filter = JSON.stringify(['q', 'step', 'source', 'kind', 'item', 'loop'].map((k) => params.get(k)));
+  // index brings the index of records up to date, from nothing when anew,
+  // and is the places of the records that match.
+  const index = (anew: boolean): { x: SearchIndex; hits: number[] } => {
+    let x = searchIndexes.get(records);
+    if (!x || anew || records.length < x.seen.length) {
+      x = { seen: [], ids: new Map(), hits: new Map() };
+      searchIndexes.set(records, x);
+    }
+    for (let i = x.seen.length; i < records.length; i++) {
+      globalThis.searchVisited++;
+      x.seen.push(records[i]);
+      if (!x.ids.has(records[i].id)) x.ids.set(records[i].id, i);
+    }
+    let h = x.hits.get(filter);
+    if (!h) {
+      h = { upto: 0, at: [] };
+      x.hits.set(filter, h);
+    }
+    for (; h.upto < records.length; h.upto++) {
+      globalThis.searchVisited++;
+      if (matches(records[h.upto])) h.at.push(h.upto);
+    }
+    return { x, hits: h.at };
   };
-  if (get('count') === '1') Object.assign(body, { count: Math.min(hits.length, cap), capped: hits.length > cap });
-  return { status: 200, body };
+  // first is the first place of hits past i, or at it with on.
+  const first = (hits: number[], i: number, on: boolean): number => {
+    let lo = 0;
+    let hi = hits.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (hits[mid] < i || (!on && hits[mid] === i)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const answer = (anew: boolean): SearchAnswer | null => {
+    const { x, hits } = index(anew);
+    const cursor = ways.length ? get(ways[0]) : '';
+    const at = ways.length ? (x.ids.get(cursor) ?? -1) : -1;
+    if (at >= 0 && (records[at] !== x.seen[at] || records[at].id !== cursor)) return null;
+    if (ways.length && at < 0) return bad(`${ways[0]} is no record id`);
+    // older ends at the first hit at or after at, newer starts at the
+    // first after it.
+    const older = first(hits, at, true);
+    const newer = first(hits, at, false);
+    let got: number[];
+    if (ways[0] === 'before') got = hits.slice(Math.max(0, older - limit), older);
+    else if (ways[0] === 'after') got = hits.slice(newer, newer + limit);
+    else if (ways[0] === 'around') {
+      // The record and the older matches take the larger half, the newer
+      // matches the rest, and each side takes what the other leaves.
+      let o = Math.min(newer, Math.ceil(limit / 2));
+      const n = Math.min(hits.length - newer, limit - o);
+      o = Math.min(newer, limit - n);
+      got = hits.slice(newer - o, newer + n);
+    } else got = hits.slice(-limit);
+    for (const i of got) {
+      globalThis.searchVisited++;
+      if (records[i] !== x.seen[i] || !matches(records[i])) return null;
+    }
+    got.reverse();
+    const oldest = got.length ? got[got.length - 1] : -1;
+    const newest = got.length ? got[0] : -1;
+    const body: SearchAnswer['body'] = {
+      records: got.map((i) => records[i]),
+      before: got.length && hits[0] < oldest ? records[oldest].id : '',
+      after: got.length && hits[hits.length - 1] > newest ? records[newest].id : '',
+    };
+    if (get('count') === '1') Object.assign(body, { count: Math.min(hits.length, cap), capped: hits.length > cap });
+    return { status: 200, body };
+  };
+  return answer(false) ?? answer(true) ?? bad('the records changed under the search');
 };

@@ -40,6 +40,10 @@
 //                         many changes a cut read lacks, and the changes.
 //   keep(c, page, window, size)
 //                         A page of records added to those kept.
+//   PAGE, PAGES, WINDOW, reading(c), took(c, r, page)
+//                         The read of a run's records, page by page: what
+//                         it asks for first, and what each page keeps and
+//                         asks for next.
 //   lines(nodes), find(tree, key), lineOf(all, node), chain(node)
 //                         The lines of the State view's list.
 //   plural(n, one, many), base(file), diff(before, after), spark(nums)
@@ -488,6 +492,76 @@ namespace looprail.stateModel {
       c.records.splice(0, c.records.length - window);
       c.cut = true;
     }
+  }
+
+  // PAGE is how many records one page of the search reads, and PAGES the
+  // most pages a first read reads back from the newest. WINDOW is the most
+  // records kept of one run.
+  export const PAGE = 1000;
+  export const PAGES = 50;
+  export const WINDOW = PAGE * PAGES;
+
+  // Ask is what the next page of a read asks the search for: the page
+  // before a record, the newest with no cursor, or the page after one.
+  export type Ask = { before?: string } | { after: string };
+
+  // Page is a page of the search's answer: its records, newest first, and
+  // the cursors to the older and to the newer records left, '' for none.
+  export interface Page {
+    records?: LooprailRecord[];
+    before?: string;
+    after?: string;
+  }
+
+  // Reading is a read of the records of one run under way: fresh while the
+  // window holds none, which reads back from the newest and keeps what it
+  // found only once it is done, pages newest first; else a read of the
+  // pages newer than asked, the newest kept when it asked, which keeps
+  // each as it comes.
+  export interface Reading {
+    fresh: boolean;
+    pages: LooprailRecord[][];
+    cut: boolean;
+    asked: string;
+  }
+
+  // reading starts a read of the records c lacks: at most PAGES pages back
+  // from the newest while c holds none, else each page newer than its
+  // newest.
+  export function reading(c: Window): { r: Reading; ask: Ask } {
+    if (!c.newest) return { r: { fresh: true, pages: [], cut: false, asked: '' }, ask: {} };
+    return { r: { fresh: false, pages: [], cut: false, asked: c.newest }, ask: { after: c.newest } };
+  }
+
+  // took takes page, the search's answer to what r asked last, into c, and
+  // is what r asks next, or null once it is done. A first read stops at
+  // PAGES pages, cut when older records are left, and then keeps its
+  // pages, oldest first. A read of newer pages keeps each page as it comes,
+  // so it never holds more than the window and a page. A page that answers
+  // a cursor older than the newest kept, as when another read kept pages
+  // meanwhile, is stale: it keeps nothing, and asks again after the newest.
+  export function took(c: Window, r: Reading, page: Page): Ask | null {
+    if (r.fresh) {
+      r.pages.push(page.records || []);
+      if (page.before && r.pages.length >= PAGES) r.cut = true;
+      if (page.before && !r.cut) return { before: page.before };
+      if (c.newest) {
+        r.fresh = false;
+        r.asked = c.newest;
+        return { after: c.newest };
+      }
+      c.cut = r.cut;
+      for (let p = r.pages.length - 1; p >= 0; p--) keep(c, r.pages[p], WINDOW, PAGE);
+      return null;
+    }
+    if (r.asked !== c.newest) {
+      r.asked = c.newest;
+      return { after: c.newest };
+    }
+    keep(c, page.records || [], WINDOW, PAGE);
+    if (!page.after) return null;
+    r.asked = c.newest;
+    return { after: page.after };
   }
 
   // ---- the State view's list ----
