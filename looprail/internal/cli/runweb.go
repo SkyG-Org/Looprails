@@ -86,6 +86,24 @@ type webHooks struct {
 	listen func(network, addr string) (net.Listener, error)
 }
 
+// noOpenUsage is what help says of --no-open, on each command with --web.
+const noOpenUsage = "with --web, start no browser, and once the page is up print its address on stdout as one line of JSON: url, the page's full address, and addr, the host:port it listens on"
+
+// webAddress is what --web --no-open prints on stdout once the page is up.
+type webAddress struct {
+	URL  string `json:"url" jsonschema:"The page's full address, with its token, ending in /."`
+	Addr string `json:"addr" jsonschema:"The host:port the server listens on."`
+}
+
+// pageOut is where --no-open prints the page's address: stdout with the
+// flag, and nil, which opens a browser, without it.
+func pageOut(noOpen bool, stdout io.Writer) io.Writer {
+	if noOpen {
+		return stdout
+	}
+	return nil
+}
+
 // webAddr is the address --addr names: a port alone, or :port, is on
 // 127.0.0.1, and any host must be a loopback one.
 func webAddr(addr string) (string, error) {
@@ -113,7 +131,7 @@ func webAddr(addr string) (string, error) {
 // answer and control to the runner as a reply. A signal is passed on to the runner; with a terminal on stdin
 // and stderr, a person is there, and Ctrl-C asks whether the run keeps
 // going instead.
-func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stderr io.Writer, h webHooks) int {
+func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stdout, stderr io.Writer, h webHooks) int {
 	if _, err := webAddr(opts.addr); err != nil {
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
@@ -175,7 +193,7 @@ func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stderr io.Wri
 	}
 	flag, command := webStatusFlag, followRunWeb
 	var resume string
-	code := serveOn(ctx, l, "follow the run and answer it", stderr, h, func(w *web.Web) int {
+	code := serveOn(ctx, l, "follow the run and answer it", pageOut(opts.noOpen, stdout), stderr, h, func(w *web.Web) int {
 		if err := w.Begin(page); err != nil {
 			fmt.Fprintf(stderr, "looprail: %v\n", err)
 			p.Signal(os.Interrupt)
@@ -340,14 +358,15 @@ func (t *typedLines) ask() (<-chan string, func()) {
 // page with the exit code follow returns. A page that offers to ask the
 // operator or have it reflect stays up while a page is open, or a question
 // or a reflection runs, and for a grace period after, until ctx ends. what
-// says what the page is for.
-func serveWeb(ctx context.Context, addr, what string, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
+// says what the page is for. With out set, as --no-open sets it, no browser
+// opens, and the page's address goes to out as JSON once the page is up.
+func serveWeb(ctx context.Context, addr, what string, out, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
 	l, err := listenWeb(addr, h)
 	if err != nil {
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
 	}
-	return serveOn(ctx, l, what, stderr, h, follow)
+	return serveOn(ctx, l, what, out, stderr, h, follow)
 }
 
 // listening is the page's listener, the token its pages live under and the
@@ -386,21 +405,28 @@ func listenWeb(addr string, h webHooks) (listening, error) {
 }
 
 // serveOn is serveWeb on a listener already open.
-func serveOn(ctx context.Context, l listening, what string, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
+func serveOn(ctx context.Context, l listening, what string, out, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
 	ln := l.ln
 	open := h.open
 	if open == nil {
 		open = browser.Open
 	}
+	addr := ln.Addr().String()
 	// opened is made once the page is up, and closed once the opener
 	// returns: $BROWSER may not return until the browser quits.
 	var opened chan struct{}
-	w := web.New(ln.Addr().String(), l.token, func(url string) {
-		opened = make(chan struct{})
+	w := web.New(addr, l.token, func(url string) {
 		fmt.Fprintf(stderr, "looprail: following the run at %s\n", url)
+		if out != nil {
+			printWebAddress(out, webAddress{URL: url, Addr: addr})
+		}
 		if h.serving != nil {
 			h.serving(url)
 		}
+		if out != nil {
+			return
+		}
+		opened = make(chan struct{})
 		go func(opened chan struct{}) {
 			defer close(opened)
 			if err := open(url); err != nil {
@@ -430,6 +456,13 @@ func serveOn(ctx context.Context, l listening, what string, stderr io.Writer, h 
 		}
 	}
 	return code
+}
+
+// printWebAddress writes a on one line of JSON, as --no-open prints it.
+func printWebAddress(out io.Writer, a webAddress) {
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	enc.Encode(a)
 }
 
 // printOutputs writes the run's outputs to stderr as the run ends, as the

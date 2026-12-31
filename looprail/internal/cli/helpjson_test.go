@@ -474,6 +474,13 @@ func TestHelpJSONNamesOneCommand(t *testing.T) {
 	if run.JSONOutput != nil || len(run.Arguments) != 2 {
 		t.Errorf("run: json_output %v, arguments %+v", run.JSONOutput, run.Arguments)
 	}
+	// run prints JSON only with --web --no-open: the page's address.
+	if out := run.WebOutput; out == nil || !slices.Equal(out.Required, []string{"url", "addr"}) {
+		t.Errorf("run: web_output %v", out)
+	}
+	if f := byName["--no-open"]; !slices.Equal(f.Requires, []string{"--web"}) || f.Value != "bool" {
+		t.Errorf("--no-open: %+v", f)
+	}
 }
 
 func TestHelpJSONUnknownCommand(t *testing.T) {

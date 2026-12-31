@@ -68,6 +68,10 @@ updated, gets the offer to update it before any step. --migrate updates unasked;
                                  start the run unless a step is left by hand
   \e[36m--no-notify\e[0m                    send no notification for this run, to the
                                  desktop or the notify command
+  \e[36m--no-open\e[0m                      with --web, start no browser, and once the page
+                                 is up print its address on stdout as one line
+                                 of JSON: url, the page's full address, and
+                                 addr, the host:port it listens on
   \e[36m--notify\e[0m \e[2mevents\e[0m                the notifications this run sends, to the
                                  desktop and the notify command: event keys and
                                  the groups needs-input, error and done,

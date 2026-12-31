@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/web"
@@ -23,8 +24,9 @@ import (
 // origin that may show the pages in a frame, as web.frame_ancestors says.
 // gen offers the Gen
 // view, as the flag features.gen says in this process, whichever process
-// runs the run.
-func statusWeb(ctx context.Context, dir, addr, first, frame string, gen bool, settings userconfig.Gen, errs *ui.Out, h webHooks) int {
+// runs the run. With out set, as --no-open sets it, no browser opens, and
+// the page's address goes to out as JSON once the page is up.
+func statusWeb(ctx context.Context, dir, addr string, out io.Writer, first, frame string, gen bool, settings userconfig.Gen, errs *ui.Out, h webHooks) int {
 	if _, err := webAddr(addr); err != nil {
 		errs.Error(err.Error())
 		return 2
@@ -35,7 +37,7 @@ func statusWeb(ctx context.Context, dir, addr, first, frame string, gen bool, se
 		return 2
 	}
 	command := followStatusWeb
-	return serveWeb(ctx, addr, "follow the run and answer it", errs.W, h, func(w *web.Web) int {
+	return serveWeb(ctx, addr, "follow the run and answer it", out, errs.W, h, func(w *web.Web) int {
 		w.SetAfterEnd(afterEnd)
 		follow, stop := context.WithCancel(ctx)
 		defer stop()
