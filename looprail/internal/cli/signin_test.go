@@ -11,13 +11,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/agent/acptest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/mcpserver"
+	"github.com/SkyG-Org/Looprail/looprail/internal/harnessauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/mcpauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/mcpauth/mcpauthtest"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/engine"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
 )
 
@@ -232,6 +235,45 @@ func TestMCPProjectGrantsBesideItsRunsFromAnotherDir(t *testing.T) {
 				t.Errorf("no grant in %s: %v", grants, err)
 			}
 		})
+	}
+}
+
+// The harness records of a run an mcp --project server started from
+// another folder land in the same auth folder as its grants, beside the
+// runs folder a relative LOOPRAIL_RUN_DIR names against the server's
+// working directory, where doctor and list given --project read them.
+func TestMCPProjectHarnessRecordsBesideItsRunsFromAnotherDir(t *testing.T) {
+	t.Parallel()
+	flags := []string{"-auth-methods", acptest.AuthDevice}
+	harness := acptest.Command(t, "TestFakeAgent", flags...)
+	env := homeEnviron(t, rundir.RunDirEnv+"=runs")
+	env.wd = t.TempDir()
+	project := t.TempDir()
+	writeFile(t, filepath.Join(catalog.LooprailsDir(project), "brief.md"), "Code.")
+	writeProjectLooprail(t, project, "loop.toml", fmt.Sprintf(`[metadata]
+spec_version = %q
+name = "loop"
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+agent = { name = "coder" }
+brief = "brief.md"
+`, spec.Version)+namedAgent("coder", agentVector(t, flags...), ""))
+	h := startMCPIn(t, env, project)
+	st := h.start(map[string]any{"file": ".agents/looprails/loop.toml"})
+	// The step's session checks its harness first, whatever its prompt
+	// then does.
+	waitfor.WaitFor(t, "the step to end", func() bool {
+		h.ok("get_looprail_status", map[string]any{"run_id": st.ID, "wait_seconds": 1}, &st)
+		return st.State == "passed" || len(st.Pending) > 0
+	})
+	records := env.harnessRecords(project)
+	if want := harnessauth.StoreIn(mcpauth.Dir(filepath.Join(env.wd, "runs"))).Dir; records.Dir != want {
+		t.Errorf("doctor's records folder %s, want %s", records.Dir, want)
+	}
+	if rec, err := records.Load(harnessauth.Key(harness)); err != nil || rec == nil {
+		t.Errorf("no record of the run's harness in %s: %+v, %v", records.Dir, rec, err)
 	}
 }
 
