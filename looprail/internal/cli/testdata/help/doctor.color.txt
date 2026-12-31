@@ -41,9 +41,11 @@ outdated or missing, with the fix. Never fails.
                                  its llm rows, the models a step could switch
                                  to, and nix
   \e[36m--project\e[0m \e[2mpath\e[0m                 the project whose install and looprails are
-                                 checked, and whose harness records, beside its
-                                 runs folder where login --project and its runs
-                                 keep them, are read and written \e[2m(default\e[0m \e[2m.)\e[0m
+                                 checked, in which the harnesses are started as
+                                 login --project starts them, and whose harness
+                                 records, beside its runs folder where login
+                                 --project and its runs keep them, are read and
+                                 written \e[2m(default\e[0m \e[2m.)\e[0m
   \e[36m--set\e[0m \e[2mstep|*|@agent\e[0m \e[2mkey=V,...\e[0m  set an agent step's idle_limit or env.NAME, or
                                  a named agent's model, provider, command, llm
                                  or config.OPTION, which the operator and every
