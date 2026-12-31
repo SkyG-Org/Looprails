@@ -468,10 +468,12 @@ func TestACancelledRunReadsCancelled(t *testing.T) {
 	}
 }
 
-// TestProjectFromAnotherDir runs each command that looks a run up by its id
-// from a folder other than the project, with --project naming it and no
-// shared runs folder: each finds the run in the project's own runs folder,
-// and a run it has not names that folder, not the working directory's.
+// TestProjectFromAnotherDir runs runs, runs status, runs status --web and
+// runs resume from a folder other than the project, with --project naming
+// it and no shared runs folder: each finds the run in the project's own runs
+// folder, and a run it has not names that folder, not the working
+// directory's. TestRunsCommandsReachARunUnderProjectFromAnotherDir does the
+// same for runs signal, ask, answer and reflect.
 func TestProjectFromAnotherDir(t *testing.T) {
 	project, elsewhere := t.TempDir(), t.TempDir()
 	t.Setenv(rundir.RunDirEnv, "")
@@ -489,23 +491,6 @@ func TestProjectFromAnotherDir(t *testing.T) {
 	code, out, errs = cli("runs", "status", "--json", "--project="+project, "x-abc")
 	if code != 0 || !strings.Contains(out, `"loop": "x"`) && !strings.Contains(out, `"loop":"x"`) {
 		t.Errorf("runs status --project: exit %d, %s%s", code, out, errs)
-	}
-	// Each fails, the run being no live run of a looprail with a file, on
-	// what only the run's folder holds: its folder, its steps or its
-	// project's looprail file.
-	looprail := filepath.Join(project, "x.toml")
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"answer", "--project", project, "x-abc", "retry"}, "the run in " + dir + " is not running"},
-		{[]string{"signal", "--project", project, "x-abc", "a"}, "only a wait step on until.signal takes a signal"},
-		{[]string{"ask", "--project", project, "x-abc", "why?"}, "loading the run's looprail: open " + looprail},
-		{[]string{"reflect", "--project", project, "x-abc"}, "loading the run's looprail: open " + looprail},
-	} {
-		if code, _, errs := cli(append([]string{"runs"}, c.args...)...); code != 1 || !strings.Contains(errs, c.want) {
-			t.Errorf("runs %s --project: exit %d, %s; want exit 1 and %q", c.args[0], code, errs, c.want)
-		}
 	}
 	writeDeadRun(t, filepath.Join(runs, "wf-web"))
 	statusWebNoOpen(t, "--project", project, "wf-web")
