@@ -91,6 +91,10 @@ type Page struct {
 	// Themes reads and saves the look the pages show, which their Theme
 	// dialog picks.
 	Themes Themes
+	// FrameAncestors is the one origin, as web.frame_ancestors names it,
+	// whose pages may show the Simple and the Expert page in a frame; ""
+	// lets none.
+	FrameAncestors string
 }
 
 // Web is the front end. Its zero value is not usable: make one with New.
@@ -225,6 +229,8 @@ type Web struct {
 	// changed, so each simple page draws it again.
 	expertFirst bool
 	updateURL   string
+	// frameAncestors is the origin Page.FrameAncestors names.
+	frameAncestors string
 	// gen offers the Gen view, as Page.Gen says, and genBatch is its
 	// batch window. active is closed, and made again, whenever a step
 	// writes a line, which only the Gen view draws as it goes.
@@ -279,6 +285,7 @@ func (w *Web) Begin(p Page) error {
 	w.mu.Lock()
 	w.page, w.kinds, w.given = page, p.Kinds, p.Given
 	w.expertFirst, w.updateURL, w.themes = p.ExpertFirst, p.UpdateURL, p.Themes
+	w.frameAncestors = p.FrameAncestors
 	w.gen, w.genBatch = p.Gen, cmp.Or(p.GenBatch, defaultGenBatch)
 	w.genQuiet, w.genRedraw = p.GenQuietOK, p.GenRedraw
 	w.refreshRun()

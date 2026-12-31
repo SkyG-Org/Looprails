@@ -20,11 +20,13 @@ import (
 // detaches, and the run goes on. The page draws the looprail from the
 // run's design event, so a looprail file changed or gone since the run
 // started changes nothing it shows. The page's address serves first, the
-// Simple or the Expert page, as web.first_page says. gen offers the Gen
+// Simple or the Expert page, as web.first_page says, and frame is the one
+// origin that may show the pages in a frame, as web.frame_ancestors says.
+// gen offers the Gen
 // view, as the flag features.gen says in this process, whichever process
 // runs the run. With out set, as --no-open sets it, no browser opens, and
 // the page's address goes to out as JSON once the page is up.
-func statusWeb(ctx context.Context, dir, addr string, out io.Writer, first string, gen bool, settings userconfig.Gen, errs *ui.Out, h webHooks) int {
+func statusWeb(ctx context.Context, dir, addr string, out io.Writer, first, frame string, gen bool, settings userconfig.Gen, errs *ui.Out, h webHooks) int {
 	if _, err := webAddr(addr); err != nil {
 		errs.Error(err.Error())
 		return 2
@@ -65,7 +67,7 @@ func statusWeb(ctx context.Context, dir, addr string, out io.Writer, first strin
 			}
 			w.Sync()
 		}
-		if err := w.Begin(web.Page{UpdateURL: updateURL(), ExpertFirst: first == userconfig.FirstPageExpert, Gen: gen, GenBatch: settings.Batch, GenQuietOK: settings.QuietOK, GenRedraw: settings.RedrawEvery, Themes: webThemes(processEnviron())}); err != nil {
+		if err := w.Begin(web.Page{UpdateURL: updateURL(), ExpertFirst: first == userconfig.FirstPageExpert, FrameAncestors: frame, Gen: gen, GenBatch: settings.Batch, GenQuietOK: settings.QuietOK, GenRedraw: settings.RedrawEvery, Themes: webThemes(processEnviron())}); err != nil {
 			errs.Error(err.Error())
 			return 2
 		}

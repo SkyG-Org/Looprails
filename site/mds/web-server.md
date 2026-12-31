@@ -90,6 +90,23 @@ allowed_hosts = "looprail.example.com,build-host.example.com:8443"
 - `--addr` still takes a loopback address only, and looprail still prints and opens the loopback address.
 - Anyone who can reach the proxy and has the address can answer and control the run, as a person at the machine can. Serve it to the people who may.
 
+## In a frame
+
+Both pages refuse to be shown in a frame of another page, with `X-Frame-Options: DENY` and `frame-ancestors 'none'` in their content policy. An app that shows a live run beside its own content, such as a desktop app's side pane or a dashboard, names its origin in [`web.frame_ancestors`](configuration.md#every-setting):
+
+```bash
+looprail config set web.frame_ancestors https://app.example.com
+```
+
+- Both pages then send `frame-ancestors https://app.example.com` and no `X-Frame-Options`, which cannot name an origin. A frame on a page of any other origin stays empty, and the page in it never runs.
+- The value is one origin: `http` or `https`, a host, and a port when it is not the scheme's default, with nothing after it, or `none`, the default. `config set` refuses a wildcard, a list, a path, a keyword such as `'self'` and any other text, with exit 2. `run --web` and `runs status --web` refuse a file that holds one, with exit 2. Unset or `none`, no page may show them in a frame.
+- The frame loads the page at an address the server answers on: its own, `http://127.0.0.1:<port>/<token>/` or the `--addr` it was served on, or that of a host `web.allowed_hosts` names, as [Through a reverse proxy](#through-a-reverse-proxy) says, such as `https://looprail.example.com/<token>/`.
+- Show the page with no `sandbox`, or with a sandbox that keeps `allow-scripts allow-same-origin`. The page in the frame keeps the origin of the address it loaded, so it follows `events` and `view`, posts to `reply` and `upload`, and keeps its local storage, as in a tab of its own. Its posts pass the rule every post follows, so the setting changes nothing else.
+- The app's page may be `http` or `https`: an `https` page may show the `http` page of this machine in a frame. A page whose address is not on this machine or its local network, such as an app's page on a public site, reaches the frame only if the person lets that site reach their local network, which Chromium asks for, and otherwise gets an empty frame.
+- Through a proxy, the frame's posts come from the proxy's host, over `http` or `https`, which the server takes from a host `web.allowed_hosts` names. A proxy on a host it does not name gets status 421 on every route.
+- A sandbox of `allow-scripts` alone gives the frame an opaque origin. The Simple page shows the run as it stood when it loaded, and the Expert page, drawn from `events`, shows none of it: `events` and `view` are refused by the browser for want of CORS headers, `reply` and `upload` fail their preflight, status 405, and its local storage is refused. The server never takes a post whose `Origin` is `null`, which a sandboxed frame on any site sends.
+- What it gives up: a page of that origin can lay its own content over the run's page and lead a person to click there, so name only an origin you trust. The page still answers only at the addresses it answers on, with its token.
+
 ## Before the file loads
 
 A `run --web` on a looprail of an older spec major, or one that runs such a looprail, opens the page before the file loads, so it can show the offer to [update the files](running.md#updating-an-older-file). With `--migrate` it opens before the file loads only when the update starts the run: a step left by hand keeps the page closed, nothing is written, and the command ends exit 2, naming each place, as `run --migrate` does. A file that is wrong in any other way fails as before, with no page.

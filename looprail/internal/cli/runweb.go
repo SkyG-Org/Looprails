@@ -35,6 +35,13 @@ func webFirstPage(env environ) (string, error) {
 	return userconfig.FirstPage(home, env.get)
 }
 
+// webFrameAncestors is the one origin web.frame_ancestors says may show
+// the pages in a frame, or "" for none.
+func webFrameAncestors(env environ) (string, error) {
+	home, _ := env.home()
+	return userconfig.FrameAncestors(home)
+}
+
 // webHosts are the hosts web.allowed_hosts names, with
 // LOOPRAIL_WEB_ALLOWED_HOSTS over it, which the page also answers on behind
 // a reverse proxy.
@@ -134,6 +141,11 @@ func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stdout, stder
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
 	}
+	frame, err := webFrameAncestors(processEnviron())
+	if err != nil {
+		fmt.Fprintf(stderr, "looprail: %v\n", err)
+		return 2
+	}
 	if opts.loaded == nil {
 		data, src, err := runner.ReadLooprail(opts.path, stdin)
 		opts.loaded = &runner.Loaded{Data: data, Src: src, Err: err}
@@ -149,6 +161,7 @@ func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stdout, stder
 		page, pageErr = flagPage(opts), nil
 	}
 	page.UpdateURL, page.ExpertFirst, page.Themes = updateURL(), first == userconfig.FirstPageExpert, webThemes(processEnviron())
+	page.FrameAncestors = frame
 	page.Gen, page.GenBatch = opts.gen, opts.genSettings.Batch
 	page.GenQuietOK, page.GenRedraw = opts.genSettings.QuietOK, opts.genSettings.RedrawEvery
 	if pageErr != nil {
