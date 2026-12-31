@@ -45,6 +45,7 @@ func startRunner(opts runOptions, stdin io.Reader, stderr io.Writer) (*runner.Pr
 // With a terminal on stdin and stderr, a person is there: Ctrl-C asks
 // whether the run keeps going instead.
 func runStd(ctx context.Context, opts runOptions, stdin io.Reader, stdout, stderr io.Writer) int {
+	stderr = syncStderr(stderr)
 	opts.offer = opts.offerMigrate && opts.migrates()
 	p, err := startRunner(opts, stdin, stderr)
 	if err != nil {

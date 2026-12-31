@@ -65,7 +65,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
@@ -111,6 +113,33 @@ func run(ctx context.Context, env environ, args []string, stdin io.Reader, stdou
 	return recorded(args, func(ev *telemetry.CommandEvent) int {
 		return dispatch(ctx, env, args, stdin, stdout, stderr, ev)
 	})
+}
+
+// syncWriter serialises writes to w when w is not an *os.File, so
+// concurrent writers inside a command (such as os/exec copying a runner's
+// stderr alongside status lines) do not race on a caller's io.Writer.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+func syncStderr(w io.Writer) io.Writer {
+	if w == nil {
+		return nil
+	}
+	if _, ok := w.(*os.File); ok {
+		return w
+	}
+	if _, ok := w.(*syncWriter); ok {
+		return w
+	}
+	return &syncWriter{w: w}
 }
 
 // recorded runs cmd, which names its command and fills in its page in ev.

@@ -132,6 +132,7 @@ func webAddr(addr string) (string, error) {
 // and stderr, a person is there, and Ctrl-C asks whether the run keeps
 // going instead.
 func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stdout, stderr io.Writer, h webHooks) int {
+	stderr = syncStderr(stderr)
 	if _, err := webAddr(opts.addr); err != nil {
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
@@ -406,6 +407,7 @@ func listenWeb(addr string, h webHooks) (listening, error) {
 
 // serveOn is serveWeb on a listener already open.
 func serveOn(ctx context.Context, l listening, what string, out, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
+	stderr = syncStderr(stderr)
 	ln := l.ln
 	open := h.open
 	if open == nil {
