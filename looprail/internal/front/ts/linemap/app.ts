@@ -205,8 +205,6 @@ namespace looprail.linemap.app {
     apply(move({ type: 'dive', at, block }));
   }
 
-  const same = (a: string[], b: string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
-
   // setView shows the full card in view, Card or TOML: with a stop in the
   // spotlight, its full card opens in it; with none, the overview shows
   // in it. The address keeps the view either way.
@@ -265,7 +263,7 @@ namespace looprail.linemap.app {
   export function setBlock(block: string, at: string[] = place.at): void {
     const f = data.at(data.doc(), place.file, at);
     if (!f || !data.blocks(f).includes(block)) return;
-    const moved = !same(at, place.at);
+    const moved = !address.same(at, place.at);
     if (moved) {
       place.at = at;
       place.sel = null;

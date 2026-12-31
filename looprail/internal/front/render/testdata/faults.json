@@ -1,0 +1,387 @@
+[
+  {
+    "id": "nav-end-clamp",
+    "group": "map",
+    "says": "End goes one past the last stop (endpoint clamping)",
+    "file": "ts/linemap/nav.ts",
+    "find": "Math.min(order.length - 1, i + k)",
+    "replace": "Math.min(order.length, i + k)",
+    "tests": [
+      "linemap/nav.test.ts"
+    ],
+    "new": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineModels$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineComponents$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestTheKeyboardWalksTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "nav-escape-card",
+    "group": "map",
+    "says": "Escape ends the spotlight before it closes the full card (Escape priority)",
+    "file": "ts/linemap/nav.ts",
+    "find": "if (place.sel && place.card) {",
+    "replace": "if (place.sel && place.card && !place.sel) {",
+    "tests": [
+      "linemap/nav.test.ts"
+    ],
+    "new": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineModels$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineComponents$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestTheKeyboardWalksTheLine$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestEachRowIsDrawn$"
+      }
+    ]
+  },
+  {
+    "id": "nav-escape-dialog",
+    "group": "map",
+    "says": "Escape acts while a dialog is open",
+    "file": "ts/linemap/nav.ts",
+    "find": "if (a.dialog || place.page",
+    "replace": "if (place.page",
+    "tests": [
+      "linemap/nav.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineComponents$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestTheKeyboardWalksTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "nav-nested-key",
+    "group": "map",
+    "says": "A key's stop drops the steps dived through (nested address)",
+    "file": "ts/linemap/nav.ts",
+    "find": "const to = keyOf(place.at, walk(order, i, k));",
+    "replace": "const to = keyOf([], walk(order, i, k));",
+    "tests": [
+      "linemap/nav.test.ts"
+    ],
+    "new": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineModels$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineComponents$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestTheKeyboardWalksTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "nav-modifier",
+    "group": "map",
+    "says": "An arrow key with Shift still moves (shortcut suppression)",
+    "file": "ts/linemap/nav.ts",
+    "find": "|| a.shift)",
+    "replace": ")",
+    "tests": [
+      "linemap/nav.test.ts"
+    ],
+    "new": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineModels$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineComponents$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestTheKeyboardWalksTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "nav-back-focus",
+    "group": "map",
+    "says": "A dive puts the focus on the first stop, not Back",
+    "file": "ts/linemap/nav.ts",
+    "find": "at.length ? { to: 'back' } : out",
+    "replace": "at.length ? { to: 'first' } : out",
+    "tests": [
+      "linemap/nav.test.ts"
+    ],
+    "new": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineModels$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestLineComponents$"
+      },
+      {
+        "package": "./internal/front/linemap/",
+        "run": "^TestTheKeyboardWalksTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "control-wrong-action",
+    "group": "controls",
+    "says": "Pause posts resume (wrong action)",
+    "file": "ts/expert/shell/live-control-model.ts",
+    "find": "a.paused ? 'resume' : 'pause'",
+    "replace": "a.paused ? 'pause' : 'resume'",
+    "tests": [
+      "expert/shell/live-control-model.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "control-busy-guard",
+    "group": "controls",
+    "says": "Stop… opens the modal while a kill is sent (missing busy guard)",
+    "file": "ts/expert/shell/live-control-model.ts",
+    "find": "if (s.sending || s.asking)",
+    "replace": "if (s.asking)",
+    "tests": [
+      "expert/shell/live-control-model.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "control-second-kill",
+    "group": "controls",
+    "says": "Stop the run posts kill again, or with no modal open",
+    "file": "ts/expert/shell/live-control-model.ts",
+    "find": "if (!s.asking || s.sending)",
+    "replace": "if (s.asking && !s.asking)",
+    "tests": [
+      "expert/shell/live-control-model.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "control-stale-reply",
+    "group": "controls",
+    "says": "A reply to no action, or to another action, is taken",
+    "file": "ts/expert/shell/live-control-model.ts",
+    "find": "if (!s.sending || a.action !== s.sending)",
+    "replace": "if (s.sending === '-')",
+    "tests": [
+      "expert/shell/live-control-model.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "history-doubled-cap",
+    "group": "history",
+    "says": "The window doubled to 100,000 (doubled eviction cap)",
+    "file": "ts/expert/state/live-state-model.ts",
+    "find": "WINDOW = ",
+    "replace": "WINDOW = 2 * ",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  },
+  {
+    "id": "history-wrong-cursor",
+    "group": "history",
+    "says": "A later read asks after the oldest kept, not the newest (wrong cursor)",
+    "file": "ts/expert/state/live-state-model.ts",
+    "find": "ask: { after: c.newest } };",
+    "replace": "ask: { after: c.records[0].id } };",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  },
+  {
+    "id": "history-stale-page",
+    "group": "history",
+    "says": "A page that answers an older cursor is kept (stale reply)",
+    "file": "ts/expert/state/live-state-model.ts",
+    "find": "if (r.asked !== c.newest) {",
+    "replace": "if (r.asked !== c.newest && !r.asked) {",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  },
+  {
+    "id": "history-stale-first-read",
+    "group": "history",
+    "says": "A first read that finds the window filled meanwhile keeps its pages (stale reply)",
+    "file": "ts/expert/state/live-state-model.ts",
+    "find": "if (c.newest) {",
+    "replace": "if (c.newest && !c.newest) {",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  },
+  {
+    "id": "history-tied-changes",
+    "group": "history",
+    "says": "Changes that share a tick count once (tied changes)",
+    "file": "ts/expert/state/live-state-model.ts",
+    "find": "while (i + 1 < mine.length && time(mine[i + 1].at) === tick)",
+    "replace": "while (i + 1 < 0 && tick)",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  },
+  {
+    "id": "search-around-split",
+    "group": "history",
+    "says": "The fake's around gives the newer side the larger half",
+    "file": "render/testdata/checks/live-search.ts",
+    "find": "Math.ceil(limit / 2)",
+    "replace": "Math.floor(limit / 2)",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/web/",
+        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$"
+      }
+    ]
+  },
+  {
+    "id": "search-before-cursor",
+    "group": "history",
+    "says": "The fake's before cursor names the newest of the page",
+    "file": "render/testdata/checks/live-search.ts",
+    "find": "hits[0] < oldest ? records[oldest].id",
+    "replace": "hits[0] < oldest ? records[newest].id",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/web/",
+        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  },
+  {
+    "id": "search-stale-index",
+    "group": "history",
+    "says": "The fake keeps its index when a record is put in another's place (invalidation)",
+    "file": "render/testdata/checks/live-search.ts",
+    "find": "same = records[i] === x.seen[i];",
+    "replace": "same = !!x.seen[i];",
+    "tests": [
+      "expert/state/live-state-paging.test.ts"
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/web/",
+        "run": "^TestTheLivePreludeSearchesAsTheServerDoes$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateViewTruncatedHistory$"
+      }
+    ]
+  }
+]

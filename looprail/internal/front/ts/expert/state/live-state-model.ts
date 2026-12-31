@@ -537,9 +537,20 @@ namespace looprail.stateModel {
   // is what r asks next, or null once it is done. A first read stops at
   // PAGES pages, cut when older records are left, and then keeps its
   // pages, oldest first. A read of newer pages keeps each page as it comes,
-  // so it never holds more than the window and a page. A page that answers
-  // a cursor older than the newest kept, as when another read kept pages
-  // meanwhile, is stale: it keeps nothing, and asks again after the newest.
+  // so it never holds more than the window and a page.
+  //
+  // Two reads of one window at once would keep the same records twice, so
+  // a read that finds the window moved since it asked is stale. The read
+  // live-state.ts's read before this model had kept such pages; here
+  // neither case keeps any, and both ask again after the newest kept:
+  //
+  //   - A first read that ends to find the window holds records forgets
+  //     the pages it found, and leaves c.cut as the read that filled the
+  //     window set it, which is what those records are cut by.
+  //   - A page after a cursor older than the newest kept keeps nothing.
+  //
+  // live-state.ts's caught lets one read of a run go at a time, so the page
+  // never reaches either: only live-state-paging.test.ts does.
   export function took(c: Window, r: Reading, page: Page): Ask | null {
     if (r.fresh) {
       r.pages.push(page.records || []);

@@ -270,7 +270,8 @@
     record('', 'merge', 'set', 'merged', 13);
     record('', 'merge', 'set', 'merged', 14);
     const tick = records[records.length - 2].at;
-    records[records.length - 1].at = tick;
+    // The search freezes what it indexed: a change is a copy in its place.
+    records[records.length - 1] = { ...records[records.length - 1], at: tick };
     await send({ type: 'state', state: view(14, { step: 'merge', loop: 1, op: 'set', at: tick }) });
     m = await S.history('', 'merged');
     check(

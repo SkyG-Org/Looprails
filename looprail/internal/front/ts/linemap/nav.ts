@@ -80,7 +80,7 @@ namespace looprail.linemap.nav {
     ['End', Infinity],
   ]);
 
-  const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
+  const same = looprail.linemap.address.same;
   const keyOf = (at: readonly string[], id: string): string => [...at, id].join('/');
 
   // move is the Move to p, which draws.

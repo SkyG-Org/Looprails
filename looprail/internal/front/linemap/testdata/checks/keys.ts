@@ -3,7 +3,8 @@
 // TestTheWalkHoldsStillUnderReducedMotion run it in Chromium on the files
 // of their walks, in the one load that runs the checks of any.ts first,
 // which sees the page's errors and runs these as its window.afterAny. The
-// arrow keys walk the line, Home and End go to the termini; pressing a
+// arrow keys walk the line, Home and End go to the termini, and a key
+// with a modifier is left to the browser; pressing a
 // stop picks it and pressing it again ends the pick; a pick moves with the
 // focus; Escape ends it and leaves the focus on its stop, but does nothing
 // while the Theme dialog is open. Another stop, the strip's ← and → move
@@ -66,6 +67,15 @@
     want('the focus two back', focused(), order[order.length - 3] || 'inputs');
     await press('Home');
     want('the focus after Home', focused(), 'inputs');
+    // An arrow key with a modifier is a shortcut's or the browser's: the
+    // walk leaves it, and the focus stays.
+    for (const mod of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey'] as const) {
+      const e = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true, [mod]: true });
+      active()?.dispatchEvent(e);
+      await tick();
+      want('the focus after ' + mod + ' and ArrowRight', focused(), 'inputs');
+      want(mod + ' and ArrowRight left to the browser', !e.defaultPrevented, true);
+    }
     await press('ArrowLeft');
     want('the focus before the start', focused(), 'inputs');
     await press('End');

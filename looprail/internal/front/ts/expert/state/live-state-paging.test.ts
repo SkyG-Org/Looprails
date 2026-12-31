@@ -10,7 +10,7 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { load } from '../../load.ts';
+import { load, withFault } from '../../load.ts';
 
 const M = load('expert/state/live-state-model').stateModel;
 type Window = looprail.stateModel.Window;
@@ -34,8 +34,8 @@ type Search = (records: readonly Found[], cap: number, params: URLSearchParams) 
 // The fake lies on globalThis once its script ran; the path is worked out,
 // so the type check of the tests does not take the script in.
 const here = path.dirname(fileURLToPath(import.meta.url));
-await import(path.join(here, '..', '..', '..', 'render', 'testdata', 'checks', ['live-search', 'ts'].join('.')));
-const fake = globalThis as unknown as { fakeSearch: Search; searchVisited: number };
+await import(withFault(path.join(here, '..', '..', '..', 'render', 'testdata', 'checks', ['live-search', 'ts'].join('.'))));
+const fake = globalThis as unknown as { fakeSearch: Search; searchVisited: number; searchCompared: number };
 const search = (records: readonly Found[], query: string): Answer => fake.fakeSearch(records, 10000, new URLSearchParams(query));
 const ids = (a: Answer): string[] => (a.body.records ?? []).map((r) => r.id);
 
@@ -98,34 +98,56 @@ test('the search filters before it pages, counts what matches, and refuses a cur
   for (const way of ['before', 'after', 'around']) assert.deepEqual(search(r, way + '=s99'), { status: 400, body: { error: way + ' is no record id' } }, way);
 });
 
-test('records that share a tick keep their order, a repeated id is the first, and a change to the records is searched anew', () => {
+test('records that share a tick keep their order, and a repeated id is the first', () => {
   const r = run(1, 6);
   r[3].at = r[4].at = r[2].at;
   assert.deepEqual(ids(search(r, 'around=s4&limit=3')), ['s5', 's4', 's3']);
   assert.deepEqual(ids(search(r, 'after=s3&limit=2')), ['s5', 's4']);
-  // A record added is found, by the same filter as before.
-  r.push(record(7));
-  assert.deepEqual(ids(search(r, 'limit=2')), ['s7', 's6']);
-  // A record it answered with, changed so it no longer matches, is gone.
-  assert.deepEqual(ids(search(r, 'kind=state&limit=2')), ['s7', 's6']);
-  r[6].kind = 'step';
-  assert.deepEqual(ids(search(r, 'kind=state&limit=2')), ['s6', 's5']);
-  // A record in place of another, and a shorter array.
-  r[5] = { ...record(6), id: 'x6' };
-  assert.deepEqual(ids(search(r, 'kind=state&before=s5&limit=1')), ['s4']);
-  assert.deepEqual(ids(search(r, 'kind=state&limit=2')), ['x6', 's5']);
-  r.length = 3;
-  assert.deepEqual(ids(search(r, 'kind=state&limit=5')), ['s3', 's2', 's1']);
-  assert.equal(search(r, 'after=x6').status, 400);
   const twice = [record(1), record(2), { ...record(3), id: 's1' }, record(4)];
   assert.deepEqual(ids(search(twice, 'after=s1&limit=5')), ['s4', 's1', 's2']);
 });
 
+test('a change to the records is searched anew, wherever it is, and a record the search indexed cannot change in place', () => {
+  // s3 is a step record, which kind=state leaves out.
+  const r = run(1, 6);
+  r[2] = { ...r[2], kind: 'step' };
+  assert.deepEqual(ids(search(r, 'kind=state&limit=10')), ['s6', 's5', 's4', 's2', 's1']);
+  // A record added is found, by the same filter as before.
+  r.push(record(7));
+  assert.deepEqual(ids(search(r, 'kind=state&limit=2')), ['s7', 's6']);
+  // What the search indexed is frozen: a change in place fails at once.
+  assert.throws(() => {
+    r[2].kind = 'state';
+  }, TypeError);
+  // A changed copy in the place of a record it never answered with, which
+  // now matches, is found, before and after its place too.
+  r[2] = { ...r[2], kind: 'state' };
+  assert.deepEqual(ids(search(r, 'kind=state&limit=10')), ['s7', 's6', 's5', 's4', 's3', 's2', 's1']);
+  assert.deepEqual(ids(search(r, 'kind=state&before=s4&limit=1')), ['s3']);
+  assert.deepEqual(ids(search(r, 'kind=state&after=s2&limit=1')), ['s3']);
+  // One that no longer matches is gone, and its id with it.
+  r[5] = { ...record(6), id: 'x6', kind: 'step' };
+  assert.deepEqual(ids(search(r, 'kind=state&limit=2')), ['s7', 's5']);
+  assert.equal(search(r, 'after=s6').status, 400);
+  assert.deepEqual(ids(search(r, 'after=x6')), ['s7']);
+  // A splice moves the places.
+  r.splice(1, 2);
+  assert.deepEqual(ids(search(r, 'kind=state&limit=10')), ['s7', 's5', 's4', 's1']);
+  // A shorter array, grown back to the length the search indexed.
+  r.length = 2;
+  r.push(record(10), record(11), record(12));
+  assert.equal(r.length, 5);
+  assert.deepEqual(ids(search(r, 'kind=state&limit=10')), ['s12', 's11', 's10', 's4', 's1']);
+  assert.equal(search(r, 'around=s7').status, 400);
+});
+
 // Read is a read of the run's records driven to its end: the pages it
-// asked for, the records the search looked at, and the reply it ended on.
+// asked for, the records the search read and the places it compared with
+// those it indexed, and the reply it ended on.
 interface Read {
   asks: string[];
   visited: number;
+  compared: number;
   ms: { search: number; took: number };
   status: number;
 }
@@ -133,7 +155,7 @@ interface Read {
 // read reads the records the window c lacks of the run key, as
 // live-state.ts's read does, from records, answered by the fake search.
 function read(c: Window, records: readonly Found[], key = ''): Read {
-  const out: Read = { asks: [], visited: fake.searchVisited, ms: { search: 0, took: 0 }, status: 200 };
+  const out: Read = { asks: [], visited: fake.searchVisited, compared: fake.searchCompared, ms: { search: 0, took: 0 }, status: 200 };
   let { r, ask } = M.reading(c);
   for (let next: looprail.stateModel.Ask | null = ask; next; ) {
     const q = new URLSearchParams({ kind: 'state', limit: String(M.PAGE), ...(key ? { step: key.replace(/\/$/, '') } : {}), ...next });
@@ -150,6 +172,7 @@ function read(c: Window, records: readonly Found[], key = ''): Read {
     out.ms.took += performance.now() - t;
   }
   out.visited = fake.searchVisited - out.visited;
+  out.compared = fake.searchCompared - out.compared;
   return out;
 }
 
@@ -168,16 +191,18 @@ test('a first read reads PAGES pages back from the newest and is cut, and the ne
   assert.equal(c.records.length, 50000);
   assert.equal(c.records[0].id, 's5');
   assert.equal(c.newest, 's50004');
-  // Each record is indexed once for its ids, once for the filter, and
-  // checked once as it is answered: no page scans the array.
-  assert.ok(first.visited <= 3 * records.length, 'the first read looked at ' + first.visited + ' records');
-  t.diagnostic(`50,004 records: 50 pages back, ${first.visited} records visited, search ${first.ms.search.toFixed(1)} ms, took ${first.ms.took.toFixed(1)} ms`);
+  // Each record is read once for its id and once for the filter: no page
+  // filters the array again. Each page only compares each place with the
+  // record indexed there, to see that none changed.
+  assert.equal(first.visited, 2 * records.length, 'the first read read ' + first.visited + ' records');
+  assert.equal(first.compared, 49 * records.length, 'the first read compared ' + first.compared + ' places');
+  t.diagnostic(`50,004 records: 50 pages back, ${first.visited} records read, ${first.compared} places compared, search ${first.ms.search.toFixed(1)} ms, took ${first.ms.took.toFixed(1)} ms`);
 
   // Nothing newer: one page after the newest, which keeps nothing.
   const none = read(c, records);
   assert.deepEqual(none.asks, ['kind=state&limit=1000&after=s50004']);
   assert.equal(c.records.length, 50000);
-  assert.ok(none.visited <= 1, 'an empty read looked at ' + none.visited);
+  assert.equal(none.visited, 0, 'an empty read read ' + none.visited);
 
   // 50,000 more: 50 pages after, each kept as it comes, the window held
   // at 50,000 by forgetting the oldest every two pages.
@@ -190,8 +215,8 @@ test('a first read reads PAGES pages back from the newest and is cut, and the ne
   assert.equal(c.records[0].id, 's50005');
   assert.equal(c.newest, 's100004');
   assert.equal(c.cut, true);
-  assert.ok(later.visited <= 3 * 50000 + 50, 'the later read looked at ' + later.visited + ' records');
-  t.diagnostic(`100,004 records: 50 pages after, ${later.visited} records visited, search ${later.ms.search.toFixed(1)} ms, took ${later.ms.took.toFixed(1)} ms`);
+  assert.equal(later.visited, 2 * 50000, 'the later read read ' + later.visited + ' records');
+  t.diagnostic(`100,004 records: 50 pages after, ${later.visited} records read, ${later.compared} places compared, search ${later.ms.search.toFixed(1)} ms, took ${later.ms.took.toFixed(1)} ms`);
 
   // A first read at 100,004 records reads the newest 50 pages alone.
   const anew = empty();
@@ -199,7 +224,7 @@ test('a first read reads PAGES pages back from the newest and is cut, and the ne
   assert.equal(whole.asks.length, 50);
   assert.equal(anew.records[0].id, 's50005');
   assert.equal(anew.records.length, 50000);
-  t.diagnostic(`100,004 records, first read: ${whole.visited} records visited, search ${whole.ms.search.toFixed(1)} ms, took ${whole.ms.took.toFixed(1)} ms`);
+  t.diagnostic(`100,004 records, first read: ${whole.visited} records read, ${whole.compared} places compared, search ${whole.ms.search.toFixed(1)} ms, took ${whole.ms.took.toFixed(1)} ms`);
 
   // Ingestion and eviction apart: a page kept under the window, and one
   // that passes it by a page, at the full window.
@@ -249,8 +274,19 @@ test('a stale page keeps nothing and asks again after the newest kept, and a fir
   const fresh = empty();
   const first = M.reading(fresh);
   assert.deepEqual({ ...first.ask }, {});
+  // Another read filled the window, not cut, while this one found a page
+  // that has older records past PAGES: it keeps none of its pages, and the
+  // window is not cut by them.
   M.keep(fresh, [record(2), record(1)], M.WINDOW, M.PAGE);
-  assert.deepEqual({ ...M.took(fresh, first.r, { records: [record(2), record(1)], before: '' }) }, { after: 's2' });
+  for (let p = 1; p < M.PAGES; p++) assert.ok(M.took(fresh, first.r, { records: [record(2)], before: 's2' }));
+  assert.deepEqual({ ...M.took(fresh, first.r, { records: [record(2), record(1)], before: 's1' }) }, { after: 's2' });
+  assert.equal(first.r.cut, true);
+  assert.equal(fresh.cut, false);
+  assert.deepEqual(
+    fresh.records.map((x) => x.id),
+    ['s1', 's2'],
+  );
+  assert.equal(M.took(fresh, first.r, { records: [], after: '' }), null);
   assert.equal(fresh.records.length, 2);
 });
 
