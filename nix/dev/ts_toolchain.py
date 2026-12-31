@@ -20,11 +20,13 @@ builds in a module of its own there.
         Writes OUT/bench-PROFILE-<time>.json. --rounds-only leaves out the
         slice and the faults.
 
-    ts_toolchain.py sample PROFILE CACHE CANDIDATE OUT
+    ts_toolchain.py sample PROFILE CACHE CANDIDATE OUT [--whole]
         Runs web_baseline.py's sample of `looprail-dev check web` with a
         stand-in for tsc first on PATH: every call is recorded, and with a
         CANDIDATE other than tsc each call that emits JavaScript has tsc
-        check and declare only and the candidate write the scripts.
+        check and declare only and the candidate write the scripts. A
+        transpiler's sample stops when the check runs a failed check once
+        more, so it holds the first attempt alone, unless --whole.
 
     ts_toolchain.py summary OUT
         Prints the distributions of every OUT/bench-*.json, each profile's
@@ -46,6 +48,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -496,19 +499,62 @@ def consolidated_once(real: str, project: Path, out: Path) -> dict[str, Any]:
     return r
 
 
-def sample(profile: str, cache: str, candidate: str, out: Path) -> int:
+RETRY = "failed; running it once more"
+
+
+def first_attempt(args: list[str]) -> int:
+    """Stands in for looprail-dev: runs the real one and, when the check
+    says it runs a failed check once more, ends it and every process it
+    started, so the sample holds the first attempt alone."""
+    shims = os.environ["TS_TOOLCHAIN_BIN"]
+    path = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep) if p != shims)
+    real = shutil.which("looprail-dev", path=path) or "looprail-dev"
+    child = subprocess.Popen(
+        [real, *args], stderr=subprocess.PIPE, start_new_session=True, env=os.environ
+    )
+    assert child.stderr is not None
+    cut = False
+    for raw in child.stderr:
+        sys.stderr.buffer.write(raw)
+        sys.stderr.flush()
+        if RETRY.encode() in raw:
+            cut = True
+            os.killpg(child.pid, signal.SIGTERM)
+            break
+    try:
+        code = child.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        code = child.wait()
+    out = Path(os.environ["TS_TOOLCHAIN_OUT"]) / "first-attempt.json"
+    out.write_text(json.dumps({"cut": cut, "at": time.time(), "exit": code}))
+    return 1 if cut else code
+
+
+def sample(profile: str, cache: str, candidate: str, out: Path, whole: bool = False) -> int:
+    """A sample of the check with candidate. A transpiler's is cut at its
+    first attempt, unless whole: each fails, and the retry would double it."""
     dest = out / "samples" / candidate
     dest.mkdir(parents=True, exist_ok=True)
     shim = out / "bin" / "tsc"
     shim.parent.mkdir(parents=True, exist_ok=True)
     shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{HERE}" tsc "$@"\n')
     shim.chmod(0o755)
+    wrapper = shim.parent / "looprail-dev"
+    wrapper.unlink(missing_ok=True)
+    if candidate not in ("tsc", "tsc-b") and not whole:
+        wrapper.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" -I -S "{HERE}" first-attempt "$@"\n'
+        )
+        wrapper.chmod(0o755)
     calls = dest / "tsc.jsonl"
     calls.unlink(missing_ok=True)
+    (dest / "first-attempt.json").unlink(missing_ok=True)
     os.environ.update(
         TS_TOOLCHAIN_TSC=shutil.which("tsc") or "tsc",
         TS_TOOLCHAIN_OUT=str(dest),
         TS_TOOLCHAIN_CANDIDATE=candidate,
+        TS_TOOLCHAIN_BIN=str(shim.parent),
         PATH=f"{shim.parent}{os.pathsep}{os.environ['PATH']}",
     )
     before = set(dest.iterdir())
@@ -516,6 +562,13 @@ def sample(profile: str, cache: str, candidate: str, out: Path) -> int:
     made = sorted(p for p in set(dest.iterdir()) - before if p.is_dir())
     if made and calls.exists():
         shutil.move(calls, made[-1] / "tsc.jsonl")
+    if made and (dest / "first-attempt.json").exists():
+        shutil.move(dest / "first-attempt.json", made[-1] / "first-attempt.json")
+    if made:
+        # A process of the check that outlived the cut, such as a browser.
+        unit = "web-baseline-" + made[-1].name.replace(":", "")
+        subprocess.run(["systemctl", "--user", "stop", f"{unit}.scope"], check=False)
+    wrapper.unlink(missing_ok=True)
     # The checkout's pages are left as tsc writes them.
     subprocess.run(
         ["go", "generate", "./..."],
@@ -877,6 +930,34 @@ def walk(rounds: list[dict[str, Any]], path: list[str]) -> dict[str, Any]:
     return {k: dist(v) for k, v in sorted(leaves.items())}
 
 
+def tree_of(bench: dict[str, Any]) -> dict[str, Any]:
+    env = bench["environment"]
+    return {k: env.get(k) for k in (*baseline.TREE, "loadavg")}
+
+
+def parts(rounds: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each candidate's build of the pages and of the suites split, a
+    round's projects summed: tsc's check and declarations, the candidate's
+    own emit, and, for the esbuild Go API, the time within its process."""
+    out: dict[str, Any] = {}
+    for kind in ("pages", "suites"):
+        for c in CANDIDATES[1:]:
+            sums: dict[str, list[float]] = {}
+            for r in rounds:
+                projects = r[kind][c]["projects"].values()
+                for name, key, field in (
+                    ("check_cpu_ms", "check", "cpu_ms"),
+                    ("emit_cpu_ms", "emit", "cpu_ms"),
+                    ("emit_wall_ms", "emit", "wall_ms"),
+                    ("api_ms", "emit", "api_ms"),
+                ):
+                    values = [p[key][field] for p in projects if field in p.get(key, {})]
+                    if values:
+                        sums.setdefault(name, []).append(sum(values))
+            out.setdefault(kind, {})[c] = {k: dist(v) for k, v in sums.items()}
+    return out
+
+
 def summarize(out: Path) -> dict[str, Any]:
     s: dict[str, Any] = {}
     benches: dict[str, list[dict[str, Any]]] = {}
@@ -889,9 +970,22 @@ def summarize(out: Path) -> dict[str, Any]:
             "loadavg": [b["environment"]["loadavg"] for b in bs],
             "rounds": walk([r for b in bs for r in b["rounds"]], []),
             "slice": walk([r for b in bs for r in b.get("slice", {}).get("rounds", [])], []),
-            "slice_artifacts": [b.get("slice", {}).get("artifacts") for b in bs],
-            "slice_faults": [b.get("slice", {}).get("faults") for b in bs],
-            "faults": [b.get("faults", {}) for b in bs],
+            # The newest bench's checks of the bundles: those of a bench
+            # before them ran in jsdom, which enforces no policy.
+            "slice_artifacts": next(
+                (
+                    {"tree": tree_of(b), **b["slice"]["artifacts"]}
+                    for b in reversed(bs)
+                    if "page" in next(iter(b.get("slice", {}).get("artifacts", {}).values()), {})
+                ),
+                None,
+            ),
+            "slice_faults": [
+                {"tree": tree_of(b), **b["slice"]["faults"]} for b in bs if b.get("slice")
+            ],
+            "faults": [{"tree": tree_of(b), **b["faults"]} for b in bs if b.get("faults")],
+            "parts": parts([r for b in bs for r in b["rounds"]]),
+            "trees": [{**tree_of(b), "rounds": len(b["rounds"])} for b in bs],
             "tests": {
                 k: [r[k][c].get("tests") for b in bs for r in b["rounds"] for c in r[k]]
                 for k in ("unit", "unit_one_process")
@@ -901,7 +995,8 @@ def summarize(out: Path) -> dict[str, Any]:
     for sample_file in sorted(out.glob("samples/*/*/sample.json")):
         r = json.loads(sample_file.read_text())
         cand = sample_file.parent.parent.name
-        key = f"{r['profile']}/{r['cache']}/{cand}"
+        env = json.loads((sample_file.parent / "environment.json").read_text())
+        key = f"{r['profile']}/{r['cache']}/{cand}@{env['revision'][:8]}"
         m = r["measure"]
         calls = (
             [
@@ -936,14 +1031,17 @@ def summarize(out: Path) -> dict[str, Any]:
         row["tsc_wall_s"].append(sum(c["wall_ms"] for c in calls) / 1e3)
         row["tsc_cpu_s"].append(sum(c["cpu_ms"] for c in calls) / 1e3)
         row["tsc_rss_mib"].append(max((c["rss_kib"] for c in calls), default=0) / 1024)
-        env = json.loads((sample_file.parent / "environment.json").read_text())
         log = (sample_file.parent / "stdout.log").read_text(errors="replace")
+        cut_file = sample_file.parent / "first-attempt.json"
+        cut = json.loads(cut_file.read_text()).get("cut", False) if cut_file.exists() else False
         row.setdefault("each", []).append(
             {
                 "id": r["id"],
                 "tree": {k: env.get(k) for k in (*baseline.TREE, "loadavg")},
                 "exit": r["exit"],
                 "retried": r["retried"],
+                # Stopped at the retry: what it measured is the first attempt.
+                "first_attempt_only": cut,
                 "wall_s": round(m["wall_ms"] / 1e3, 2),
                 "cpu_s": round(m["cpu_usage_ms"] / 1e3, 2),
                 "memory_peak_mib": round(m["memory_peak_kib"] / 1024),
@@ -952,6 +1050,16 @@ def summarize(out: Path) -> dict[str, Any]:
                 "browser": {
                     k: r.get("browser", {}).get(k) for k in ("launches", "navigations", "node_runs")
                 },
+                "runs": [
+                    {
+                        # analyse keeps a call's arguments joined.
+                        "args": g["args"],
+                        "wall_s": round(g["wall_ms"] / 1e3, 2),
+                        "cpu_s": round(g["cpu_ms"] / 1e3, 2),
+                        "exit": g["exit"],
+                    }
+                    for g in r.get("go_calls", [])
+                ],
                 "failed_tests": sorted(set(re.findall(r"^--- FAIL: (\S+)", log, re.MULTILINE))),
                 "tsc": [
                     {
@@ -1006,6 +1114,8 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     if cmd == "tsc":
         return tsc_shim(rest)
+    if cmd == "first-attempt":
+        return first_attempt(rest)
     if cmd == "tools":
         return tools()
     if cmd == "bench":
@@ -1014,7 +1124,7 @@ def main(argv: list[str]) -> int:
     if cmd == "inner-bench":
         return inner_bench(rest[0], Path(rest[1]), int(rest[2]), "--rounds-only" in rest)
     if cmd == "sample":
-        return sample(rest[0], rest[1], rest[2], Path(rest[3]).resolve())
+        return sample(rest[0], rest[1], rest[2], Path(rest[3]).resolve(), "--whole" in rest)
     if cmd == "publish":
         return publish(Path(rest[0]), Path(rest[1]))
     if cmd == "summary":

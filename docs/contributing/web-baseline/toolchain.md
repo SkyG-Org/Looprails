@@ -16,7 +16,10 @@ This page compares compilers for the pages' TypeScript on the whole web check, f
 
 ## What was measured
 
-The tree is `7598425f` with no tracked file changed, measured on 30 December 2026 on the host and the two profiles of [the baseline](report.md#the-machine). The trial adds only `nix/dev/ts_toolchain.py` and `nix/dev/ts_slice.py`, untracked as they ran, which the check does not run. `data/toolchain.json` holds every number below, as `ts_toolchain.py publish` wrote it. The bench ran before the stand-in's paths were fixed for a temp folder behind a symlink, which the bench's copy does not have.
+Most of the trial ran on `7598425f` with no tracked file changed, on 30 December 2026, on the host and the two profiles of [the baseline](report.md#the-machine). The trial adds only `nix/dev/ts_toolchain.py` and `nix/dev/ts_slice.py`, which the check does not run. `data/toolchain.json` holds every number below, as `ts_toolchain.py publish` wrote it, with each sample's revision and load.
+
+- The transpilers' two-CPU samples, two tsc samples beside them, and the slice's and the faults' last runs are of `d0e448d1`, the branch with main merged in. Its merge changed no TypeScript and no tsconfig, only Go of `cli` and `run`; those runs held the trial's scripts changed.
+- The bench's timed rounds ran before the stand-in's paths were fixed for a temp folder behind a symlink, which the bench's copy does not have.
 
 | Tool | Version | From |
 | --- | --- | --- |
@@ -42,17 +45,35 @@ The tree is `7598425f` with no tracked file changed, measured on 30 December 202
 | pinned-2cpu, wave 1 at `8ff632fa` | 5 of 5 | 200.62 [196.97–203.95] | 357.4 [354.4–359.4] | 1,579 | 2,883 |
 | pinned-2cpu, tsc | 3 of 3 | 206.3 [204.3–210.5] | 362.6 [360.9–376.9] | 1,625 | 2,902 |
 | pinned-2cpu, `tsc -b` | 3 of 3 | 202.6 [200.8–202.9] | 360.6 [359.8–362.6] | 1,612 | 2,892 |
+| pinned-2cpu, tsc at `d0e448d1` | 2 of 2 | 215.6 at a load of 17; 324.1 at 137 | 375.4; 514.4 | 1,594; 1,579 | 2,853; 2,843 |
 | local, wave 1 | 5 of 5 | 38.90 [38.14–39.60] | 601.8 [590.3–609.6] | 8,009 | 16,829 |
 | local, tsc | 3 of 3 | 39.0 [38.6–40.6] | 605.9 [600.9–611.5] | 7,607 | 15,461 |
 | local, `tsc -b` | 3 of 3 | 39.4 [38.4–39.6] | 608.5 [598.8–613.2] | 8,011 | 16,402 |
-| local, esbuild CLI | 0 of 1: 44 tests fail | 79, the retry included | – | – | – |
-| local, esbuild Go API | 0 of 1: 44 tests fail | 77 | – | – | – |
-| local, SWC | 0 of 1: 41 tests fail | 95 | – | – | – |
-| local, Oxc | 0 of 1: 67 tests fail | 198 | – | – | – |
+| local, esbuild CLI | 0 of 1: 44 tests fail | 79, the retry included | 1,177 | 7,040 | 15,242 |
+| local, esbuild Go API | 0 of 1: 44 tests fail | 77 | 1,151 | 7,087 | 14,936 |
+| local, SWC | 0 of 1: 41 tests fail | 95 | 1,239 | 7,124 | 15,461 |
+| local, Oxc | 0 of 1: 67 tests fail | 198 | 1,274 | 8,944 | 22,555 |
 
-- The trial's revision ran 1% to 3% slower than wave 1 on two CPUs, in wall time and CPU, with other sessions on the host.
+- The trial's revision ran 1% to 3% slower than wave 1 on two CPUs, in wall time and CPU, with other sessions on the host. The second tsc sample of `d0e448d1` ran while another job used about 14 CPUs, and measures that job as much as the check.
 - `tsc -b`'s samples ran 3.7 s faster in median, more than its own build explains. `go generate`'s tsc takes 3.1 to 4.1 CPU-s with it and 3.3 to 3.5 without, and the host's load differed between samples.
-- The transpilers failed both attempts, so their times are of a failing check and compare with nothing. A failure does not depend on the CPUs, so they ran on the local profile only.
+- The local transpiler samples ran the check twice, as it runs a failed check once more, so they hold both attempts.
+
+On two CPUs the check runs its `go test` runs one after another and stops at the first that fails. A transpiler's sample there is cut where the check starts its second attempt: a stand-in for `looprail-dev` ends its process group, so the scope's CPU and processes are the first attempt's.
+
+| Two CPUs at `d0e448d1`, first attempt | esbuild CLI | esbuild Go API | SWC | Oxc | tsc, at a load of 17 |
+| --- | --- | --- | --- | --- | --- |
+| Load at the start | 67 | 54 | 39 | 28 | 17 |
+| Where it ended | Run 0 failed | Run 0 failed | Run 0 failed | Run 0 failed | All nine runs passed |
+| Wall s, CPU s | 39.9, 64.4 | 37.6, 61.4 | 35.8, 60.9 | 34.9, 43.6 | 215.6, 375.4 |
+| `go generate`: wall s, CPU s | 4.9, 6.1 | 4.9, 5.8 | 3.8, 5.0 | 3.9, 5.3 | 3.4, 4.8 |
+| Run 0, `render -run ^TestLive[A-O]`: wall s, CPU s | 34.8, 55.9 | 32.5, 55.2 | 31.8, 55.5 | 30.9, 37.3 | 47.1, 80.0 |
+| Tests that failed | 14 | 14 | 14 | 27 | 0 |
+| memory.peak MiB, sampled RSS MiB | 1,048, 2,754 | 950, 2,793 | 1,049, 2,713 | 883, 2,506 | 1,594, 2,853 |
+| tsc processes | 7 | 7 | 7 | 7 | 27 |
+| Distinct processes sampled: Node, Chromium, test binaries, compilers, go | 16, 4, 1, 2, 6 | 16, 3, 1, 1, 8 | 16, 6, 1, 1, 6 | 17, 4, 1, 2, 6 | 74, 18, 14, 12, 13 |
+
+- So no transpiler has a two-CPU time of the whole check to set against wave 1's 200.6 s: each fails within 40 s, before 8 of its 9 runs.
+- tsc's run 0 passes in 42.7 to 47.1 s on two CPUs in its four samples at loads of 7 to 42, and in 58.5 s at 137.
 
 | Two CPUs, per sample | Wave 1 | tsc | `tsc -b` |
 | --- | --- | --- | --- |
@@ -81,7 +102,23 @@ Each transpiler compiles one file at a time. tsc compiles each page as one progr
 - Some of these names are types, which every transpiler drops. Those that are values fail as the check runs: `ReferenceError: pinOf is not defined` on the Simple page, and `loopback is not defined` in 5 of the 465 unit tests.
 - No strict tsc check guards this layout. `--isolatedModules`, the flag that makes tsc refuse what a per-file compiler cannot read, fails every file with TS1280: namespaces are not allowed in global scripts.
 - The check also holds the scripts' compiled text. `TestTheSimpleScriptsDefineNoGlobalButTheRoot` fails for all four, `TestPageIDsAreReserved` for all but SWC and `TestThePageCarriesNothingOfTheExpertPage` for both esbuilds. `TestCompileChecksTestkit` fails on the comments SWC and Oxc keep.
-- 40 failing tests are common to all four, among them `TestPageModulesInNode`, `TestLiveComponents` and `TestSimpleComponents`. Oxc fails 27 more, most on `timed out waiting for the Line view`; that cause was not followed further.
+- 40 failing tests are common to all four, among them `TestPageModulesInNode`, `TestLiveComponents` and `TestSimpleComponents`.
+- Oxc fails 27 more, most on `timed out waiting for the Line view`. Its transformer, not the adapter, causes them: it keeps an exported `let` of a namespace as a local. An assignment to it inside the namespace changes the local and never the namespace's property, and `export let x;` with no value never becomes one. `expert/page/line.ts` exports `let line` and assigns it later, so `looprail.pageLine.line` stays undefined for every script that reads it.
+
+`transformSync` gives this for `namespace ns { export let v = 0; export function set() { v = 1; } export let w: number; w = 2; }`, before any adapter. esbuild and SWC write `ns.v = 1` and `ns.w = 2`:
+
+```js
+let ns;
+(function(_ns) {
+	let v = _ns.v = 0;
+	function set() {
+		v = 1;
+	}
+	_ns.set = set;
+	let w;
+	w = 2;
+})(ns || (ns = {}));
+```
 - `--isolatedDeclarations`, which Oxc's declaration emit needs, fails with 44 errors in the Expert page, 15 in the Simple page, 15 in the MCP app and 17 in the line map. Each exported function needs its return type written out.
 
 ## The parts of the work
@@ -100,7 +137,7 @@ Each transpiler compiles one file at a time. tsc compiles each page as one progr
 | Unit tests that pass | 465 of 465 | 460 | 460 | 460 | 460 |
 
 - Each candidate pays tsc's check and declarations, which cost nearly what its full build does. For the Expert page on two CPUs: full build 1,136 CPU-ms, declarations only 1,118, check only 1,005.
-- So tsc's own JavaScript emit of the Expert page costs 18 CPU-ms on two CPUs and 156 locally. Each candidate's emit of the five pages costs 194 to 890 CPU-ms, in processes of its own. The esbuild Go API took 137 ms within its process for the five pages, the part a stamp running it in-process would pay.
+- So tsc's own JavaScript emit of the Expert page costs 18 CPU-ms on two CPUs and 156 locally. Each candidate's emit of the five pages costs 194 to 890 CPU-ms, in processes of its own. The esbuild Go API took 137 ms within its process for the five pages on two CPUs and 63 ms locally, the part a stamp running it in-process would pay. These, and each candidate's emit above, are the medians of a round's pages summed, `parts` in the data.
 - With one changed shared module, every page compiles it, so every candidate rebuilds and checks all five. `tsc -b` with its build info rebuilt them in 3,290 CPU-ms on two CPUs, 1,783 ms of wall time.
 
 | Part, two CPUs | Wall ms | CPU ms | Peak RSS MiB |
@@ -129,11 +166,14 @@ The last two rows ran three times and twice by `taskset` on CPUs 2 and 3, outsid
 | What the bundle must keep | esbuild | Bun |
 | --- | --- | --- |
 | The same bytes from two builds | Yes, 26,729 bytes | Yes, 26,513 bytes |
-| Offline and self-contained: no `import`, `require` or `fetch` left; it runs inline under `default-src 'none'` | Yes | Yes |
-| One global: what the window gains | `looprail` alone | `looprail` alone, from an entry that sets it, as Bun's `iife` has no global name |
+| Offline and self-contained: it runs inline in a page under the line map page's policy, in headless Chromium, and the policy refuses nothing | Yes | Yes |
+| The control: the same bundle with a `fetch`, then with an `import()`, of `https://example.invalid/` | Refused, by `connect-src` and by `script-src-elem` | The same |
+| One global: what Chromium's window gains, over the names it had before the bundle | `looprail` alone | `looprail` alone, from an entry that sets it, as Bun's `iife` has no global name |
 | Shared code carried once: `escape`'s table of entities | Once, and `json` escapes through it | Once |
-| Order: each module runs after those it imports | `escape`, `values`, `dom`, then `json` | The same |
+| Order: in a copy whose modules each log their name as they run, with `json` first in the entry | `dom`, `escape`, `values`, then `json`, the order of `json`'s imports | The same |
 
+- The page reports from its last script, which `--dump-dom` reads, and hears each refusal of the policy from its first. Chromium enforces the policy, as the controls show; jsdom, which an earlier run of the trial used, enforces none.
+- A bundler that ran the modules in its entry's order would run `json` first, and the order row would fail.
 - Today's 53 unit test files run in one Node process each, 6.7 CPU-s on two CPUs. In one process, `node --test --test-isolation=none` takes 1.2 CPU-s and `bun test` 0.8. Both then fail 7 tests and register 408 of the 465, because the files share the one global `looprail` that `load.ts` fills.
 - The slice's modules hold no global, so its tests can share a process. The slice proves that only for its three files.
 
@@ -152,7 +192,7 @@ The whole check is a test of each candidate too: it rejects all four, as [The wh
 ## Changing the module format
 
 - **What it buys.** A per-file transpiler becomes safe: `isolatedModules` can then guard it, which TS1280 rules out for namespace scripts. The unit tests can share a process: 6.7 CPU-s falls to 0.8 to 1.2 on two CPUs. One tsc program can check every page once, as the four pages' 1.6 to 1.8 CPU-s against five programs' 4.3 to 4.9 suggests.
-- **What it keeps.** Each page imports what it uses, so its program still refuses a call to a script it does not carry. The bundle keeps the one global, the order and one copy of each shared module, as the slice showed.
+- **What it keeps.** Each page imports what it uses, so its program still refuses a call to a script it does not carry. The bundle keeps the one global, the order and one copy of each shared module, as the slice's four modules showed.
 - **What it costs.** Every namespace file and the bare reads above become imports, `load.ts` and `dom.ts` load modules, and the tests that read compiled text read the bundles. The Go side joins one bundle a page in place of a list of scripts.
 - **Why not now.** The toolchain's share of the check is small: tsc's 10.5 CPU-s and the unit tests' 6.7 of the 362 CPU-s on two CPUs. The rest is Node's component suites and Chromium. A change worth that work goes with #1981, which builds once for every test.
 
@@ -162,9 +202,9 @@ Against the five-second budget of #1978, these parts alone exceed its 1.3 s for 
 
 - CI, as the baseline's [blocker](report.md#ci) says.
 - Cold-cache samples. The cache holds Go builds, which no candidate changes.
-- The two-CPU check with a transpiler: each fails the same tests on any profile.
+- The eight runs after run 0 on two CPUs with a transpiler: the check stops at the first that fails.
 - A whole page as modules: the slice is four files of `common/`. Bundling and checking the four pages as modules, the component suites on modules and Bun under jsdom are not measured.
-- Whether Oxc's 27 further failures share one cause.
+- Modules whose top-level code reads another's: the slice's modules have none, so the order shows only when each ran.
 
 ## Run it
 
@@ -177,12 +217,16 @@ python3 nix/dev/ts_toolchain.py bench pinned-2cpu .tmp/ts-toolchain/run 1
 python3 nix/dev/ts_toolchain.py bench pinned-2cpu .tmp/ts-toolchain/run 4 --rounds-only
 python3 nix/dev/ts_toolchain.py bench local .tmp/ts-toolchain/run 3
 python3 nix/dev/ts_toolchain.py bench local .tmp/ts-toolchain/run 2 --rounds-only
+python3 nix/dev/ts_toolchain.py bench pinned-2cpu .tmp/ts-toolchain/run 0
+python3 nix/dev/ts_toolchain.py bench local .tmp/ts-toolchain/run 0
 for c in tsc tsc-b tsc tsc-b tsc-b tsc; do python3 nix/dev/ts_toolchain.py sample pinned-2cpu warm $c .tmp/ts-toolchain/run; done
 for c in tsc tsc-b tsc tsc-b tsc tsc-b; do python3 nix/dev/ts_toolchain.py sample local warm $c .tmp/ts-toolchain/run; done
-for c in esbuild esbuild-go swc oxc; do python3 nix/dev/ts_toolchain.py sample local warm $c .tmp/ts-toolchain/run; done
+for c in esbuild esbuild-go swc oxc; do python3 nix/dev/ts_toolchain.py sample local warm $c .tmp/ts-toolchain/run --whole; done
+for c in esbuild esbuild-go swc oxc tsc; do python3 nix/dev/ts_toolchain.py sample pinned-2cpu warm $c .tmp/ts-toolchain/run; done
 python3 nix/dev/ts_toolchain.py publish .tmp/ts-toolchain/run docs/contributing/web-baseline/data/toolchain.json
 ```
 
 - `tools` needs the network once, for the flake's nixpkgs and the esbuild module. Nothing after it does.
-- A bench round takes about 80 s on two CPUs and 55 s locally. A sample takes what [the baseline's](README.md#run-it) does, and a failing one about twice that.
+- A bench round takes about 80 s on two CPUs and 55 s locally; with 0 rounds a bench runs the slice and the faults alone.
+- A sample takes what [the baseline's](README.md#run-it) does. A transpiler's stops at the check's retry, about 40 s on two CPUs; with `--whole` it runs both attempts.
 - Each sample with a candidate runs `go generate` with tsc after it, so the checkout's pages are tsc's again.

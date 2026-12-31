@@ -5,10 +5,14 @@ them. Node runs the tests on the sources with its type stripping and Bun
 with its own, with no build. A bundler joins the modules into one classic
 script that defines the one global, looprail, for a self-contained page.
 
-It measures that against the namespace scripts and tsc, and checks the
-bundle: the same bytes twice, no import or fetch left, one global, each
-shared module carried once and run before the modules that read it. It
-also has every test reject the same faults.
+It measures that against the namespace scripts and tsc, and checks each
+bundle in headless Chromium, inline in a page under the line map page's
+Content-Security-Policy: the same bytes twice, one global, the shared
+module carried once, and nothing the policy refuses. Controls show the
+policy is enforced: the same bundle with a fetch or an import added is
+refused. A copy of the slice whose modules log as they run, with json
+first in its entry, shows each module runs after those it imports. It also
+has every test reject the same faults.
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -61,35 +67,70 @@ GLOBAL_ENTRY = (
     + " };\n"
 )
 
-# The checks of the bundle in a jsdom window: one global, each module run
-# in order, the shared escape carried once and read by json.
-CHECK = """
-const { JSDOM } = require(process.env.LOOPRAIL_PAGE_MODULES + '/jsdom');
-const fs = require('node:fs');
-const js = fs.readFileSync(process.argv[2], 'utf8');
-const csp = "default-src 'none'; script-src 'unsafe-inline'";
-const html = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + csp + '">'
-  + '<body><script>' + js + '</script>';
-const before = new JSDOM('<!doctype html><body>', { runScripts: 'dangerously' }).window;
-const base = new Set(Object.getOwnPropertyNames(before));
-const w = new JSDOM(html, { runScripts: 'dangerously' }).window;
-const added = Object.getOwnPropertyNames(w).filter((k) => !base.has(k));
-const lr = w.looprail;
-const out = {
-  globals: added,
-  modules: lr ? Object.keys(lr).sort() : [],
-  escapes: lr ? lr.escape.esc('<&>') : null,
-  json_escapes: lr ? lr.json.html('<b>') : null,
-  imports: /\\bimport\\s*[({'"*]|\\brequire\\(|\\bfetch\\(/.test(js),
-  escape_tables: (js.match(/&amp;/g) || []).length,
-  order: ['escape', 'values', 'dom', 'json'].map((m) => js.indexOf(m + '.ts')),
-};
-console.log(JSON.stringify(out));
+# The order copy's entry names json first, so a bundler that ran its
+# modules in the entry's order, not their imports', would run json first.
+ORDER = ["json", "escape", "values", "dom"]
+ORDER_ENTRY = "".join(f"export * as {m} from './{m}.ts';\n" for m in ORDER)
+ORDER_GLOBAL_ENTRY = (
+    "".join(f"import * as {m} from './{m}.ts';\n" for m in ORDER)
+    + "(globalThis as unknown as { looprail: object }).looprail = { "
+    + ", ".join(ORDER)
+    + " };\n"
+)
+# What a module of the order copy runs first: it adds its name to the log.
+TRACE = (
+    "(globalThis as unknown as {{ lrOrder: string[] }}).lrOrder = [\n"
+    "  ...((globalThis as unknown as {{ lrOrder?: string[] }}).lrOrder ?? []),\n"
+    "  '{name}',\n"
+    "];\n"
+)
+
+# The line map page's policy, linemap/assets/page.html.tmpl's.
+POLICY = (
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+    "img-src data:; base-uri 'none'; form-action 'none'"
+)
+# The page each bundle runs in. The first script keeps the window's names
+# and hears each refusal of the policy, on the document, not the window;
+# the last reports, once a fetch or an import added had time to be refused.
+PAGE = """<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{policy}"></head>
+<body><script>(function () {{
+  var d = document.documentElement;
+  d.dataset.before = JSON.stringify(Object.getOwnPropertyNames(window));
+  d.lrRefused = [];
+  document.addEventListener('securitypolicyviolation', function (e) {{
+    d.lrRefused.push(e.effectiveDirective + ' ' + e.blockedURI);
+  }});
+}})();</script>
+<script>{bundle}</script>
+<script>(function () {{
+  var d = document.documentElement;
+  var before = new Set(JSON.parse(d.dataset.before));
+  var lr = window.looprail;
+  var out = {{
+    globals: Object.getOwnPropertyNames(window).filter(function (k) {{ return !before.has(k); }}),
+    modules: lr ? Object.keys(lr).sort() : [],
+    escapes: lr ? lr.escape.esc('<&>') : null,
+    json_escapes: lr ? lr.json.html('<b>') : null,
+    order: window.lrOrder || null,
+  }};
+  setTimeout(function () {{
+    out.refused = d.lrRefused;
+    document.body.setAttribute('data-out', JSON.stringify(out));
+  }}, 300);
+}})();</script></body></html>
 """
+CONTROLS = {
+    "fetch": "\nfetch('https://example.invalid/x').catch(function () {});",
+    "import": "\nimport('https://example.invalid/m.js').catch(function () {});",
+}
 
 
-def module(name: str, text: str) -> str:
-    """name.ts, a namespace looprail.name, as an ES module."""
+def module(name: str, text: str, trace: bool = False) -> str:
+    """name.ts, a namespace looprail.name, as an ES module; with trace, one
+    that logs its name as it runs."""
     lines = text.splitlines()
     start = next(
         i for i, line in enumerate(lines) if line.startswith(f"namespace looprail.{name} {{")
@@ -104,7 +145,7 @@ def module(name: str, text: str) -> str:
     for m in used:
         src = src.replace(f"looprail.{m}.", f"ns_{m}.")
     imports = "".join(f"import * as ns_{m} from './{m}.ts';\n" for m in used)
-    return imports + src
+    return imports + (TRACE.format(name=name) if trace else "") + src
 
 
 def test(text: str) -> str:
@@ -122,12 +163,12 @@ def test(text: str) -> str:
     return text[:at] + imports + text[at:]
 
 
-def write(src: Path, dest: Path) -> None:
+def write(src: Path, dest: Path, trace: bool = False) -> None:
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     for m in MODULES:
-        (dest / f"{m}.ts").write_text(module(m, (src / f"{m}.ts").read_text()))
+        (dest / f"{m}.ts").write_text(module(m, (src / f"{m}.ts").read_text(), trace))
     for t in TESTS:
         (dest / f"{t}.test.ts").write_text(test((src / f"{t}.test.ts").read_text()))
     for cases in src.glob("*.cases.json"):
@@ -136,16 +177,18 @@ def write(src: Path, dest: Path) -> None:
     tsconfig = {"compilerOptions": options, "include": ["*.ts"]}
     (dest / "tsconfig.json").write_text(json.dumps(tsconfig, indent=1))
     (dest / "package.json").write_text('{"type": "module"}\n')
-    (dest / "entry.ts").write_text(ENTRY)
-    (dest / "global.ts").write_text(GLOBAL_ENTRY)
-    (dest / "check.cjs").write_text(CHECK)
+    (dest / "entry.ts").write_text(ORDER_ENTRY if trace else ENTRY)
+    (dest / "global.ts").write_text(ORDER_GLOBAL_ENTRY if trace else GLOBAL_ENTRY)
 
 
 Timed = Callable[..., dict[str, Any]]
 
 
-def bundles(dest: Path, out: Path, tool: Callable[[str], str]) -> dict[str, list[str]]:
-    """The commands that join the slice into one classic script."""
+def bundles(
+    dest: Path, out: Path, tool: Callable[[str], str], suffix: str = ""
+) -> dict[str, list[str]]:
+    """The commands that join the slice in dest into one classic script,
+    out/<bundler><suffix>.js."""
     return {
         "esbuild": [
             tool("esbuild/bin/esbuild"),
@@ -155,7 +198,7 @@ def bundles(dest: Path, out: Path, tool: Callable[[str], str]) -> dict[str, list
             "--global-name=looprail",
             "--target=es2020",
             "--charset=utf8",
-            f"--outfile={out / 'esbuild.js'}",
+            f"--outfile={out / f'esbuild{suffix}.js'}",
             "--log-level=warning",
         ],
         "bun": [
@@ -164,7 +207,7 @@ def bundles(dest: Path, out: Path, tool: Callable[[str], str]) -> dict[str, list
             str(dest / "global.ts"),
             "--format=iife",
             "--target=browser",
-            f"--outfile={out / 'bun.js'}",
+            f"--outfile={out / f'bun{suffix}.js'}",
         ],
     }
 
@@ -198,33 +241,68 @@ def run(
         for name, cmd in bundles(dest, out, tool).items():
             r[f"bundle_{name}"] = timed(cmd, dest)
         result["rounds"].append(r)
+    ordered = tmp / "slice-order"
+    write(src, ordered, trace=True)
     artifacts: dict[str, Any] = {}
     for name, cmd in bundles(dest, out, tool).items():
         first = (out / f"{name}.js").read_bytes() if (out / f"{name}.js").exists() else b""
         again = timed(cmd, dest)
         second = (out / f"{name}.js").read_bytes() if (out / f"{name}.js").exists() else b""
+        js = second.decode()
         artifacts[name] = {
             "built": again["exit"],
             "bytes": len(second),
             "sha256": hashlib.sha256(second).hexdigest(),
             "reproducible": first == second and bool(first),
+            # The text: escape's table of entities, once if escape is.
+            "escape_tables": js.count("&amp;"),
+            "page": browse(js, tmp),
+            "controls": {k: browse(js + c, tmp).get("refused") for k, c in CONTROLS.items()},
         }
-        report = subprocess_output(["node", str(dest / "check.cjs"), str(out / f"{name}.js")], dest)
-        try:
-            artifacts[name]["check"] = json.loads(report)
-        except ValueError:
-            artifacts[name]["check"] = report[-800:]
+    for name, cmd in bundles(ordered, out, tool, "-order").items():
+        built = timed(cmd, ordered)
+        log = browse((out / f"{name}-order.js").read_text(), tmp).get("order") or []
+        artifacts[name]["order"] = {
+            "built": built["exit"],
+            "entry": ORDER,
+            "ran": log,
+            # json imports the other three, so it runs after each of them.
+            "after_imports": sorted(log) == sorted(MODULES)
+            and all(log.index(m) < log.index("json") for m in ("escape", "values", "dom")),
+        }
     result["artifacts"] = artifacts
     result["faults"] = faults(src, dest, tree, timed, tool)
     write(src, dest)
     return result
 
 
-def subprocess_output(cmd: list[str], cwd: Path) -> str:
-    import subprocess  # noqa: PLC0415
-
-    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    return (done.stdout or done.stderr).strip()
+def browse(js: str, tmp: Path) -> dict[str, Any]:
+    """What the page of PAGE reports with js as its bundle, from headless
+    Chromium, which enforces the policy."""
+    chromium = shutil.which("chromium") or "chromium"
+    with tempfile.TemporaryDirectory(dir=tmp) as d:
+        page = Path(d) / "page.html"
+        page.write_text(PAGE.format(policy=POLICY, bundle=js.replace("</script", "<\\/script")))
+        done = subprocess.run(
+            [
+                chromium,
+                "--headless",
+                "--no-sandbox",
+                "--disable-gpu",
+                f"--user-data-dir={Path(d) / 'profile'}",
+                "--virtual-time-budget=2000",
+                "--dump-dom",
+                page.as_uri(),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    m = re.search(r'data-out="([^"]*)"', done.stdout)
+    if not m:
+        return {"error": (done.stderr or done.stdout)[-800:]}
+    text = m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">")
+    return json.loads(text.replace("&amp;", "&"))
 
 
 def faults(

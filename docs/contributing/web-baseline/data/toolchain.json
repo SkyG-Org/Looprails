@@ -13,7 +13,8 @@
   },
   "loadavg": [
    "18.55 37.88 36.62 5/2433 3392689",
-   "8.39 23.69 31.27 9/2355 3445443"
+   "8.39 23.69 31.27 9/2355 3445443",
+   "173.61 94.87 74.38 122/5613 914632"
   ],
   "rounds": {
    "changed_shared.esbuild-go.cpu_ms": {
@@ -5083,67 +5084,114 @@
     "n": 3
    }
   },
-  "slice_artifacts": [
-   {
-    "esbuild": {
-     "built": 0,
-     "bytes": 26729,
-     "sha256": "fe4d2ece72d4a8981d0cb1a67ab124f7bcc524de088c44a20c192b790cb23794",
-     "reproducible": true,
-     "check": {
-      "globals": [
-       "looprail"
-      ],
-      "modules": [
-       "dom",
-       "escape",
-       "json",
-       "values"
-      ],
-      "escapes": "&lt;&amp;&gt;",
-      "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
-      "imports": false,
-      "escape_tables": 1,
-      "order": [
-       1068,
-       1343,
-       1899,
-       5867
-      ]
-     }
+  "slice_artifacts": {
+   "tree": {
+    "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+    "dirty": true,
+    "time": "2026-12-30T22:02:13-0500",
+    "loadavg": "173.61 94.87 74.38 122/5613 914632"
+   },
+   "esbuild": {
+    "built": 0,
+    "bytes": 26729,
+    "sha256": "fe4d2ece72d4a8981d0cb1a67ab124f7bcc524de088c44a20c192b790cb23794",
+    "reproducible": true,
+    "escape_tables": 1,
+    "page": {
+     "globals": [
+      "looprail"
+     ],
+     "modules": [
+      "dom",
+      "escape",
+      "json",
+      "values"
+     ],
+     "escapes": "&lt;&amp;&gt;",
+     "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
+     "order": null,
+     "refused": []
     },
-    "bun": {
+    "controls": {
+     "fetch": [
+      "connect-src https://example.invalid/x"
+     ],
+     "import": [
+      "script-src-elem https://example.invalid/m.js"
+     ]
+    },
+    "order": {
      "built": 0,
-     "bytes": 26513,
-     "sha256": "5edd5fbee1b1e24d12cb1b6a8f86e069fd9fc4bce5a5c4f53e020b51dd5404f9",
-     "reproducible": true,
-     "check": {
-      "globals": [
-       "looprail"
-      ],
-      "modules": [
-       "dom",
-       "escape",
-       "json",
-       "values"
-      ],
-      "escapes": "&lt;&amp;&gt;",
-      "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
-      "imports": false,
-      "escape_tables": 1,
-      "order": [
-       420,
-       517,
-       704,
-       1078
-      ]
-     }
+     "entry": [
+      "json",
+      "escape",
+      "values",
+      "dom"
+     ],
+     "ran": [
+      "dom",
+      "escape",
+      "values",
+      "json"
+     ],
+     "after_imports": true
     }
    },
-   null
-  ],
+   "bun": {
+    "built": 0,
+    "bytes": 26513,
+    "sha256": "5edd5fbee1b1e24d12cb1b6a8f86e069fd9fc4bce5a5c4f53e020b51dd5404f9",
+    "reproducible": true,
+    "escape_tables": 1,
+    "page": {
+     "globals": [
+      "looprail"
+     ],
+     "modules": [
+      "dom",
+      "escape",
+      "json",
+      "values"
+     ],
+     "escapes": "&lt;&amp;&gt;",
+     "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
+     "order": null,
+     "refused": []
+    },
+    "controls": {
+     "fetch": [
+      "connect-src https://example.invalid/x"
+     ],
+     "import": [
+      "script-src-elem https://example.invalid/m.js"
+     ]
+    },
+    "order": {
+     "built": 0,
+     "entry": [
+      "json",
+      "escape",
+      "values",
+      "dom"
+     ],
+     "ran": [
+      "dom",
+      "escape",
+      "values",
+      "json"
+     ],
+     "after_imports": true
+    }
+   }
+  },
   "slice_faults": [
    {
+    "tree": {
+     "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+     "dirty": false,
+     "time": "2026-12-30T20:39:17-0500",
+     "loadavg": "18.55 37.88 36.62 5/2433 3392689"
+    },
     "runtime": {
      "old_build": 0,
      "old_tests": 1,
@@ -5164,10 +5212,42 @@
      "slice_check": 0
     }
    },
-   null
+   {
+    "tree": {
+     "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+     "dirty": true,
+     "time": "2026-12-30T22:02:13-0500",
+     "loadavg": "173.61 94.87 74.38 122/5613 914632"
+    },
+    "runtime": {
+     "old_build": 0,
+     "old_tests": 1,
+     "node": 1,
+     "bun": 1,
+     "slice_check": 0
+    },
+    "type": {
+     "old_build": 1,
+     "slice_check": 1,
+     "node": 1,
+     "bun": 1
+    },
+    "control": {
+     "old_tests": 0,
+     "node": 0,
+     "bun": 0,
+     "slice_check": 0
+    }
+   }
   ],
   "faults": [
    {
+    "tree": {
+     "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+     "dirty": false,
+     "time": "2026-12-30T20:39:17-0500",
+     "loadavg": "18.55 37.88 36.62 5/2433 3392689"
+    },
     "tsc": {
      "runtime_fault": {
       "built": 0,
@@ -5227,7 +5307,273 @@
      "tests_exit": 0
     }
    },
-   {}
+   {
+    "tree": {
+     "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+     "dirty": true,
+     "time": "2026-12-30T22:02:13-0500",
+     "loadavg": "173.61 94.87 74.38 122/5613 914632"
+    },
+    "tsc": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "esbuild": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "esbuild-go": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "swc": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "oxc": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "control": {
+     "tests_exit": 0
+    }
+   }
+  ],
+  "parts": {
+   "pages": {
+    "esbuild": {
+     "check_cpu_ms": {
+      "min": 3754.6,
+      "median": 3960.5,
+      "max": 4177.1,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 495.6,
+      "median": 513.1,
+      "max": 527.7,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 70.1,
+      "median": 78.7,
+      "max": 81.3,
+      "n": 5
+     }
+    },
+    "esbuild-go": {
+     "check_cpu_ms": {
+      "min": 3904.7,
+      "median": 4032.9,
+      "max": 4218.8,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 467.5,
+      "median": 491.1,
+      "max": 540.6,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 71.1,
+      "median": 78.7,
+      "max": 89.2,
+      "n": 5
+     },
+     "api_ms": {
+      "min": 57.6,
+      "median": 63.0,
+      "max": 73.3,
+      "n": 5
+     }
+    },
+    "swc": {
+     "check_cpu_ms": {
+      "min": 3820.1,
+      "median": 3982.7,
+      "max": 4568.7,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 182.9,
+      "median": 193.8,
+      "max": 221.3,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 88.1,
+      "median": 98.8,
+      "max": 108.9,
+      "n": 5
+     }
+    },
+    "oxc": {
+     "check_cpu_ms": {
+      "min": 3847.1,
+      "median": 3966.5,
+      "max": 4481.4,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 303.3,
+      "median": 388.4,
+      "max": 576.9,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 275.9,
+      "median": 360.1,
+      "max": 535.7,
+      "n": 5
+     }
+    }
+   },
+   "suites": {
+    "esbuild": {
+     "check_cpu_ms": {
+      "min": 2192.4,
+      "median": 2303.4,
+      "max": 2418.7,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 250.9,
+      "median": 276.1,
+      "max": 282.8,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 54.8,
+      "median": 57.3,
+      "max": 59.2,
+      "n": 5
+     }
+    },
+    "esbuild-go": {
+     "check_cpu_ms": {
+      "min": 2128.6,
+      "median": 2212.5,
+      "max": 2549.8,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 234.2,
+      "median": 248.3,
+      "max": 277.7,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 53.1,
+      "median": 54.5,
+      "max": 55.2,
+      "n": 5
+     },
+     "api_ms": {
+      "min": 40.4,
+      "median": 41.2,
+      "max": 42.5,
+      "n": 5
+     }
+    },
+    "swc": {
+     "check_cpu_ms": {
+      "min": 2135.4,
+      "median": 2266.8,
+      "max": 2649.8,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 104.6,
+      "median": 112.4,
+      "max": 131.8,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 62.1,
+      "median": 66.8,
+      "max": 85.1,
+      "n": 5
+     }
+    },
+    "oxc": {
+     "check_cpu_ms": {
+      "min": 2160.2,
+      "median": 2266.8,
+      "max": 2655.5,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 259.8,
+      "median": 299.9,
+      "max": 707.6,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 228.4,
+      "median": 267.4,
+      "max": 676.9,
+      "n": 5
+     }
+    }
+   }
+  },
+  "trees": [
+   {
+    "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+    "dirty": false,
+    "time": "2026-12-30T20:39:17-0500",
+    "loadavg": "18.55 37.88 36.62 5/2433 3392689",
+    "rounds": 3
+   },
+   {
+    "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+    "dirty": false,
+    "time": "2026-12-30T20:42:36-0500",
+    "loadavg": "8.39 23.69 31.27 9/2355 3445443",
+    "rounds": 2
+   },
+   {
+    "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+    "dirty": true,
+    "time": "2026-12-30T22:02:13-0500",
+    "loadavg": "173.61 94.87 74.38 122/5613 914632",
+    "rounds": 0
+   }
   ],
   "tests": {
    "unit": [
@@ -5420,7 +5766,8 @@
   },
   "loadavg": [
    "19.62 30.20 32.92 4/2380 3050238",
-   "14.94 24.54 30.50 7/2651 3065457"
+   "14.94 24.54 30.50 7/2651 3065457",
+   "80.05 68.49 65.24 103/4295 864621"
   ],
   "rounds": {
    "changed_shared.esbuild-go.cpu_ms": {
@@ -10490,67 +10837,114 @@
     "n": 1
    }
   },
-  "slice_artifacts": [
-   {
-    "esbuild": {
-     "built": 0,
-     "bytes": 26729,
-     "sha256": "fe4d2ece72d4a8981d0cb1a67ab124f7bcc524de088c44a20c192b790cb23794",
-     "reproducible": true,
-     "check": {
-      "globals": [
-       "looprail"
-      ],
-      "modules": [
-       "dom",
-       "escape",
-       "json",
-       "values"
-      ],
-      "escapes": "&lt;&amp;&gt;",
-      "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
-      "imports": false,
-      "escape_tables": 1,
-      "order": [
-       1068,
-       1343,
-       1899,
-       5867
-      ]
-     }
+  "slice_artifacts": {
+   "tree": {
+    "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+    "dirty": true,
+    "time": "2026-12-30T22:01:00-0500",
+    "loadavg": "80.05 68.49 65.24 103/4295 864621"
+   },
+   "esbuild": {
+    "built": 0,
+    "bytes": 26729,
+    "sha256": "fe4d2ece72d4a8981d0cb1a67ab124f7bcc524de088c44a20c192b790cb23794",
+    "reproducible": true,
+    "escape_tables": 1,
+    "page": {
+     "globals": [
+      "looprail"
+     ],
+     "modules": [
+      "dom",
+      "escape",
+      "json",
+      "values"
+     ],
+     "escapes": "&lt;&amp;&gt;",
+     "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
+     "order": null,
+     "refused": []
     },
-    "bun": {
+    "controls": {
+     "fetch": [
+      "connect-src https://example.invalid/x"
+     ],
+     "import": [
+      "script-src-elem https://example.invalid/m.js"
+     ]
+    },
+    "order": {
      "built": 0,
-     "bytes": 26513,
-     "sha256": "5edd5fbee1b1e24d12cb1b6a8f86e069fd9fc4bce5a5c4f53e020b51dd5404f9",
-     "reproducible": true,
-     "check": {
-      "globals": [
-       "looprail"
-      ],
-      "modules": [
-       "dom",
-       "escape",
-       "json",
-       "values"
-      ],
-      "escapes": "&lt;&amp;&gt;",
-      "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
-      "imports": false,
-      "escape_tables": 1,
-      "order": [
-       420,
-       517,
-       704,
-       1078
-      ]
-     }
+     "entry": [
+      "json",
+      "escape",
+      "values",
+      "dom"
+     ],
+     "ran": [
+      "dom",
+      "escape",
+      "values",
+      "json"
+     ],
+     "after_imports": true
     }
    },
-   null
-  ],
+   "bun": {
+    "built": 0,
+    "bytes": 26513,
+    "sha256": "5edd5fbee1b1e24d12cb1b6a8f86e069fd9fc4bce5a5c4f53e020b51dd5404f9",
+    "reproducible": true,
+    "escape_tables": 1,
+    "page": {
+     "globals": [
+      "looprail"
+     ],
+     "modules": [
+      "dom",
+      "escape",
+      "json",
+      "values"
+     ],
+     "escapes": "&lt;&amp;&gt;",
+     "json_escapes": "<span class=\"jt jt-text\">&lt;b&gt;</span>",
+     "order": null,
+     "refused": []
+    },
+    "controls": {
+     "fetch": [
+      "connect-src https://example.invalid/x"
+     ],
+     "import": [
+      "script-src-elem https://example.invalid/m.js"
+     ]
+    },
+    "order": {
+     "built": 0,
+     "entry": [
+      "json",
+      "escape",
+      "values",
+      "dom"
+     ],
+     "ran": [
+      "dom",
+      "escape",
+      "values",
+      "json"
+     ],
+     "after_imports": true
+    }
+   }
+  },
   "slice_faults": [
    {
+    "tree": {
+     "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+     "dirty": false,
+     "time": "2026-12-30T20:30:31-0500",
+     "loadavg": "19.62 30.20 32.92 4/2380 3050238"
+    },
     "runtime": {
      "old_build": 0,
      "old_tests": 1,
@@ -10571,10 +10965,42 @@
      "slice_check": 0
     }
    },
-   null
+   {
+    "tree": {
+     "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+     "dirty": true,
+     "time": "2026-12-30T22:01:00-0500",
+     "loadavg": "80.05 68.49 65.24 103/4295 864621"
+    },
+    "runtime": {
+     "old_build": 0,
+     "old_tests": 1,
+     "node": 1,
+     "bun": 1,
+     "slice_check": 0
+    },
+    "type": {
+     "old_build": 1,
+     "slice_check": 1,
+     "node": 1,
+     "bun": 1
+    },
+    "control": {
+     "old_tests": 0,
+     "node": 0,
+     "bun": 0,
+     "slice_check": 0
+    }
+   }
   ],
   "faults": [
    {
+    "tree": {
+     "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+     "dirty": false,
+     "time": "2026-12-30T20:30:31-0500",
+     "loadavg": "19.62 30.20 32.92 4/2380 3050238"
+    },
     "tsc": {
      "runtime_fault": {
       "built": 0,
@@ -10634,7 +11060,273 @@
      "tests_exit": 0
     }
    },
-   {}
+   {
+    "tree": {
+     "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+     "dirty": true,
+     "time": "2026-12-30T22:01:00-0500",
+     "loadavg": "80.05 68.49 65.24 103/4295 864621"
+    },
+    "tsc": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "esbuild": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "esbuild-go": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "swc": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "oxc": {
+     "runtime_fault": {
+      "built": 0,
+      "tests_exit": 1,
+      "tests_out": "tree/looprail/internal/front/ts/common/json.test.ts:22:33)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: false,\n    code: 'ERR_ASSERTION',\n    actual: '<span class=\"jt jt-text\">a &lt;b&gt; & &quot;c&quot;\\nline two</span>',\n    expected: '<span class=\"jt jt-text\">a &lt;b&gt; &amp; &quot;c&quot;\\nline two</span>',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+     },
+     "type_fault": {
+      "built": 1,
+      "out": "looprail/internal/front/ts/common/escape.ts(8,28): error TS2339: Property 'nope' does not exist on type 'typeof escape'.\nlooprail/internal/front/ts/common/escape.ts(8,81): error TS7006: Parameter 'c' implicitly has an 'any' type.\n"
+     }
+    },
+    "control": {
+     "tests_exit": 0
+    }
+   }
+  ],
+  "parts": {
+   "pages": {
+    "esbuild": {
+     "check_cpu_ms": {
+      "min": 2910.5,
+      "median": 3317.4,
+      "max": 5402.5,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 181.9,
+      "median": 237.8,
+      "max": 336.0,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 109.9,
+      "median": 187.1,
+      "max": 309.4,
+      "n": 5
+     }
+    },
+    "esbuild-go": {
+     "check_cpu_ms": {
+      "min": 3076.8,
+      "median": 3536.5,
+      "max": 5550.5,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 185.3,
+      "median": 214.2,
+      "max": 351.4,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 110.4,
+      "median": 153.1,
+      "max": 538.2,
+      "n": 5
+     },
+     "api_ms": {
+      "min": 93.5,
+      "median": 137.1,
+      "max": 509.2,
+      "n": 5
+     }
+    },
+    "swc": {
+     "check_cpu_ms": {
+      "min": 3026.9,
+      "median": 5294.3,
+      "max": 5354.0,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 160.0,
+      "median": 245.3,
+      "max": 260.5,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 139.8,
+      "median": 247.6,
+      "max": 347.1,
+      "n": 5
+     }
+    },
+    "oxc": {
+     "check_cpu_ms": {
+      "min": 2806.3,
+      "median": 3610.6,
+      "max": 5439.6,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 483.8,
+      "median": 889.8,
+      "max": 1243.4,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 475.6,
+      "median": 876.9,
+      "max": 1252.0,
+      "n": 5
+     }
+    }
+   },
+   "suites": {
+    "esbuild": {
+     "check_cpu_ms": {
+      "min": 1657.0,
+      "median": 2051.5,
+      "max": 3035.6,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 93.0,
+      "median": 104.2,
+      "max": 164.3,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 59.5,
+      "median": 73.3,
+      "max": 156.5,
+      "n": 5
+     }
+    },
+    "esbuild-go": {
+     "check_cpu_ms": {
+      "min": 1733.5,
+      "median": 2147.8,
+      "max": 3170.2,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 86.0,
+      "median": 110.5,
+      "max": 179.1,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 64.1,
+      "median": 86.0,
+      "max": 480.4,
+      "n": 5
+     },
+     "api_ms": {
+      "min": 46.9,
+      "median": 70.8,
+      "max": 456.1,
+      "n": 5
+     }
+    },
+    "swc": {
+     "check_cpu_ms": {
+      "min": 1691.6,
+      "median": 3137.3,
+      "max": 3266.6,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 80.3,
+      "median": 125.8,
+      "max": 147.8,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 75.1,
+      "median": 126.4,
+      "max": 154.8,
+      "n": 5
+     }
+    },
+    "oxc": {
+     "check_cpu_ms": {
+      "min": 1709.0,
+      "median": 1961.5,
+      "max": 3062.4,
+      "n": 5
+     },
+     "emit_cpu_ms": {
+      "min": 317.9,
+      "median": 359.5,
+      "max": 643.0,
+      "n": 5
+     },
+     "emit_wall_ms": {
+      "min": 306.6,
+      "median": 358.4,
+      "max": 632.6,
+      "n": 5
+     }
+    }
+   }
+  },
+  "trees": [
+   {
+    "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+    "dirty": false,
+    "time": "2026-12-30T20:30:31-0500",
+    "loadavg": "19.62 30.20 32.92 4/2380 3050238",
+    "rounds": 1
+   },
+   {
+    "revision": "7598425fbd489af55f57f041e1ee89863562432f",
+    "dirty": false,
+    "time": "2026-12-30T20:32:25-0500",
+    "loadavg": "14.94 24.54 30.50 7/2651 3065457",
+    "rounds": 4
+   },
+   {
+    "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+    "dirty": true,
+    "time": "2026-12-30T22:01:00-0500",
+    "loadavg": "80.05 68.49 65.24 103/4295 864621",
+    "rounds": 0
+   }
   ],
   "tests": {
    "unit": [
@@ -10814,7 +11506,7 @@
   }
  },
  "samples": {
-  "local/warm/esbuild": {
+  "local/warm/esbuild@7598425f": {
    "clean": 0,
    "n": 1,
    "wall_s": {
@@ -10876,6 +11568,7 @@
      },
      "exit": 1,
      "retried": true,
+     "first_attempt_only": false,
      "wall_s": 78.69,
      "cpu_s": 1177.26,
      "memory_peak_mib": 7040,
@@ -10895,6 +11588,128 @@
       "navigations": 206,
       "node_runs": 102
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 2.68,
+       "cpu_s": 7.24,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 12.32,
+       "cpu_s": 93.0,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 17.81,
+       "cpu_s": 152.32,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.83,
+       "cpu_s": 2.26,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 18.82,
+       "cpu_s": 64.81,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.32,
+       "cpu_s": 0.61,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.02,
+       "cpu_s": 10.86,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 11.95,
+       "cpu_s": 18.78,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 24.06,
+       "cpu_s": 179.63,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 14.56,
+       "cpu_s": 69.37,
+       "exit": 1
+      },
+      {
+       "args": "generate ./...",
+       "wall_s": 3.99,
+       "cpu_s": 9.12,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 14.04,
+       "cpu_s": 92.09,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 16.9,
+       "cpu_s": 143.42,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.76,
+       "cpu_s": 2.11,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.3,
+       "cpu_s": 0.59,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 18.68,
+       "cpu_s": 64.19,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 3.4,
+       "cpu_s": 10.11,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.76,
+       "cpu_s": 16.82,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 18.82,
+       "cpu_s": 162.52,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 11.81,
+       "cpu_s": 63.17,
+       "exit": 1
+      }
+     ],
      "failed_tests": [
       "TestAValueOpensInTheViewer",
       "TestHomesTrailTagsAreTheRunPages",
@@ -11647,7 +12462,197 @@
     }
    ]
   },
-  "local/warm/esbuild-go": {
+  "pinned-2cpu/warm/esbuild@d0e448d1": {
+   "clean": 0,
+   "n": 1,
+   "wall_s": {
+    "min": 39.9,
+    "median": 39.9,
+    "max": 39.9,
+    "n": 1
+   },
+   "cpu_s": {
+    "min": 64.4,
+    "median": 64.4,
+    "max": 64.4,
+    "n": 1
+   },
+   "peak_mib": {
+    "min": 1048.0,
+    "median": 1048.0,
+    "max": 1048.0,
+    "n": 1
+   },
+   "processes": {
+    "min": 40,
+    "median": 40,
+    "max": 40,
+    "n": 1
+   },
+   "tsc_calls": {
+    "min": 7,
+    "median": 7,
+    "max": 7,
+    "n": 1
+   },
+   "tsc_wall_s": {
+    "min": 3.4,
+    "median": 3.4,
+    "max": 3.4,
+    "n": 1
+   },
+   "tsc_cpu_s": {
+    "min": 4.7,
+    "median": 4.7,
+    "max": 4.7,
+    "n": 1
+   },
+   "tsc_rss_mib": {
+    "min": 269.5,
+    "median": 269.5,
+    "max": 269.5,
+    "n": 1
+   },
+   "each": [
+    {
+     "id": "20261230T221121-pinned-2cpu-warm",
+     "tree": {
+      "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+      "dirty": true,
+      "time": "2026-12-30T22:11:21-0500",
+      "loadavg": "67.35 82.83 78.62 45/2404 1205425"
+     },
+     "exit": 1,
+     "retried": true,
+     "first_attempt_only": true,
+     "wall_s": 39.91,
+     "cpu_s": 64.38,
+     "memory_peak_mib": 1048,
+     "sampled_rss_peak_mib": 2754,
+     "distinct": {
+      "chromium browser": 4,
+      "chromium": 4,
+      "node": 16,
+      "test binary": 1,
+      "compile": 2,
+      "go": 6,
+      "tsc": 6,
+      "nu": 1
+     },
+     "browser": {
+      "launches": 1,
+      "navigations": 41,
+      "node_runs": 16
+     },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 4.86,
+       "cpu_s": 6.08,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 34.79,
+       "cpu_s": 55.87,
+       "exit": 1
+      }
+     ],
+     "failed_tests": [
+      "TestLiveComponents",
+      "TestLiveDetailItems",
+      "TestLiveElementsAreFoundByTheirName",
+      "TestLiveFlat",
+      "TestLiveKeys",
+      "TestLiveLine",
+      "TestLiveLineLanes",
+      "TestLiveLink",
+      "TestLiveLoops",
+      "TestLiveModal",
+      "TestLiveNodes",
+      "TestLiveNodesReveal",
+      "TestLiveNotes",
+      "TestLiveOpensTheNodeOfItsAddress"
+     ],
+     "tsc": [
+      {
+       "args": [
+        "--version"
+       ],
+       "wall_ms": 5.49,
+       "cpu_ms": 3.25,
+       "rss_kib": 28296,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/linemap"
+       ],
+       "wall_ms": 510.72,
+       "cpu_ms": 758.13,
+       "rss_kib": 167212,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/mcpapp"
+       ],
+       "wall_ms": 522.11,
+       "cpu_ms": 652.96,
+       "rss_kib": 157164,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert"
+       ],
+       "wall_ms": 879.94,
+       "cpu_ms": 1266.39,
+       "rss_kib": 276008,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../ts/simple"
+       ],
+       "wall_ms": 438.29,
+       "cpu_ms": 635.35,
+       "rss_kib": 147692,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../../site/ts"
+       ],
+       "wall_ms": 476.99,
+       "cpu_ms": 689.15,
+       "rss_kib": 149740,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveFaviconFollowsTheRun521693341/001"
+       ],
+       "wall_ms": 534.01,
+       "cpu_ms": 725.62,
+       "rss_kib": 161580,
+       "exit": 0
+      }
+     ]
+    }
+   ]
+  },
+  "local/warm/esbuild-go@7598425f": {
    "clean": 0,
    "n": 1,
    "wall_s": {
@@ -11709,6 +12714,7 @@
      },
      "exit": 1,
      "retried": true,
+     "first_attempt_only": false,
      "wall_s": 77.01,
      "cpu_s": 1151.04,
      "memory_peak_mib": 7087,
@@ -11728,6 +12734,128 @@
       "navigations": 206,
       "node_runs": 102
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 2.55,
+       "cpu_s": 6.98,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 11.81,
+       "cpu_s": 88.35,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.89,
+       "cpu_s": 142.91,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.81,
+       "cpu_s": 2.05,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.32,
+       "cpu_s": 0.57,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 17.54,
+       "cpu_s": 63.86,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.71,
+       "cpu_s": 10.67,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.38,
+       "cpu_s": 16.41,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 20.01,
+       "cpu_s": 163.79,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 11.54,
+       "cpu_s": 63.01,
+       "exit": 1
+      },
+      {
+       "args": "generate ./...",
+       "wall_s": 2.57,
+       "cpu_s": 7.07,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 12.39,
+       "cpu_s": 87.68,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.98,
+       "cpu_s": 140.83,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.71,
+       "cpu_s": 2.08,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.34,
+       "cpu_s": 0.65,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 17.95,
+       "cpu_s": 61.01,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.67,
+       "cpu_s": 11.83,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 12.44,
+       "cpu_s": 18.2,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 22.81,
+       "cpu_s": 178.61,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 14.97,
+       "cpu_s": 68.92,
+       "exit": 1
+      }
+     ],
      "failed_tests": [
       "TestAValueOpensInTheViewer",
       "TestHomesTrailTagsAreTheRunPages",
@@ -12480,7 +13608,197 @@
     }
    ]
   },
-  "local/warm/oxc": {
+  "pinned-2cpu/warm/esbuild-go@d0e448d1": {
+   "clean": 0,
+   "n": 1,
+   "wall_s": {
+    "min": 37.6,
+    "median": 37.6,
+    "max": 37.6,
+    "n": 1
+   },
+   "cpu_s": {
+    "min": 61.4,
+    "median": 61.4,
+    "max": 61.4,
+    "n": 1
+   },
+   "peak_mib": {
+    "min": 949.8,
+    "median": 949.8,
+    "max": 949.8,
+    "n": 1
+   },
+   "processes": {
+    "min": 39,
+    "median": 39,
+    "max": 39,
+    "n": 1
+   },
+   "tsc_calls": {
+    "min": 7,
+    "median": 7,
+    "max": 7,
+    "n": 1
+   },
+   "tsc_wall_s": {
+    "min": 3.6,
+    "median": 3.6,
+    "max": 3.6,
+    "n": 1
+   },
+   "tsc_cpu_s": {
+    "min": 4.5,
+    "median": 4.5,
+    "max": 4.5,
+    "n": 1
+   },
+   "tsc_rss_mib": {
+    "min": 260.3,
+    "median": 260.3,
+    "max": 260.3,
+    "n": 1
+   },
+   "each": [
+    {
+     "id": "20261230T221219-pinned-2cpu-warm",
+     "tree": {
+      "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+      "dirty": true,
+      "time": "2026-12-30T22:12:19-0500",
+      "loadavg": "53.85 76.15 76.59 43/2428 1216099"
+     },
+     "exit": 1,
+     "retried": true,
+     "first_attempt_only": true,
+     "wall_s": 37.62,
+     "cpu_s": 61.4,
+     "memory_peak_mib": 950,
+     "sampled_rss_peak_mib": 2793,
+     "distinct": {
+      "chromium browser": 3,
+      "chromium": 3,
+      "node": 16,
+      "test binary": 1,
+      "compile": 1,
+      "go": 8,
+      "tsc": 6,
+      "nu": 1
+     },
+     "browser": {
+      "launches": 1,
+      "navigations": 41,
+      "node_runs": 16
+     },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 4.93,
+       "cpu_s": 5.81,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 32.47,
+       "cpu_s": 55.22,
+       "exit": 1
+      }
+     ],
+     "failed_tests": [
+      "TestLiveComponents",
+      "TestLiveDetailItems",
+      "TestLiveElementsAreFoundByTheirName",
+      "TestLiveFlat",
+      "TestLiveKeys",
+      "TestLiveLine",
+      "TestLiveLineLanes",
+      "TestLiveLink",
+      "TestLiveLoops",
+      "TestLiveModal",
+      "TestLiveNodes",
+      "TestLiveNodesReveal",
+      "TestLiveNotes",
+      "TestLiveOpensTheNodeOfItsAddress"
+     ],
+     "tsc": [
+      {
+       "args": [
+        "--version"
+       ],
+       "wall_ms": 11.87,
+       "cpu_ms": 3.03,
+       "rss_kib": 28320,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/linemap"
+       ],
+       "wall_ms": 550.75,
+       "cpu_ms": 734.31,
+       "rss_kib": 176108,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/mcpapp"
+       ],
+       "wall_ms": 602.84,
+       "cpu_ms": 642.95,
+       "rss_kib": 154604,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert"
+       ],
+       "wall_ms": 804.85,
+       "cpu_ms": 1286.02,
+       "rss_kib": 266540,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../ts/simple"
+       ],
+       "wall_ms": 550.37,
+       "cpu_ms": 590.08,
+       "rss_kib": 146216,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../../site/ts"
+       ],
+       "wall_ms": 428.89,
+       "cpu_ms": 573.08,
+       "rss_kib": 159016,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveFaviconFollowsTheRun2018485713/001"
+       ],
+       "wall_ms": 674.18,
+       "cpu_ms": 686.63,
+       "rss_kib": 158956,
+       "exit": 0
+      }
+     ]
+    }
+   ]
+  },
+  "local/warm/oxc@7598425f": {
    "clean": 0,
    "n": 1,
    "wall_s": {
@@ -12542,6 +13860,7 @@
      },
      "exit": 1,
      "retried": true,
+     "first_attempt_only": false,
      "wall_s": 198.07,
      "cpu_s": 1273.68,
      "memory_peak_mib": 8944,
@@ -12561,6 +13880,128 @@
       "navigations": 202,
       "node_runs": 102
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 9.74,
+       "cpu_s": 10.97,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 56.99,
+       "cpu_s": 68.66,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 57.63,
+       "cpu_s": 90.46,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 3.43,
+       "cpu_s": 3.53,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.99,
+       "cpu_s": 0.76,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 67.39,
+       "cpu_s": 189.34,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.48,
+       "cpu_s": 11.92,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 13.83,
+       "cpu_s": 18.93,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 28.09,
+       "cpu_s": 181.18,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 12.9,
+       "cpu_s": 65.24,
+       "exit": 1
+      },
+      {
+       "args": "generate ./...",
+       "wall_s": 5.21,
+       "cpu_s": 7.18,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 42.09,
+       "cpu_s": 83.69,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 45.17,
+       "cpu_s": 64.14,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 2.46,
+       "cpu_s": 2.93,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 48.47,
+       "cpu_s": 172.6,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.97,
+       "cpu_s": 0.67,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 6.73,
+       "cpu_s": 10.41,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 26.28,
+       "cpu_s": 18.45,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 35.85,
+       "cpu_s": 69.62,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 54.41,
+       "cpu_s": 188.48,
+       "exit": 0
+      }
+     ],
      "failed_tests": [
       "TestAValueOpensInTheViewer",
       "TestCompileChecksTestkit",
@@ -13336,7 +14777,210 @@
     }
    ]
   },
-  "local/warm/swc": {
+  "pinned-2cpu/warm/oxc@d0e448d1": {
+   "clean": 0,
+   "n": 1,
+   "wall_s": {
+    "min": 34.9,
+    "median": 34.9,
+    "max": 34.9,
+    "n": 1
+   },
+   "cpu_s": {
+    "min": 43.6,
+    "median": 43.6,
+    "max": 43.6,
+    "n": 1
+   },
+   "peak_mib": {
+    "min": 883.4,
+    "median": 883.4,
+    "max": 883.4,
+    "n": 1
+   },
+   "processes": {
+    "min": 41,
+    "median": 41,
+    "max": 41,
+    "n": 1
+   },
+   "tsc_calls": {
+    "min": 7,
+    "median": 7,
+    "max": 7,
+    "n": 1
+   },
+   "tsc_wall_s": {
+    "min": 2.8,
+    "median": 2.8,
+    "max": 2.8,
+    "n": 1
+   },
+   "tsc_cpu_s": {
+    "min": 4.2,
+    "median": 4.2,
+    "max": 4.2,
+    "n": 1
+   },
+   "tsc_rss_mib": {
+    "min": 275.2,
+    "median": 275.2,
+    "max": 275.2,
+    "n": 1
+   },
+   "each": [
+    {
+     "id": "20261230T221338-pinned-2cpu-warm",
+     "tree": {
+      "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+      "dirty": true,
+      "time": "2026-12-30T22:13:38-0500",
+      "loadavg": "27.55 63.54 72.17 7/2430 1235123"
+     },
+     "exit": 1,
+     "retried": true,
+     "first_attempt_only": true,
+     "wall_s": 34.94,
+     "cpu_s": 43.57,
+     "memory_peak_mib": 883,
+     "sampled_rss_peak_mib": 2506,
+     "distinct": {
+      "chromium browser": 4,
+      "chromium": 4,
+      "node": 17,
+      "test binary": 1,
+      "compile": 2,
+      "go": 6,
+      "tsc": 6,
+      "nu": 1
+     },
+     "browser": {
+      "launches": 1,
+      "navigations": 41,
+      "node_runs": 16
+     },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.85,
+       "cpu_s": 5.25,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 30.87,
+       "cpu_s": 37.31,
+       "exit": 1
+      }
+     ],
+     "failed_tests": [
+      "TestLiveAsk",
+      "TestLiveComponents",
+      "TestLiveConfirm",
+      "TestLiveCore",
+      "TestLiveDetail",
+      "TestLiveDetailInTheBrowser",
+      "TestLiveDetailItems",
+      "TestLiveElementsAreFoundByTheirName",
+      "TestLiveEnd",
+      "TestLiveFaviconFollowsTheRun",
+      "TestLiveFlat",
+      "TestLiveHeader",
+      "TestLiveIO",
+      "TestLiveKeys",
+      "TestLiveLine",
+      "TestLiveLineLanes",
+      "TestLiveLineReturnPaths",
+      "TestLiveLineSplits",
+      "TestLiveLink",
+      "TestLiveLoops",
+      "TestLiveModal",
+      "TestLiveNodes",
+      "TestLiveNodesReveal",
+      "TestLiveNotes",
+      "TestLiveOpensTheNodeOfItsAddress",
+      "TestLiveOperatorLayout",
+      "TestLiveOutputs"
+     ],
+     "tsc": [
+      {
+       "args": [
+        "--version"
+       ],
+       "wall_ms": 2.66,
+       "cpu_ms": 2.92,
+       "rss_kib": 27960,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/linemap"
+       ],
+       "wall_ms": 500.16,
+       "cpu_ms": 705.87,
+       "rss_kib": 174120,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/mcpapp"
+       ],
+       "wall_ms": 446.2,
+       "cpu_ms": 658.78,
+       "rss_kib": 156208,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert"
+       ],
+       "wall_ms": 710.88,
+       "cpu_ms": 1184.05,
+       "rss_kib": 281836,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../ts/simple"
+       ],
+       "wall_ms": 324.61,
+       "cpu_ms": 510.32,
+       "rss_kib": 149420,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../../site/ts"
+       ],
+       "wall_ms": 359.1,
+       "cpu_ms": 520.89,
+       "rss_kib": 157544,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveFaviconFollowsTheRun1964929485/001"
+       ],
+       "wall_ms": 406.52,
+       "cpu_ms": 594.07,
+       "rss_kib": 156844,
+       "exit": 0
+      }
+     ]
+    }
+   ]
+  },
+  "local/warm/swc@7598425f": {
    "clean": 0,
    "n": 1,
    "wall_s": {
@@ -13398,6 +15042,7 @@
      },
      "exit": 1,
      "retried": true,
+     "first_attempt_only": false,
      "wall_s": 95.05,
      "cpu_s": 1239.22,
      "memory_peak_mib": 7124,
@@ -13417,6 +15062,128 @@
       "navigations": 206,
       "node_runs": 102
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 4.7,
+       "cpu_s": 9.37,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 20.61,
+       "cpu_s": 102.04,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 26.21,
+       "cpu_s": 72.43,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 26.2,
+       "cpu_s": 167.03,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.71,
+       "cpu_s": 0.75,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 1.61,
+       "cpu_s": 2.92,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 3.92,
+       "cpu_s": 10.17,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 12.37,
+       "cpu_s": 18.19,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 15.01,
+       "cpu_s": 69.04,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 26.85,
+       "cpu_s": 180.37,
+       "exit": 0
+      },
+      {
+       "args": "generate ./...",
+       "wall_s": 4.19,
+       "cpu_s": 8.92,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 16.85,
+       "cpu_s": 100.51,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 21.53,
+       "cpu_s": 157.61,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 22.34,
+       "cpu_s": 67.27,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.78,
+       "cpu_s": 2.18,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.33,
+       "cpu_s": 0.63,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 3.26,
+       "cpu_s": 9.51,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 10.25,
+       "cpu_s": 17.22,
+       "exit": 1
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 19.91,
+       "cpu_s": 166.19,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 12.1,
+       "cpu_s": 63.77,
+       "exit": 0
+      }
+     ],
      "failed_tests": [
       "TestAValueOpensInTheViewer",
       "TestCompileChecksTestkit",
@@ -14166,7 +15933,197 @@
     }
    ]
   },
-  "pinned-2cpu/warm/tsc": {
+  "pinned-2cpu/warm/swc@d0e448d1": {
+   "clean": 0,
+   "n": 1,
+   "wall_s": {
+    "min": 35.8,
+    "median": 35.8,
+    "max": 35.8,
+    "n": 1
+   },
+   "cpu_s": {
+    "min": 60.9,
+    "median": 60.9,
+    "max": 60.9,
+    "n": 1
+   },
+   "peak_mib": {
+    "min": 1049.3,
+    "median": 1049.3,
+    "max": 1049.3,
+    "n": 1
+   },
+   "processes": {
+    "min": 43,
+    "median": 43,
+    "max": 43,
+    "n": 1
+   },
+   "tsc_calls": {
+    "min": 7,
+    "median": 7,
+    "max": 7,
+    "n": 1
+   },
+   "tsc_wall_s": {
+    "min": 2.7,
+    "median": 2.7,
+    "max": 2.7,
+    "n": 1
+   },
+   "tsc_cpu_s": {
+    "min": 4.0,
+    "median": 4.0,
+    "max": 4.0,
+    "n": 1
+   },
+   "tsc_rss_mib": {
+    "min": 275.2,
+    "median": 275.2,
+    "max": 275.2,
+    "n": 1
+   },
+   "each": [
+    {
+     "id": "20261230T221259-pinned-2cpu-warm",
+     "tree": {
+      "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+      "dirty": true,
+      "time": "2026-12-30T22:12:59-0500",
+      "loadavg": "39.06 69.74 74.42 9/2551 1225605"
+     },
+     "exit": 1,
+     "retried": true,
+     "first_attempt_only": true,
+     "wall_s": 35.81,
+     "cpu_s": 60.86,
+     "memory_peak_mib": 1049,
+     "sampled_rss_peak_mib": 2713,
+     "distinct": {
+      "chromium browser": 6,
+      "chromium": 6,
+      "node": 16,
+      "test binary": 1,
+      "compile": 1,
+      "go": 6,
+      "tsc": 6,
+      "nu": 1
+     },
+     "browser": {
+      "launches": 1,
+      "navigations": 41,
+      "node_runs": 16
+     },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.83,
+       "cpu_s": 5.0,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 31.76,
+       "cpu_s": 55.48,
+       "exit": 1
+      }
+     ],
+     "failed_tests": [
+      "TestLiveComponents",
+      "TestLiveDetailItems",
+      "TestLiveElementsAreFoundByTheirName",
+      "TestLiveFlat",
+      "TestLiveKeys",
+      "TestLiveLine",
+      "TestLiveLineLanes",
+      "TestLiveLink",
+      "TestLiveLoops",
+      "TestLiveModal",
+      "TestLiveNodes",
+      "TestLiveNodesReveal",
+      "TestLiveNotes",
+      "TestLiveOpensTheNodeOfItsAddress"
+     ],
+     "tsc": [
+      {
+       "args": [
+        "--version"
+       ],
+       "wall_ms": 3.09,
+       "cpu_ms": 3.34,
+       "rss_kib": 27716,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/linemap"
+       ],
+       "wall_ms": 357.85,
+       "cpu_ms": 566.35,
+       "rss_kib": 179180,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/mcpapp"
+       ],
+       "wall_ms": 350.69,
+       "cpu_ms": 520.88,
+       "rss_kib": 156652,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert"
+       ],
+       "wall_ms": 659.69,
+       "cpu_ms": 1067.87,
+       "rss_kib": 281832,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../ts/simple"
+       ],
+       "wall_ms": 460.06,
+       "cpu_ms": 482.19,
+       "rss_kib": 150628,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../../site/ts"
+       ],
+       "wall_ms": 338.04,
+       "cpu_ms": 500.88,
+       "rss_kib": 152364,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveFaviconFollowsTheRun3215683713/001"
+       ],
+       "wall_ms": 522.64,
+       "cpu_ms": 875.57,
+       "rss_kib": 155116,
+       "exit": 0
+      }
+     ]
+    }
+   ]
+  },
+  "pinned-2cpu/warm/tsc@7598425f": {
    "clean": 3,
    "n": 3,
    "wall_s": {
@@ -14228,6 +16185,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 206.34,
      "cpu_s": 362.62,
      "memory_peak_mib": 1730,
@@ -14247,6 +16205,68 @@
       "navigations": 114,
       "node_runs": 39
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.16,
+       "cpu_s": 4.6,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 43.89,
+       "cpu_s": 76.75,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 25.28,
+       "cpu_s": 44.38,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 38.28,
+       "cpu_s": 72.83,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 53.35,
+       "cpu_s": 99.03,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 1.0,
+       "cpu_s": 1.54,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.27,
+       "cpu_s": 0.34,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.49,
+       "cpu_s": 13.15,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 6.3,
+       "cpu_s": 8.14,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 24.85,
+       "cpu_s": 40.19,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -14616,6 +16636,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 210.48,
      "cpu_s": 376.88,
      "memory_peak_mib": 1599,
@@ -14635,6 +16656,68 @@
       "navigations": 114,
       "node_runs": 39
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.16,
+       "cpu_s": 4.71,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 45.15,
+       "cpu_s": 82.01,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 24.92,
+       "cpu_s": 43.85,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 42.12,
+       "cpu_s": 80.64,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 53.49,
+       "cpu_s": 100.33,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.93,
+       "cpu_s": 1.44,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.29,
+       "cpu_s": 0.34,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.59,
+       "cpu_s": 13.45,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.53,
+       "cpu_s": 8.46,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 24.84,
+       "cpu_s": 39.82,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -15004,6 +17087,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 204.32,
      "cpu_s": 360.87,
      "memory_peak_mib": 1625,
@@ -15023,6 +17107,68 @@
       "navigations": 114,
       "node_runs": 39
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.25,
+       "cpu_s": 4.82,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 42.66,
+       "cpu_s": 72.86,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 24.98,
+       "cpu_s": 43.51,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 40.26,
+       "cpu_s": 77.06,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 52.24,
+       "cpu_s": 97.75,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.97,
+       "cpu_s": 1.49,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.29,
+       "cpu_s": 0.35,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.71,
+       "cpu_s": 13.64,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.14,
+       "cpu_s": 8.31,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 24.36,
+       "cpu_s": 39.27,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -15384,7 +17530,7 @@
     }
    ]
   },
-  "local/warm/tsc": {
+  "local/warm/tsc@7598425f": {
    "clean": 3,
    "n": 3,
    "wall_s": {
@@ -15446,6 +17592,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 38.56,
      "cpu_s": 611.49,
      "memory_peak_mib": 7607,
@@ -15465,6 +17612,68 @@
       "navigations": 114,
       "node_runs": 51
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 2.52,
+       "cpu_s": 7.02,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.87,
+       "cpu_s": 142.29,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 16.96,
+       "cpu_s": 74.26,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.61,
+       "cpu_s": 1.81,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.25,
+       "cpu_s": 0.52,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 20.62,
+       "cpu_s": 134.57,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.73,
+       "cpu_s": 13.57,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 11.23,
+       "cpu_s": 19.6,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 17.19,
+       "cpu_s": 151.34,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 10.41,
+       "cpu_s": 59.27,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -15834,6 +18043,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 40.59,
      "cpu_s": 600.95,
      "memory_peak_mib": 7679,
@@ -15853,6 +18063,68 @@
       "navigations": 114,
       "node_runs": 51
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 2.46,
+       "cpu_s": 6.93,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.86,
+       "cpu_s": 141.78,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 17.13,
+       "cpu_s": 73.42,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.61,
+       "cpu_s": 1.76,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.29,
+       "cpu_s": 0.56,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 20.84,
+       "cpu_s": 133.12,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 6.77,
+       "cpu_s": 13.76,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 10.53,
+       "cpu_s": 18.69,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 16.71,
+       "cpu_s": 150.36,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 10.26,
+       "cpu_s": 55.78,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -16222,6 +18494,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 39.05,
      "cpu_s": 605.86,
      "memory_peak_mib": 7597,
@@ -16241,6 +18514,68 @@
       "navigations": 114,
       "node_runs": 51
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 2.42,
+       "cpu_s": 6.67,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.83,
+       "cpu_s": 140.77,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 17.38,
+       "cpu_s": 74.05,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.62,
+       "cpu_s": 1.83,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.29,
+       "cpu_s": 0.58,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 21.43,
+       "cpu_s": 130.55,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.84,
+       "cpu_s": 13.68,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 10.94,
+       "cpu_s": 19.1,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 16.81,
+       "cpu_s": 153.3,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 10.1,
+       "cpu_s": 57.16,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -16602,7 +18937,963 @@
     }
    ]
   },
-  "local/warm/tsc-b": {
+  "pinned-2cpu/warm/tsc@d0e448d1": {
+   "clean": 2,
+   "n": 2,
+   "wall_s": {
+    "min": 215.6,
+    "median": 269.8,
+    "max": 324.1,
+    "n": 2
+   },
+   "cpu_s": {
+    "min": 375.4,
+    "median": 444.9,
+    "max": 514.4,
+    "n": 2
+   },
+   "peak_mib": {
+    "min": 1579.4,
+    "median": 1586.6,
+    "max": 1593.9,
+    "n": 2
+   },
+   "processes": {
+    "min": 171,
+    "median": 179.5,
+    "max": 188,
+    "n": 2
+   },
+   "tsc_calls": {
+    "min": 27,
+    "median": 27.0,
+    "max": 27,
+    "n": 2
+   },
+   "tsc_wall_s": {
+    "min": 7.7,
+    "median": 10.9,
+    "max": 14.1,
+    "n": 2
+   },
+   "tsc_cpu_s": {
+    "min": 11.3,
+    "median": 14.0,
+    "max": 16.6,
+    "n": 2
+   },
+   "tsc_rss_mib": {
+    "min": 275.0,
+    "median": 281.6,
+    "max": 288.1,
+    "n": 2
+   },
+   "each": [
+    {
+     "id": "20261230T220319-pinned-2cpu-warm",
+     "tree": {
+      "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+      "dirty": true,
+      "time": "2026-12-30T22:03:20-0500",
+      "loadavg": "137.44 101.55 78.27 76/3719 972384"
+     },
+     "exit": 0,
+     "retried": false,
+     "first_attempt_only": false,
+     "wall_s": 324.07,
+     "cpu_s": 514.37,
+     "memory_peak_mib": 1579,
+     "sampled_rss_peak_mib": 2843,
+     "distinct": {
+      "chromium browser": 19,
+      "chromium": 19,
+      "node": 82,
+      "test binary": 15,
+      "compile": 14,
+      "go": 15,
+      "tsc": 23,
+      "nu": 1
+     },
+     "browser": {
+      "launches": 6,
+      "navigations": 114,
+      "node_runs": 39
+     },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 6.58,
+       "cpu_s": 7.6,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 58.54,
+       "cpu_s": 90.35,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 33.87,
+       "cpu_s": 56.89,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 55.93,
+       "cpu_s": 103.35,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 89.76,
+       "cpu_s": 149.02,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 2.11,
+       "cpu_s": 2.59,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.61,
+       "cpu_s": 0.6,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 18.23,
+       "cpu_s": 20.8,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 10.63,
+       "cpu_s": 14.21,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 47.11,
+       "cpu_s": 57.67,
+       "exit": 0
+      }
+     ],
+     "failed_tests": [],
+     "tsc": [
+      {
+       "args": [
+        "--version"
+       ],
+       "wall_ms": 6.41,
+       "cpu_ms": 3.62,
+       "rss_kib": 27976,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/linemap"
+       ],
+       "wall_ms": 640.33,
+       "cpu_ms": 933.79,
+       "rss_kib": 185836,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/mcpapp"
+       ],
+       "wall_ms": 878.43,
+       "cpu_ms": 936.75,
+       "rss_kib": 159468,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert"
+       ],
+       "wall_ms": 1110.92,
+       "cpu_ms": 1730.5,
+       "rss_kib": 295020,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../ts/simple"
+       ],
+       "wall_ms": 627.78,
+       "cpu_ms": 740.0,
+       "rss_kib": 144368,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../../site/ts"
+       ],
+       "wall_ms": 611.56,
+       "cpu_ms": 774.3,
+       "rss_kib": 152236,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveFaviconFollowsTheRun70889763/001"
+       ],
+       "wall_ms": 590.62,
+       "cpu_ms": 904.8,
+       "rss_kib": 165288,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveRecords1022410805/001"
+       ],
+       "wall_ms": 562.06,
+       "cpu_ms": 876.43,
+       "rss_kib": 164776,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/tsconfig.test.json",
+        "--noEmit",
+        "--typeRoots",
+        "/nix/store/…-looprail-page-tests-node-modules-1.0.0/node_modules/@types"
+       ],
+       "wall_ms": 850.68,
+       "cpu_ms": 897.48,
+       "rss_kib": 204584,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert",
+        "--declaration",
+        "--emitDeclarationOnly",
+        "--outDir",
+        "<tmp>/0/TestPageScriptsTypeCheckCatchesAnUnknownCall2863565308/001"
+       ],
+       "wall_ms": 857.85,
+       "cpu_ms": 1142.09,
+       "rss_kib": 267244,
+       "exit": 0
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 78.23,
+       "cpu_ms": 78.91,
+       "rss_kib": 47912,
+       "exit": 1
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 84.37,
+       "cpu_ms": 78.66,
+       "rss_kib": 47340,
+       "exit": 1
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 76.23,
+       "cpu_ms": 69.14,
+       "rss_kib": 48424,
+       "exit": 1
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 99.3,
+       "cpu_ms": 95.63,
+       "rss_kib": 48364,
+       "exit": 1
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/linemap/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLineComponents885353244/001"
+       ],
+       "wall_ms": 380.5,
+       "cpu_ms": 489.74,
+       "rss_kib": 130796,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/linemap/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8441632927588/001"
+       ],
+       "wall_ms": 556.26,
+       "cpu_ms": 702.09,
+       "rss_kib": 126444,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/ts/testkit",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestCompileChecksTestkit1788204111/001"
+       ],
+       "wall_ms": 362.23,
+       "cpu_ms": 377.66,
+       "rss_kib": 94252,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1048595005/001",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1048595005/002",
+        "--rootDir",
+        "/"
+       ],
+       "wall_ms": 534.3,
+       "cpu_ms": 483.3,
+       "rss_kib": 93932,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1048595005/003",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1048595005/004",
+        "--rootDir",
+        "/"
+       ],
+       "wall_ms": 418.88,
+       "cpu_ms": 434.65,
+       "rss_kib": 94188,
+       "exit": 1
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/web/simple/testdata",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestTheGenViewAtAPhonesWidthInEachTheme2473105237/001"
+       ],
+       "wall_ms": 464.4,
+       "cpu_ms": 457.85,
+       "rss_kib": 111852,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestTheExpertModalsAnswerTheRunOnThePage4094628245/001"
+       ],
+       "wall_ms": 718.09,
+       "cpu_ms": 887.34,
+       "rss_kib": 162088,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestStatusWebPageDrawsTheRecordedStateRunpages2584278838/001"
+       ],
+       "wall_ms": 673.12,
+       "cpu_ms": 985.48,
+       "rss_kib": 165612,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/cli/testdata",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestStatusWebPageDrawsARunWhoseFileIsGonethe_Expert_page_switch112205449/001"
+       ],
+       "wall_ms": 438.32,
+       "cpu_ms": 433.72,
+       "rss_kib": 97772,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "testdata/node",
+        "--typeRoots",
+        "/nix/store/…-looprail-page-tests-node-modules-1.0.0/node_modules/@types"
+       ],
+       "wall_ms": 415.36,
+       "cpu_ms": 394.21,
+       "rss_kib": 106732,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/site/ts",
+        "--noEmit"
+       ],
+       "wall_ms": 1063.53,
+       "cpu_ms": 828.56,
+       "rss_kib": 152300,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "testdata/browser"
+       ],
+       "wall_ms": 510.67,
+       "cpu_ms": 418.5,
+       "rss_kib": 101612,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/sitegen/sitetest/testdata/browser",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestThePagesInTheBrowser2671211609/002"
+       ],
+       "wall_ms": 515.88,
+       "cpu_ms": 486.21,
+       "rss_kib": 101932,
+       "exit": 0
+      }
+     ]
+    },
+    {
+     "id": "20261230T221426-pinned-2cpu-warm",
+     "tree": {
+      "revision": "d0e448d15246e0f0ebe7888b7730fe551c453a3e",
+      "dirty": true,
+      "time": "2026-12-30T22:14:26-0500",
+      "loadavg": "16.84 55.02 68.82 6/2495 1246335"
+     },
+     "exit": 0,
+     "retried": false,
+     "first_attempt_only": false,
+     "wall_s": 215.6,
+     "cpu_s": 375.43,
+     "memory_peak_mib": 1594,
+     "sampled_rss_peak_mib": 2853,
+     "distinct": {
+      "chromium browser": 18,
+      "chromium": 18,
+      "node": 74,
+      "test binary": 14,
+      "compile": 12,
+      "go": 13,
+      "tsc": 21,
+      "nu": 1
+     },
+     "browser": {
+      "launches": 6,
+      "navigations": 114,
+      "node_runs": 39
+     },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.44,
+       "cpu_s": 4.79,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 47.13,
+       "cpu_s": 79.98,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 28.11,
+       "cpu_s": 48.31,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 38.61,
+       "cpu_s": 73.67,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 54.1,
+       "cpu_s": 100.32,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.9,
+       "cpu_s": 1.4,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.27,
+       "cpu_s": 0.32,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 11.35,
+       "cpu_s": 15.16,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.63,
+       "cpu_s": 8.62,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 25.59,
+       "cpu_s": 39.64,
+       "exit": 0
+      }
+     ],
+     "failed_tests": [],
+     "tsc": [
+      {
+       "args": [
+        "--version"
+       ],
+       "wall_ms": 3.08,
+       "cpu_ms": 3.38,
+       "rss_kib": 27208,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/linemap"
+       ],
+       "wall_ms": 394.31,
+       "cpu_ms": 617.22,
+       "rss_kib": 174508,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/mcpapp"
+       ],
+       "wall_ms": 334.98,
+       "cpu_ms": 527.51,
+       "rss_kib": 160044,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert"
+       ],
+       "wall_ms": 598.48,
+       "cpu_ms": 1054.52,
+       "rss_kib": 281640,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../ts/simple"
+       ],
+       "wall_ms": 279.58,
+       "cpu_ms": 449.75,
+       "rss_kib": 150124,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../../../site/ts"
+       ],
+       "wall_ms": 320.12,
+       "cpu_ms": 478.2,
+       "rss_kib": 157864,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveFaviconFollowsTheRun986445660/001"
+       ],
+       "wall_ms": 431.52,
+       "cpu_ms": 580.42,
+       "rss_kib": 169896,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLiveRecords815065364/001"
+       ],
+       "wall_ms": 435.79,
+       "cpu_ms": 664.94,
+       "rss_kib": 170540,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/tsconfig.test.json",
+        "--noEmit",
+        "--typeRoots",
+        "/nix/store/…-looprail-page-tests-node-modules-1.0.0/node_modules/@types"
+       ],
+       "wall_ms": 514.51,
+       "cpu_ms": 949.49,
+       "rss_kib": 202792,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "../ts/expert",
+        "--declaration",
+        "--emitDeclarationOnly",
+        "--outDir",
+        "<tmp>/0/TestPageScriptsTypeCheckCatchesAnUnknownCall222473843/001"
+       ],
+       "wall_ms": 689.15,
+       "cpu_ms": 1120.71,
+       "rss_kib": 280172,
+       "exit": 0
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 53.01,
+       "cpu_ms": 66.21,
+       "rss_kib": 47596,
+       "exit": 1
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 49.83,
+       "cpu_ms": 62.03,
+       "rss_kib": 47652,
+       "exit": 1
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 39.21,
+       "cpu_ms": 62.19,
+       "rss_kib": 47924,
+       "exit": 1
+      },
+      {
+       "args": [
+        "--strict",
+        "--noEmit",
+        "--noResolve",
+        "--skipLibCheck",
+        "--target",
+        "es2020",
+        "--lib",
+        "es2020,dom,dom.iterable"
+       ],
+       "wall_ms": 47.5,
+       "cpu_ms": 54.26,
+       "rss_kib": 47788,
+       "exit": 1
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/linemap/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestLineComponents126384744/001"
+       ],
+       "wall_ms": 230.33,
+       "cpu_ms": 382.36,
+       "rss_kib": 123416,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/linemap/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8444177788109/001"
+       ],
+       "wall_ms": 234.41,
+       "cpu_ms": 380.66,
+       "rss_kib": 124260,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/ts/testkit",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestCompileChecksTestkit1021943156/001"
+       ],
+       "wall_ms": 171.37,
+       "cpu_ms": 228.81,
+       "rss_kib": 91556,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1255349078/001",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1255349078/002",
+        "--rootDir",
+        "/"
+       ],
+       "wall_ms": 203.45,
+       "cpu_ms": 235.7,
+       "rss_kib": 93740,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1255349078/003",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestCompileChecksConsumerAndRejectsStrictErrors1255349078/004",
+        "--rootDir",
+        "/"
+       ],
+       "wall_ms": 250.15,
+       "cpu_ms": 246.86,
+       "rss_kib": 93356,
+       "exit": 1
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/web/simple/testdata",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestTheGenViewAtAPhonesWidthInEachTheme1056793058/001"
+       ],
+       "wall_ms": 218.73,
+       "cpu_ms": 334.72,
+       "rss_kib": 111532,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestTheExpertModalsAnswerTheRunOnThePage2326816396/001"
+       ],
+       "wall_ms": 477.76,
+       "cpu_ms": 773.97,
+       "rss_kib": 161580,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/front/render/testdata/checks",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestStatusWebPageDrawsTheRecordedStateRunpages1391410765/001"
+       ],
+       "wall_ms": 339.91,
+       "cpu_ms": 547.34,
+       "rss_kib": 166312,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/internal/cli/testdata",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestStatusWebPageDrawsTheRecordedStateRunpages1391410765/002"
+       ],
+       "wall_ms": 245.83,
+       "cpu_ms": 251.1,
+       "rss_kib": 101536,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "testdata/node",
+        "--typeRoots",
+        "/nix/store/…-looprail-page-tests-node-modules-1.0.0/node_modules/@types"
+       ],
+       "wall_ms": 240.25,
+       "cpu_ms": 244.36,
+       "rss_kib": 112424,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/site/ts",
+        "--noEmit"
+       ],
+       "wall_ms": 463.59,
+       "cpu_ms": 466.84,
+       "rss_kib": 157228,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "testdata/browser"
+       ],
+       "wall_ms": 219.62,
+       "cpu_ms": 235.63,
+       "rss_kib": 95980,
+       "exit": 0
+      },
+      {
+       "args": [
+        "-p",
+        "<root>/looprail/sitegen/sitetest/testdata/browser",
+        "--noEmit",
+        "false",
+        "--outDir",
+        "<tmp>/0/TestThePagesInTheBrowser1477884277/002"
+       ],
+       "wall_ms": 241.3,
+       "cpu_ms": 256.04,
+       "rss_kib": 98796,
+       "exit": 0
+      }
+     ]
+    }
+   ]
+  },
+  "local/warm/tsc-b@7598425f": {
    "clean": 3,
    "n": 3,
    "wall_s": {
@@ -16664,6 +19955,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 39.57,
      "cpu_s": 613.25,
      "memory_peak_mib": 8013,
@@ -16683,6 +19975,68 @@
       "navigations": 114,
       "node_runs": 51
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 1.84,
+       "cpu_s": 7.25,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.76,
+       "cpu_s": 140.59,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 17.08,
+       "cpu_s": 73.79,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.63,
+       "cpu_s": 1.8,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.29,
+       "cpu_s": 0.56,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 21.27,
+       "cpu_s": 131.38,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.86,
+       "cpu_s": 13.71,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 11.3,
+       "cpu_s": 19.86,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 17.83,
+       "cpu_s": 155.22,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 11.33,
+       "cpu_s": 61.97,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -17056,6 +20410,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 38.45,
      "cpu_s": 608.5,
      "memory_peak_mib": 7548,
@@ -17075,6 +20430,68 @@
       "navigations": 114,
       "node_runs": 51
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 1.8,
+       "cpu_s": 7.03,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.79,
+       "cpu_s": 141.98,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 17.39,
+       "cpu_s": 73.9,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.61,
+       "cpu_s": 1.84,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.29,
+       "cpu_s": 0.57,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 21.26,
+       "cpu_s": 133.04,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 4.9,
+       "cpu_s": 13.72,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 11.24,
+       "cpu_s": 20.4,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 17.05,
+       "cpu_s": 153.78,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 10.23,
+       "cpu_s": 58.16,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -17448,6 +20865,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 39.41,
      "cpu_s": 598.85,
      "memory_peak_mib": 8011,
@@ -17467,6 +20885,68 @@
       "navigations": 114,
       "node_runs": 51
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 1.85,
+       "cpu_s": 7.05,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 15.97,
+       "cpu_s": 141.96,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 16.95,
+       "cpu_s": 73.6,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.62,
+       "cpu_s": 1.87,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.28,
+       "cpu_s": 0.57,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 20.85,
+       "cpu_s": 133.85,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 6.74,
+       "cpu_s": 13.68,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 10.39,
+       "cpu_s": 18.59,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 16.83,
+       "cpu_s": 145.89,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 9.71,
+       "cpu_s": 54.58,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -17832,7 +21312,7 @@
     }
    ]
   },
-  "pinned-2cpu/warm/tsc-b": {
+  "pinned-2cpu/warm/tsc-b@7598425f": {
    "clean": 3,
    "n": 3,
    "wall_s": {
@@ -17894,6 +21374,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 200.78,
      "cpu_s": 360.59,
      "memory_peak_mib": 1612,
@@ -17913,6 +21394,68 @@
       "navigations": 114,
       "node_runs": 39
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.68,
+       "cpu_s": 5.94,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 41.26,
+       "cpu_s": 74.66,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 25.07,
+       "cpu_s": 43.92,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 38.28,
+       "cpu_s": 72.93,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 52.87,
+       "cpu_s": 99.4,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.89,
+       "cpu_s": 1.42,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.26,
+       "cpu_s": 0.31,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.6,
+       "cpu_s": 12.91,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.21,
+       "cpu_s": 8.08,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 23.16,
+       "cpu_s": 38.97,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -18286,6 +21829,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 202.95,
      "cpu_s": 362.65,
      "memory_peak_mib": 1432,
@@ -18305,6 +21849,68 @@
       "navigations": 114,
       "node_runs": 39
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 3.52,
+       "cpu_s": 5.62,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 43.26,
+       "cpu_s": 73.53,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 24.7,
+       "cpu_s": 41.99,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 38.59,
+       "cpu_s": 73.67,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 52.38,
+       "cpu_s": 98.59,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 0.96,
+       "cpu_s": 1.43,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.26,
+       "cpu_s": 0.32,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.52,
+       "cpu_s": 13.2,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.32,
+       "cpu_s": 8.19,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 23.96,
+       "cpu_s": 41.49,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
@@ -18678,6 +22284,7 @@
      },
      "exit": 0,
      "retried": false,
+     "first_attempt_only": false,
      "wall_s": 202.61,
      "cpu_s": 359.76,
      "memory_peak_mib": 1928,
@@ -18697,6 +22304,68 @@
       "navigations": 114,
       "node_runs": 39
      },
+     "runs": [
+      {
+       "args": "generate ./...",
+       "wall_s": 2.76,
+       "cpu_s": 4.44,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 43.61,
+       "cpu_s": 74.91,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLive[A-O] ./internal/front/render",
+       "wall_s": 24.65,
+       "cpu_s": 42.37,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 39.56,
+       "cpu_s": 75.2,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -skip ^TestLineComponents$ ./internal/front/linemap",
+       "wall_s": 51.85,
+       "cpu_s": 96.68,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/browsertest",
+       "wall_s": 1.0,
+       "cpu_s": 1.48,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/progress",
+       "wall_s": 0.27,
+       "cpu_s": 0.33,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./internal/front/web/simple",
+       "wall_s": 9.55,
+       "cpu_s": 12.96,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m -run ^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck) ./internal/cli",
+       "wall_s": 5.42,
+       "cpu_s": 8.53,
+       "exit": 0
+      },
+      {
+       "args": "test -count=1 -timeout=10m ./sitegen/...",
+       "wall_s": 23.48,
+       "cpu_s": 39.61,
+       "exit": 0
+      }
+     ],
      "failed_tests": [],
      "tsc": [
       {
