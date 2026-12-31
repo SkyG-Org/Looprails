@@ -353,7 +353,7 @@ func pinnedVersion(row spec.LLM, env map[string]string) string {
 // on, with a line for each of its llm rows under it, then a line for each
 // step that names an agent, with the row it starts on. A row line resolves
 // when its own probes end, an agent's or a step's when all its rows have.
-func namedLines(uses []*namedUse, again string, verbose bool) []*doctorLine {
+func namedLines(uses []*namedUse, again, login string, verbose bool) []*doctorLine {
 	byName := map[string][]*namedUse{}
 	for _, u := range uses {
 		byName[u.agent.Name] = append(byName[u.agent.Name], u)
@@ -380,7 +380,7 @@ func namedLines(uses []*namedUse, again string, verbose bool) []*doctorLine {
 			return doctorResult{state: doctorOK, detail: fmt.Sprintf("starts on llm[%d] (%s)", *r.Row, info)}
 		}})
 		for i := range a.LLM {
-			out = append(out, rowLine(group, i, again, verbose))
+			out = append(out, rowLine(group, i, again, login, verbose))
 		}
 	}
 	for _, u := range uses {
@@ -403,7 +403,7 @@ func namedLines(uses []*namedUse, again string, verbose bool) []*doctorLine {
 
 // rowLine is the line of a named agent's row i: whether it started for each
 // step that tries it, or the pin that keeps it from being tried.
-func rowLine(group []*namedUse, i int, again string, verbose bool) *doctorLine {
+func rowLine(group []*namedUse, i int, again, login string, verbose bool) *doctorLine {
 	row := group[0].agent.Row(i)
 	label := fmt.Sprintf("llm[%d] %s", i, row.Provider)
 	if row.Provider == "" && len(row.Command) > 0 {
@@ -431,7 +431,7 @@ func rowLine(group []*namedUse, i int, again string, verbose bool) *doctorLine {
 			if rp.result.err != nil {
 				raw = rp.result.err.Error()
 				if r == nil || r.state != doctorFailed {
-					f := failure(rp.command, rp.result.err, again)
+					f := failure(rp.command, rp.result.err, again, login)
 					r = &f
 				}
 			} else if r == nil {

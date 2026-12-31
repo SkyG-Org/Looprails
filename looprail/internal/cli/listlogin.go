@@ -201,14 +201,14 @@ func signInListed(ctx context.Context, env environ, project string, s signing, i
 	}
 	err = tui.SignIn(ctx, text.Clean("Sign in to "+what+" of "+s.entry.Name), in, out, func(ctx context.Context, ask mcpauth.Asker) error {
 		if len(servers) > 0 {
-			if _, err := mcpauth.Open(ctx, servers, mcpauth.Options{Store: env.grants(), Ask: ask, File: s.entry.File}); err != nil {
+			if _, err := mcpauth.Open(ctx, servers, mcpauth.Options{Store: env.grants(project), Ask: ask, File: s.entry.File}); err != nil {
 				return err
 			}
 		}
 		if len(hs) == 0 {
 			return nil
 		}
-		return signInNeeded(ctx, harnessauth.New(harnessauth.Options{Store: env.harnessRecords(), Ask: ask, File: s.entry.File, Env: env.vars, Cwd: project}), hs)
+		return signInNeeded(ctx, harnessauth.New(harnessauth.Options{Store: env.harnessRecords(project), Ask: ask, File: s.entry.File, Env: env.vars, Cwd: project}), hs)
 	})
 	switch {
 	case err == nil:

@@ -523,11 +523,11 @@ func TestTheRunsFolderComesFromTheFile(t *testing.T) {
 	home := t.TempDir()
 	writeUserConfig(t, home, "[run]\ndir = \"~/runs\"\n")
 	env := environ{vars: []string{"HOME=" + home}, wd: t.TempDir()}
-	if got := env.runsDir(); got != filepath.Join(home, "runs") {
+	if got := env.runsDir(""); got != filepath.Join(home, "runs") {
 		t.Errorf("runs folder %q", got)
 	}
 	env.vars = append(env.vars, "LOOPRAIL_RUN_DIR=/elsewhere")
-	if got := env.runsDir(); got != "/elsewhere" {
+	if got := env.runsDir(""); got != "/elsewhere" {
 		t.Errorf("runs folder under LOOPRAIL_RUN_DIR %q", got)
 	}
 }

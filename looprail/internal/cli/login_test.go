@@ -14,6 +14,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ui"
 	"github.com/SkyG-Org/Looprail/looprail/internal/harnessauth"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
+	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
 	"github.com/SkyG-Org/Looprail/looprail/internal/spec/catalog"
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
 )
@@ -47,7 +48,7 @@ description = "Codes."
 agent = { name = "coder" }
 brief = "brief.md"
 `)
-	records := processEnviron().harnessRecords()
+	records := processEnviron().harnessRecords("")
 	key := harnessauth.Key([]string{"claude-agent-acp"})
 
 	code, r := doctorJSON(t)
@@ -126,6 +127,82 @@ brief = "brief.md"
 	}
 }
 
+// With no shared runs folder, doctor, login and list given --project read
+// and write the harness records beside that project's runs folder, where
+// its runs read them, from any working directory: doctor's fix carries the
+// --project, the record login leaves is the one doctor and list find, and
+// nothing lands in the working directory.
+func TestLoginDoctorAndListAgreeOnAProjectsRecords(t *testing.T) {
+	authFile := filepath.Join(t.TempDir(), "signed-in")
+	fakePath(t, "-auth-required", "-auth-file", authFile, "-auth-methods", acptest.AuthDevice)
+	t.Setenv(rundir.RunDirEnv, "")
+	t.Setenv("COLUMNS", "1000")
+	f := newListFixture(t)
+	f.add(t, f.project, "brief.md", "Code.")
+	f.add(t, f.project, "loop.toml", `[metadata]
+spec_version = "1.2.6"
+name = "loop"
+
+[agents.coder]
+lifetime = "step"
+
+[[agents.coder.llm]]
+provider = "claude"
+
+[[step.code]]
+kind = "agent"
+description = "Codes."
+agent = { name = "coder" }
+brief = "brief.md"
+`)
+	env := processEnviron()
+	records := env.harnessRecords(f.project)
+	if want := filepath.Join(f.project, filepath.Dir(rundir.DefaultRunDir), "auth", "harnesses"); records.Dir != want {
+		t.Fatalf("records folder %s, want %s", records.Dir, want)
+	}
+	key := harnessauth.Key([]string{"claude-agent-acp"})
+
+	code, out, _ := runCLI(t, "doctor", "--project", f.project)
+	if code != 1 || !strings.Contains(out, "-> looprail login --project "+f.project+" claude ") {
+		t.Errorf("doctor --project: exit %d\n%s", code, out)
+	}
+	if rec, err := records.Load(key); err != nil || rec == nil || rec.State != harnessauth.StateNeeded {
+		t.Errorf("doctor --project's record %+v, %v", rec, err)
+	}
+	if l := f.listJSON(t).Looprails[0]; l.Login != catalog.LoginNeeded {
+		t.Errorf("list --project: login %q, want %q", l.Login, catalog.LoginNeeded)
+	}
+
+	stdin, in := io.Pipe()
+	defer in.Close()
+	var said lockedBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(context.Background(), []string{"login", "--project", f.project, "claude"}, stdin, &said, &said)
+	}()
+	if !waitfor.Until(func() bool { return strings.Contains(said.String(), "open "+acptest.DeviceLink) }) {
+		t.Fatalf("no device link:\n%s", said.String())
+	}
+	if err := acptest.Approve(authFile); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-done; code != 0 {
+		t.Fatalf("login --project: exit %d\n%s", code, said.String())
+	}
+	if rec, err := records.Load(key); err != nil || rec == nil || rec.State != harnessauth.StateSignedIn {
+		t.Errorf("login --project's record %+v, %v", rec, err)
+	}
+	if l := f.listJSON(t).Looprails[0]; l.Login != "" || l.Harnesses[0].Login != catalog.LoginSignedIn {
+		t.Errorf("list --project after login: %+v", l)
+	}
+	if code, out, _ := runCLI(t, "doctor", "--project", f.project); code != 0 || !hasCheck(out, "ok", "claude-agent-acp", "") {
+		t.Errorf("doctor --project after login: exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(env.wd, filepath.Dir(rundir.DefaultRunDir))); err == nil {
+		t.Error("a records folder was made in the working directory")
+	}
+}
+
 // A harness that takes a session signed in or not, as claude-agent-acp
 // does, is not called signed in by doctor or login --status, and looprail
 // login signs in to it through its terminal method all the same. The
@@ -137,7 +214,7 @@ func TestLoginSignsInToAHarnessThatTellsOnlyAtAPrompt(t *testing.T) {
 	fakePath(t, flags...)
 	t.Setenv("LOOPRAIL_RUN_DIR", t.TempDir())
 	t.Setenv("COLUMNS", "1000")
-	records := processEnviron().harnessRecords()
+	records := processEnviron().harnessRecords("")
 
 	Run(context.Background(), []string{"doctor"}, nil, io.Discard, io.Discard)
 	if rec, err := records.Load(harnessauth.Key([]string{"claude-agent-acp"})); err != nil || rec == nil || rec.State != harnessauth.StateUnconfirmed {

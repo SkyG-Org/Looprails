@@ -389,7 +389,7 @@ func TestExplainError(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if msg, fix := explainError(tt.cmd, tt.err, again); msg != tt.msg || fix != tt.fix {
+			if msg, fix := explainError(tt.cmd, tt.err, again, "looprail login"); msg != tt.msg || fix != tt.fix {
 				t.Errorf("got %q, %q; want %q, %q", msg, fix, tt.msg, tt.fix)
 			}
 		})
@@ -457,7 +457,7 @@ func doctorTestLines(release chan struct{}) ([]*doctorLine, *doctorProbe) {
 	for i := range 10 {
 		models = append(models, modelReport{ID: fmt.Sprintf("m%d", i)})
 	}
-	h := harnessLines([]*harnessCheck{{report: harnessReport{Command: []string{"x-acp"}, Found: true, OK: true, Name: "x", Version: "1", Models: models, DefaultModel: "m0"}}}, "looprail doctor --verbose", false)
+	h := harnessLines([]*harnessCheck{{report: harnessReport{Command: []string{"x-acp"}, Found: true, OK: true, Name: "x", Version: "1", Models: models, DefaultModel: "m0"}}}, "looprail doctor --verbose", "looprail login", false)
 	return append([]*doctorLine{
 		{section: sectionAgents, name: "agent a", probes: []*doctorProbe{p}, waiting: "waiting for its rows", sums: true, resolve: failed},
 		{section: sectionAgents, indent: 2, name: "llm[0] x", flat: "agent a llm[0] x", probes: []*doctorProbe{p}, resolve: failed},

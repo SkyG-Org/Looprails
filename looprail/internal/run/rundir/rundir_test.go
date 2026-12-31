@@ -882,3 +882,19 @@ func TestFormatCountsTheItemsThatDidNotRun(t *testing.T) {
 		t.Errorf("no %q in:\n%s", want, b.String())
 	}
 }
+
+// RunsDirIn resolves a relative project and a relative configured folder
+// against the working directory it is given, not this process's.
+func TestRunsDirIn(t *testing.T) {
+	t.Parallel()
+	home, wd := t.TempDir(), t.TempDir()
+	if got, want := RunsDirIn("", home, wd, "proj"), filepath.Join(wd, "proj", DefaultRunDir); got != want {
+		t.Errorf("unset: %s, want %s", got, want)
+	}
+	if got, want := RunsDirIn("", home, wd, ""), filepath.Join(wd, DefaultRunDir); got != want {
+		t.Errorf("unset, no project: %s, want %s", got, want)
+	}
+	if got, want := RunsDirIn("runs", home, wd, "proj"), filepath.Join(wd, "runs"); got != want {
+		t.Errorf("relative: %s, want %s", got, want)
+	}
+}
