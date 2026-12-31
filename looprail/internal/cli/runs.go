@@ -443,7 +443,13 @@ func resumeRun(c *call, start func(context.Context, []string, io.Reader, io.Writ
 	if len(pos) == 1 {
 		name = pos[0]
 	}
-	run, err := pickRun(env, resumable, project, name, o.std, stdin, stdout)
+	// With --no-open, stdout holds the page's address alone, so the
+	// question of which run to continue goes to stderr.
+	picker := stdout
+	if o.noOpen {
+		picker = stderr
+	}
+	run, err := pickRun(env, resumable, project, name, o.std, stdin, picker)
 	if err != nil {
 		errs.Error(err.Error())
 		return 2

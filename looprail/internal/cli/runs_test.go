@@ -271,6 +271,31 @@ func TestRunsResumeDetachJSON(t *testing.T) {
 	}
 }
 
+// runs resume --web --no-open with no run named asks which run to continue
+// on stderr, so stdout holds the page's address alone.
+func TestRunsResumeNoOpenAsksOnStderr(t *testing.T) {
+	p, _ := resumableRun(t)
+	writeRun(t, p, "x-other", `{"loop":"x","file":"x.toml","started":"2026-11-09T11:00:00Z","exit":1,"steps":[]}`, true)
+	var got []string
+	start := func(_ context.Context, a []string, _ io.Reader, _, _ io.Writer) int {
+		got = a
+		return 0
+	}
+	var stdout, stderr bytes.Buffer
+	if code := resumeWith(t.Context(), []string{"--web", "--no-open", "--project", p}, strings.NewReader("1\n"), &stdout, &stderr, start); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "Continue which run [1-2]? ") {
+		t.Errorf("stderr %q", stderr.String())
+	}
+	if !slices.Contains(got, "--web") || !slices.Contains(got, "--no-open") {
+		t.Errorf("run got %q", got)
+	}
+}
+
 // A paused run shows as paused while a process holds it, and as unfinished
 // once none does.
 func TestRunsShowAPausedRun(t *testing.T) {

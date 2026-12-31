@@ -102,7 +102,7 @@ Each reply is refused from elsewhere as an answer is.
 
 - With `--no-open`, looprail starts no browser, whatever `$BROWSER` holds, and prints no `could not open a browser`. The sentence on stderr stays.
 - Once the page is up, stdout gets one JSON object on one line, and nothing before it: `{"url": "http://127.0.0.1:41873/3f9a01c2d4e5f60718293a4b5c6d7e8f/", "addr": "127.0.0.1:41873"}`.
-- `runs resume` prints it only for a run it is given by name: with no name, it may first ask on stdout which run to continue.
+- `runs resume` with no run named asks which run to continue on stderr, not stdout.
 - `looprail help --json` gives the object's schema as the `json_output` of each of the three commands.
 
 | Field | Type | Meaning |
