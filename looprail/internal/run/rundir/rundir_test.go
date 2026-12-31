@@ -68,15 +68,35 @@ func TestDefaultDirThroughASymlink(t *testing.T) {
 func TestRunsDirEnv(t *testing.T) {
 	project := t.TempDir()
 	t.Setenv(RunDirEnv, "")
+	t.Setenv("HOME", t.TempDir())
+	if got, want := RunsDir(project), filepath.Join(project, DefaultRunDir); got != want {
+		t.Errorf("unset: %s, want the project's own %s", got, want)
+	}
 	want, err := filepath.Abs(DefaultRunDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := RunsDir(project); got != want {
-		t.Errorf("unset: %s, want %s", got, want)
-	}
 	if got := SharedRunsDir(); got != want {
 		t.Errorf("unset: shared %q, want %q", got, want)
+	}
+	if got := RunsDir("."); got != want {
+		t.Errorf("unset: the working directory's %q, want %q", got, want)
+	}
+	if _, err := Find(project, "x-nope"); err == nil || !strings.Contains(err.Error(), filepath.Join(project, DefaultRunDir)) {
+		t.Errorf("unset: Find of an unknown id: %v, want it to name %s", err, filepath.Join(project, DefaultRunDir))
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	configured := filepath.Join(t.TempDir(), "configured-runs")
+	if err := os.MkdirAll(filepath.Join(home, ".looprail"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".looprail", "config.toml"), []byte("[run]\ndir = \""+configured+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := RunsDir(project); got != configured {
+		t.Errorf("run.dir: %s, want %s", got, configured)
 	}
 
 	shared := filepath.Join(t.TempDir(), "all-runs")

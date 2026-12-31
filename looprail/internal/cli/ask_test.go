@@ -19,6 +19,7 @@ import (
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/logs"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/operator"
 	"github.com/SkyG-Org/Looprail/looprail/internal/run/rundir"
+	"github.com/SkyG-Org/Looprail/looprail/internal/spec"
 	"github.com/SkyG-Org/Looprail/looprail/internal/waitfor"
 )
 
@@ -185,6 +186,72 @@ run = ["if [ -f %[2]s/tried ]; then touch %[2]s/passed; else touch %[2]s/tried; 
 	}
 	if !exists(filepath.Join(work, "passed")) {
 		t.Error("the resumed run did not run ci again")
+	}
+}
+
+// runs signal, ask, answer and reflect, from a folder other than the
+// project and with no shared runs folder, act on the run they name by id
+// under --project, in the project's own runs folder: the signal releases
+// its wait step, the operator answers the question, the answer retries its
+// failed step and the reflection is written in its folder.
+func TestRunsCommandsReachARunUnderProjectFromAnotherDir(t *testing.T) {
+	project, work, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv(rundir.RunDirEnv, "")
+	t.Setenv("HOME", t.TempDir())
+	dir := filepath.Join(project, rundir.DefaultRunDir, "flaky-1")
+	plays, log := filepath.Join(work, "plays.json"), filepath.Join(work, "agent.log")
+	const reflection = "# Reflection\n\nci failed once.\n"
+	operatorPlays(t, dir, plays, "ci failed on its first try.", reflection)
+	path := filepath.Join(project, "flaky.toml")
+	writeFile(t, path, fmt.Sprintf(`
+[metadata]
+spec_version = "%[3]s"
+name = "flaky"
+
+[operator]
+agent = { name = "watcher" }
+
+[[step.ok]]
+kind = "wait"
+description = "The scheduler's test"
+until = { signal = true }
+
+[[step.ci]]
+kind = "shell"
+description = "Fails the first time."
+needs = ["ok"]
+run = ["if [ -f %[2]s/tried ]; then touch %[2]s/passed; else touch %[2]s/tried; exit 1; fi"]
+%[1]s
+`, namedAgent("watcher", agentVector(t, "-play", plays, "-log", log), ""), work, spec.Version))
+	_, wait := runInAnotherAt(t, dir, project, path)
+	t.Chdir(elsewhere)
+	waitfor.WaitFor(t, "the run to write its record", func() bool { return exists(filepath.Join(dir, rundir.StateFile)) })
+
+	if code, out, errOut := signalUntilTaken(t, "--project", project, "flaky-1", "ok"); code != 0 {
+		t.Fatalf("runs signal --project: exit %d, %s %s", code, out, errOut)
+	}
+	q := waitOpen(t, dir, 1)[0]
+	code, out, errOut := cli("runs", "ask", "--project", project, "flaky-1", "What is going on?")
+	if code != 0 || !strings.Contains(out, "ci failed on its first try.") {
+		t.Fatalf("runs ask --project: exit %d, %q %s", code, out, errOut)
+	}
+	waitOperatorIdle(t, dir, "What is going on?")
+	code, out, errOut = cli("runs", "answer", "--project", project, "flaky-1", "retry")
+	if code != 0 || !strings.Contains(out, "answered question "+q.ID+" of step ci with retry") {
+		t.Fatalf("runs answer --project: exit %d, %s %s", code, out, errOut)
+	}
+	if err := wait(); err != nil {
+		t.Fatalf("the run: %v", err)
+	}
+	if !exists(filepath.Join(work, "passed")) {
+		t.Error("ci did not run again")
+	}
+	code, out, errOut = cli("runs", "reflect", "--project", project, "flaky-1")
+	if code != 0 || out != reflection || !strings.Contains(errOut, filepath.Join(dir, operator.Dir, "reflection.md")) {
+		t.Errorf("runs reflect --project: exit %d, %q %s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, rundir.DefaultRunDir)); err == nil {
+		t.Error("a command made a runs folder in the working directory")
 	}
 }
 
