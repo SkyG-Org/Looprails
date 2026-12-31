@@ -49,8 +49,12 @@ const (
 )
 
 // KeyFrameAncestors is the setting that names the one origin whose pages
-// may show the --web pages in a frame.
-const KeyFrameAncestors = "web.frame_ancestors"
+// may show the --web pages in a frame, and FrameNone its default, which
+// names none and is the same as no value.
+const (
+	KeyFrameAncestors = "web.frame_ancestors"
+	FrameNone         = "none"
+)
 
 // KeyOnProviderError is the setting that says what a named agent does on a
 // provider error when it has a next llm row, and EnvOnProviderError the
@@ -132,8 +136,8 @@ func buildKeys() []Key {
 			Doc: "What a named agent does when its llm row fails with a provider error and it has a next row: ask asks a person whether to switch, switch switches without asking, fail fails the step.", check: oneOf(ProviderErrorModes)},
 		{Name: "web.first_page", Type: String, Default: FirstPageSimple, Env: EnvFirstPage,
 			Doc: "The page run --web and runs status --web open first: simple or expert. Each page links to the other.", check: checkFirstPage},
-		{Name: KeyFrameAncestors, Type: String, Default: "none",
-			Doc: "The one origin, such as https://app.example.com, whose pages may show the run --web and runs status --web pages in a frame. Unset, no page may.", check: checkOrigin},
+		{Name: KeyFrameAncestors, Type: String, Default: FrameNone,
+			Doc: "The one origin, such as https://app.example.com, whose pages may show the run --web and runs status --web pages in a frame. none, or unset, lets no page.", check: checkOrigin},
 		{Name: KeyEmoji, Type: String, Default: EmojiModes[0], Env: EnvEmoji,
 			Doc: "Emoji for the state and kind of each step on the terminal: auto draws them on a coloured terminal under a UTF-8 locale, on draws them always on a terminal, off never. LOOPRAIL_EMOJI=1 or 0 outranks it.", check: oneOf(EmojiModes)},
 		{Name: KeyThemeMode, Type: String, Default: ThemeModes[0],
@@ -391,12 +395,15 @@ func checkFirstPage(v any) error {
 }
 
 // checkOrigin takes one origin, written as a browser writes it: http or
-// https, then a host and maybe a port, and nothing more. It refuses a
-// wildcard, a list, a path and any other text, since the value goes into the
-// pages' content policy as it is written.
+// https, then a host and maybe a port, and nothing more, or none, the
+// default. It refuses a wildcard, a list, a path and any other text, since
+// the value goes into the pages' content policy as it is written.
 func checkOrigin(v any) error {
 	s := v.(string)
-	bad := fmt.Errorf("takes one origin, such as https://app.example.com, not %q; unset it to let no page show the pages in a frame", s)
+	if s == FrameNone {
+		return nil
+	}
+	bad := fmt.Errorf("takes one origin, such as https://app.example.com, or none to let no page show the pages in a frame, not %q", s)
 	scheme, hostport, ok := strings.Cut(s, "://")
 	if !ok || scheme != "http" && scheme != "https" || hostport == "" {
 		return bad

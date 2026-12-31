@@ -729,23 +729,24 @@ func TestFirstPageIsSimpleOrExpert(t *testing.T) {
 }
 
 // web.frame_ancestors takes one origin, http or https with a host and
-// maybe a port, and refuses a wildcard, a list, a path, a keyword and any
-// text that could change the policy it goes into; unset, it names none.
+// maybe a port, or none, its default, and refuses a wildcard, a list, a
+// path, a policy keyword and any text that could change the policy it goes
+// into; unset or none, it names no origin.
 func TestFrameAncestorsIsOneOrigin(t *testing.T) {
 	k, ok := Lookup(KeyFrameAncestors)
 	if !ok || k.Type != String || k.Default != "none" || k.Env != "" || k.Flag != "" {
 		t.Fatalf("%s is %+v", KeyFrameAncestors, k)
 	}
-	for _, v := range []string{"https://app.example.com", "http://localhost:5173", "https://127.0.0.1:8443", "https://[::1]", "https://[::1]:8443", "https://xn--bcher-kva.example"} {
+	for _, v := range []string{"https://app.example.com", "http://localhost:5173", "https://127.0.0.1:8443", "https://[::1]", "https://[::1]:8443", "https://xn--bcher-kva.example", "none"} {
 		if _, err := k.Parse(v); err != nil {
 			t.Errorf("%s: %v", v, err)
 		}
 	}
-	for _, v := range []string{"*", "none", "'none'", "'self'", "", "app.example.com", "https://*.example.com", "https://app.example.com/", "https://app.example.com/run",
+	for _, v := range []string{"*", "None", "'none'", "'self'", "", "app.example.com", "https://*.example.com", "https://app.example.com/", "https://app.example.com/run",
 		"https://app.example.com https://evil.example", "https://app.example.com;script-src *", "https://app.example.com,https://evil.example", "https://app.example.com:0",
 		"https://app.example.com:99999", "https://app.example.com:", "https://user@app.example.com", "https://app.example.com?x", "https://app.example.com#x",
 		"ftp://app.example.com", "HTTPS://app.example.com", "https://", "https://::1", "https://[app.example.com]:80", "https://-app.example.com", "https://app..example.com", " https://app.example.com"} {
-		if _, err := k.Parse(v); err == nil || !strings.Contains(err.Error(), "web.frame_ancestors: takes one origin, such as https://app.example.com") {
+		if _, err := k.Parse(v); err == nil || !strings.Contains(err.Error(), "web.frame_ancestors: takes one origin, such as https://app.example.com, or none") {
 			t.Errorf("%q: %v", v, err)
 		}
 	}
@@ -761,6 +762,12 @@ func TestFrameAncestorsIsOneOrigin(t *testing.T) {
 	}
 	if got, err := FrameAncestors(home); got != "https://app.example.com" || err != nil {
 		t.Errorf("the file's origin: %q %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".looprail", "config.toml"), []byte("[web]\nframe_ancestors = \"none\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FrameAncestors(home); got != "" || err != nil {
+		t.Errorf("none in the file: %q %v", got, err)
 	}
 	if err := os.WriteFile(filepath.Join(home, ".looprail", "config.toml"), []byte("[web]\nframe_ancestors = \"*\"\n"), 0o600); err != nil {
 		t.Fatal(err)

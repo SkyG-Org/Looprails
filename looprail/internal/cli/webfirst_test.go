@@ -145,8 +145,8 @@ func TestWebIsAModeFlag(t *testing.T) {
 	}
 }
 
-// config set web.frame_ancestors takes one origin and refuses a wildcard
-// or anything else with exit 2; runs status --web then lets that origin
+// config set web.frame_ancestors takes one origin, or none, its default,
+// and refuses a wildcard or anything else with exit 2; runs status --web then lets that origin
 // alone frame its pages.
 func TestWebFrameAncestorsNamesOneOrigin(t *testing.T) {
 	home := t.TempDir()
@@ -155,6 +155,9 @@ func TestWebFrameAncestorsNamesOneOrigin(t *testing.T) {
 		if code, _, errOut := runConfig(t, home, nil, "config", "set", "web.frame_ancestors", v); code != 2 || !strings.Contains(errOut, "takes one origin") {
 			t.Errorf("config set %q: exit %d: %s", v, code, errOut)
 		}
+	}
+	if code, _, errOut := runConfig(t, home, nil, "config", "set", "web.frame_ancestors", "none"); code != 0 {
+		t.Errorf("config set none, the default: exit %d: %s", code, errOut)
 	}
 	if code, _, errOut := runConfig(t, home, nil, "config", "set", "web.frame_ancestors", "https://app.example.com"); code != 0 {
 		t.Fatalf("config set: exit %d: %s", code, errOut)

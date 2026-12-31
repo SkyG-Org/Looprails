@@ -349,8 +349,8 @@ func (f *File) Text() []byte { return bytes.Clone(f.src) }
 
 // FrameAncestors is the one origin web.frame_ancestors names in home's
 // config file, whose pages may show the --web pages in a frame, or "" when
-// it names none. A file that does not load, or a value that is not one
-// origin, is an error that says so.
+// it names none, unset or none. A file that does not load, or a value that
+// is not one origin, is an error that says so.
 func FrameAncestors(home string) (string, error) {
 	f, err := Load(home)
 	if err != nil {
@@ -358,7 +358,7 @@ func FrameAncestors(home string) (string, error) {
 	}
 	k, _ := Lookup(KeyFrameAncestors)
 	v, ok := f.String(KeyFrameAncestors)
-	if !ok {
+	if !ok || v == FrameNone {
 		return "", nil
 	}
 	if err := k.Check(v); err != nil {
