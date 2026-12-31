@@ -1,6 +1,6 @@
 # The `--web` server
 
-This page covers the routes the server of `run --web` and `runs status --web` answers, which serves the [Simple page](glossary.md#simple-page) and the [Expert page](glossary.md#expert-page), the replies and content its pages send and read, serving them through a reverse proxy, and the page a run shows before its file loads. What the pages show, and how to run them, is in [In a browser](running.md#in-a-browser).
+This page covers the routes the server of `run --web` and `runs status --web` answers, which serves the [Simple page](glossary.md#simple-page) and the [Expert page](glossary.md#expert-page), and the replies and content its pages send and read. It also covers serving them through a reverse proxy, the page a run shows before its file loads, and the address it prints for a program. What the pages show, and how to run them, is in [In a browser](running.md#in-a-browser).
 
 ## Routes
 
@@ -111,3 +111,17 @@ Each reply is refused from elsewhere as an answer is.
 - `{"reply": "title", "title": "..."}` sets the run's [title](operator.md#the-runs-title), or clears a person's with an empty title, and answers `{"ok": true}`. It goes through the runner while the run goes. Once the run ended, `runs status --web` writes it to the run folder itself. It is status 400 with no `title` field, and 409 when it is refused or when no runner runs the run and the page cannot write the folder (503 when the request is cancelled).
 - `{"reply": "theme", "set": {"mode": "dark", "style": "moss", "vision": "none"}}` saves the run pages' look to `~/.looprail/config.toml` as `web.theme_mode`, `web.theme_style` and `web.color_vision` (a value at its default is unset) and answers `{"ok": true}`. It is status 400 for a value its key does not take or a post with no `set`, and 409 when the config file refuses the save (for example a file others can read or a managed one), with the reason as `error`. Like other replies, it is refused from another site with status 403.
 - `GET <address>content?of=transcript&n=<n>` answers the transcript of the operator's turn `n` as `{"transcript": "..."}`, read from `operator/turns/<n>/transcript.md`, and `content?of=lines&n=<n>` its lines as `{"lines": [...]}`. Each is status 404 when there is none.
+
+## The page's address for a program
+
+`run --web`, `runs status --web` and `runs resume --web` print the page's address on stderr, in a sentence, and open a browser on it. `--no-open` serves a program that hands the page to a person elsewhere, such as a desktop app, a dashboard or a chat bot. It needs `--web`, as `--addr` does, and without `--web` the command is exit 2.
+
+- With `--no-open`, looprail starts no browser, whatever `$BROWSER` holds, and prints no `could not open a browser`. The sentence on stderr stays.
+- Once the page is up, stdout gets one JSON object on one line, and nothing before it: `{"url": "http://127.0.0.1:41873/3f9a01c2d4e5f60718293a4b5c6d7e8f/", "addr": "127.0.0.1:41873"}`.
+- `runs resume` with no run named asks which run to continue on stderr, not stdout.
+- `looprail help --json` gives the object's schema as the `web_output` of each of the three commands.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `url` | string | The page's full address, with its token, ending in `/`: `http://`, then `addr`, then `/`. |
+| `addr` | string | The `host:port` the server listens on: with `--addr 8123`, `127.0.0.1:8123`. |

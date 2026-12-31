@@ -255,7 +255,7 @@ func TestWebMigrateByHandOpensNoPage(t *testing.T) {
 	opened := false
 	h := webHooks{open: func(string) error { opened = true; return nil }, serving: func(string) { opened = true }}
 	var stderr lockedBuffer
-	code := runWeb(context.Background(), opts, strings.NewReader(""), &stderr, h)
+	code := runWeb(context.Background(), opts, strings.NewReader(""), io.Discard, &stderr, h)
 	if code != 2 || opened || !strings.Contains(stderr.String(), "left by hand") || !strings.Contains(stderr.String(), "agents.local.llm[1]") {
 		t.Errorf("exit %d, page opened %v, stderr %q", code, opened, stderr.String())
 	}

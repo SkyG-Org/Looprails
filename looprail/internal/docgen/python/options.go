@@ -72,7 +72,7 @@ var optionsClasses = []optionsClass{
 		// to expose: --dir moves the run folder, --migrate rewrites the
 		// caller's looprail files, and the limits, --set-file and the
 		// notices each want their own decision before they become API.
-		owned: []string{"--addr", "--detach", "--dir", "--kind-limit", "--limit", "--migrate", "--no-notify", "--notify", "--notify-command", "--offer-migrate", "--set-file", "--std", "--stop-with-parent", "--tui", "--web"},
+		owned: []string{"--addr", "--detach", "--dir", "--kind-limit", "--limit", "--migrate", "--no-notify", "--no-open", "--notify", "--notify-command", "--offer-migrate", "--set-file", "--std", "--stop-with-parent", "--tui", "--web"},
 	},
 	{
 		command: "runs resume",
@@ -84,7 +84,7 @@ var optionsClasses = []optionsClass{
 			{"--redo", shapeList},
 			{"--project", shapePath},
 		},
-		owned: []string{"--addr", "--detach", "--dir", "--json", "--std", "--stop-with-parent", "--tui", "--web"},
+		owned: []string{"--addr", "--detach", "--dir", "--json", "--no-open", "--std", "--stop-with-parent", "--tui", "--web"},
 	},
 }
 

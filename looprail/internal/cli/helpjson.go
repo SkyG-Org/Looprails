@@ -47,6 +47,10 @@ type (
 		// JSONOutput is the JSON Schema of what --json prints, and null for
 		// a command with no --json.
 		JSONOutput *jsonschema.Schema `json:"json_output"`
+		// WebOutput is the JSON Schema of the line --web --no-open prints
+		// once the page is up, the page's address, and null for a command
+		// with no --no-open.
+		WebOutput *jsonschema.Schema `json:"web_output"`
 		// Aliases are the old paths that still call the command until a
 		// date, or that were removed and only say what replaced them.
 		Aliases []AliasDoc `json:"aliases"`
@@ -206,6 +210,15 @@ func describeCommand(n *node) (CommandDoc, error) {
 		s.Schema = "https://json-schema.org/draft/2020-12/schema"
 		s.ID = "urn:looprail:json-output:" + strings.ReplaceAll(n.path, " ", "-")
 		d.JSONOutput = s
+	}
+	if fs.Lookup("no-open") != nil {
+		s, err := outputOf[webAddress]()
+		if err != nil {
+			return d, fmt.Errorf("the --no-open output of %s: %w", n.path, err)
+		}
+		s.Schema = "https://json-schema.org/draft/2020-12/schema"
+		s.ID = "urn:looprail:web-output:" + strings.ReplaceAll(n.path, " ", "-")
+		d.WebOutput = s
 	}
 	return d, nil
 }

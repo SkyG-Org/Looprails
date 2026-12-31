@@ -73,6 +73,7 @@ func flagRuleBases(t *testing.T) map[string]flagRuleBase {
 				"continue/fresh":   "looprail: pass --continue or --fresh, not both",
 				"continue/migrate": "looprail: --migrate does not go with --continue: a run does not continue across a major, so start it over with --fresh",
 				"addr":             "looprail: --addr goes with --web",
+				"no-open":          "looprail: --no-open goes with --web",
 				"force":            "looprail: --force goes with --continue",
 				"redo":             "looprail: --redo goes with --continue",
 				"offer-migrate":    "looprail: --offer-migrate goes with --std",
@@ -99,7 +100,7 @@ func flagRuleBases(t *testing.T) map[string]flagRuleBase {
 				}
 				return "", ""
 			},
-			messages: map[string]string{"*": "looprail: " + errModeConflict.Error(), "addr": "looprail: --addr goes with --web", "stop-with-parent": "looprail: --stop-with-parent goes with --std", "json": "looprail: --json goes with --detach"},
+			messages: map[string]string{"*": "looprail: " + errModeConflict.Error(), "addr": "looprail: --addr goes with --web", "no-open": "looprail: --no-open goes with --web", "stop-with-parent": "looprail: --stop-with-parent goes with --std", "json": "looprail: --json goes with --detach"},
 		},
 		"runs status": {
 			values: map[string]string{"addr": "127.0.0.1:0"},
