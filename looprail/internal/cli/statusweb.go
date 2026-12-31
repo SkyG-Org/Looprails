@@ -36,6 +36,11 @@ func statusWeb(ctx context.Context, dir, addr string, out io.Writer, first, fram
 		errs.Error(err.Error())
 		return 2
 	}
+	if w := syncStderr(errs.W); w != errs.W {
+		copied := *errs
+		copied.W = w
+		errs = &copied
+	}
 	command := followStatusWeb
 	return serveWeb(ctx, addr, "follow the run and answer it", out, errs.W, h, func(w *web.Web) int {
 		w.SetAfterEnd(afterEnd)
