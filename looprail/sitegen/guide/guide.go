@@ -183,7 +183,7 @@ var groups = []nav{
 		{id: "ways-to-run-one"}, {id: "updating-an-older-file"}, {id: "confirming-a-new-run"}, {id: "run-from-list"}, {id: "in-a-terminal"}, {id: "in-a-browser"}, {id: "looprail-page"}, {id: "simple-page"}, {id: "state-view"}, {id: "leaving-a-run"}, {id: "from-an-agent"}, {id: "python-client"}, {id: "desktop-notifications"},
 		{id: "nix-shell"}, {id: "running-unattended"}, {id: "answering-from-another-terminal"}, {id: "signalling-a-wait-step"}, {id: "limits-across-runs"}, {id: "agent-steps-during-a-run"}, {id: "agent-questions"}, {id: "mcp-sign-in"}, {id: "harness-sign-in"}, {id: "notifications"},
 	}},
-	{label: "The --web server", sub: []nav{{id: "routes"}, {id: "before-the-file-loads"}, {id: "the-operators-replies-and-content"}}},
+	{label: "The --web server", sub: []nav{{id: "routes"}, {id: "in-a-frame"}, {id: "before-the-file-loads"}, {id: "the-operators-replies-and-content"}}},
 	{label: "Common patterns and failures", sub: []nav{{id: "examples"}, {id: "answering-a-failure"}, {id: "changing-a-step-for-one-run"}}},
 	{label: "The operator", sub: []nav{
 		{id: "what-the-operator-is"}, {id: "turning-it-on"}, {id: "what-it-does-on-each-event"}, {id: "the-runs-title"}, {id: "item-run-titles"},

@@ -114,3 +114,32 @@ func TestAThemeReplySavesTheLook(t *testing.T) {
 		t.Errorf("a page with nothing to save with: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Both pages refuse every frame, with X-Frame-Options and frame-ancestors,
+// unless Page names the one origin whose pages may frame them: then
+// frame-ancestors names it alone, and X-Frame-Options, which cannot name an
+// origin, goes.
+func TestThePagesAllowOnlyTheNamedFrameAncestor(t *testing.T) {
+	for _, c := range []struct{ origin, policy, xfo string }{
+		{"", "frame-ancestors 'none';", "DENY"},
+		{"https://app.example.com", "frame-ancestors https://app.example.com;", ""},
+	} {
+		w := New("127.0.0.1:1", "test", nil)
+		if err := w.Begin(Page{FrameAncestors: c.origin}); err != nil {
+			t.Fatal(err)
+		}
+		for _, sub := range []string{"simple", "expert"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/test/"+sub, nil)
+			req.Host = "127.0.0.1:1"
+			w.Handler().ServeHTTP(rec, req)
+			h := rec.Header()
+			if rec.Code != http.StatusOK || h.Get("X-Frame-Options") != c.xfo || strings.Count(h.Get("Content-Security-Policy"), "frame-ancestors") != 1 || !strings.Contains(h.Get("Content-Security-Policy"), c.policy) {
+				t.Errorf("%q, the %s page: %d, X-Frame-Options %q, policy %q", c.origin, sub, rec.Code, h.Get("X-Frame-Options"), h.Get("Content-Security-Policy"))
+			}
+			if _, set := h["X-Frame-Options"]; set != (c.xfo != "") {
+				t.Errorf("%q, the %s page: X-Frame-Options set %v", c.origin, sub, set)
+			}
+		}
+	}
+}

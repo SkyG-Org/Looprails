@@ -144,3 +144,54 @@ func TestWebIsAModeFlag(t *testing.T) {
 		}
 	}
 }
+
+// config set web.frame_ancestors takes one origin and refuses a wildcard
+// or anything else with exit 2; runs status --web then lets that origin
+// alone frame its pages.
+func TestWebFrameAncestorsNamesOneOrigin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, v := range []string{"*", "app.example.com", "https://app.example.com https://evil.example", "https://app.example.com/"} {
+		if code, _, errOut := runConfig(t, home, nil, "config", "set", "web.frame_ancestors", v); code != 2 || !strings.Contains(errOut, "takes one origin") {
+			t.Errorf("config set %q: exit %d: %s", v, code, errOut)
+		}
+	}
+	if code, _, errOut := runConfig(t, home, nil, "config", "set", "web.frame_ancestors", "https://app.example.com"); code != 0 {
+		t.Fatalf("config set: exit %d: %s", code, errOut)
+	}
+	wf := writeStatusLooprail(t, 0)
+	dir := filepath.Join(t.TempDir(), "run")
+	if code := Run(context.Background(), []string{"run", "--std", "--dir", dir, wf}, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
+		t.Fatalf("run exit %d", code)
+	}
+	hold, urls, codes := make(chan struct{}), make(chan string, 1), make(chan int, 1)
+	var out lockedBuffer
+	go func() {
+		codes <- statusWith(context.Background(), []string{"--web", dir}, nil, io.Discard, &out, webHooks{
+			open:    func(string) error { return errors.New("no browser here") },
+			serving: func(u string) { urls <- u; <-hold },
+		})
+	}()
+	var url string
+	select {
+	case url = <-urls:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("status --web never served the page: %s", out.String())
+	}
+	for _, sub := range []string{"simple", "expert"} {
+		resp, err := pageClient.Get(url + sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if _, set := resp.Header["X-Frame-Options"]; set || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "frame-ancestors https://app.example.com;") {
+			t.Errorf("the %s page: X-Frame-Options %v, policy %q", sub, resp.Header["X-Frame-Options"], resp.Header.Get("Content-Security-Policy"))
+		}
+	}
+	close(hold)
+	select {
+	case <-codes:
+	case <-time.After(time.Minute):
+		t.Fatal("status --web did not exit")
+	}
+}

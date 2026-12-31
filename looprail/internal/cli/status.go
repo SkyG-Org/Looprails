@@ -113,8 +113,13 @@ func statusRun(c *call, h webHooks) int {
 			errs.Error(err.Error())
 			return 2
 		}
+		frame, err := webFrameAncestors(c.env)
+		if err != nil {
+			errs.Error(err.Error())
+			return 2
+		}
 		gen, settings := webGen(c.env)
-		return statusWeb(ctx, found, o.addr, first, gen, settings, errs, h)
+		return statusWeb(ctx, found, o.addr, first, frame, gen, settings, errs, h)
 	}
 	if o.std {
 		return statusStd(ctx, found, stdin, stdout, stderr, h.front)

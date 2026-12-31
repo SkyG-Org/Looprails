@@ -183,18 +183,27 @@ func (w *Web) servePage(rw http.ResponseWriter) {
 		http.Error(rw, "the looprail is still loading; reload in a moment", http.StatusServiceUnavailable)
 		return
 	}
-	writePage(rw, w.themed(page))
+	w.writePage(rw, w.themed(page))
 }
 
 // writePage answers with page, under the pages' content policy: no other
-// host, inline styles and scripts, connections to this server only.
-func writePage(rw http.ResponseWriter, page []byte) {
+// host, inline styles and scripts, connections to this server only. No
+// page may show it in a frame, but that of the one origin
+// web.frame_ancestors names. X-Frame-Options cannot name an origin, so it
+// goes then, and frame-ancestors alone holds.
+func (w *Web) writePage(rw http.ResponseWriter, page []byte) {
+	w.mu.Lock()
+	frame := w.frameAncestors
+	w.mu.Unlock()
 	h := rw.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data: 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+	if frame == "" {
+		frame = "'none'"
+		h.Set("X-Frame-Options", "DENY")
+	}
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data: 'self'; frame-ancestors "+frame+"; form-action 'none'; base-uri 'none'")
 	rw.Write(page)
 }
 

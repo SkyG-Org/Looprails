@@ -35,6 +35,13 @@ func webFirstPage(env environ) (string, error) {
 	return userconfig.FirstPage(home, env.get)
 }
 
+// webFrameAncestors is the one origin web.frame_ancestors says may show
+// the pages in a frame, or "" for none.
+func webFrameAncestors(env environ) (string, error) {
+	home, _ := env.home()
+	return userconfig.FrameAncestors(home)
+}
+
 // webGen says whether the flag features.gen is on in the config file in the
 // home env names, with env's LOOPRAIL_FEATURE_GEN over it, so the page
 // offers the Gen view, and its settings gen.*. A file that cannot be used
@@ -108,6 +115,11 @@ func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stderr io.Wri
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
 	}
+	frame, err := webFrameAncestors(processEnviron())
+	if err != nil {
+		fmt.Fprintf(stderr, "looprail: %v\n", err)
+		return 2
+	}
 	if opts.loaded == nil {
 		data, src, err := runner.ReadLooprail(opts.path, stdin)
 		opts.loaded = &runner.Loaded{Data: data, Src: src, Err: err}
@@ -123,6 +135,7 @@ func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stderr io.Wri
 		page, pageErr = flagPage(opts), nil
 	}
 	page.UpdateURL, page.ExpertFirst, page.Themes = updateURL(), first == userconfig.FirstPageExpert, webThemes(processEnviron())
+	page.FrameAncestors = frame
 	page.Gen, page.GenBatch = opts.gen, opts.genSettings.Batch
 	page.GenQuietOK, page.GenRedraw = opts.genSettings.QuietOK, opts.genSettings.RedrawEvery
 	if pageErr != nil {

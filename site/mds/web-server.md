@@ -74,6 +74,20 @@ The server answers these routes under the address, and any other is status 404:
 - `output`, `brief` and `state` are status 404 for a file the run does not name.
 - `GET <address>content?of=attachment&id=<question>&index=<n>` answers the file the open typed question, an agent's or a `human` step's, shows at index `n`, read from the path the question holds, so a `path` the page sends is never read. An image goes out in place with its media type, any other file as `application/octet-stream` with a download disposition. It is status 404 once the question closed, for an index out of range, and for a question that is not typed.
 
+## In a frame
+
+Both pages refuse to be shown in a frame of another page, with `X-Frame-Options: DENY` and `frame-ancestors 'none'` in their content policy. An app that shows a live run beside its own content, such as a desktop app's side pane or a dashboard, names its origin in [`web.frame_ancestors`](configuration.md#every-setting):
+
+```bash
+looprail config set web.frame_ancestors https://app.example.com
+```
+
+- Both pages then send `frame-ancestors https://app.example.com` and no `X-Frame-Options`, which cannot name an origin. A frame on a page of any other origin stays empty, and the page in it never runs.
+- The value is one origin: `http` or `https`, a host, and a port when it is not the scheme's default, with nothing after it. `config set` refuses a wildcard, a list, a path, a keyword such as `'self'` and any other text, with exit 2. `run --web` and `runs status --web` refuse a file that holds one, with exit 2. Unset, no page may show them in a frame.
+- Show the page with no `sandbox`, or with a sandbox that keeps `allow-scripts allow-same-origin`. The page in the frame keeps the server's own origin, so it follows `events` and `view`, posts to `reply` and `upload`, and keeps its local storage, as in a tab of its own. Its posts pass the rule every post follows, so the setting changes nothing else.
+- A sandbox of `allow-scripts` alone gives the frame an opaque origin. The Simple page shows the run as it stood when it loaded, and the Expert page, drawn from `events`, shows none of it: `events` and `view` are refused by the browser for want of CORS headers, `reply` and `upload` fail their preflight, status 405, and its local storage is refused. The server never takes a post whose `Origin` is `null`, which a sandboxed frame on any site sends.
+- What it gives up: a page of that origin can lay its own content over the run's page and lead a person to click there, so name only an origin you trust. The page still answers only at its address, with its token.
+
 ## Before the file loads
 
 A `run --web` on a looprail of an older spec major, or one that runs such a looprail, opens the page before the file loads, so it can show the offer to [update the files](running.md#updating-an-older-file). With `--migrate` it opens before the file loads only when the update starts the run: a step left by hand keeps the page closed, nothing is written, and the command ends exit 2, naming each place, as `run --migrate` does. A file that is wrong in any other way fails as before, with no page.

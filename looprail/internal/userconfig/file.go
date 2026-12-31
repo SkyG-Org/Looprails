@@ -347,6 +347,26 @@ func (f *File) HasKey(name string) bool {
 // Text is the file's text, as it was loaded.
 func (f *File) Text() []byte { return bytes.Clone(f.src) }
 
+// FrameAncestors is the one origin web.frame_ancestors names in home's
+// config file, whose pages may show the --web pages in a frame, or "" when
+// it names none. A file that does not load, or a value that is not one
+// origin, is an error that says so.
+func FrameAncestors(home string) (string, error) {
+	f, err := Load(home)
+	if err != nil {
+		return "", err
+	}
+	k, _ := Lookup(KeyFrameAncestors)
+	v, ok := f.String(KeyFrameAncestors)
+	if !ok {
+		return "", nil
+	}
+	if err := k.Check(v); err != nil {
+		return "", err
+	}
+	return v, nil
+}
+
 // FirstPage is the page web.first_page names in home's config file, with
 // LOOPRAIL_WEB_FIRST_PAGE, which getenv reads, over it: FirstPageSimple,
 // the default, or FirstPageExpert. A file that does not load, or a value

@@ -179,6 +179,31 @@ func (p *Profile) Browse(t testing.TB, budget time.Duration, size, url string, o
 	return verdict(t, url, out)
 }
 
+// Drive opens a tab, in a browser context of its own, and runs fn with the
+// tab's chromedp context, for a test that acts in a page rather than waits
+// for its checks' verdict, as one that answers in a frame of another
+// origin: chromedp.Targets lists that frame's own target, and
+// chromedp.NewContext with chromedp.WithTargetID drives it. fn has timeout
+// in real time. The tab closes when fn returns, and an error of fn fails
+// the test.
+func Drive(t testing.TB, timeout time.Duration, fn func(ctx context.Context) error) {
+	t.Helper()
+	p := NewProfile(t)
+	b := start(t)
+	b.slots <- struct{}{}
+	defer func() { <-b.slots }()
+	o, err := b.newTab(p.id, 1280, 800)
+	if err != nil {
+		t.Fatalf("browser: new tab: %v", err)
+	}
+	defer o.close()
+	ctx, cancel := context.WithTimeout(o.ctx, timeout)
+	defer cancel()
+	if err := fn(ctx); err != nil {
+		t.Fatalf("browser: %v", err)
+	}
+}
+
 // Tab is one tab, in a browser context of its own, that loads one page
 // after another: each load after the first sets the window to its size
 // and its media, and clears the local and session storage the page before
