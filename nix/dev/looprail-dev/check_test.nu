@@ -860,8 +860,9 @@ def "test the web baseline records the tree each run measured" [] {
 # as a catch only on the assertion the fault names, not on a build, a
 # syntax error, a panic, a timeout or stale scripts, puts back each fault's
 # source and generated files, so the faults' order changes no outcome, and
-# sums the history check's CPU from the trace. web_faults_test.py holds the
-# cases.
+# sums the history check's CPU from the trace. Its budget's rows add up to
+# a sample's total, and its split counts each process's CPU once, by kind
+# and step. web_faults_test.py holds the cases.
 def "test the fault matrix needs the intended assertion and isolates each fault" [] {
   let py = python-tool python3
   let tests = $looprail_dev | path join .. web_faults_test.py

@@ -973,6 +973,21 @@ def parts(rounds: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def read_sample(folder: Path) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """A sample folder's sample.json, environment.json and the stand-in's
+    tsc calls, none when it ran with no stand-in. web_faults.py's budget
+    reads samples through it too."""
+    r = json.loads((folder / "sample.json").read_text())
+    env = json.loads((folder / "environment.json").read_text())
+    calls_file = folder / "tsc.jsonl"
+    calls = (
+        [json.loads(line) for line in calls_file.read_text().splitlines() if line]
+        if calls_file.exists()
+        else []
+    )
+    return r, env, calls
+
+
 def summarize(out: Path) -> dict[str, Any]:
     s: dict[str, Any] = {}
     benches: dict[str, list[dict[str, Any]]] = {}
@@ -1008,19 +1023,10 @@ def summarize(out: Path) -> dict[str, Any]:
         }
     samples: dict[str, Any] = {}
     for sample_file in sorted(out.glob("samples/*/*/sample.json")):
-        r = json.loads(sample_file.read_text())
+        r, env, calls = read_sample(sample_file.parent)
         cand = sample_file.parent.parent.name
-        env = json.loads((sample_file.parent / "environment.json").read_text())
         key = f"{r['profile']}/{r['cache']}/{cand}@{env['revision'][:8]}"
         m = r["measure"]
-        calls = (
-            [
-                json.loads(line)
-                for line in (sample_file.parent / "tsc.jsonl").read_text().splitlines()
-            ]
-            if (sample_file.parent / "tsc.jsonl").exists()
-            else []
-        )
         row = samples.setdefault(
             key,
             {
@@ -1118,7 +1124,8 @@ def scrub(text: str, root: str, tmp: str, home: str) -> str:
     """text with the checkout, the temp folder, by its path and through its
     symlinks, and the home folder as <root>, <tmp> and ~, the longest
     first, so a folder inside another keeps its own name. A path of no
-    folder, such as /, is never replaced: it is in every path."""
+    folder, such as /, is never replaced: it is in every path. web_faults.py
+    publishes through it too."""
     pairs = [(root, "<root>"), (os.path.realpath(tmp), "<tmp>"), (tmp, "<tmp>"), (home, "~")]
     for real, shown in sorted(pairs, key=lambda p: -len(p[0])):
         real = real.rstrip("/")
@@ -1133,7 +1140,8 @@ def generated(call: dict[str, Any]) -> bool:
     """Whether a tsc call of a sample is go generate's build of a page: the
     stand-in records `-p` and the page's folder, relative to the package
     go generate runs it in, and nothing else. A test's call names its
-    project another way, absolute or under its testdata/, and adds flags."""
+    project another way, absolute or under its testdata/, and adds flags.
+    web_faults.py's budget counts go generate's page builds by it too."""
     args = call["args"]
     if len(args) != 2 or args[0] != "-p" or args[1].startswith(("<", "/")):
         return False

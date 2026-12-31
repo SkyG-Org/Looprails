@@ -50,6 +50,18 @@ gives the results.
         Computes the budget again from what OUT holds, fails when it is not
         the one OUT records, and prints the tables.
 
+    web_faults.py split OUT
+        Runs check web once as the pinned-2cpu warm sample does, with no
+        stand-in and no trace, reading the CPU of each of its processes
+        every 20 ms from outside the scope, and writes OUT: each process's
+        name, parent and CPU, and the scope's total.
+
+    web_faults.py split-table OUT...
+        Prints the check's CPU by kind of process over the split runs
+        named, Go's test binaries, its compiling, Chromium, Node, tsc,
+        Biome and go generate's programs, with what no read saw, and the
+        same by step.
+
 A run's tree records the revision, the changes to it and the Git tree id
 of looprail/ and nix/dev/ as the run found them, so the commit that holds
 the same content can be named. Each test's whole output goes to
@@ -79,6 +91,7 @@ which need the pages built again and Chromium, so no check runs it.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -93,6 +106,17 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve()
+
+# ts_toolchain.py's helpers, which this script shares: scrub, generated and
+# read_sample, and through it web_baseline.py's.
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location("ts_toolchain", HERE.with_name("ts_toolchain.py"))
+assert _spec is not None and _spec.loader is not None
+toolchain = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(toolchain)
+baseline = toolchain.baseline
+
 MODULE = ROOT / "looprail"
 FRONT = MODULE / "internal" / "front"
 FAULTS = FRONT / "render" / "testdata" / "faults.json"
@@ -709,23 +733,11 @@ def write(out: Path, data: dict[str, Any]) -> None:
     home folder in its paths as <root>, <tmp> and ~, so it can be published."""
     text = json.dumps(data, indent=1, ensure_ascii=False)
     out.write_text(
-        scrub(text, str(ROOT), os.environ.get("TMPDIR") or tempfile.gettempdir(), str(Path.home()))
+        toolchain.scrub(
+            text, str(ROOT), os.environ.get("TMPDIR") or tempfile.gettempdir(), str(Path.home())
+        )
         + "\n"
     )
-
-
-def scrub(text: str, root: str, tmp: str, home: str) -> str:
-    """text with root, tmp, by its path and through its symlinks, and home
-    as <root>, <tmp> and ~, the longest first, and the temp folders of
-    other steps and the store's hashes hidden. A folder of no name, such
-    as /, is never replaced."""
-    pairs = [(root, "<root>"), (os.path.realpath(tmp), "<tmp>"), (tmp, "<tmp>"), (home, "~")]
-    for real, shown in sorted(pairs, key=lambda p: -len(p[0])):
-        real = real.rstrip("/")
-        if real:
-            text = text.replace(real, shown)
-    text = re.sub(r"/run/user/\d+/[\w.-]+/\d+", "<tmp>", text)
-    return re.sub(r"/nix/store/[a-z0-9]{32}-", "/nix/store/…-", text)
 
 
 def outcomes(result: dict[str, Any]) -> dict[str, str]:
@@ -941,14 +953,8 @@ def sample_of(d: Path) -> dict[str, Any]:
     ts_toolchain.py: its tree and load, its total, each go call, each Node
     run of the trace and each tsc call, with their starts from the
     sample's."""
-    r = json.loads((d / "sample.json").read_text())
-    env = json.loads((d / "environment.json").read_text())
+    r, env, calls = toolchain.read_sample(d)
     m = r["measure"]
-    calls = (
-        [json.loads(line) for line in (d / "tsc.jsonl").read_text().splitlines() if line]
-        if (d / "tsc.jsonl").exists()
-        else []
-    )
     return {
         "id": r["id"],
         "profile": r["profile"],
@@ -988,25 +994,6 @@ def sample_of(d: Path) -> dict[str, Any]:
     }
 
 
-# The page projects go generate builds, by the last two parts of the folder
-# its tsc call names, as ts_toolchain.py's PAGES.
-PAGE_TAILS = {
-    ("ts", "linemap"),
-    ("ts", "mcpapp"),
-    ("ts", "expert"),
-    ("ts", "simple"),
-    ("site", "ts"),
-}
-
-
-def page_build(args: list[str]) -> bool:
-    """Whether a tsc call is go generate's build of a page: -p and the page's
-    folder, relative, and nothing else, as ts_toolchain.py's generated."""
-    if len(args) != 2 or args[0] != "-p" or args[1].startswith(("<", "/")):
-        return False
-    return tuple(Path(args[1]).parts[-2:]) in PAGE_TAILS
-
-
 def step_name(args: str) -> str:
     return re.sub(r"^test -count=1 -timeout=\S+ ", "", args)
 
@@ -1025,21 +1012,24 @@ def budget_of(samples: list[dict[str, Any]], measured: dict[str, Any]) -> dict[s
     apart = {n: round(median(n) - median("binary alone"), 2) for n in ("fault checks", "lint")}
     out = []
     for smp in samples:
-        # Which step each tsc call and Node run belongs to. go generate's
-        # call ends after the next step starts, so a page build goes to it
-        # by its arguments, and anything else to the test step it started in.
-        def step_of(x: dict[str, Any], generation: bool = False) -> int | None:
+        # Each tsc call and Node run belongs to the step it started in. A
+        # page build that started in no go generate call means the clocks
+        # or the steps are not what the budget assumes, so it stops.
+        def step_of(x: dict[str, Any]) -> int | None:
             for i, g in enumerate(smp["steps"]):
-                if (
-                    g["args"].startswith("generate") == generation
-                    and g["start_s"] <= x["start_s"] <= g["end_s"]
-                ):
+                if g["start_s"] <= x["start_s"] <= g["end_s"]:
                     return i
             return None
 
         tsc_in: dict[int | None, float] = {}
         for x in smp["tsc"]:
-            k = step_of(x, page_build(x["args"]))
+            k = step_of(x)
+            if toolchain.generated(x) and (
+                k is None or not smp["steps"][k]["args"].startswith("generate")
+            ):
+                raise SystemExit(
+                    f"{smp['id']}: the page build {x['args']} started outside go generate"
+                )
             tsc_in[k] = tsc_in.get(k, 0.0) + x["cpu_ms"] / 1e3
         node_in: dict[int | None, float] = {}
         for x in smp["node"]:
@@ -1187,6 +1177,251 @@ def kinds(b: dict[str, Any]) -> dict[str, float]:
     return {k: round(v, 2) for k, v in out.items()}
 
 
+# The check's CPU by the kind of process.
+
+# KINDS name a process of the check by its executable, the first match.
+# A go generate step's other programs are the ones go run builds there:
+# the stamp and pack write the offline single-file pages and the packed
+# docs, the rest generate code.
+KINDS = [
+    ("Chromium", re.compile(r"chrom")),
+    ("Node", re.compile(r"^node$")),
+    ("tsc", re.compile(r"^tsc")),
+    ("Biome", re.compile(r"^biome$")),
+    ("Go test binaries", re.compile(r"\.test$")),
+    ("Go compiling and linking", re.compile(r"^(compile|link|asm|cgo|vet|buildid)$")),
+    ("the go command", re.compile(r"^go$")),
+    ("offline packing: stamp and pack", re.compile(r"^(stamp|pack)$")),
+]
+POLL_S = 0.02
+
+
+def kind_of(name: str, step: str) -> str:
+    for kind, pattern in KINDS:
+        if pattern.search(name):
+            return kind
+    if step.startswith("generate"):
+        return "go generate's code generators"
+    return "the shell and the check's wrapping"
+
+
+def proc_stat(pid: int) -> tuple[int, float] | None:
+    """A process's parent and its own CPU, user and system, in seconds: all
+    its threads, live and ended, and none of its children's."""
+    raw = baseline.read(f"/proc/{pid}/stat")
+    if not raw:
+        return None
+    fields = raw[raw.rfind(")") + 2 :].split()
+    tick = os.sysconf("SC_CLK_TCK")
+    return int(fields[1]), (int(fields[11]) + int(fields[12])) / tick
+
+
+def exe_of(pid: int) -> str:
+    try:
+        return os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return ""
+
+
+def identity(pid: int) -> dict[str, Any]:
+    """A process's name, the file it runs, as Chromium's children name
+    themselves /proc/self/exe and rewrite their command line, and the first
+    words of its command line."""
+    name = os.path.basename(exe_of(pid))
+    argv = baseline.read(f"/proc/{pid}/cmdline").replace("\0", " ").split()
+    first = os.path.basename(argv[0]) if argv else ""
+    # A script runs as its interpreter: the script's name says which.
+    if name.startswith(("python", "nu", "bash", "sh")) or not name:
+        name = first or name
+    return {"name": name, "argv": [a[:300] for a in argv[:12]]}
+
+
+class Poller:
+    """Reads the CPU of each process in a scope every POLL_S from outside
+    it. A process's CPU is the last read of it, so it misses what a process
+    spends after its last read, and the processes that end between two."""
+
+    def __init__(self, unit: str) -> None:
+        self.unit = unit
+        self.procs: dict[int, dict[str, Any]] = {}
+        self.polls = 0
+
+    def poll(self) -> None:
+        found = list(Path("/sys/fs/cgroup").glob(f"user.slice/*/*/app.slice/{self.unit}.scope"))
+        if not found:
+            return
+        self.polls += 1
+        for pid in (int(p) for p in baseline.read(found[0] / "cgroup.procs").split()):
+            st = proc_stat(pid)
+            if st is None:
+                continue
+            p = self.procs.get(pid)
+            if p is None:
+                fresh: dict[str, Any] = {"pid": pid, "ppid": st[0], "exe": ""}
+                p = self.procs[pid] = fresh
+            # A child read between its fork and its exec still runs its
+            # parent, and a wrapper execs what it wraps: the name is read
+            # again each time the file it runs changes, and the last counts.
+            # An ended process not yet reaped has its last CPU but no file:
+            # it keeps the name it had.
+            exe = exe_of(pid)
+            if exe and (exe != p.get("exe") or p.get("name") in ("bash", "sh", "env")):
+                p["exe"] = exe
+                p.update(identity(pid))
+            p.setdefault("name", "")
+            p.setdefault("argv", [])
+            p["cpu_s"] = st[1]
+
+
+def split(out: Path) -> int:
+    """Runs check web once as the pinned-2cpu warm sample does, with no
+    stand-in and no trace, polling each process's CPU, and writes out."""
+    spec = baseline.PROFILES["pinned-2cpu"]
+    sid = time.strftime("%Y%m%dT%H%M%S") + "-pinned-2cpu-warm-split"
+    dest = ROOT / ".tmp" / "web-faults" / sid
+    dest.mkdir(parents=True)
+    unit = "web-faults-" + sid
+    env = dict(os.environ, **spec["env"], LOOPRAIL_DEV_SRC=str(ROOT / "nix/dev/looprail-dev"))
+    cmd = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}"]
+    for prop in spec["props"]:
+        cmd += ["-p", prop]
+    cmd += ["--", "taskset", "-c", spec["cpus"], sys.executable, "-I", "-S"]
+    cmd += [
+        str(HERE.with_name("web_baseline.py")),
+        "inner",
+        str(dest),
+        "--",
+        "looprail-dev",
+        "check",
+        "web",
+    ]
+    poller = Poller(unit)
+    started = tree()
+    child = subprocess.Popen(cmd, cwd=ROOT, env=env)
+    while child.poll() is None:
+        poller.poll()
+        time.sleep(POLL_S)
+    measure = json.loads(baseline.read(dest / "measure.json") or "{}")
+    stderr = baseline.read(dest / "stderr.log")
+    write(
+        out,
+        {
+            "id": sid,
+            "tree": started,
+            "exit": child.returncode,
+            "retried": "running it once more" in stderr,
+            "wall_s": round(measure.get("wall_ms", 0) / 1e3, 2),
+            "cpu_s": round(measure.get("cpu_usage_ms", 0) / 1e3, 2),
+            "polls": poller.polls,
+            "poll_s": POLL_S,
+            # split_of reads a go process's arguments for its step; the
+            # others' are left out.
+            "processes": [
+                {
+                    k: round(v, 2) if k == "cpu_s" else v
+                    for k, v in p.items()
+                    if k != "exe" and (k != "argv" or p["name"] == "go")
+                }
+                for p in poller.procs.values()
+            ],
+        },
+    )
+    print(split_table([json.loads(out.read_text())]))
+    return 0 if child.returncode == 0 else 1
+
+
+def split_of(run: dict[str, Any]) -> dict[str, Any]:
+    """A split run's CPU by step and kind: each process's own CPU, under
+    the go generate or go test call it descends from, and what no read
+    saw, the scope's total less their sum."""
+    procs = {p["pid"]: p for p in run["processes"]}
+
+    def step(p: dict[str, Any]) -> str:
+        seen = set()
+        while p and p["pid"] not in seen:
+            seen.add(p["pid"])
+            if p["name"] == "go" and len(p["argv"]) > 1 and p["argv"][1] in ("test", "generate"):
+                return step_name(" ".join(p["argv"][1:])).strip()
+            p = procs.get(p["ppid"], {})
+        return ""
+
+    cells: dict[str, dict[str, float]] = {}
+    for p in run["processes"]:
+        st = step(p)
+        k = kind_of(p["name"], st)
+        row = cells.setdefault(st or "outside the steps", {})
+        row[k] = row.get(k, 0.0) + p["cpu_s"]
+    seen = sum(v for row in cells.values() for v in row.values())
+    return {
+        "steps": {st: {k: round(v, 2) for k, v in row.items()} for st, row in cells.items()},
+        "seen_cpu_s": round(seen, 2),
+        "unseen_cpu_s": round(run["cpu_s"] - seen, 2),
+        "cpu_s": run["cpu_s"],
+    }
+
+
+def split_table(runs: list[dict[str, Any]]) -> str:
+    """The check's CPU by kind over runs, each run's processes once, and the
+    share no read saw. A kind's CPU is the most making it free could save;
+    the last column is what the check would still take."""
+    splits = [split_of(r) for r in runs]
+    kinds: dict[str, list[float]] = {}
+    for sp in splits:
+        totals: dict[str, float] = {}
+        for row in sp["steps"].values():
+            for k, v in row.items():
+                totals[k] = totals.get(k, 0.0) + v
+        for k in {k for s in splits for row in s["steps"].values() for k in row}:
+            kinds.setdefault(k, []).append(totals.get(k, 0.0))
+
+    def span(values: list[float]) -> str:
+        return f"{min(values):.2f} to {max(values):.2f}" if len(values) > 1 else f"{values[0]:.2f}"
+
+    cpu = [sp["cpu_s"] for sp in splits]
+    rows = [
+        "| Kind | CPU s | Share of the check | The check without it, CPU s |",
+        "| --- | --- | --- | --- |",
+    ]
+    for k, vs in sorted(kinds.items(), key=lambda kv: -statistics.median(kv[1])):
+        m = statistics.median(vs)
+        rest = [c - v for c, v in zip(cpu, vs)]
+        rows.append(f"| {k} | {span(vs)} | {m / statistics.median(cpu):.1%} | {span(rest)} |")
+    unseen = [sp["unseen_cpu_s"] for sp in splits]
+    share = statistics.median(unseen) / statistics.median(cpu)
+    rows.append(f"| Not seen by any read | {span(unseen)} | {share:.1%} | |")
+    rows.append(f"| **The whole check** | **{span(cpu)}** | 100% | |")
+    # What is left with both of the largest kinds free.
+    both = [c - kinds["Node"][i] - kinds["Chromium"][i] for i, c in enumerate(cpu)]
+    rows.append(f"| Node and Chromium together | | | {span(both)} |")
+    rows += [
+        "",
+        "| Step | " + " | ".join(KIND_COLUMNS) + " |",
+        "| --- |" + " --- |" * len(KIND_COLUMNS),
+    ]
+    steps = list(splits[0]["steps"])
+    for st in steps:
+        cells = []
+        for k in KIND_COLUMNS:
+            vs = [sp["steps"].get(st, {}).get(k, 0.0) for sp in splits]
+            cells.append(span(vs) if any(vs) else "")
+        if any(cells):
+            rows.append(f"| `{st}` | " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
+KIND_COLUMNS = [
+    "Go test binaries",
+    "Go compiling and linking",
+    "the go command",
+    "Chromium",
+    "Node",
+    "tsc",
+    "Biome",
+    "offline packing: stamp and pack",
+    "go generate's code generators",
+]
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -1205,6 +1440,11 @@ def main(argv: list[str]) -> int:
         return budget(Path(rest[0]).resolve(), Path(rest[1]), [Path(p) for p in rest[2:]])
     if cmd == "budget-table" and rest:
         print(budget_table(json.loads(Path(rest[0]).read_text())))
+        return 0
+    if cmd == "split" and len(rest) == 1:
+        return split(Path(rest[0]).resolve())
+    if cmd == "split-table" and rest:
+        print(split_table([json.loads(Path(p).read_text()) for p in rest]))
         return 0
     if cmd == "history":
         h = history([Path(p) for p in rest])

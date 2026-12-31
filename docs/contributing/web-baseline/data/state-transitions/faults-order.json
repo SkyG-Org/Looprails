@@ -9,24 +9,24 @@
  "runs": {
   "forward": {
    "tree": {
-    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "revision": "ff31db1e65855a494087b4261d2cf1de15e9e3e7",
     "dirty": true,
     "changed": [
      "docs/contributing/web-baseline/data/state-transitions/faults.json",
-     "looprail/internal/front/render/faults_test.go",
-     "looprail/internal/front/render/testdata/faults.json",
+     "nix/dev/looprail-dev/check_test.nu",
+     "nix/dev/ts_toolchain.py",
      "nix/dev/web_faults.py",
      "nix/dev/web_faults_test.py",
-     "docs/contributing/web-baseline/data/state-transitions/budget.json"
+     "docs/contributing/web-baseline/data/state-transitions/split/"
     ],
     "trees": {
      "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
-     "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+     "nix/dev": "16a140cddf48a7fa3ebc34b93fe9743421397459"
     },
-    "time": "2026-12-31T01:24:45-0500",
-    "loadavg": "5.57 5.44 10.28 10/2267 3274218",
+    "time": "2026-12-31T02:19:48-0500",
+    "loadavg": "6.46 7.06 7.35 6/2107 3608619",
     "node": "v24.22.3",
-    "end": "2026-12-31T01:25:09-0500"
+    "end": "2026-12-31T02:20:11-0500"
    },
    "order": [
     "history-tied-changes",
@@ -52,7 +52,7 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 5.5,
+     "s": 5.0,
      "evidence": {
       "matched": [],
       "failures": []
@@ -108,7 +108,7 @@
         ],
         "failures": [
          "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
-         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2368.118936ms)",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2390.506336ms)",
          "TestLiveStateViewTruncatedHistory: ℹ tests 1",
          "TestLiveStateViewTruncatedHistory: ℹ suites 0",
          "TestLiveStateViewTruncatedHistory: ℹ pass 0"
@@ -155,17 +155,17 @@
        "outcome": "caught",
        "why": "it failed on TestTheLivePreludeSearchesAsTheServerDoes: the fake's before is",
        "exit": 1,
-       "s": 0.7,
+       "s": 0.8,
        "evidence": {
         "matched": [
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTM4MzgyWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTU0Nzg3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMjI0MDcxWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMDI2NTI5WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
         ],
         "failures": [
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTM4MzgyWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTU0Nzg3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDEzMTE3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTk2OTE2WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5OTU2OTExWiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTQ2NjI3WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTQ0NTgzWiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMTQwMzk1WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5NzEzNDE0WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5ODkwNDM2WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjU5ODYwNDZaIiwic2VxIjoyLCJzdGVwIjoicGxhbiJ9\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDEzMTE3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDUzODMzWiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjQ6NTguNjYwMDI0NTU4WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMjI0MDcxWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMDI2NTI5WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMDg2MDQxWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMDY3OTk3WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMDI4NzYzWiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMjMyMDU2WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMjMwMDcyWiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMjI2MDQ0WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAxNzE3MTY3WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAxOTYyMDc4WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAxOTMyNDYyWiIsInNlcSI6Miwic3RlcCI6InBsYW4ifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMDg2MDQxWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMTM0MTgxWiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MDEuMzAyMTA0Njk2WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
         ]
        },
        "package": "./internal/front/web/"
@@ -176,14 +176,14 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
        "exit": 1,
-       "s": 4.1,
+       "s": 4.2,
        "evidence": {
         "matched": [
          "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}"
         ],
         "failures": [
          "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
-         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1196.053759ms)",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1201.864335ms)",
          "TestLiveStateViewTruncatedHistory: ℹ tests 1",
          "TestLiveStateViewTruncatedHistory: ℹ suites 0",
          "TestLiveStateViewTruncatedHistory: ℹ pass 0"
@@ -223,7 +223,7 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 0.8,
+       "s": 0.7,
        "evidence": {
         "matched": [],
         "failures": []
@@ -236,7 +236,7 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 5.2,
+       "s": 5.1,
        "evidence": {
         "matched": [],
         "failures": []
@@ -250,24 +250,24 @@
   },
   "alone": {
    "tree": {
-    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "revision": "ff31db1e65855a494087b4261d2cf1de15e9e3e7",
     "dirty": true,
     "changed": [
      "docs/contributing/web-baseline/data/state-transitions/faults.json",
-     "looprail/internal/front/render/faults_test.go",
-     "looprail/internal/front/render/testdata/faults.json",
+     "nix/dev/looprail-dev/check_test.nu",
+     "nix/dev/ts_toolchain.py",
      "nix/dev/web_faults.py",
      "nix/dev/web_faults_test.py",
-     "docs/contributing/web-baseline/data/state-transitions/budget.json"
+     "docs/contributing/web-baseline/data/state-transitions/split/"
     ],
     "trees": {
      "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
-     "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+     "nix/dev": "16a140cddf48a7fa3ebc34b93fe9743421397459"
     },
-    "time": "2026-12-31T01:25:09-0500",
-    "loadavg": "4.95 5.31 10.10 4/2089 3275723",
+    "time": "2026-12-31T02:20:12-0500",
+    "loadavg": "6.13 6.95 7.31 4/2093 3610075",
     "node": "v24.22.3",
-    "end": "2026-12-31T01:25:20-0500"
+    "end": "2026-12-31T02:20:23-0500"
    },
    "order": [
     "history-tied-changes",
@@ -305,7 +305,7 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 0.8,
+     "s": 0.7,
      "evidence": {
       "matched": [],
       "failures": []
@@ -342,14 +342,14 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
        "exit": 1,
-       "s": 5.3,
+       "s": 5.4,
        "evidence": {
         "matched": [
          "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}"
         ],
         "failures": [
          "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
-         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2372.198046ms)",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2379.572694ms)",
          "TestLiveStateViewTruncatedHistory: ℹ tests 1",
          "TestLiveStateViewTruncatedHistory: ℹ suites 0",
          "TestLiveStateViewTruncatedHistory: ℹ pass 0"
@@ -399,14 +399,14 @@
        "s": 0.7,
        "evidence": {
         "matched": [
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODczMjc2WiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NDc0Mjk3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3NDc4MDVaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3Mjg3OTAyWiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
         ],
         "failures": [
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODczMjc2WiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NDc0Mjk3WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTY5OTU3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTU0MDE3WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NDc4NTM1WiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODkwMjI4WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODg2MTRaIiwic2VxIjozMSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1ODc3ODI0WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1MDM0NTMyWiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1MzUxNTQ3WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1Mjk0ODNaIiwic2VxIjoyLCJzdGVwIjoicGxhbiJ9\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTY5OTU3WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NjE0OTMxWiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6MjguMzA1NTg0MjU0WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3NDc4MDVaIiwic2VxIjoyOCwic3RlcCI6InJldmlldyJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3Mjg3OTAyWiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MzQ1MThaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MzI5MTJaIiwic2VxIjoxNSwic3RlcCI6ImRlcGxveW1lbnQifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MjkwNjM4WiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3NDg2MjQ2WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3NDg0MjQyWiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3NDgwMTA0WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MDM5MTc0WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MjIzNzkyWiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MTkxODEyWiIsInNlcSI6Miwic3RlcCI6InBsYW4ifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MzQ1MThaIiwic2VxIjoxNiwic3RlcCI6ImRlcGxveW1lbnQifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3Mzg5MDQzWiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjA6MzEuMTQ3MzU4NjI1WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
         ]
        },
        "package": "./internal/front/web/"
@@ -424,7 +424,7 @@
         ],
         "failures": [
          "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
-         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1199.900757ms)",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1191.859687ms)",
          "TestLiveStateViewTruncatedHistory: ℹ tests 1",
          "TestLiveStateViewTruncatedHistory: ℹ suites 0",
          "TestLiveStateViewTruncatedHistory: ℹ pass 0"
@@ -464,7 +464,7 @@
        "outcome": "survived",
        "why": "it passed",
        "exit": 0,
-       "s": 0.8,
+       "s": 0.7,
        "evidence": {
         "matched": [],
         "failures": []
@@ -491,24 +491,24 @@
   },
   "reverse": {
    "tree": {
-    "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+    "revision": "ff31db1e65855a494087b4261d2cf1de15e9e3e7",
     "dirty": true,
     "changed": [
      "docs/contributing/web-baseline/data/state-transitions/faults.json",
-     "looprail/internal/front/render/faults_test.go",
-     "looprail/internal/front/render/testdata/faults.json",
+     "nix/dev/looprail-dev/check_test.nu",
+     "nix/dev/ts_toolchain.py",
      "nix/dev/web_faults.py",
      "nix/dev/web_faults_test.py",
-     "docs/contributing/web-baseline/data/state-transitions/budget.json"
+     "docs/contributing/web-baseline/data/state-transitions/split/"
     ],
     "trees": {
      "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
-     "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+     "nix/dev": "16a140cddf48a7fa3ebc34b93fe9743421397459"
     },
-    "time": "2026-12-31T01:25:45-0500",
-    "loadavg": "4.62 5.19 9.89 4/2086 3277825",
+    "time": "2026-12-31T02:20:48-0500",
+    "loadavg": "5.37 6.65 7.19 3/2099 3612200",
     "node": "v24.22.3",
-    "end": "2026-12-31T01:26:08-0500"
+    "end": "2026-12-31T02:21:12-0500"
    },
    "order": [
     "search-stale-index",
@@ -546,7 +546,7 @@
      "passed": true,
      "why": "it passed",
      "exit": 0,
-     "s": 5.2,
+     "s": 5.5,
      "evidence": {
       "matched": [],
       "failures": []
@@ -641,14 +641,14 @@
        "s": 0.7,
        "evidence": {
         "matched": [
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDI5MTUzWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODQwNDY4WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MjI4MzQxWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MDQ2NzE5WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\""
         ],
         "failures": [
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDI5MTUzWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODQwNDY4WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODk1OTYzWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODgwNTc0WiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODQyNjIyWiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDM3NDE4WiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDM1Mzk0WiIsInNlcSI6MzEsInN0ZXAiOiIifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkxMDMxMjc3WiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwNTg4Njc2WiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwNzc2MzM4WiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwNzQ3MTEzWiIsInNlcSI6Miwic3RlcCI6InBsYW4ifQ\"",
-         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwODk1OTYzWiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwOTM5ODg1WiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDY6MjU6NTguMjkwOTA4OTA3WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: limit=5&q=deploy: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MjI4MzQxWiIsInNlcSI6MjgsInN0ZXAiOiJyZXZpZXcifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MDQ2NzE5WiIsInNlcSI6MTEsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MDkzMTU2WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MDgwMDUxWiIsInNlcSI6MTUsInN0ZXAiOiJkZXBsb3ltZW50In0\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MDQ4NjQyWiIsInNlcSI6MTIsInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: before=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MjM0NzkzWiIsInNlcSI6MzIsInN0ZXAiOiIifQ&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MjMzMzZaIiwic2VxIjozMSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MjI5ODIzWiIsInNlcSI6MjksInN0ZXAiOiIifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU1Nzk4OTkzWiIsInNlcSI6MSwic3RlcCI6IiJ9&limit=4: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU1OTc0MDEyWiIsInNlcSI6NSwic3RlcCI6IiJ9\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU1OTUwOTc5WiIsInNlcSI6Miwic3RlcCI6InBsYW4ifQ\"",
+         "TestTheLivePreludeSearchesAsTheServerDoes: fakesearch_test.go:253: after=eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MDkzMTU2WiIsInNlcSI6MTYsInN0ZXAiOiJkZXBsb3ltZW50In0&limit=3: the fake's before is \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MTMwMDg2WiIsInNlcSI6MTksInN0ZXAiOiJyZWdpb25bMV0ifQ\", the server's \"eyJhdCI6IjIwMjYtMTItMzFUMDc6MjE6MDEuNDU2MTAzMDU1WiIsInNlcSI6MTcsInN0ZXAiOiJyZWdpb25bMF0ifQ\""
         ]
        },
        "package": "./internal/front/web/"
@@ -666,7 +666,7 @@
         ],
         "failures": [
          "TestLiveStateViewTruncatedHistory: Error: the history of merged says {\"truncated\":true,\"missing\":null,\"start\":null}",
-         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1210.906216ms)",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (1195.444946ms)",
          "TestLiveStateViewTruncatedHistory: ℹ tests 1",
          "TestLiveStateViewTruncatedHistory: ℹ suites 0",
          "TestLiveStateViewTruncatedHistory: ℹ pass 0"
@@ -706,14 +706,14 @@
        "outcome": "caught",
        "why": "it failed on TestLiveStateViewTruncatedHistory: with two changes in one tick merged says",
        "exit": 1,
-       "s": 5.3,
+       "s": 5.4,
        "evidence": {
         "matched": [
          "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}"
         ],
         "failures": [
          "TestLiveStateViewTruncatedHistory: Error: with two changes in one tick merged says {\"missing\":4,\"changes\":11}",
-         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2400.216622ms)",
+         "TestLiveStateViewTruncatedHistory: ✖ the scenario at 1440 (2426.671806ms)",
          "TestLiveStateViewTruncatedHistory: ℹ tests 1",
          "TestLiveStateViewTruncatedHistory: ℹ suites 0",
          "TestLiveStateViewTruncatedHistory: ℹ pass 0"

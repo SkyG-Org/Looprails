@@ -1,0 +1,4068 @@
+{
+ "id": "20261231T021319-pinned-2cpu-warm-split",
+ "tree": {
+  "revision": "ff31db1e65855a494087b4261d2cf1de15e9e3e7",
+  "dirty": true,
+  "changed": [
+   "nix/dev/looprail-dev/check_test.nu",
+   "nix/dev/ts_toolchain.py",
+   "nix/dev/web_faults.py",
+   "nix/dev/web_faults_test.py"
+  ],
+  "trees": {
+   "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
+   "nix/dev": "16a140cddf48a7fa3ebc34b93fe9743421397459"
+  },
+  "time": "2026-12-31T02:13:19-0500",
+  "loadavg": "7.30 7.13 7.47 38/2307 3582618",
+  "node": "v24.22.3"
+ },
+ "exit": 0,
+ "retried": false,
+ "wall_s": 198.95,
+ "cpu_s": 356.82,
+ "polls": 9460,
+ "poll_s": 0.02,
+ "processes": [
+  {
+   "pid": 3582620,
+   "ppid": 3582582,
+   "name": "python3",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3582624,
+   "ppid": 3582620,
+   "name": "nu",
+   "cpu_s": 0.1
+  },
+  {
+   "pid": 3582658,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "generate",
+    "./..."
+   ],
+   "cpu_s": 0.16
+  },
+  {
+   "pid": 3582712,
+   "ppid": 3582658,
+   "name": "tsc",
+   "cpu_s": 0.76
+  },
+  {
+   "pid": 3582750,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "../ts/stamp",
+    "-shared",
+    "common",
+    "../ts/linemap",
+    "assets/linemap.css"
+   ],
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3582776,
+   "ppid": 3582750,
+   "name": "stamp",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3582780,
+   "ppid": 3582658,
+   "name": "tsc",
+   "cpu_s": 0.63
+  },
+  {
+   "pid": 3582903,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "../ts/stamp",
+    "-shared",
+    "common",
+    "../ts/mcpapp"
+   ],
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3582942,
+   "ppid": 3582658,
+   "name": "tsc",
+   "cpu_s": 1.3
+  },
+  {
+   "pid": 3583156,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "../ts/stamp",
+    "../ts/expert",
+    "assets/css",
+    "assets/vendor",
+    "assets/sprite.svg"
+   ],
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3583181,
+   "ppid": 3583156,
+   "name": "stamp",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3583195,
+   "ppid": 3582658,
+   "name": "tsc",
+   "cpu_s": 0.6
+  },
+  {
+   "pid": 3583238,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "../../ts/stamp",
+    "-shared",
+    "common",
+    "../../ts/simple",
+    "assets/page.css"
+   ],
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3583263,
+   "ppid": 3583238,
+   "name": "stamp",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3583267,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "./escgen",
+    "escape_gen.go"
+   ],
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3583288,
+   "ppid": 3583267,
+   "name": "escgen",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3583292,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "."
+   ],
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3583319,
+   "ppid": 3583292,
+   "name": "tmplgen",
+   "cpu_s": 0.81
+  },
+  {
+   "pid": 3583324,
+   "ppid": 3583319,
+   "name": "go",
+   "argv": [
+    "go",
+    "list",
+    "-e",
+    "-deps",
+    "-json=ImportPath,Name,Dir,GoFiles,ImportMap,Standard,Module",
+    "./internal/docgen/specdoc",
+    "./internal/front/linemap",
+    "./internal/front/render",
+    "./internal/front/web/simple",
+    "./internal/tmplgen/fixture"
+   ],
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3583399,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "../internal/packfs/pack",
+    "docs.pack",
+    "proposals",
+    "migrations"
+   ],
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3583423,
+   "ppid": 3582658,
+   "name": "tsc",
+   "cpu_s": 0.63
+  },
+  {
+   "pid": 3583429,
+   "ppid": 3582658,
+   "name": "go",
+   "argv": [
+    "go",
+    "run",
+    "../../internal/front/ts/stamp",
+    "-shared",
+    "looprail",
+    "../../../site/ts"
+   ],
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3583454,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "-run",
+    "^TestLive[A-O]",
+    "./internal/front/render"
+   ],
+   "cpu_s": 0.16
+  },
+  {
+   "pid": 3583493,
+   "ppid": 3583454,
+   "name": "cgo",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3583502,
+   "ppid": 3583454,
+   "name": "link",
+   "cpu_s": 0.32
+  },
+  {
+   "pid": 3583619,
+   "ppid": 3583454,
+   "name": "render.test",
+   "cpu_s": 0.77
+  },
+  {
+   "pid": 3583625,
+   "ppid": 3583619,
+   "name": "tsc",
+   "cpu_s": 0.71
+  },
+  {
+   "pid": 3583639,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 1.17
+  },
+  {
+   "pid": 3583640,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 0.7
+  },
+  {
+   "pid": 3583958,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 1.17
+  },
+  {
+   "pid": 3583957,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 1.37
+  },
+  {
+   "pid": 3583972,
+   "ppid": 3583619,
+   "name": "chromium",
+   "cpu_s": 5.87
+  },
+  {
+   "pid": 3583979,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3583981,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3584008,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 1.88
+  },
+  {
+   "pid": 3584010,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.31
+  },
+  {
+   "pid": 3584067,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.1
+  },
+  {
+   "pid": 3584087,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3584088,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584089,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584125,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3584126,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584135,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3584150,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584151,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.52
+  },
+  {
+   "pid": 3584170,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584203,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3584204,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584205,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.38
+  },
+  {
+   "pid": 3584237,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584255,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 0.57
+  },
+  {
+   "pid": 3584263,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3584272,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584275,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.26
+  },
+  {
+   "pid": 3584294,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.1
+  },
+  {
+   "pid": 3584296,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584297,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 1.83
+  },
+  {
+   "pid": 3584329,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584330,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584337,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3584342,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3584357,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584374,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3584392,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584394,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.91
+  },
+  {
+   "pid": 3584397,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3584467,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584478,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584490,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584502,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584514,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584528,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 1.01
+  },
+  {
+   "pid": 3584537,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3584546,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3584556,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3584557,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584558,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.43
+  },
+  {
+   "pid": 3584567,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584604,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3584605,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584609,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.32
+  },
+  {
+   "pid": 3584659,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584669,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584688,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3584689,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584691,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.35
+  },
+  {
+   "pid": 3584713,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584715,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584744,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584762,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 0.55
+  },
+  {
+   "pid": 3584773,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3584774,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584775,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.4
+  },
+  {
+   "pid": 3584787,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584820,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3584822,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584830,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.23
+  },
+  {
+   "pid": 3584854,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584867,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584905,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3584906,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584907,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 1.29
+  },
+  {
+   "pid": 3584926,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3584940,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584941,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 2.06
+  },
+  {
+   "pid": 3584975,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584976,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3584977,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3584986,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585044,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3585046,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585060,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3585069,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585070,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.54
+  },
+  {
+   "pid": 3585075,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585122,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585135,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585136,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585137,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.42
+  },
+  {
+   "pid": 3585171,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 0.58
+  },
+  {
+   "pid": 3585172,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585193,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 2.22
+  },
+  {
+   "pid": 3585202,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 2.65
+  },
+  {
+   "pid": 3585256,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 5.39
+  },
+  {
+   "pid": 3585263,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 3.79
+  },
+  {
+   "pid": 3585332,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 2.87
+  },
+  {
+   "pid": 3585367,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 0.81
+  },
+  {
+   "pid": 3585374,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 3.3
+  },
+  {
+   "pid": 3585381,
+   "ppid": 3583619,
+   "name": "node",
+   "cpu_s": 15.6
+  },
+  {
+   "pid": 3585458,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585467,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585470,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.13
+  },
+  {
+   "pid": 3585480,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585509,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585511,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585519,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.14
+  },
+  {
+   "pid": 3585535,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585562,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585580,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.19
+  },
+  {
+   "pid": 3585581,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3585612,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3585630,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585631,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585658,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585667,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585669,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3585673,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585709,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585718,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.18
+  },
+  {
+   "pid": 3585721,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.23
+  },
+  {
+   "pid": 3585738,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585778,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585786,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585810,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585811,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585812,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.26
+  },
+  {
+   "pid": 3585825,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585861,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585862,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585863,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.27
+  },
+  {
+   "pid": 3585877,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585915,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3585916,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585917,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.18
+  },
+  {
+   "pid": 3585927,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3585967,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3585968,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3585969,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.28
+  },
+  {
+   "pid": 3585989,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586036,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3586037,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.25
+  },
+  {
+   "pid": 3586038,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.36
+  },
+  {
+   "pid": 3586055,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586104,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3586105,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586133,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3586134,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.26
+  },
+  {
+   "pid": 3586135,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.49
+  },
+  {
+   "pid": 3586137,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586183,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3586184,
+   "ppid": 3583972,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586245,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "-skip",
+    "^TestLive[A-O]",
+    "./internal/front/render"
+   ],
+   "cpu_s": 0.11
+  },
+  {
+   "pid": 3586260,
+   "ppid": 3586245,
+   "name": "vet",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3586268,
+   "ppid": 3586245,
+   "name": "bash",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3586273,
+   "ppid": 3586245,
+   "name": "link",
+   "cpu_s": 0.23
+  },
+  {
+   "pid": 3586280,
+   "ppid": 3586245,
+   "name": "render.test",
+   "cpu_s": 0.97
+  },
+  {
+   "pid": 3586287,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586288,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586301,
+   "ppid": 3586287,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586303,
+   "ppid": 3586288,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586316,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586322,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586329,
+   "ppid": 3586316,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586336,
+   "ppid": 3586322,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586344,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586350,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586357,
+   "ppid": 3586344,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586365,
+   "ppid": 3586350,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586373,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586397,
+   "ppid": 3586373,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586398,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586412,
+   "ppid": 3586398,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586420,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586426,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586428,
+   "ppid": 3586420,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586441,
+   "ppid": 3586426,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586448,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586454,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586461,
+   "ppid": 3586448,
+   "name": "node",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3586463,
+   "ppid": 3586454,
+   "name": "node",
+   "cpu_s": 0.31
+  },
+  {
+   "pid": 3586495,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586502,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586509,
+   "ppid": 3586495,
+   "name": "node",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3586517,
+   "ppid": 3586502,
+   "name": "node",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3586525,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586532,
+   "ppid": 3586525,
+   "name": "node",
+   "cpu_s": 0.3
+  },
+  {
+   "pid": 3586539,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586546,
+   "ppid": 3586539,
+   "name": "node",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3586553,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3586560,
+   "ppid": 3586553,
+   "name": "node",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3586567,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586574,
+   "ppid": 3586567,
+   "name": "node",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3586581,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586588,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 0.51
+  },
+  {
+   "pid": 3586595,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.15
+  },
+  {
+   "pid": 3586602,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586603,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586616,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3586617,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586630,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586637,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3586644,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.31
+  },
+  {
+   "pid": 3586651,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586658,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586665,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586672,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.4
+  },
+  {
+   "pid": 3586678,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586686,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3586693,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.26
+  },
+  {
+   "pid": 3586700,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.37
+  },
+  {
+   "pid": 3586707,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586714,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586741,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586749,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586756,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586763,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586770,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586777,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586784,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586791,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586798,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586805,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586813,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586820,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586827,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586834,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586841,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586848,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586855,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3586862,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586869,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.28
+  },
+  {
+   "pid": 3586876,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3586900,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586909,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586916,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586923,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586930,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586937,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586944,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3586951,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586958,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3586965,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586972,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586979,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3586986,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3586993,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3587000,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3587007,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587014,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3587021,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3587028,
+   "ppid": 3586595,
+   "name": "node",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3587035,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 0.71
+  },
+  {
+   "pid": 3587062,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 1.06
+  },
+  {
+   "pid": 3587069,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3587076,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587083,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587090,
+   "ppid": 3586280,
+   "name": "tsc",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587097,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 2.74
+  },
+  {
+   "pid": 3587112,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587124,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587136,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587148,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587154,
+   "ppid": 3586280,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587166,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587178,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587190,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587202,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587214,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587226,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587238,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587250,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587268,
+   "ppid": 3586280,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587280,
+   "ppid": 3586280,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587292,
+   "ppid": 3586280,
+   "name": "biome",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587324,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587331,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.62
+  },
+  {
+   "pid": 3587332,
+   "ppid": 3586280,
+   "name": "chromium",
+   "cpu_s": 3.32
+  },
+  {
+   "pid": 3587345,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587347,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3587374,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.82
+  },
+  {
+   "pid": 3587375,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.2
+  },
+  {
+   "pid": 3587405,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3587437,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3587438,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587439,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587475,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587476,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587491,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3587519,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587520,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 1.68
+  },
+  {
+   "pid": 3587553,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587572,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3587573,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587574,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.33
+  },
+  {
+   "pid": 3587602,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587620,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587634,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3587635,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587636,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.31
+  },
+  {
+   "pid": 3587647,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3587685,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.49
+  },
+  {
+   "pid": 3587701,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 5.63
+  },
+  {
+   "pid": 3587723,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.49
+  },
+  {
+   "pid": 3587737,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.8
+  },
+  {
+   "pid": 3587744,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.48
+  },
+  {
+   "pid": 3587752,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3587753,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587754,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.41
+  },
+  {
+   "pid": 3587785,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587799,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3587808,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587840,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 1.08
+  },
+  {
+   "pid": 3587868,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.51
+  },
+  {
+   "pid": 3587877,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 1.07
+  },
+  {
+   "pid": 3587891,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3587892,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587893,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.28
+  },
+  {
+   "pid": 3587902,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587943,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 1.87
+  },
+  {
+   "pid": 3587971,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3587972,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3587973,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.22
+  },
+  {
+   "pid": 3587994,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588021,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 1.39
+  },
+  {
+   "pid": 3588052,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3588053,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588061,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.62
+  },
+  {
+   "pid": 3588066,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588121,
+   "ppid": 3586280,
+   "name": "node",
+   "cpu_s": 0.71
+  },
+  {
+   "pid": 3588130,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588131,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.15
+  },
+  {
+   "pid": 3588132,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.2
+  },
+  {
+   "pid": 3588142,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588198,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588200,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588226,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588235,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588238,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3588241,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588273,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588275,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588282,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3588304,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588322,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588323,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588324,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.16
+  },
+  {
+   "pid": 3588357,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588358,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3588366,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.22
+  },
+  {
+   "pid": 3588386,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588400,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588415,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588429,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3588440,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588441,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.47
+  },
+  {
+   "pid": 3588454,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588478,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588479,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588488,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.47
+  },
+  {
+   "pid": 3588509,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588512,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3588532,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588546,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3588547,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588557,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588594,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3588595,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3588597,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.41
+  },
+  {
+   "pid": 3588625,
+   "ppid": 3587332,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3588670,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "-run",
+    "^TestLineComponents$",
+    "./internal/front/linemap"
+   ],
+   "cpu_s": 0.14
+  },
+  {
+   "pid": 3588719,
+   "ppid": 3588670,
+   "name": "link",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3588725,
+   "ppid": 3588670,
+   "name": "linemap.test",
+   "cpu_s": 0.27
+  },
+  {
+   "pid": 3588731,
+   "ppid": 3588725,
+   "name": "tsc",
+   "cpu_s": 0.41
+  },
+  {
+   "pid": 3588738,
+   "ppid": 3588725,
+   "name": "node",
+   "cpu_s": 37.42
+  },
+  {
+   "pid": 3588739,
+   "ppid": 3588725,
+   "name": "node",
+   "cpu_s": 33.33
+  },
+  {
+   "pid": 3589196,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "-skip",
+    "^TestLineComponents$",
+    "./internal/front/linemap"
+   ],
+   "cpu_s": 0.13
+  },
+  {
+   "pid": 3589203,
+   "ppid": 3589196,
+   "name": "compile",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3589225,
+   "ppid": 3589196,
+   "name": "link",
+   "cpu_s": 0.3
+  },
+  {
+   "pid": 3589251,
+   "ppid": 3589196,
+   "name": "linemap.test",
+   "cpu_s": 2.33
+  },
+  {
+   "pid": 3589259,
+   "ppid": 3589251,
+   "name": "tsc",
+   "cpu_s": 0.32
+  },
+  {
+   "pid": 3589266,
+   "ppid": 3589251,
+   "name": "chromium",
+   "cpu_s": 7.77
+  },
+  {
+   "pid": 3589273,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3589275,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3589299,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 3.09
+  },
+  {
+   "pid": 3589330,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.52
+  },
+  {
+   "pid": 3589342,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3589360,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.11
+  },
+  {
+   "pid": 3589361,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3589362,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3589400,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3589401,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3589421,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.44
+  },
+  {
+   "pid": 3589433,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.36
+  },
+  {
+   "pid": 3589436,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.46
+  },
+  {
+   "pid": 3589455,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.3
+  },
+  {
+   "pid": 3589470,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3589505,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.23
+  },
+  {
+   "pid": 3589518,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.5
+  },
+  {
+   "pid": 3589553,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.4
+  },
+  {
+   "pid": 3589565,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.54
+  },
+  {
+   "pid": 3589579,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.64
+  },
+  {
+   "pid": 3589591,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.38
+  },
+  {
+   "pid": 3589605,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3589615,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3589627,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.24
+  },
+  {
+   "pid": 3589628,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.37
+  },
+  {
+   "pid": 3589647,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.47
+  },
+  {
+   "pid": 3589685,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.55
+  },
+  {
+   "pid": 3589697,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3589749,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3589750,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.3
+  },
+  {
+   "pid": 3589775,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3589776,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.32
+  },
+  {
+   "pid": 3589787,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.2
+  },
+  {
+   "pid": 3589816,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.13
+  },
+  {
+   "pid": 3589817,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.22
+  },
+  {
+   "pid": 3589836,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 1.08
+  },
+  {
+   "pid": 3589883,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.1
+  },
+  {
+   "pid": 3589884,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.5
+  },
+  {
+   "pid": 3589906,
+   "ppid": 3589251,
+   "name": "node",
+   "cpu_s": 2.98
+  },
+  {
+   "pid": 3589918,
+   "ppid": 3589251,
+   "name": "node",
+   "cpu_s": 0.75
+  },
+  {
+   "pid": 3589946,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.47
+  },
+  {
+   "pid": 3589948,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.35
+  },
+  {
+   "pid": 3589992,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 1.18
+  },
+  {
+   "pid": 3590004,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.89
+  },
+  {
+   "pid": 3590018,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 1.97
+  },
+  {
+   "pid": 3590050,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 1.46
+  },
+  {
+   "pid": 3590064,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 1.46
+  },
+  {
+   "pid": 3590100,
+   "ppid": 3589266,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3590133,
+   "ppid": 3589251,
+   "name": "node",
+   "cpu_s": 29.36
+  },
+  {
+   "pid": 3590141,
+   "ppid": 3589251,
+   "name": "node",
+   "cpu_s": 29.54
+  },
+  {
+   "pid": 3590529,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "./internal/browsertest"
+   ],
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3590552,
+   "ppid": 3590529,
+   "name": "link",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3590559,
+   "ppid": 3590529,
+   "name": "browsertest.test",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3590564,
+   "ppid": 3590559,
+   "name": "tsc",
+   "cpu_s": 0.24
+  },
+  {
+   "pid": 3590588,
+   "ppid": 3590559,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3590589,
+   "ppid": 3590559,
+   "name": "tsc",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3590603,
+   "ppid": 3590588,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3590611,
+   "ppid": 3590559,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3590618,
+   "ppid": 3590611,
+   "name": "node",
+   "cpu_s": 0.25
+  },
+  {
+   "pid": 3590626,
+   "ppid": 3590559,
+   "name": "tsc",
+   "cpu_s": 0.23
+  },
+  {
+   "pid": 3590640,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "./internal/front/progress"
+   ],
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3590669,
+   "ppid": 3590640,
+   "name": "link",
+   "cpu_s": 0.17
+  },
+  {
+   "pid": 3590698,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "./internal/front/web/simple"
+   ],
+   "cpu_s": 0.16
+  },
+  {
+   "pid": 3590709,
+   "ppid": 3590698,
+   "name": "asm",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3590728,
+   "ppid": 3590698,
+   "name": "link",
+   "cpu_s": 0.34
+  },
+  {
+   "pid": 3590733,
+   "ppid": 3590698,
+   "name": "simple.test",
+   "cpu_s": 1.51
+  },
+  {
+   "pid": 3590740,
+   "ppid": 3590733,
+   "name": "tsc",
+   "cpu_s": 0.25
+  },
+  {
+   "pid": 3590748,
+   "ppid": 3590733,
+   "name": "chromium",
+   "cpu_s": 2.89
+  },
+  {
+   "pid": 3590755,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3590757,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3590785,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.4
+  },
+  {
+   "pid": 3590835,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.19
+  },
+  {
+   "pid": 3590847,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3590859,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3590876,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3590878,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3590905,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3590906,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3590916,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3590927,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3590928,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 1.36
+  },
+  {
+   "pid": 3590960,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591000,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3591001,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3591002,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.14
+  },
+  {
+   "pid": 3591021,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3591032,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3591033,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.15
+  },
+  {
+   "pid": 3591067,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591068,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591081,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591103,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591120,
+   "ppid": 3590733,
+   "name": "tsc",
+   "cpu_s": 0.54
+  },
+  {
+   "pid": 3591130,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3591131,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591132,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.29
+  },
+  {
+   "pid": 3591152,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591183,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3591184,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591185,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.31
+  },
+  {
+   "pid": 3591196,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591232,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3591233,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.11
+  },
+  {
+   "pid": 3591234,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3591273,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591300,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3591301,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.1
+  },
+  {
+   "pid": 3591324,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3591325,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3591349,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3591350,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.19
+  },
+  {
+   "pid": 3591394,
+   "ppid": 3590733,
+   "name": "node",
+   "cpu_s": 1.09
+  },
+  {
+   "pid": 3591403,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3591413,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591422,
+   "ppid": 3590733,
+   "name": "node",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591429,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3591430,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591455,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3591456,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3591465,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.2
+  },
+  {
+   "pid": 3591485,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591524,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3591532,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.22
+  },
+  {
+   "pid": 3591534,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.2
+  },
+  {
+   "pid": 3591561,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3591562,
+   "ppid": 3590748,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591592,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "-run",
+    "^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck)",
+    "./internal/cli"
+   ],
+   "cpu_s": 0.26
+  },
+  {
+   "pid": 3591621,
+   "ppid": 3591592,
+   "name": "link",
+   "cpu_s": 0.65
+  },
+  {
+   "pid": 3591627,
+   "ppid": 3591592,
+   "name": "cli.test",
+   "cpu_s": 0.39
+  },
+  {
+   "pid": 3591636,
+   "ppid": 3591627,
+   "name": "git",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591637,
+   "ppid": 3591627,
+   "name": "cli.test",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591647,
+   "ppid": 3591637,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591648,
+   "ppid": 3591637,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591652,
+   "ppid": 3591627,
+   "name": "tsc",
+   "cpu_s": 0.51
+  },
+  {
+   "pid": 3591658,
+   "ppid": 3591627,
+   "name": "tsc",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3591665,
+   "ppid": 3591627,
+   "name": "node",
+   "cpu_s": 0.6
+  },
+  {
+   "pid": 3591667,
+   "ppid": 3591627,
+   "name": "node",
+   "cpu_s": 2.53
+  },
+  {
+   "pid": 3591720,
+   "ppid": 3591627,
+   "name": "chromium",
+   "cpu_s": 0.84
+  },
+  {
+   "pid": 3591727,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591729,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591756,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.05
+  },
+  {
+   "pid": 3591785,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3591787,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591820,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3591821,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591822,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591852,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591858,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591881,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3591882,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591883,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.19
+  },
+  {
+   "pid": 3591892,
+   "ppid": 3591720,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3591930,
+   "ppid": 3591627,
+   "name": "cli.test",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591942,
+   "ppid": 3591627,
+   "name": "node",
+   "cpu_s": 0.48
+  },
+  {
+   "pid": 3591950,
+   "ppid": 3591627,
+   "name": "cli.test",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3591972,
+   "ppid": 3591950,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591973,
+   "ppid": 3591950,
+   "name": "cli.test",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591985,
+   "ppid": 3591950,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3591996,
+   "ppid": 3591627,
+   "name": "cli.test",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592008,
+   "ppid": 3591627,
+   "name": "node",
+   "cpu_s": 0.56
+  },
+  {
+   "pid": 3592021,
+   "ppid": 3582624,
+   "name": "go",
+   "argv": [
+    "/nix/store/…-go-1.27.5/bin/go",
+    "test",
+    "-count=1",
+    "-timeout=10m",
+    "./sitegen/..."
+   ],
+   "cpu_s": 0.27
+  },
+  {
+   "pid": 3592070,
+   "ppid": 3592021,
+   "name": "link",
+   "cpu_s": 0.59
+  },
+  {
+   "pid": 3592074,
+   "ppid": 3592021,
+   "name": "link",
+   "cpu_s": 0.36
+  },
+  {
+   "pid": 3592078,
+   "ppid": 3592021,
+   "name": "link",
+   "cpu_s": 0.57
+  },
+  {
+   "pid": 3592086,
+   "ppid": 3592021,
+   "name": "sitegen.test",
+   "cpu_s": 0.66
+  },
+  {
+   "pid": 3592092,
+   "ppid": 3592021,
+   "name": "build.test",
+   "cpu_s": 0.22
+  },
+  {
+   "pid": 3592098,
+   "ppid": 3592021,
+   "name": "guide.test",
+   "cpu_s": 1.08
+  },
+  {
+   "pid": 3592104,
+   "ppid": 3592021,
+   "name": "link",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3592112,
+   "ppid": 3592021,
+   "name": "link",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3592120,
+   "ppid": 3592021,
+   "name": "link",
+   "cpu_s": 0.63
+  },
+  {
+   "pid": 3592144,
+   "ppid": 3592021,
+   "name": "sitetest.test",
+   "cpu_s": 1.65
+  },
+  {
+   "pid": 3592150,
+   "ppid": 3592144,
+   "name": "tsc",
+   "cpu_s": 0.46
+  },
+  {
+   "pid": 3592151,
+   "ppid": 3592144,
+   "name": "tsc",
+   "cpu_s": 0.2
+  },
+  {
+   "pid": 3592167,
+   "ppid": 3592144,
+   "name": "tsc",
+   "cpu_s": 0.24
+  },
+  {
+   "pid": 3592176,
+   "ppid": 3592144,
+   "name": "biome",
+   "cpu_s": 0.06
+  },
+  {
+   "pid": 3592175,
+   "ppid": 3592144,
+   "name": "biome",
+   "cpu_s": 0.07
+  },
+  {
+   "pid": 3592208,
+   "ppid": 3592144,
+   "name": "tsc",
+   "cpu_s": 0.21
+  },
+  {
+   "pid": 3592222,
+   "ppid": 3592144,
+   "name": "chromium",
+   "cpu_s": 1.11
+  },
+  {
+   "pid": 3592229,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592231,
+   "ppid": 1,
+   "name": "chrome_crashpad_handler",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592258,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.12
+  },
+  {
+   "pid": 3592287,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.08
+  },
+  {
+   "pid": 3592299,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3592322,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.09
+  },
+  {
+   "pid": 3592323,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3592324,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592358,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592359,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592371,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.18
+  },
+  {
+   "pid": 3592388,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 1.04
+  },
+  {
+   "pid": 3592391,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.44
+  },
+  {
+   "pid": 3592395,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.68
+  },
+  {
+   "pid": 3592429,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592445,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3592458,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3592466,
+   "ppid": 3592458,
+   "name": "node",
+   "cpu_s": 0.65
+  },
+  {
+   "pid": 3592496,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592503,
+   "ppid": 3592496,
+   "name": "node",
+   "cpu_s": 4.21
+  },
+  {
+   "pid": 3592510,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.04
+  },
+  {
+   "pid": 3592517,
+   "ppid": 3592510,
+   "name": "node",
+   "cpu_s": 4.76
+  },
+  {
+   "pid": 3592564,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.01
+  },
+  {
+   "pid": 3592573,
+   "ppid": 3592222,
+   "name": "chromium",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3592583,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592590,
+   "ppid": 3592583,
+   "name": "node",
+   "cpu_s": 1.66
+  },
+  {
+   "pid": 3592638,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592644,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.02
+  },
+  {
+   "pid": 3592646,
+   "ppid": 3592638,
+   "name": "node",
+   "cpu_s": 4.63
+  },
+  {
+   "pid": 3592659,
+   "ppid": 3592644,
+   "name": "node",
+   "cpu_s": 1.6
+  },
+  {
+   "pid": 3592687,
+   "ppid": 3592144,
+   "name": "node",
+   "cpu_s": 0.03
+  },
+  {
+   "pid": 3592694,
+   "ppid": 3592687,
+   "name": "node",
+   "cpu_s": 8.74
+  },
+  {
+   "pid": 3592740,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592764,
+   "ppid": 1,
+   "name": "curl",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592765,
+   "ppid": 3592740,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592773,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592777,
+   "ppid": 3592773,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592789,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592790,
+   "ppid": 3592789,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592812,
+   "ppid": 1,
+   "name": "curl",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592813,
+   "ppid": 3592789,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592814,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592837,
+   "ppid": 1,
+   "name": "curl",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592839,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592848,
+   "ppid": 3592839,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592882,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592951,
+   "ppid": 1,
+   "name": "curl",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592952,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592971,
+   "ppid": 1,
+   "name": "curl",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592975,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592986,
+   "ppid": 3592975,
+   "name": "gawk",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3592997,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593014,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593018,
+   "ppid": 3593014,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593029,
+   "ppid": 3592144,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593039,
+   "ppid": 3593029,
+   "name": "sh",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593040,
+   "ppid": 3593039,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593041,
+   "ppid": 3593039,
+   "name": "",
+   "cpu_s": 0.0
+  },
+  {
+   "pid": 3593058,
+   "ppid": 1,
+   "name": "curl",
+   "cpu_s": 0.0
+  }
+ ]
+}

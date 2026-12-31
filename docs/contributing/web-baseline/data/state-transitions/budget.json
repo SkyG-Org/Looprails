@@ -1,23 +1,23 @@
 {
  "parts": {
   "tree": {
-   "revision": "763cea6fdab955634de072b6070324b1cde52c8d",
+   "revision": "ff31db1e65855a494087b4261d2cf1de15e9e3e7",
    "dirty": true,
    "changed": [
     "docs/contributing/web-baseline/data/state-transitions/faults-order.json",
     "docs/contributing/web-baseline/data/state-transitions/faults.json",
-    "looprail/internal/front/render/faults_test.go",
-    "looprail/internal/front/render/testdata/faults.json",
+    "nix/dev/looprail-dev/check_test.nu",
+    "nix/dev/ts_toolchain.py",
     "nix/dev/web_faults.py",
     "nix/dev/web_faults_test.py",
-    "docs/contributing/web-baseline/data/state-transitions/budget.json"
+    "docs/contributing/web-baseline/data/state-transitions/split/"
    ],
    "trees": {
     "looprail": "6a6b3aee97f4c0c040a52d046e82bb0183f5eff0",
-    "nix/dev": "670643d261685357567b85e91e2f01ba156e6857"
+    "nix/dev": "16a140cddf48a7fa3ebc34b93fe9743421397459"
    },
-   "time": "2026-12-31T01:26:09-0500",
-   "loadavg": "4.60 5.14 9.74 4/2089 3279366",
+   "time": "2026-12-31T02:21:12-0500",
+   "loadavg": "5.06 6.50 7.13 4/2092 3613746",
    "node": "v24.22.3"
   },
   "cpus": "2,3",
@@ -27,9 +27,9 @@
     "cpu_s": [
      0.004,
      0.003,
-     0.004,
      0.003,
-     0.004
+     0.003,
+     0.003
     ],
     "wall_s": [
      0.005,
@@ -48,18 +48,18 @@
    },
    "fault checks": {
     "cpu_s": [
-     3.713,
-     3.673,
-     3.703,
-     3.647,
-     3.724
+     3.726,
+     3.731,
+     3.745,
+     3.672,
+     3.786
     ],
     "wall_s": [
-     1.922,
-     1.891,
-     1.907,
-     1.843,
-     1.908
+     1.895,
+     1.903,
+     1.914,
+     1.897,
+     1.938
     ],
     "exit": [
      0,
@@ -71,18 +71,18 @@
    },
    "lint": {
     "cpu_s": [
-     2.755,
-     2.7,
-     2.713,
-     2.709,
-     2.686
+     2.725,
+     2.704,
+     2.71,
+     3.217,
+     2.747
     ],
     "wall_s": [
-     1.685,
-     1.586,
-     1.585,
-     1.607,
-     1.585
+     1.606,
+     1.618,
+     1.599,
+     1.845,
+     1.613
     ],
     "exit": [
      0,
@@ -2933,8 +2933,8 @@
  ],
  "budget": {
   "apart": {
-   "fault checks": 3.7,
-   "lint": 2.71
+   "fault checks": 3.73,
+   "lint": 2.72
   },
   "samples": [
    {
@@ -2964,9 +2964,9 @@
       "cpu_s": 45.35,
       "tsc_cpu_s": 2.31,
       "node_cpu_s": 14.47,
-      "fault checks_cpu_s": 3.7,
-      "lint_cpu_s": 2.71,
-      "rest_cpu_s": 22.16
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.12
      },
      {
       "step": "-run ^TestLineComponents$ ./internal/front/linemap",
@@ -3056,9 +3056,9 @@
       "cpu_s": 46.58,
       "tsc_cpu_s": 2.52,
       "node_cpu_s": 14.42,
-      "fault checks_cpu_s": 3.7,
-      "lint_cpu_s": 2.71,
-      "rest_cpu_s": 23.24
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 23.2
      },
      {
       "step": "-run ^TestLineComponents$ ./internal/front/linemap",
@@ -3148,9 +3148,9 @@
       "cpu_s": 45.31,
       "tsc_cpu_s": 2.18,
       "node_cpu_s": 14.5,
-      "fault checks_cpu_s": 3.7,
-      "lint_cpu_s": 2.71,
-      "rest_cpu_s": 22.22
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.18
      },
      {
       "step": "-run ^TestLineComponents$ ./internal/front/linemap",
@@ -3240,9 +3240,9 @@
       "cpu_s": 45.58,
       "tsc_cpu_s": 2.24,
       "node_cpu_s": 14.74,
-      "fault checks_cpu_s": 3.7,
-      "lint_cpu_s": 2.71,
-      "rest_cpu_s": 22.19
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.15
      },
      {
       "step": "-run ^TestLineComponents$ ./internal/front/linemap",
@@ -3332,9 +3332,9 @@
       "cpu_s": 45.86,
       "tsc_cpu_s": 2.38,
       "node_cpu_s": 14.51,
-      "fault checks_cpu_s": 3.7,
-      "lint_cpu_s": 2.71,
-      "rest_cpu_s": 22.57
+      "fault checks_cpu_s": 3.73,
+      "lint_cpu_s": 2.72,
+      "rest_cpu_s": 22.53
      },
      {
       "step": "-run ^TestLineComponents$ ./internal/front/linemap",

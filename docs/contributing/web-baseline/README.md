@@ -7,11 +7,13 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | [report.md](report.md) | The results: the whole check, each run of `checks.web`, the critical path, the browser floor and what stays unmeasured |
 | [ledger.md](ledger.md) | What the columns of `ledger.tsv` mean, and the missing controls and overlaps it flags |
 | [toolchain.md](toolchain.md) | The trial of TypeScript compilers on the whole check, and its decision |
-| [state-transitions.md](state-transitions.md) | Wave 2's slice of #1988: the map's, the run controls' and the history's transitions moved out of the page, which tests catch which faults, the large-history timings, two two-CPU pairs against the base, what the slice saves, measured apart from estimated, and the go/no-go against #1978's target |
+| [state-transitions.md](state-transitions.md) | Wave 2's slice of #1988: the map's, the run controls' and the history's transitions moved out of the page, which tests catch which faults, the large-history timings, two two-CPU pairs against the base, and what the slice saves, measured apart from estimated |
+| [decision.md](decision.md) | Wave 2's go/no-go against #1978's target: the check's two-CPU budget by step and by kind of process, what each part could save at most, and the decision |
 | `data/state-transitions/<id>.json` | Those two pairs' four samples, base and branch, each with its `tree`. They record no load |
 | `data/state-transitions/faults.json` | What `nix/dev/web_faults.py run` wrote for the fault tables: its tree, with the Git tree ids of `looprail/` and `nix/dev/` it ran, and its load, the control, and for each fault and test the outcome, why, the exit, the time, the line its catch matched and each failing test's first lines |
 | `data/state-transitions/faults-order.json` | What `web_faults.py order` wrote: three history faults run in order, each alone and in reverse, and whether every outcome was the same |
-| `data/state-transitions/budget.json` | What `web_faults.py budget` wrote for the go/no-go: five two-CPU warm samples of the check at `763cea6f`, their steps, Node runs and tsc calls, the fault checks and lint measured apart, and each sample's CPU split so its rows add up to its total |
+| `data/state-transitions/budget.json` | What `web_faults.py budget` wrote for [decision.md](decision.md): five two-CPU warm samples of the check at `763cea6f`, their steps, Node runs and tsc calls, the fault checks and lint measured apart, and each sample's CPU split so its rows add up to its total |
+| `data/state-transitions/split/<id>.json` | What `web_faults.py split` wrote: three two-CPU runs of the check, each process's name, parent and CPU, read every 20 ms, and the scope's total |
 | `ledger.tsv` | One row per Go test, component suite, page-module unit test, check script, visual row and replay group |
 | `data/samples/<id>.json` | One sample each: the scope's CPU and memory, every go call, the go test events and the browser and Node trace. These predate `tree`, below, so they do not record their revision |
 | `data/summary.json` | The distributions `web_baseline.py summary` computes from the samples |
@@ -31,7 +33,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 - `TestProbeCost`, in the same package, measures the probe's calls one kind at a time. `TestEachRowIsDrawnInOneTab`, in `internal/front/linemap`, loads every page of `TestEachRowIsDrawn` in one tab, history kept. Each runs only when its variable is set, so no check runs it.
 - `TestBrowserFloor`, in the same package, measures the pinned Chromium alone, on real line map pages. It runs only when `LOOPRAIL_BROWSER_FLOOR` names its output file, so no check runs it.
 - `nix/dev/web_ledger.py` writes `ledger.tsv` from the samples, the probe's samples, the one-tab run and the test sources.
-- `nix/dev/web_faults.py` runs each fault of `render/testdata/faults.json` alone against the tests it names, and sums the history check's CPU from a sample's trace, for [state-transitions.md](state-transitions.md). It also splits the check's two-CPU CPU by step and kind, `budget`. Its doc comment lists its commands, and `web_faults_test.py`, which `tooling` runs, holds its outcomes, its putting back of each fault and its budget.
+- `nix/dev/web_faults.py` runs each fault of `render/testdata/faults.json` alone against the tests it names, and sums the history check's CPU from a sample's trace, for [state-transitions.md](state-transitions.md). It also splits the check's two-CPU CPU by step, `budget`, and by every process's kind, `split`. Its doc comment lists its commands, and `web_faults_test.py`, which `tooling` runs, holds its outcomes, its putting back of each fault, its budget and its split.
 
 ## Profiles
 

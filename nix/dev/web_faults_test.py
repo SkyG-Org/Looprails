@@ -375,7 +375,7 @@ class BudgetTest(unittest.TestCase):
                 },
                 {
                     "args": "test -count=1 -timeout=9m -run ^TestLive[A-O] ./internal/front/render",
-                    "start_s": 3.5,
+                    "start_s": 4.1,
                     "end_s": 30.0,
                     "wall_ms": 26500.0,
                     "cpu_ms": 50_000.0,
@@ -390,10 +390,9 @@ class BudgetTest(unittest.TestCase):
             ],
             "tsc": [
                 {"args": ["-p", "../ts/expert"], "start_s": 0.5, "cpu_ms": 1000.0},
-                # A test's tsc while go generate's call is still ending.
                 {
                     "args": ["-p", "<root>/x/testdata/checks", "--noEmit"],
-                    "start_s": 3.8,
+                    "start_s": 4.2,
                     "cpu_ms": 500.0,
                 },
                 {"args": ["-p", "testdata/browser"], "start_s": 31.0, "cpu_ms": 250.0},
@@ -402,7 +401,7 @@ class BudgetTest(unittest.TestCase):
                 {
                     "test": "TestLiveCore",
                     "binary": "render.test",
-                    "start_s": 3.9,
+                    "start_s": 4.3,
                     "cpu_ms": 20_000.0,
                 },
                 {
@@ -441,14 +440,93 @@ class BudgetTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             faults.budget_table(data)
 
+    def test_a_page_build_outside_go_generate_stops_the_budget(self) -> None:
+        sample = self.sample()
+        sample["tsc"][0]["start_s"] = 5.0
+        measured = {
+            "parts": {n: {"cpu_s": [0.0]} for n in ("binary alone", "fault checks", "lint")}
+        }
+        with self.assertRaises(SystemExit):
+            faults.budget_of([sample], measured)
+
     def test_a_page_build_is_go_generates_alone(self) -> None:
-        self.assertTrue(faults.page_build(["-p", "../../../site/ts"]))
+        self.assertTrue(faults.toolchain.generated({"args": ["-p", "../../../site/ts"]}))
         for args in (
             ["-p", "testdata/browser"],
             ["-p", "../ts/expert", "--declaration"],
             ["-p", "<root>/site/ts"],
         ):
-            self.assertFalse(faults.page_build(args), args)
+            self.assertFalse(faults.toolchain.generated({"args": args}), args)
+
+
+class SplitTest(unittest.TestCase):
+    """split_of counts each process's own CPU once, by its kind and the go
+    call it descends from, and what no read saw apart."""
+
+    def run_of(self) -> dict[str, Any]:
+        def proc(
+            pid: int, ppid: int, name: str, cpu: float, argv: list[str] | None = None
+        ) -> dict[str, Any]:
+            return {"pid": pid, "ppid": ppid, "name": name, "cpu_s": cpu, "argv": argv or []}
+
+        go_test = [
+            "go",
+            "test",
+            "-count=1",
+            "-timeout=10m",
+            "-run",
+            "^TestLive[A-O]",
+            "./internal/front/render",
+        ]
+        return {
+            "cpu_s": 100.0,
+            "processes": [
+                proc(1, 0, "nu", 0.5),
+                proc(2, 1, "go", 0.3, ["go", "generate", "./..."]),
+                proc(3, 2, "go", 0.1, ["go", "run", "../ts/stamp"]),
+                proc(4, 3, "stamp", 0.2),
+                proc(5, 2, "tmplgen", 0.4),
+                proc(6, 2, "tsc", 3.0),
+                proc(10, 1, "go", 1.0, go_test),
+                proc(11, 10, "compile", 2.0),
+                proc(12, 10, "render.test", 5.0),
+                proc(13, 12, "chromium", 20.0),
+                # A renderer whose browser ended first: its parent is gone.
+                proc(14, 13, "chromium", 10.0),
+                proc(15, 12, "node", 40.0),
+                proc(16, 12, "biome", 2.0),
+            ],
+        }
+
+    def test_each_process_once_by_kind_and_step(self) -> None:
+        sp = faults.split_of(self.run_of())
+        gen = sp["steps"]["generate ./..."]
+        self.assertEqual(
+            gen,
+            {
+                "the go command": 0.4,
+                "offline packing: stamp and pack": 0.2,
+                "go generate's code generators": 0.4,
+                "tsc": 3.0,
+            },
+        )
+        live = sp["steps"]["-run ^TestLive[A-O] ./internal/front/render"]
+        self.assertEqual(live["Chromium"], 30.0)
+        self.assertEqual(live["Go test binaries"], 5.0)
+        self.assertEqual(
+            (live["Node"], live["Biome"], live["Go compiling and linking"]), (40.0, 2.0, 2.0)
+        )
+        self.assertEqual(
+            sp["steps"]["outside the steps"], {"the shell and the check's wrapping": 0.5}
+        )
+        self.assertEqual((sp["seen_cpu_s"], sp["unseen_cpu_s"]), (84.5, 15.5))
+        table = faults.split_table([self.run_of()])
+        self.assertIn("| Node and Chromium together | | | 30.00 |", table)
+
+    def test_a_process_with_no_parent_seen_is_outside_the_steps(self) -> None:
+        run = self.run_of()
+        run["processes"].append({"pid": 20, "ppid": 99, "name": "node", "cpu_s": 1.0, "argv": []})
+        self.assertEqual(faults.split_of(run)["steps"]["outside the steps"]["Node"], 1.0)
 
 
 class TreeTest(unittest.TestCase):
