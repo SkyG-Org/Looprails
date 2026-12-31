@@ -42,6 +42,14 @@ func webFrameAncestors(env environ) (string, error) {
 	return userconfig.FrameAncestors(home)
 }
 
+// webHosts are the hosts web.allowed_hosts names, with
+// LOOPRAIL_WEB_ALLOWED_HOSTS over it, which the page also answers on behind
+// a reverse proxy.
+func webHosts(env environ) ([]string, error) {
+	home, _ := env.home()
+	return userconfig.WebHosts(home, env.get)
+}
+
 // webGen says whether the flag features.gen is on in the config file in the
 // home env names, with env's LOOPRAIL_FEATURE_GEN over it, so the page
 // offers the Gen view, and its settings gen.*. A file that cannot be used
@@ -151,23 +159,23 @@ func runWeb(ctx context.Context, opts runOptions, stdin io.Reader, stderr io.Wri
 	}
 	// The page listens before the runner starts, so the runner's notifier
 	// knows the page a click opens.
-	ln, token, err := listenWeb(opts.addr, h)
+	l, err := listenWeb(opts.addr, h)
 	if err != nil {
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
 	}
 	if opts.notify.On() {
-		opts.notify.WebURL = web.PageURL(ln.Addr().String(), token)
+		opts.notify.WebURL = web.PageURL(l.ln.Addr().String(), l.token)
 	}
 	p, err := startRunner(opts, stdin, stderr)
 	if err != nil {
-		ln.Close()
+		l.ln.Close()
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
 	}
 	flag, command := webStatusFlag, followRunWeb
 	var resume string
-	code := serveOn(ctx, ln, token, "follow the run and answer it", stderr, h, func(w *web.Web) int {
+	code := serveOn(ctx, l, "follow the run and answer it", stderr, h, func(w *web.Web) int {
 		if err := w.Begin(page); err != nil {
 			fmt.Fprintf(stderr, "looprail: %v\n", err)
 			p.Signal(os.Interrupt)
@@ -334,19 +342,32 @@ func (t *typedLines) ask() (<-chan string, func()) {
 // or a reflection runs, and for a grace period after, until ctx ends. what
 // says what the page is for.
 func serveWeb(ctx context.Context, addr, what string, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
-	ln, token, err := listenWeb(addr, h)
+	l, err := listenWeb(addr, h)
 	if err != nil {
 		fmt.Fprintf(stderr, "looprail: %v\n", err)
 		return 2
 	}
-	return serveOn(ctx, ln, token, what, stderr, h, follow)
+	return serveOn(ctx, l, what, stderr, h, follow)
+}
+
+// listening is the page's listener, the token its pages live under and the
+// hosts beyond its loopback address it answers on, as web.allowed_hosts
+// names them.
+type listening struct {
+	ln    net.Listener
+	token string
+	hosts []string
 }
 
 // listenWeb opens the page's listener on addr and makes the page's token.
-func listenWeb(addr string, h webHooks) (net.Listener, string, error) {
+func listenWeb(addr string, h webHooks) (listening, error) {
 	addr, err := webAddr(addr)
 	if err != nil {
-		return nil, "", err
+		return listening{}, err
+	}
+	hosts, err := webHosts(processEnviron())
+	if err != nil {
+		return listening{}, err
 	}
 	listen := h.listen
 	if listen == nil {
@@ -354,19 +375,19 @@ func listenWeb(addr string, h webHooks) (net.Listener, string, error) {
 	}
 	ln, err := listen("tcp", addr)
 	if err != nil {
-		return nil, "", err
+		return listening{}, err
 	}
 	token, err := web.Token()
 	if err != nil {
 		ln.Close()
-		return nil, "", err
+		return listening{}, err
 	}
-	return ln, token, nil
+	return listening{ln: ln, token: token, hosts: hosts}, nil
 }
 
-// serveOn is serveWeb on a listener already open, whose pages live under
-// token.
-func serveOn(ctx context.Context, ln net.Listener, token, what string, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
+// serveOn is serveWeb on a listener already open.
+func serveOn(ctx context.Context, l listening, what string, stderr io.Writer, h webHooks, follow func(*web.Web) int) int {
+	ln := l.ln
 	open := h.open
 	if open == nil {
 		open = browser.Open
@@ -374,7 +395,7 @@ func serveOn(ctx context.Context, ln net.Listener, token, what string, stderr io
 	// opened is made once the page is up, and closed once the opener
 	// returns: $BROWSER may not return until the browser quits.
 	var opened chan struct{}
-	w := web.New(ln.Addr().String(), token, func(url string) {
+	w := web.New(ln.Addr().String(), l.token, func(url string) {
 		opened = make(chan struct{})
 		fmt.Fprintf(stderr, "looprail: following the run at %s\n", url)
 		if h.serving != nil {
@@ -387,6 +408,7 @@ func serveOn(ctx context.Context, ln net.Listener, token, what string, stderr io
 			}
 		}(opened)
 	})
+	w.AllowHosts(l.hosts)
 	srv := &http.Server{Handler: w.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
 	code := follow(w)

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -725,6 +726,62 @@ func TestFirstPageIsSimpleOrExpert(t *testing.T) {
 	}
 	if _, err := FirstPage(home, env("fancy")); err == nil || !strings.Contains(err.Error(), "takes simple or expert") {
 		t.Errorf("fancy in the environment: %v", err)
+	}
+}
+
+// web.allowed_hosts names no host by default, takes hosts as the Host
+// header carries them, comma-separated, and LOOPRAIL_WEB_ALLOWED_HOSTS
+// outranks the file; config set refuses an entry with a scheme, a path, a
+// space or a wildcard, naming it, and a list of no host.
+func TestWebAllowedHostsAreHosts(t *testing.T) {
+	k, ok := Lookup(KeyWebHosts)
+	if !ok || k.Type != String || k.Default != "none" || k.Env != EnvWebHosts {
+		t.Fatalf("%s is %+v", KeyWebHosts, k)
+	}
+	for _, v := range []string{"looprail.example.com", "looprail.example.com:8443, build-host.example.com", "[::1]:9000"} {
+		if _, err := k.Parse(v); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	for v, want := range map[string]string{
+		"https://looprail.example.com":  `"https://looprail.example.com" holds a scheme`,
+		"a.example.com,b.example.com/x": `"b.example.com/x" holds a path`,
+		"looprail example.com":          `"looprail example.com" holds a space`,
+		"*.example.com":                 `"*.example.com" holds a wildcard`,
+		"me@looprail.example.com":       `"me@looprail.example.com" is not a host`,
+		" , ":                           "names no host",
+	} {
+		if _, err := k.Parse(v); err == nil || !strings.Contains(err.Error(), KeyWebHosts+": ") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	home := t.TempDir()
+	none := func(string) string { return "" }
+	if got, err := WebHosts(home, none); got != nil || err != nil {
+		t.Errorf("unset: %q %v", got, err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".looprail"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".looprail", "config.toml"), []byte("[web]\nallowed_hosts = \"a.example.com, b.example.com:8443\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := WebHosts(home, none); !slices.Equal(got, []string{"a.example.com", "b.example.com:8443"}) || err != nil {
+		t.Errorf("the file's hosts: %q %v", got, err)
+	}
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == EnvWebHosts {
+				return v
+			}
+			return ""
+		}
+	}
+	if got, err := WebHosts(home, env("looprail.example.com")); !slices.Equal(got, []string{"looprail.example.com"}) || err != nil {
+		t.Errorf("the environment over the file: %q %v", got, err)
+	}
+	if _, err := WebHosts(home, env("http://x")); err == nil || !strings.Contains(err.Error(), EnvWebHosts+"=http://x: "+KeyWebHosts+`: the entry "http://x" holds a scheme`) {
+		t.Errorf("a scheme in the environment: %v", err)
 	}
 }
 

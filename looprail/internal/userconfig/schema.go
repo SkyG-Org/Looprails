@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
 	"runtime"
 	"slices"
@@ -39,7 +40,12 @@ const (
 	EnvUpdate     = "LOOPRAIL_UPDATE_CHECK"
 	EnvRunDir     = "LOOPRAIL_RUN_DIR"
 	EnvFirstPage  = "LOOPRAIL_WEB_FIRST_PAGE"
+	EnvWebHosts   = "LOOPRAIL_WEB_ALLOWED_HOSTS"
 )
+
+// KeyWebHosts is the setting that names the hosts a reverse proxy serves
+// the pages of --web on, beyond the server's loopback address.
+const KeyWebHosts = "web.allowed_hosts"
 
 // The pages web.first_page names: the one run --web and runs status --web
 // serve at the page's address, and open.
@@ -136,6 +142,8 @@ func buildKeys() []Key {
 			Doc: "What a named agent does when its llm row fails with a provider error and it has a next row: ask asks a person whether to switch, switch switches without asking, fail fails the step.", check: oneOf(ProviderErrorModes)},
 		{Name: "web.first_page", Type: String, Default: FirstPageSimple, Env: EnvFirstPage,
 			Doc: "The page run --web and runs status --web open first: simple or expert. Each page links to the other.", check: checkFirstPage},
+		{Name: KeyWebHosts, Type: String, Default: "none", Env: EnvWebHosts,
+			Doc: "The hosts a reverse proxy on this machine serves the --web pages on, comma-separated, each as the Host header carries it: host or host:port. Anyone who reaches the proxy with the page's address can answer and control the run.", check: checkWebHosts, setCheck: checkWebHostsSet},
 		{Name: KeyFrameAncestors, Type: String, Default: FrameNone,
 			Doc: "The one origin, such as https://app.example.com, whose pages may show the run --web and runs status --web pages in a frame. none, or unset, lets no page.", check: checkOrigin},
 		{Name: KeyEmoji, Type: String, Default: EmojiModes[0], Env: EnvEmoji,
@@ -426,6 +434,60 @@ func checkOrigin(v any) error {
 	}
 	if !hostName.MatchString(host) {
 		return bad
+	}
+	return nil
+}
+
+// webHosts are the entries of v, a value of web.allowed_hosts, with the
+// spaces around each trimmed, or an error that names the first entry that
+// is no host as the Host header carries it.
+func webHosts(v string) ([]string, error) {
+	var hosts []string
+	for entry := range strings.SplitSeq(v, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if err := checkWebHost(entry); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, entry)
+	}
+	return hosts, nil
+}
+
+// checkWebHost says why entry is no host as the Host header carries it.
+func checkWebHost(entry string) error {
+	why := ""
+	switch {
+	case strings.Contains(entry, "://"):
+		why = "holds a scheme"
+	case strings.ContainsAny(entry, "/?#"):
+		why = "holds a path"
+	case strings.ContainsFunc(entry, unicode.IsSpace):
+		why = "holds a space"
+	case strings.Contains(entry, "*"):
+		why = "holds a wildcard"
+	default:
+		if u, err := url.Parse("http://" + entry); err != nil || u.Host != entry || u.User != nil || u.Hostname() == "" {
+			why = "is not a host"
+		}
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("the entry %q %s: name each host as the Host header carries it, such as looprail.example.com or looprail.example.com:8443", entry, why)
+}
+
+func checkWebHosts(v any) error {
+	_, err := webHosts(v.(string))
+	return err
+}
+
+// checkWebHostsSet refuses a list that names no host.
+func checkWebHostsSet(v any) error {
+	if hosts, _ := webHosts(v.(string)); len(hosts) == 0 {
+		return fmt.Errorf("the list names no host; use looprail config unset %s to serve the loopback address only", KeyWebHosts)
 	}
 	return nil
 }

@@ -1,6 +1,6 @@
 # The `--web` server
 
-This page covers the routes the server of `run --web` and `runs status --web` answers, which serves the [Simple page](glossary.md#simple-page) and the [Expert page](glossary.md#expert-page), the replies and content its pages send and read, and the page a run shows before its file loads. What the pages show, and how to run them, is in [In a browser](running.md#in-a-browser).
+This page covers the routes the server of `run --web` and `runs status --web` answers, which serves the [Simple page](glossary.md#simple-page) and the [Expert page](glossary.md#expert-page), the replies and content its pages send and read, serving them through a reverse proxy, and the page a run shows before its file loads. What the pages show, and how to run them, is in [In a browser](running.md#in-a-browser).
 
 ## Routes
 
@@ -74,6 +74,22 @@ The server answers these routes under the address, and any other is status 404:
 - `output`, `brief` and `state` are status 404 for a file the run does not name.
 - `GET <address>content?of=attachment&id=<question>&index=<n>` answers the file the open typed question, an agent's or a `human` step's, shows at index `n`, read from the path the question holds, so a `path` the page sends is never read. An image goes out in place with its media type, any other file as `application/octet-stream` with a download disposition. It is status 404 once the question closed, for an index out of range, and for a question that is not typed.
 
+## Through a reverse proxy
+
+The server listens on a loopback address only, and answers a request only when its `Host` header is that address. Any other host is status 421. To follow and answer a run from another machine, put a reverse proxy on the machine that runs it, and name the hosts it serves the pages on in `web.allowed_hosts`:
+
+```toml
+[web]
+allowed_hosts = "looprail.example.com,build-host.example.com:8443"
+```
+
+- Each entry is a host as the `Host` header carries it, with its port when that is not the default of the proxy's scheme. An entry with a scheme, a path, a space or a wildcard is refused, naming the entry. `LOOPRAIL_WEB_ALLOWED_HOSTS` outranks the file.
+- The server answers a request on one of these hosts, whatever its case, as it answers on its loopback address. A post from its page may come over `http` or `https`. On the loopback address, a post is still taken from `http` only.
+- The proxy forwards each request to the address looprail prints, keeping the `Host` the browser sent. It serves the pages at the root of its host, since the server redirects to `/<token>/`: a path prefix does not work.
+- The proxy must not buffer `events` and `view`, which stream as server-sent events.
+- `--addr` still takes a loopback address only, and looprail still prints and opens the loopback address.
+- Anyone who can reach the proxy and has the address can answer and control the run, as a person at the machine can. Serve it to the people who may.
+
 ## In a frame
 
 Both pages refuse to be shown in a frame of another page, with `X-Frame-Options: DENY` and `frame-ancestors 'none'` in their content policy. An app that shows a live run beside its own content, such as a desktop app's side pane or a dashboard, names its origin in [`web.frame_ancestors`](configuration.md#every-setting):
@@ -84,11 +100,12 @@ looprail config set web.frame_ancestors https://app.example.com
 
 - Both pages then send `frame-ancestors https://app.example.com` and no `X-Frame-Options`, which cannot name an origin. A frame on a page of any other origin stays empty, and the page in it never runs.
 - The value is one origin: `http` or `https`, a host, and a port when it is not the scheme's default, with nothing after it, or `none`, the default. `config set` refuses a wildcard, a list, a path, a keyword such as `'self'` and any other text, with exit 2. `run --web` and `runs status --web` refuse a file that holds one, with exit 2. Unset or `none`, no page may show them in a frame.
-- The frame loads the page at its own address, `http://127.0.0.1:<port>/<token>/` or the `--addr` it was served on, with no `sandbox`, or with a sandbox that keeps `allow-scripts allow-same-origin`. The page in the frame keeps the server's own origin, so it follows `events` and `view`, posts to `reply` and `upload`, and keeps its local storage, as in a tab of its own. Its posts pass the rule every post follows, so the setting changes nothing else.
+- The frame loads the page at an address the server answers on: its own, `http://127.0.0.1:<port>/<token>/` or the `--addr` it was served on, or that of a host `web.allowed_hosts` names, as [Through a reverse proxy](#through-a-reverse-proxy) says, such as `https://looprail.example.com/<token>/`.
+- Show the page with no `sandbox`, or with a sandbox that keeps `allow-scripts allow-same-origin`. The page in the frame keeps the origin of the address it loaded, so it follows `events` and `view`, posts to `reply` and `upload`, and keeps its local storage, as in a tab of its own. Its posts pass the rule every post follows, so the setting changes nothing else.
 - The app's page may be `http` or `https`: an `https` page may show the `http` page of this machine in a frame. A page whose address is not on this machine or its local network, such as an app's page on a public site, reaches the frame only if the person lets that site reach their local network, which Chromium asks for, and otherwise gets an empty frame.
-- The server answers only on its loopback address, so a reverse proxy cannot serve the framed page on another host. A proxy that keeps the `Host` it got gets status 421 on every route. One that sets `Host` to the loopback address serves the page, `events` and `view`, but every post from the page is refused with status 403, since its `Origin` is the proxy's, as `a post from https://looprail.example.com is refused: only the run's own page may answer`.
+- Through a proxy, the frame's posts come from the proxy's host, over `http` or `https`, which the server takes from a host `web.allowed_hosts` names. A proxy on a host it does not name gets status 421 on every route.
 - A sandbox of `allow-scripts` alone gives the frame an opaque origin. The Simple page shows the run as it stood when it loaded, and the Expert page, drawn from `events`, shows none of it: `events` and `view` are refused by the browser for want of CORS headers, `reply` and `upload` fail their preflight, status 405, and its local storage is refused. The server never takes a post whose `Origin` is `null`, which a sandboxed frame on any site sends.
-- What it gives up: a page of that origin can lay its own content over the run's page and lead a person to click there, so name only an origin you trust. The page still answers only at its address, with its token.
+- What it gives up: a page of that origin can lay its own content over the run's page and lead a person to click there, so name only an origin you trust. The page still answers only at the addresses it answers on, with its token.
 
 ## Before the file loads
 
