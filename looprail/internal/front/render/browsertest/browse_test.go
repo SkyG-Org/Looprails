@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	checks "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
 )
 
 func TestMain(m *testing.M) { os.Exit(Run(m)) }
@@ -186,4 +188,24 @@ func TestAPooledTabIsLentAgainAsANewTab(t *testing.T) {
 	if next := borrow(t, "800,600", `return "";`); next == third {
 		t.Error("a failed test's tab was lent again")
 	}
+}
+
+// A page takes several looks in one load: each gives it the viewport, the
+// colour scheme and the motion it asks for, and none ends the load, though
+// the page waits for each with no timer due: virtual time waits for the
+// look's request. The next load in the tab has the size and the media it
+// asks for again.
+func TestAPageTakesEveryLookInOneLoad(t *testing.T) {
+	Chromium(t)
+	t.Parallel()
+	tab := NewTab(t)
+	file := filepath.Join(t.TempDir(), "looks.html")
+	src := `<!doctype html><html><head>` + checks.Script(checks.CompileChecks(t, "testdata/looks")) + `</head><body><p>page</p></body></html>`
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tab.Browse(t, time.Second, "1000,800", "file://"+file)
+	tab.Browse(t, 20*time.Second, "390,844", testPage(t, 0, `
+  if (outerHeight !== 844 || innerWidth !== 390) return "window height " + outerHeight + ", page width " + innerWidth;
+  return matchMedia("(prefers-color-scheme: dark)").matches || matchMedia("(prefers-reduced-motion: reduce)").matches ? "a look outlived its load" : "";`))
 }

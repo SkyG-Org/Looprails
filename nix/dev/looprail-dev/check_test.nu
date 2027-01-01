@@ -2250,7 +2250,7 @@ def "test web-threads bounds web parallelism by the effective CPU quota" [] {
 # report and exits 0: 3 when MODE is broken, and not at all when stubborn.
 def fake-browserd [dir: path, mode: string] {
   let script = $dir | path join $"browserd-($mode)"
-  let report = '{"launches":1,"contexts":2,"tabs":3,"addresses":4,"launch_s":0.1,"wall_s":1.5,"cpu_s":2.25,"peak_rss_kib":2048,"peak_processes":5}'
+  let report = '{"launches":1,"contexts":2,"tabs":3,"navigations":4,"calls":9,"launch_s":0.1,"wall_s":1.5,"cpu_s":2.25,"peak_rss_kib":2048,"peak_processes":5}'
   [
     "#!/bin/sh"
     'while [ $# -gt 0 ]; do case $1 in -endpoint) endpoint=$2; shift 2;; -report) report=$2; shift 2;; *) shift;; esac; done'
@@ -2258,7 +2258,7 @@ def fake-browserd [dir: path, mode: string] {
     'if [ $mode = early ]; then echo "no chromium" >&2; exit 1; fi'
     $"stop\(\) { echo stopped >> \"$mark\"; [ $mode = stubborn ] && return; echo '($report)' > \"$report\"; [ $mode = broken ] && exit 3; exit 0; }"
     'trap stop TERM'
-    'printf "{\"url\":\"ws://127.0.0.1:9/devtools/browser/fake\",\"pid\":%s}" $$ > "$endpoint.part" && mv "$endpoint.part" "$endpoint"'
+    'printf "{\"socket\":\"/run/fake/cdp\",\"pid\":%s}" $$ > "$endpoint.part" && mv "$endpoint.part" "$endpoint"'
     'while :; do sleep 0.05; done'
   ] | str join "\n" | save --force $script
   ^chmod +x $script
@@ -2273,10 +2273,10 @@ def "test the shared browser serves the web runs and stops when one fails" [] {
   let server = fake-browserd $dir clean
   let seen = $dir | path join seen
   let report = with-shared-browser $dir [$server] { $env.LOOPRAIL_BROWSER | save $seen }
-  assert equal (open --raw $seen) "ws://127.0.0.1:9/devtools/browser/fake" "the runs see the browser's address"
+  assert equal (open --raw $seen) "/run/fake/cdp" "the runs see the browser's socket"
   assert equal (open --raw $mark | lines) [stopped] "the server is stopped once"
   assert (job list | is-empty) "no server job is left"
-  assert equal (browser-line $report) "browser: 1 launch, 2 contexts, 3 tabs, 4 addresses; launch 0.1 s, 1.5 s wall, 2.25 CPU-s, peak 5 processes and 2 MiB RSS"
+  assert equal (browser-line $report) "browser: 1 launch, 2 contexts, 3 tabs, 4 navigations, 9 round trips; launch 0.1 s, 1.5 s wall, at least 2.25 CPU-s, peak 5 processes and 2 MiB RSS"
 
   rm $mark
   let injected = do $error_of { with-shared-browser $dir [$server] { error make --unspanned { msg: "a test binary failed" } } }

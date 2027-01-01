@@ -179,7 +179,7 @@ func floorRound(t *testing.T, strategy string, pages []floorPage) floorRun {
 	begun := time.Now()
 	var b *shared
 	up := func() {
-		timed("launch", func() (err error) { b, err = launch(false); return err })
+		timed("launch", func() (err error) { b, err = launch(); return err })
 		r.Launches++
 	}
 	down := func() {

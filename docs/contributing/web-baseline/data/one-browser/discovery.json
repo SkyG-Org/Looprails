@@ -1,6 +1,6 @@
 {
- "base": "20270101T152139-pinned-2cpu-warm",
- "change": "20270101T152357-pinned-2cpu-warm",
+ "base": "20270101T170203-pinned-2cpu-warm",
+ "change": "20270101T170422-pinned-2cpu-warm",
  "packages": {
   "internal/browsertest": {
    "base_cases": 9,
@@ -30,11 +30,45 @@
   },
   "internal/front/linemap": {
    "base_cases": 505,
-   "change_cases": 505,
+   "change_cases": 493,
    "base_top": 42,
    "change_top": 42,
-   "only_base": [],
-   "only_change": [],
+   "only_base": [
+    "TestEachRowIsDrawn/pages/env/env.toml@1440,1000",
+    "TestEachRowIsDrawn/pages/env/env.toml@390,844",
+    "TestEachRowIsDrawn/pages/layers/layers.toml@1440,1000",
+    "TestEachRowIsDrawn/pages/layers/layers.toml@390,844",
+    "TestEachRowIsDrawn/pages/lines/lines.toml@1440,1000",
+    "TestEachRowIsDrawn/pages/lines/lines.toml@390,844",
+    "TestEachRowIsDrawn/pages/nested/@1440,1000",
+    "TestEachRowIsDrawn/pages/nested/@390,844",
+    "TestTheColoursFollowTheTheme/1440,1000",
+    "TestTheColoursFollowTheTheme/390,844",
+    "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@1440,1000",
+    "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml@390,844",
+    "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@1440,1000",
+    "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml@390,844",
+    "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@1440,1000",
+    "TestTheKeyboardWalksTheLine/testdata/nested/root.toml@390,844",
+    "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@1440,1000",
+    "TestTheKeyboardWalksTheLine/testdata/shell/long.toml@390,844",
+    "TestTheWalkHoldsStillUnderReducedMotion/testdata/lines/lines.toml@1440,1000",
+    "TestTheWalkHoldsStillUnderReducedMotion/testdata/lines/lines.toml@390,844",
+    "TestTheWalkHoldsStillUnderReducedMotion/testdata/nested/root.toml@1440,1000",
+    "TestTheWalkHoldsStillUnderReducedMotion/testdata/nested/root.toml@390,844"
+   ],
+   "only_change": [
+    "TestEachRowIsDrawn/pages/env/env.toml",
+    "TestEachRowIsDrawn/pages/layers/layers.toml",
+    "TestEachRowIsDrawn/pages/lines/lines.toml",
+    "TestEachRowIsDrawn/pages/nested/",
+    "TestTheKeyboardWalksTheLine/testdata/layers/layers.toml",
+    "TestTheKeyboardWalksTheLine/testdata/lines/lines.toml",
+    "TestTheKeyboardWalksTheLine/testdata/nested/root.toml",
+    "TestTheKeyboardWalksTheLine/testdata/shell/long.toml",
+    "TestTheWalkHoldsStillUnderReducedMotion/testdata/lines/lines.toml",
+    "TestTheWalkHoldsStillUnderReducedMotion/testdata/nested/root.toml"
+   ],
    "twice_base": [],
    "twice_change": [],
    "skipped_base": [
@@ -73,9 +107,9 @@
   },
   "internal/front/render/browsertest": {
    "base_cases": 0,
-   "change_cases": 7,
+   "change_cases": 8,
    "base_top": 0,
-   "change_top": 4,
+   "change_top": 5,
    "only_base": [],
    "only_change": [
     "TestAPooledTabIsLentAgainAsANewTab",
@@ -83,6 +117,7 @@
     "TestAPooledTabIsLentAgainAsANewTab/leaves",
     "TestAPooledTabIsLentAgainAsANewTab/pushes",
     "TestTheSuitesBrowserKeepsEachBinaryApart",
+    "TestTheSuitesBrowserListensOnNoPort",
     "TestTheSuitesBrowserMustAnswer",
     "TestTheSuitesBrowserNotesItsEnd"
    ],
@@ -185,11 +220,16 @@
   },
   "sitegen/sitetest": {
    "base_cases": 87,
-   "change_cases": 87,
+   "change_cases": 86,
    "base_top": 38,
    "change_top": 38,
-   "only_base": [],
-   "only_change": [],
+   "only_base": [
+    "TestThePagesInTheBrowser/home-1280-light",
+    "TestThePagesInTheBrowser/home-375-dark-reduced-motion"
+   ],
+   "only_change": [
+    "TestThePagesInTheBrowser/home-1280-light-then-375-dark-reduced-motion"
+   ],
    "twice_base": [],
    "twice_change": [],
    "skipped_base": [],

@@ -1,6 +1,6 @@
-// widths.ts checks the Simple page at a desktop's width and a phone's: on
-// a desktop the panel takes 80% of the window, centred, and on a phone the
-// window less its padding. Prose keeps to about 80 characters a line. Run
+// widths.ts checks the Simple page at a desktop's width and a phone's, in
+// one load, a look each: on a desktop the panel takes 80% of the window,
+// centred, and on a phone the window less its padding. Prose keeps to about 80 characters a line. Run
 // details' inputs have no column of their own for a default: an input left
 // at its default is marked default after its value, one given in place of
 // its default says its default under it, and a state entry's note is under
@@ -11,6 +11,7 @@ looprailTest.runCheck(async () => {
   const { $, $$, maybe, tick } = looprailTest;
   const { box } = simpleTest;
   await simpleTest.settled();
+  await looprailTest.eachLook([{ width: 2000, height: 1000 }, { width: 390, height: 844 }], async () => {
   const w = document.documentElement.clientWidth;
   const panel = box('.panel');
   if (innerWidth > 600) {
@@ -58,4 +59,5 @@ looprailTest.runCheck(async () => {
     'the state note is not under its value',
   );
   simpleTest.notWide('the page');
+  });
 });

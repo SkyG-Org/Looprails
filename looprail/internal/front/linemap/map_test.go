@@ -162,19 +162,18 @@ func browserWalks(t *testing.T, reduced bool) {
 	if reduced {
 		opts = append(opts, browsertest.ReducedMotion)
 	}
+	// any.ts walks each page at both widths, in one load, a look each.
 	loads := 0
 	for _, p := range walkPages(t, reduced) {
-		for _, size := range widths {
-			loads++
-			t.Run(p.name+"@"+size, func(t *testing.T) {
-				t.Parallel()
-				query := url.Values{"viewport": {size}}
-				if reduced {
-					query.Set("motion", "reduce")
-				}
-				browse(t, size, checked(t, p.page, "any.ts+keys.ts", query, ""), opts...)
-			})
-		}
+		loads++
+		t.Run(p.name, func(t *testing.T) {
+			t.Parallel()
+			query := url.Values{}
+			if reduced {
+				query.Set("motion", "reduce")
+			}
+			browse(t, widths[0], checked(t, p.page, "any.ts+keys.ts", query, ""), opts...)
+		})
 	}
 	if loads == 0 {
 		t.Fatal("no keyboard walk selected")

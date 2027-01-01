@@ -2,7 +2,8 @@
 // which TestEveryRowHasASubTest reads. Each takes what it expects from the
 // page's definition document, and answers '' when its row is drawn so,
 // else what is wrong. The body gets the answers as JSON, in data-rows, and
-// data-dived when the page dived into a looprail step. TestRowComponents
+// data-dived when the page dived into a looprail step; in Chromium, at
+// each of two sizes in one load, as run says. TestRowComponents
 // runs every check in jsdom, on the pages of componentRowPages, which hold
 // every feature of testdata/, all but what only a browser measures: layout
 // boxes, computed style, SVG geometry, scrolling and the Theme dialog,
@@ -2926,7 +2927,7 @@ addEventListener('load', () => {
     'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'F1', 'F2', 'F3', 'F4', 'F5', 'X1', 'X2', 'X3',
   ]);
 
-  const run = async () => {
+  const answers = async () => {
     const out: Record<string, string> = {};
     for (const [id, check] of Object.entries(rows)) {
       if (browser && !measured.has(id)) continue;
@@ -2937,7 +2938,40 @@ addEventListener('load', () => {
         out[id] = 'threw ' + looprailTest.formatError(e);
       }
     }
-    document.body.dataset.rows = JSON.stringify(out);
+    return out;
+  };
+  // sizes are the looks Chromium runs the rows at, in one load: a phone's
+  // and a desktop's. Before each, the page goes back to the address it
+  // loaded at, then takes the look. The body gets each look's answers, by
+  // its size as width,height, and in data-dived the sizes at which the page
+  // dived.
+  const sizes: looprailTest.Look[] = [
+    { width: 390, height: 844 },
+    { width: 1440, height: 1000 },
+  ];
+  const start = location.hash;
+  const run = async () => {
+    if (!browser) {
+      document.body.dataset.rows = JSON.stringify(await answers());
+      document.body.dataset.test = 'passed';
+      return;
+    }
+    const all: Record<string, Record<string, string>> = {};
+    const dived: string[] = [];
+    for (const l of sizes) {
+      if (location.hash !== start) {
+        location.hash = start;
+        await tick();
+      }
+      await looprailTest.look(l);
+      scrollTo(0, 0);
+      delete document.body.dataset.dived;
+      const size = l.width + ',' + l.height;
+      all[size] = await answers();
+      if (document.body.dataset.dived) dived.push(size);
+    }
+    document.body.dataset.rows = JSON.stringify(all);
+    document.body.dataset.dived = JSON.stringify(dived);
     document.body.dataset.test = 'passed';
   };
   setTimeout(() => {

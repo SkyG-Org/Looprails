@@ -176,13 +176,8 @@ func TestTheHeaderAtAPhonesWidthAndADesktops(t *testing.T) {
 	}
 	// The run's events offer its controls, which the Expert page's script
 	// draws in the status bar, as testdata/header.ts checks.
-	url := pageFile(t, page, checks(t, "header.ts"))
-	tab := browsertest.Pooled(t)
-	for _, size := range []string{"390,844", "1440,900"} {
-		for _, opts := range [][]browsertest.Option{nil, {browsertest.Dark}} {
-			tab.Browse(t, 4*time.Second, size, url, opts...)
-		}
-	}
+	// It checks the page at each size in each theme, in one load.
+	browsertest.Pooled(t).Browse(t, 4*time.Second, "390,844", pageFile(t, page, checks(t, "header.ts")))
 }
 
 // A long value of the Run details card is a chip that opens the value
@@ -258,7 +253,7 @@ func TestTheRunDetailsCardAndEveryInput(t *testing.T) {
 // of their own for a default: an input left at its default is marked
 // default after its value, one given in place of its default says its
 // default under it, and a state entry's note is under its value, as
-// testdata/widths.ts checks.
+// testdata/widths.ts checks in one load, a look at each width.
 func TestThePageAtADesktopsWidthAndAPhones(t *testing.T) {
 	browsertest.Chromium(t)
 	n := events.DesignState{Name: "n", Schema: map[string]any{"type": "integer"}, Default: 0.0}
@@ -273,10 +268,7 @@ func TestThePageAtADesktopsWidthAndAPhones(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	url := pageFile(t, page, checks(t, "widths.ts"))
-	for _, size := range []string{"2000,1000", "390,844"} {
-		browsertest.Pooled(t).Browse(t, 4*time.Second, size, url)
-	}
+	browsertest.Pooled(t).Browse(t, 4*time.Second, "2000,1000", pageFile(t, page, checks(t, "widths.ts")))
 }
 
 // TestSimpleComponents runs ts/simple/page.component.ts in jsdom against

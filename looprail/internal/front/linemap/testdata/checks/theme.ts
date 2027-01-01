@@ -1,5 +1,6 @@
 // The checks TestTheColoursFollowTheTheme runs on the page of a fixture,
-// with the TOML view of its first step open: in every style of the
+// at a phone's width and a desktop's, with the TOML view of its first step
+// open: in every style of the
 // page's sheets and the default, in light and dark, with no colour-vision
 // correction and with each one, the page's background, a track and a
 // string token take the colours of their variables, light and dark tell
@@ -33,8 +34,12 @@
   const names: (keyof Colours)[] = ['bg', 'track', 'str'];
   const run = () => {
     const html = document.documentElement;
-    maybe('#lmap-page-map .lmap-map .st.stop[data-step]:not([data-step="inputs"])')?.click();
-    $('#lmap-page-map .spot [data-card][data-view="toml"]').click();
+    // The first look opens the TOML view of the first step, and the next
+    // keep it open.
+    if (!document.querySelector('#lmap-insp pre.code .t-str')) {
+      maybe('#lmap-page-map .lmap-map .st.stop[data-step]:not([data-step="inputs"])')?.click();
+      $('#lmap-page-map .spot [data-card][data-view="toml"]').click();
+    }
     const track = document.querySelector('#lmap-page-map .lmap-map .e.main');
     const str = document.querySelector('#lmap-insp pre.code .t-str');
     if (!track || !str) throw new Error('the page has no track or no string token in its TOML view');
@@ -70,14 +75,22 @@
     for (const palette of palettes) if (base[palette] === base['']) throw new Error('the style ' + palette + ' gives the page the background of the default');
     if (errs.length) throw new Error(errs.join('; '));
   };
+  // It runs at a phone's width and a desktop's, in one load, a look each,
+  // with reduced motion.
+  const sizes: looprailTest.Look[] = [
+    { width: 390, height: 844, still: true },
+    { width: 1440, height: 1000, still: true },
+  ];
   addEventListener('load', () => {
     setTimeout(() => {
-      try {
-        run();
-        document.body.dataset.test = 'passed';
-      } catch (e) {
-        document.body.dataset.failure = looprailTest.formatError(e);
-      }
+      looprailTest.eachLook(sizes, run).then(
+        () => {
+          document.body.dataset.test = 'passed';
+        },
+        (e: unknown) => {
+          document.body.dataset.failure = looprailTest.formatError(e);
+        },
+      );
     }, 30);
   });
 })();

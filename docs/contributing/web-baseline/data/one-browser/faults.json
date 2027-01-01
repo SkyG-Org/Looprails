@@ -1,10 +1,10 @@
 {
- "revision": "fadaafdd52eb4aaab075673382f6d81c622d97a7",
+ "revision": "d5a1da764e3f1caa35529e332c71b4688644dc0b",
  "changes": [
-  " 17 files changed, 259 insertions(+), 36 deletions(-)"
+  " 19 files changed, 955 insertions(+), 314 deletions(-)"
  ],
- "time": "2027-01-01T15:41:24-0500",
- "load": "7.78 7.96 7.36 5/2288 3533261",
+ "time": "2027-01-01T16:26:38-0500",
+ "load": "8.08 8.40 6.43 4/2346 3878272",
  "faults": [
   {
    "id": "shared-stop-hidden",
@@ -17,7 +17,7 @@
      "package": "./internal/front/linemap/",
      "mode": "standalone",
      "passed": true,
-     "s": 2.44,
+     "s": 2.19,
      "failures": []
     },
     {
@@ -26,7 +26,7 @@
      "package": "./internal/front/linemap/",
      "mode": "shared",
      "passed": true,
-     "s": 1.81,
+     "s": 1.64,
      "failures": []
     },
     {
@@ -35,11 +35,11 @@
      "package": "./internal/front/linemap/",
      "mode": "standalone",
      "passed": false,
-     "s": 1.98,
+     "s": 1.64,
      "failures": [
-      "map_test.go:150: 8 page loads",
-      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442028400233/001/page.html?viewport=390%2C844: a stop is outside natural Tab order",
-      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8443679413003/001/page.html?viewport=390%2C844: a stop is outside natural Tab order"
+      "map_test.go:150: 4 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml570324459/001/page.html: 390x844: a stop is outside natural Tab order",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml2391322318/001/page.html: 390x844: a stop is outside natural Tab order"
      ]
     },
     {
@@ -48,11 +48,11 @@
      "package": "./internal/front/linemap/",
      "mode": "shared",
      "passed": false,
-     "s": 1.28,
+     "s": 1.02,
      "failures": [
-      "map_test.go:150: 8 page loads",
-      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,8443916630544/001/page.html?viewport=390%2C844: a stop is outside natural Tab order",
-      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@390,8442267300109/001/page.html?viewport=390%2C844: a stop is outside natural Tab order"
+      "map_test.go:150: 4 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml596019650/001/page.html: 390x844: a stop is outside natural Tab order",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml1840630332/001/page.html: 390x844: a stop is outside natural Tab order"
      ]
     }
    ]
@@ -68,7 +68,7 @@
      "package": "./internal/front/web/simple/",
      "mode": "standalone",
      "passed": true,
-     "s": 1.2,
+     "s": 1.24,
      "failures": []
     },
     {
@@ -77,7 +77,7 @@
      "package": "./internal/front/web/simple/",
      "mode": "shared",
      "passed": true,
-     "s": 0.74,
+     "s": 0.76,
      "failures": []
     },
     {
@@ -86,9 +86,9 @@
      "package": "./internal/front/web/simple/",
      "mode": "standalone",
      "passed": false,
-     "s": 1.71,
+     "s": 1.2,
      "failures": [
-      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage2869832449/001/page.html: the focus did not go back to the stop"
+      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage764045100/001/page.html: the focus did not go back to the stop"
      ]
     },
     {
@@ -97,9 +97,9 @@
      "package": "./internal/front/web/simple/",
      "mode": "shared",
      "passed": false,
-     "s": 0.75,
+     "s": 0.73,
      "failures": [
-      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage1789388620/001/page.html: the focus did not go back to the stop"
+      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage3279295845/001/page.html: the focus did not go back to the stop"
      ]
     }
    ]
@@ -115,7 +115,7 @@
      "package": "./internal/front/web/simple/",
      "mode": "standalone",
      "passed": true,
-     "s": 1.41,
+     "s": 1.38,
      "failures": []
     },
     {
@@ -133,9 +133,9 @@
      "package": "./internal/front/web/simple/",
      "mode": "standalone",
      "passed": false,
-     "s": 1.7,
+     "s": 1.72,
      "failures": [
-      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage2447272997/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
+      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage2504255393/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
      ]
     },
     {
@@ -144,9 +144,9 @@
      "package": "./internal/front/web/simple/",
      "mode": "shared",
      "passed": false,
-     "s": 0.74,
+     "s": 0.77,
      "failures": [
-      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage3519013936/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
+      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage3615021259/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
      ]
     }
    ]
@@ -162,7 +162,7 @@
      "package": "./internal/front/linemap/",
      "mode": "standalone",
      "passed": true,
-     "s": 3.24,
+     "s": 3.09,
      "failures": []
     },
     {
@@ -171,7 +171,7 @@
      "package": "./internal/front/linemap/",
      "mode": "shared",
      "passed": true,
-     "s": 2.68,
+     "s": 2.63,
      "failures": []
     },
     {
@@ -180,10 +180,10 @@
      "package": "./internal/front/linemap/",
      "mode": "standalone",
      "passed": false,
-     "s": 3.4,
+     "s": 3.32,
      "failures": [
-      "page_test.go:576: env/env.toml at 390,844: a dive made 0 history entries",
-      "page_test.go:576: env/env.toml at 1440,1000: a dive made 0 history entries"
+      "page_test.go:589: env/env.toml at 390,844: a dive made 0 history entries",
+      "page_test.go:589: env/env.toml at 1440,1000: a dive made 0 history entries"
      ]
     },
     {
@@ -192,10 +192,10 @@
      "package": "./internal/front/linemap/",
      "mode": "shared",
      "passed": false,
-     "s": 2.62,
+     "s": 2.67,
      "failures": [
-      "page_test.go:576: env/env.toml at 390,844: a dive made 0 history entries",
-      "page_test.go:576: env/env.toml at 1440,1000: a dive made 0 history entries"
+      "page_test.go:589: env/env.toml at 390,844: a dive made 0 history entries",
+      "page_test.go:589: env/env.toml at 1440,1000: a dive made 0 history entries"
      ]
     }
    ]

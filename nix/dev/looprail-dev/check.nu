@@ -113,8 +113,8 @@ export def quota-cpus [dir: path] {
 # How many test binaries the web check runs at once: half the effective
 # CPUs, at least one and at most three. On a 2-CPU, 8 GiB runner, more than
 # one browser and Node binary at once thrashes its memory and times out,
-# and with one browser for all, two at once on two CPUs used 11% more CPU
-# for the same wall time: docs/contributing/web-baseline/one-browser.md.
+# and with one browser for all, two at once on two CPUs used 10% more CPU
+# for 2% less wall time: docs/contributing/web-baseline/one-browser.md.
 export def web-threads [] {
   [1 ([((effective-cpus) // 2) 3] | math min)] | math max
 }
@@ -219,7 +219,7 @@ export def with-shared-browser [dir: path, server: list<string>, body: closure, 
     error make --unspanned { msg: $"browserd: ($failed):\n(server-log $log)" }
   }
   let info = open $endpoint
-  let error = try { with-env { LOOPRAIL_BROWSER: $info.url } { do $body }; null } catch {|e| $e.msg }
+  let error = try { with-env { LOOPRAIL_BROWSER: $info.socket } { do $body }; null } catch {|e| $e.msg }
   let ended = if ($status | path exists) { "it ended before it was stopped" } else { null }
   let stopped = stop-server $job $info.pid $wait
   let code = if ($status | path exists) { open --raw $status | str trim } else { "killed" }
@@ -254,7 +254,7 @@ def server-log [log: path] { if ($log | path exists) { open --raw $log } else { 
 # One line of what browserd's REPORT says the browser did and used.
 export def browser-line [report: record] {
   let r = $report
-  $"browser: ($r.launches) launch, ($r.contexts) contexts, ($r.tabs) tabs, ($r.addresses) addresses; launch ($r.launch_s | math round --precision 2) s, ($r.wall_s | math round --precision 2) s wall, ($r.cpu_s | math round --precision 2) CPU-s, peak ($r.peak_processes) processes and (($r.peak_rss_kib / 1024) | math round) MiB RSS"
+  $"browser: ($r.launches) launch, ($r.contexts) contexts, ($r.tabs) tabs, ($r.navigations) navigations, ($r.calls) round trips; launch ($r.launch_s | math round --precision 2) s, ($r.wall_s | math round --precision 2) s wall, at least ($r.cpu_s | math round --precision 2) CPU-s, peak ($r.peak_processes) processes and (($r.peak_rss_kib / 1024) | math round) MiB RSS"
 }
 
 # Join every worker before reporting failures or removing its working files.

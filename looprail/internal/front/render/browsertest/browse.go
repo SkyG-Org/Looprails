@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"html"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +68,6 @@ import (
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/remote"
 )
 
 func Chromium(t testing.TB) {
@@ -83,9 +83,9 @@ func Chromium(t testing.TB) {
 // SiteHost is the site's host, which the browser resolves to 127.0.0.1.
 const SiteHost = "looprails.io"
 
-// EndpointEnv names the DevTools websocket address of a Chromium that the
-// suite running the tests owns, such as the one Serve starts. Unset, each
-// test binary launches a Chromium of its own.
+// EndpointEnv names the unix socket of a Chromium that the suite running
+// the tests owns, the one Serve starts. Unset, each test binary launches a
+// Chromium of its own.
 const EndpointEnv = "LOOPRAIL_BROWSER"
 
 type Option func(*tab)
@@ -436,10 +436,10 @@ func start(t testing.TB) *shared {
 	t.Helper()
 	Chromium(t)
 	once.Do(func() {
-		if url := os.Getenv(EndpointEnv); url != "" {
-			the, launchErr = connect(url)
+		if path := os.Getenv(EndpointEnv); path != "" {
+			the, launchErr = connect(path)
 		} else {
-			the, launchErr = launch(false)
+			the, launchErr = launch()
 		}
 	})
 	if launchErr != nil {
@@ -485,8 +485,7 @@ func chromiumBase() string {
 // own, in a base chromiumBase picks short enough for its socket path.
 // SiteHost resolves to this machine, so a test serves a page as the site
 // at http://looprails.io:<port>/ and no test ever reaches the real one.
-// listen opens a DevTools port on 127.0.0.1 that Chromium picks, for Serve.
-func launch(listen bool) (*shared, error) {
+func launch() (*shared, error) {
 	defer trace(Span{Kind: "launch"}, time.Now())
 	path, err := exec.LookPath("chromium")
 	if err != nil {
@@ -496,35 +495,16 @@ func launch(listen bool) (*shared, error) {
 	if err != nil {
 		return nil, err
 	}
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "LD_LIBRARY_PATH=") || strings.HasPrefix(kv, "TMPDIR=")
-	})
-	opts := []chromedp.ExecAllocatorOption{
-		chromedp.ExecPath(path),
-		chromedp.Flag("headless", true),
-		chromedp.Flag("no-sandbox", true),
-		chromedp.Flag("no-zygote", true),
-		chromedp.Flag("disable-gpu", true),
-		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.Flag("no-proxy-server", true),
-		chromedp.Flag("host-resolver-rules", "MAP "+SiteHost+" 127.0.0.1"),
-		chromedp.Flag("disable-extensions", true),
-		chromedp.Flag("no-first-run", true),
-		chromedp.Flag("no-default-browser-check", true),
-		// Tabs run side by side, so none may be slowed as a hidden one.
-		chromedp.Flag("disable-background-timer-throttling", true),
-		chromedp.Flag("disable-backgrounding-occluded-windows", true),
-		chromedp.Flag("disable-renderer-backgrounding", true),
-		chromedp.UserDataDir(tmp + "/profile"),
+	opts := []chromedp.ExecAllocatorOption{chromedp.ExecPath(path)}
+	for _, f := range chromiumFlags {
+		opts = append(opts, chromedp.Flag(f.name, f.value))
+	}
+	opts = append(opts,
+		chromedp.UserDataDir(tmp+"/profile"),
 		chromedp.NoInheritEnv,
-		chromedp.Env(append(env, "TMPDIR="+tmp)...),
-		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-		}),
-	}
-	if listen {
-		opts = append(opts, remote.WebSocket, chromedp.Flag("remote-debugging-address", "127.0.0.1"), chromedp.Flag("remote-debugging-port", "0"))
-	}
+		chromedp.Env(chromiumEnv(tmp)...),
+		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) { cmd.SysProcAttr = chromiumProc() }),
+	)
 	actx, acancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	ctx, cancel := chromedp.NewContext(actx)
 	started := make(chan error, 1)
@@ -544,11 +524,49 @@ func launch(listen bool) (*shared, error) {
 		slots: make(chan struct{}, slots()), contexts: map[cdp.BrowserContextID]bool{}}, nil
 }
 
-// connect attaches to the browser at the DevTools websocket address url,
-// which a suite owns: it opens no tab, and stop leaves the browser running.
-func connect(url string) (*shared, error) {
+// chromiumFlags are the flags every Chromium of the tests starts with,
+// launch's and Serve's, as launch's comment says.
+var chromiumFlags = []struct {
+	name  string
+	value any
+}{
+	{"headless", true},
+	{"no-sandbox", true},
+	{"no-zygote", true},
+	{"disable-gpu", true},
+	{"disable-dev-shm-usage", true},
+	{"no-proxy-server", true},
+	{"host-resolver-rules", "MAP " + SiteHost + " 127.0.0.1"},
+	{"disable-extensions", true},
+	{"no-first-run", true},
+	{"no-default-browser-check", true},
+	// Tabs run side by side, so none may be slowed as a hidden one.
+	{"disable-background-timer-throttling", true},
+	{"disable-backgrounding-occluded-windows", true},
+	{"disable-renderer-backgrounding", true},
+}
+
+// chromiumEnv is Chromium's environment: this process's, less
+// LD_LIBRARY_PATH, with TMPDIR the folder tmp.
+func chromiumEnv(tmp string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "LD_LIBRARY_PATH=") || strings.HasPrefix(kv, "TMPDIR=")
+	})
+	return append(env, "TMPDIR="+tmp)
+}
+
+// chromiumProc puts Chromium in a process group of its own, which a
+// teardown stops whole, and stops it if the Go process ends.
+func chromiumProc() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+}
+
+// connect attaches to the browser a suite owns through the unix socket
+// at path, which Serve listens on: it opens no tab, and stop leaves the
+// browser running.
+func connect(path string) (*shared, error) {
 	defer trace(Span{Kind: "connect"}, time.Now())
-	actx, acancel := remote.NewAllocator(context.Background(), url, remote.NoModifyURL)
+	actx, acancel := chromedp.NewAllocatorContext(context.Background(), &socketAllocator{path: path})
 	ctx, cancel := chromedp.NewContext(actx)
 	attached := make(chan error, 1)
 	go func() {
@@ -564,10 +582,42 @@ func connect(url string) (*shared, error) {
 	if err != nil {
 		cancel()
 		acancel()
-		return nil, fmt.Errorf("%s %s: %w", EndpointEnv, url, err)
+		return nil, fmt.Errorf("%s %s: %w", EndpointEnv, path, err)
 	}
 	return &shared{ctx: ctx, cancel: cancel, alloc: acancel, slots: make(chan struct{}, slots()), contexts: map[cdp.BrowserContextID]bool{}}, nil
 }
+
+// socketAllocator is a chromedp allocator that attaches to the browser a
+// Server serves on the unix socket at path, with the protocol's messages
+// as Chromium's pipe carries them: JSON, each ended by a NUL byte.
+type socketAllocator struct {
+	path string
+	wg   sync.WaitGroup
+}
+
+func (a *socketAllocator) Allocate(ctx context.Context, opts ...chromedp.BrowserOption) (*chromedp.Browser, error) {
+	// The connection outlives ctx until the tabs are closed, as the
+	// remote allocator's does.
+	wctx, cancel := context.WithCancel(context.Background())
+	a.wg.Go(func() {
+		<-ctx.Done()
+		_ = chromedp.Cancel(ctx)
+		cancel()
+	})
+	dial, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	conn, err := (&net.Dialer{}).DialContext(dial, "unix", a.path)
+	if err != nil {
+		return nil, err
+	}
+	return chromedp.NewBrowserTransport(wctx, chromedp.NewPipeConn(conn, conn), opts...)
+}
+
+func (a *socketAllocator) Wait() { a.wg.Wait() }
+
+// Attaches is true: the browser runs already, and the allocator starts
+// none.
+func (a *socketAllocator) Attaches() bool { return true }
 
 func (b *shared) browser() *chromedp.Browser {
 	return chromedp.FromContext(b.ctx).Browser
@@ -687,10 +737,12 @@ func (o *openTab) park() error {
 // No page writes storage as it unloads, so the next page finds none.
 const clearStorage = `try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}`
 
-// The binding and script persist across navigations. Only the top-level
+// The binding and script persist across navigations. The script keeps the
+// browser's requestAnimationFrame for drawTwice. Only the top-level
 // document can finish a load. Save the DOM in the same microtask as the
 // signal, before another timer can change it while the pause is in flight.
-const watchVerdict = `if (window === top) {
+const watchVerdict = `window.looprailTestRAF = window.requestAnimationFrame.bind(window);
+if (window === top) {
   const check = () => {
     const body = document.body;
     if (body && (body.dataset.test === "passed" || body.hasAttribute("data-failure"))) {
@@ -758,6 +810,9 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 			if _, err := cdp.Call(ctx, s, cdpruntime.AddBinding, cdpruntime.AddBindingParams{Name: "looprailTestDone"}); err != nil {
 				return "", err
 			}
+			if _, err := cdp.Call(ctx, s, cdpruntime.AddBinding, cdpruntime.AddBindingParams{Name: lookBinding}); err != nil {
+				return "", err
+			}
 			if _, err := cdp.Call(ctx, s, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: watchVerdict}); err != nil {
 				return "", err
 			}
@@ -797,14 +852,46 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 		if _, err := cdp.Call(ctx, s, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPauseIfNetworkFetchesPending, Budget: &ms}); err != nil {
 			return "", err
 		}
-		select {
-		case <-finished:
-			if _, err := cdp.Call(ctx, s, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPause}); err != nil {
-				return "", err
+		// looked is set once the page took a look. From then its virtual
+		// time runs for afterLook, and an expiry may be of a budget given
+		// before: one that ran out while the page waited for a look, with no
+		// timer due. So only a verdict or the deadline ends the load.
+		looked := false
+	wait:
+		for {
+			select {
+			case ev := <-finished:
+				var called cdpruntime.EventBindingCalled
+				if err := json.Unmarshal(ev, &called); err != nil {
+					return "", err
+				}
+				if called.Name == lookBinding {
+					if err := o.look(ctx, s, called.Payload); err != nil {
+						return "", fmt.Errorf("a look: %w", err)
+					}
+					looked = true
+					continue
+				}
+				if _, err := cdp.Call(ctx, s, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPause}); err != nil {
+					return "", err
+				}
+				break wait
+			case <-expired:
+				// A page that waits for its first look with no timer due spends
+				// its budget at once; the look is on its way.
+				if looked {
+					continue
+				}
+				res, err := cdp.Call(ctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: "window.looprailTestLooking === true", ReturnByValue: new(true)})
+				if err != nil {
+					return "", err
+				}
+				if res.ExceptionDetails != nil || string(res.Result.Value) != "true" {
+					break wait
+				}
+			case <-ctx.Done():
+				return "", fmt.Errorf("the page did not finish within the time limit: %w; %s", ctx.Err(), o.where())
 			}
-		case <-expired:
-		case <-ctx.Done():
-			return "", fmt.Errorf("the page did not finish within the time limit: %w", ctx.Err())
 		}
 		res, err := cdp.Call(ctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: "window.looprailTestDOM ?? document.documentElement.outerHTML", ReturnByValue: new(true)})
 		if err != nil {
@@ -828,6 +915,135 @@ func (o *openTab) load(width, height int64, budget time.Duration, url string, c 
 		return dom, nil
 	})
 }
+
+// drawTwice resolves after two frames: by then the page has heard the
+// resize and the media's changes, and its resize observers have run. It
+// asks for them of the browser's requestAnimationFrame, which watchVerdict
+// keeps before a check can stand in for it with a timer.
+const drawTwice = `new Promise((done) => { const f = window.looprailTestRAF ?? requestAnimationFrame; f(() => f(() => done(true))); })`
+
+// draw waits for two of the page's frames, at most drawWithin. A tab
+// that draws none, as one now and then does under load, is made to draw by
+// a screenshot of one pixel, and waited for as long again.
+func (o *openTab) draw(ctx context.Context, s counted) error {
+	wait := func() error {
+		dctx, cancel := context.WithTimeout(ctx, drawWithin)
+		defer cancel()
+		drawn, err := cdp.Call(dctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: drawTwice, AwaitPromise: new(true), ReturnByValue: new(true)})
+		if err == nil && drawn.ExceptionDetails != nil {
+			err = errors.New(drawn.ExceptionDetails.Text)
+		}
+		return err
+	}
+	err := wait()
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	trace(Span{Kind: "undrawn look"}, time.Now())
+	one := &page.Viewport{Width: 1, Height: 1, Scale: 1}
+	sctx, cancel := context.WithTimeout(ctx, drawWithin)
+	defer cancel()
+	if _, serr := cdp.Call(sctx, s, page.CaptureScreenshot, page.CaptureScreenshotParams{Clip: one}); serr != nil {
+		return fmt.Errorf("the page drew no frame within %s, and no screenshot: %w", drawWithin, serr)
+	}
+	if err := wait(); err != nil {
+		return fmt.Errorf("the page drew no frame within %s, nor after a screenshot: %w", drawWithin, err)
+	}
+	return nil
+}
+
+// drawWithin is how long draw waits for a page's frames, each time.
+const drawWithin = 5 * time.Second
+
+// where says where a page that did not finish stood: its body's tag, and
+// whether it was waiting for a look, read within 5 s.
+func (o *openTab) where() string {
+	ctx, cancel := context.WithTimeout(o.ctx, 5*time.Second)
+	defer cancel()
+	var at string
+	_, err := chromedp.Run(ctx, func(ctx context.Context, t *chromedp.Target) (struct{}, error) {
+		res, err := cdp.Call(ctx, t, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: whereAt, ReturnByValue: new(true)})
+		if err == nil && res.ExceptionDetails == nil {
+			err = json.Unmarshal(res.Result.Value, &at)
+		}
+		return struct{}{}, err
+	})
+	if err != nil {
+		return "the page did not say where it stood: " + err.Error()
+	}
+	return at
+}
+
+// whereAt is what where reads of the page.
+const whereAt = `(() => {
+  const b = document.body;
+  const tag = b ? b.outerHTML.slice(0, b.outerHTML.indexOf(">") + 1).slice(0, 400) : "no body";
+  return "the body is " + tag + (window.looprailTestLooking ? ", waiting for a look" : "");
+})()`
+
+// lookBinding is what looprailTest.look calls with the look it asks for,
+// as JSON of looprailTest.Look. The page sets looprailTestLooking while it
+// waits, so the load knows an expiry then for the wait's, not the page's.
+const lookBinding = "looprailTestLook"
+
+// look gives the page the look asked: its viewport, exactly, and its
+// colour scheme and motion. With virtual time paused, it waits for two of
+// the page's frames, so the page has heard the resize and the media's
+// changes and its resize observers have run, as after a resize of the
+// window. Then it lets the page's look resolve, and lets virtual time run
+// again, for afterLook.
+func (o *openTab) look(ctx context.Context, s counted, asked string) error {
+	var l struct {
+		Width  int64 `json:"width"`
+		Height int64 `json:"height"`
+		Dark   bool  `json:"dark"`
+		Still  bool  `json:"still"`
+	}
+	if err := json.Unmarshal([]byte(asked), &l); err != nil {
+		return err
+	}
+	if l.Width <= 0 || l.Height <= 0 {
+		return fmt.Errorf("the look %s has no size", asked)
+	}
+	if _, err := cdp.Call(ctx, s, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: l.Width, Height: l.Height, DeviceScaleFactor: 1}); err != nil {
+		return err
+	}
+	o.viewport = true
+	scheme, motion := "light", "no-preference"
+	if l.Dark {
+		scheme = "dark"
+	}
+	if l.Still {
+		motion = "reduce"
+	}
+	if _, err := cdp.Call(ctx, s, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
+		{Name: "prefers-color-scheme", Value: scheme}, {Name: "prefers-reduced-motion", Value: motion},
+	}}); err != nil {
+		return err
+	}
+	if _, err := cdp.Call(ctx, s, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPause}); err != nil {
+		return err
+	}
+	if err := o.draw(ctx, s); err != nil {
+		return err
+	}
+	res, err := cdp.Call(ctx, s, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: "window.looprailTestLooked && window.looprailTestLooked()"})
+	if err != nil {
+		return err
+	}
+	if res.ExceptionDetails != nil {
+		return errors.New(res.ExceptionDetails.Text)
+	}
+	after := float64(afterLook.Milliseconds())
+	_, err = cdp.Call(ctx, s, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPauseIfNetworkFetchesPending, Budget: &after})
+	return err
+}
+
+// afterLook is the budget of virtual time a page gets after each look:
+// virtual time moves only under a budget, and the load takes no expiry for
+// its end once the page took a look, as an expiry of a budget given before
+// may come after, so the load's deadline in real time bounds it.
+const afterLook = time.Hour
 
 // probeSeen is what the probe saw a load's pages do with storage.
 type probeSeen struct {
