@@ -1,64 +1,11 @@
-// Tests of live-answer.ts that need no page: post, which every answer goes
-// through, hands the run's reply to the callback it names, or to none once
-// the drawer no longer waits for it.
+// Tests of live-answer.ts that need no page: which server or harness of a
+// sign-in form the page shows, and what a person may do with a harness.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
 const lr = load('common/escape', 'common/kit', 'common/authorize', 'expert/requests/live-answer');
 const req = lr.answer;
-
-type AnswerStubRoot = {
-  live?: {
-    answer: (id: string, body: object) => Promise<LooprailReply>;
-  };
-};
-
-// reply posts with looprail.live.answer replying status, and returns the
-// callbacks that ran, with what each was given, and what was posted.
-async function reply(status: number, alive?: boolean): Promise<{ calls: (string | number)[][]; posted: { id: string; body: object }[] }> {
-  const calls: (string | number)[][] = [];
-  const posted: { id: string; body: object }[] = [];
-  let answered: Promise<LooprailReply> | null = null;
-  const root = lr as unknown as AnswerStubRoot;
-  root.live = {
-    answer: (id, body) => {
-      posted.push({ id, body });
-      answered = Promise.resolve({ status, body: status === 200 ? {} : { error: 'taken elsewhere' } });
-      return answered;
-    },
-  };
-  try {
-    req.post('q1', { action: 'retry' }, {
-      alive: alive === undefined ? undefined : () => alive,
-      taken: (res) => {
-        calls.push(['taken', res.status]);
-      },
-      refused: (res, words) => {
-        calls.push(['refused', res.status, words]);
-      },
-    });
-    // post's own then was added first, so it has run once this one runs.
-    assert.ok(answered);
-    await (answered as Promise<LooprailReply>).then(() => undefined);
-  } finally {
-    delete root.live;
-  }
-  return { calls, posted };
-}
-
-test('post hands a taken answer to taken, and a refused one to refused with its error', async () => {
-  const ok = await reply(200);
-  assert.deepEqual(ok.posted, [{ id: 'q1', body: { action: 'retry' } }]);
-  assert.deepEqual(ok.calls, [['taken', 200]]);
-  assert.deepEqual((await reply(409)).calls, [['refused', 409, 'taken elsewhere']]);
-  assert.deepEqual((await reply(200, true)).calls, [['taken', 200]], 'alive');
-});
-
-test('post calls nothing once the drawer is no longer alive', async () => {
-  assert.deepEqual((await reply(200, false)).calls, []);
-  assert.deepEqual((await reply(409, false)).calls, []);
-});
 
 test('signIn shows the server a person acts on, else the next not signed in, of all the servers', () => {
   const form = (...states: string[]): LooprailAuthorize => ({

@@ -24,6 +24,16 @@ The samples ran 366 Go tests, `TestEachRowIsDrawnInOneTab` among them, which ski
 - The visual-row scope is a string of `nix/dev/web_ledger.py`, so the rebuild needs a change to it.
 - [The line map's models](../../../looprail/internal/front/ts/linemap/line/README.md) give these suites' owners, faults and costs.
 
+#1996 removed two component suites after these samples, and `ledger.tsv` is not yet rebuilt for it:
+
+| Row of `ledger.tsv` | Its scope now |
+| --- | --- |
+| `ts/expert/requests/ship.component.ts` | Removed |
+| `ts/expert/confirm/ship.component.ts` | Removed |
+
+- The counts below still hold them: 24 component suites run now, not 26.
+- [Request flows](request-flows.md#fewer-page-boots) says where each removed case's assertions are held now.
+
 ## Its rows
 
 | Layer | Rows | Each is | Counted from |

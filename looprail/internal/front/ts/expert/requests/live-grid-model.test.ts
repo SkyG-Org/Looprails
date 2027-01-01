@@ -280,3 +280,36 @@ test('a column a person adds takes the type of its values, and offers the values
   assert.ok(G.blankRow(['', '  ', '\t']));
   assert.ok(!G.blankRow(['', 'x']));
 });
+
+test('edits take the sheet to the list the answer posts: a paste adds items, the last row is emptied, and no sheet given is changed', () => {
+  const cols = G.columns(hosts);
+  let sheet: looprail.grid.Sheet = { cols, rows: [cols.map(() => '')] };
+  const given = sheet;
+  let e = G.edit(hosts, sheet, { type: 'paste', row: 0, col: 0, text: 'db\t5432\ncache\t6379\n' });
+  assert.deepEqual([e.focus, e.note], [{ row: 1, col: 0 }, 'Pasted 2 rows.']);
+  sheet = e.sheet;
+  assert.deepEqual(given.rows, [cols.map(() => '')], 'the edit changed the sheet it was given');
+  sheet = G.edit(hosts, sheet, { type: 'cell', row: 1, col: 1, text: '6380' }).sheet;
+  e = G.edit(hosts, sheet, { type: 'addRow', after: 1, col: 1 });
+  assert.deepEqual(e.focus, { row: 2, col: 1 });
+  sheet = G.edit(hosts, e.sheet, { type: 'cell', row: 2, col: 0, text: 'queue' }).sheet;
+  sheet = G.edit(hosts, sheet, { type: 'removeRow', row: 0, col: 0 }).sheet;
+  assert.deepEqual(G.read(hosts, sheet.rows, sheet.cols).value, [{ name: 'cache', port: 6380 }, { name: 'queue' }]);
+  // The only row left is emptied, never removed.
+  let one: looprail.grid.Sheet = { cols, rows: [['x', '1', '', '']] };
+  one = G.edit(hosts, one, { type: 'removeRow', row: 0, col: 2 }).sheet;
+  assert.deepEqual(one.rows, [cols.map(() => '')]);
+});
+
+test('a column added or removed keeps every row in step, and Add from list keeps the items typed', () => {
+  const free: looprail.grid.Spec = { type: 'object', columns: [], extra: { type: '' } };
+  let sheet: looprail.grid.Sheet = { cols: G.columns(free), rows: [['a'], ['b']] };
+  let e = G.edit(free, sheet, { type: 'addColumn' });
+  assert.deepEqual([e.focus, e.note, e.sheet.rows], [{ row: -1, col: sheet.cols.length }, 'Added column ' + (sheet.cols.length + 1) + ': name its key.', sheet.rows.map((r) => r.concat(''))]);
+  sheet = e.sheet;
+  e = G.edit(free, sheet, { type: 'removeColumn', col: 0 });
+  assert.equal(e.sheet.cols.length, sheet.cols.length - 1);
+  assert.ok(e.sheet.rows.every((r) => r.length === e.sheet.cols.length));
+  const picked = G.edit(envs, { cols: G.columns(envs), rows: [['dev'], ['']] }, { type: 'pick', values: ['prod'] });
+  assert.deepEqual([picked.sheet.rows, picked.note, picked.focus], [[['dev'], ['prod']], 'Added 1 item.', { row: 1, col: 0 }]);
+});

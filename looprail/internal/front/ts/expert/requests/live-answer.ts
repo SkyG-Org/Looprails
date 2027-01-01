@@ -19,14 +19,6 @@
 //   setBusy(c, on)        Marks c busy, or not, while its answer is in
 //                         flight: the modal too while it shows c, and c's
 //                         row.
-//   post(id, body, on)    Posts body to answer the request id, and calls
-//                         on.taken or on.refused with the reply, or
-//                         neither once on.alive() is false.
-//   send(c, body, what, p)
-//                         Posts body to answer c, what as the toast says
-//                         it, with p doing the drawer's part, through post.
-//   taken(res)            Whether the run took the answer res replies.
-//   refusal(res)          The error of a reply that refused the answer.
 //   refocus(sheet, first) Puts focus back on first after a refusal, unless
 //                         it is elsewhere in sheet than on its close button.
 //   signIn(form)          Which server of the sign-in form the page shows,
@@ -53,7 +45,8 @@ namespace looprail.answer {
     sent(what: string): void;
   }
 
-  // Poster is the drawer's part of send.
+  // Poster is the drawer's part of an answer looprail.requests.submit
+  // posts.
   export interface Poster {
     // start clears what the foot says as the answer goes.
     start(): void;
@@ -124,65 +117,11 @@ namespace looprail.answer {
     if (c.busyChanged) c.busyChanged();
   }
 
-  export function taken(res: LooprailReply): boolean {
-    return res.status >= 200 && res.status < 300;
-  }
-
-  export function refusal(res: LooprailReply): string {
-    return (res.body && res.body.error) || 'The run refused the answer (' + res.status + ').';
-  }
-
   export function refocus(sheet: HTMLElement, first: HTMLElement | null): void {
     const a = document.activeElement;
     if (first && (!a || !sheet.contains(a) || a.closest('.lrq-x'))) first.focus({ preventScroll: true });
   }
 
-  // Outcome is what post does with the run's reply: taken when the run
-  // took the answer, refused, with its error, when not. Neither runs once
-  // alive says the drawer no longer waits for the reply.
-  export interface Outcome {
-    alive?(): boolean;
-    taken?(res: LooprailReply): void;
-    refused(res: LooprailReply, words: string): void;
-  }
-
-  // post posts body to answer the request id, through looprail.live.answer,
-  // and hands the reply to on. Every answer goes through it: send for the
-  // drawers of looprail.requests, and the failure modal and the offer to
-  // update the files, which keep their own busy state and focus.
-  export function post(id: string, body: object, on: Outcome): void {
-    void looprail.live.answer(id, body).then((res) => {
-      if (on.alive && !on.alive()) return;
-      if (taken(res)) {
-        if (on.taken) on.taken(res);
-        return;
-      }
-      on.refused(res, refusal(res));
-    });
-  }
-
-  // send posts body to answer c. The modal is busy until the run takes it;
-  // a refusal gives the buttons back and shows its error, and focus goes
-  // back to p.first() when it was on nothing else in the modal.
-  export function send(c: Answering, body: object, what: string, p: Poster): void {
-    if (c.busy) return;
-    setBusy(c, true);
-    c.posting = true;
-    p.start();
-    post(c.r.id, body, {
-      taken: () => {
-        p.done();
-        c.sent(what);
-      },
-      refused: (res, words) => {
-        c.posting = false;
-        if (!c.alive()) return;
-        setBusy(c, false);
-        p.refused(res.body || {}, words);
-        if (c.shows() && c.modal) refocus(c.modal.sheet, p.first());
-      },
-    });
-  }
   // SignIn is the server of the sign-in form the page shows, its index,
   // and how many servers the form has.
   export interface SignIn {

@@ -340,43 +340,38 @@ namespace looprail.grid {
       if (select) input.select();
     }
 
-    function addRow(after: number, focusCol: number): void {
-      rows.splice(after + 1, 0, blank());
+    // apply takes the sheet through one edit, as live-grid-model.js's edit
+    // decides it, then draws the rows, says the note, puts the focus on the
+    // cell or the key the edit names, selecting a cell's text with select,
+    // and tells the form the grid changed.
+    function apply(a: looprail.grid.Edit, select = true): void {
+      const done = looprail.grid.edit(spec, { cols, rows }, a);
+      cols = done.sheet.cols;
+      rows = done.sheet.rows;
       drawRows();
-      focusCell(after + 1, focusCol, true);
+      if (done.note !== null) say(done.note);
+      const f = done.focus;
+      if (f && f.row < 0) (keyAt(f.col) || inputAt(0, 0))?.focus();
+      else if (f) focusCell(f.row, f.col, select);
       changed();
     }
 
+    function addRow(after: number, focusCol: number): void {
+      apply({ type: 'addRow', after, col: focusCol });
+    }
+
     function removeRow(r: number, focusCol: number): void {
-      rows.splice(r, 1);
-      drawRows();
-      focusCell(Math.min(r, rows.length - 1), focusCol, true);
-      changed();
+      apply({ type: 'removeRow', row: r, col: focusCol });
     }
 
     // The columns the person adds.
 
     function addColumn(): void {
-      cols.push(freeColumn(spec, ''));
-      rows.forEach((row) => row.push(''));
-      drawRows();
-      keyAt(cols.length - 1)?.focus();
-      say('Added column ' + cols.length + ': name its key.');
-      changed();
+      apply({ type: 'addColumn' });
     }
 
     function removeColumn(c: number): void {
-      const name = cols[c].name;
-      cols.splice(c, 1);
-      rows.forEach((row) => row.splice(c, 1));
-      if (!cols.length) {
-        cols.push(freeColumn(spec, ''));
-        rows = rows.map(() => ['']);
-      }
-      drawRows();
-      (keyAt(Math.min(c, cols.length - 1)) || inputAt(0, 0))?.focus();
-      say('Removed column ' + (c + 1) + (name ? ' (' + name + ').' : '.'));
-      changed();
+      apply({ type: 'removeColumn', col: c });
     }
 
     // setKind gives column c the type kind; Choice starts with the values
@@ -470,7 +465,7 @@ namespace looprail.grid {
       const done = (): void => {
         const t = ed.area.value.trim();
         if (t && ed.problem()) return;
-        rows[r][c] = t ? JSON.stringify(JSON.parse(t)) : '';
+        rows = looprail.grid.edit(spec, { cols, rows }, { type: 'cell', row: r, col: c, text: t ? JSON.stringify(JSON.parse(t)) : '' }).sheet.rows;
         closeCell();
         drawRows();
         focusCell(r, c, true);
@@ -577,7 +572,7 @@ namespace looprail.grid {
       const input = open.input;
       const [r, c] = where(input);
       input.value = value;
-      rows[r][c] = value;
+      rows = looprail.grid.edit(spec, { cols, rows }, { type: 'cell', row: r, col: c, text: value }).sheet.rows;
       closePop();
       input.focus();
       input.select();
@@ -597,7 +592,7 @@ namespace looprail.grid {
       const input = e.target;
       if (!(input instanceof HTMLInputElement)) return;
       const [r, c] = where(input);
-      rows[r][c] = input.value;
+      rows = looprail.grid.edit(spec, { cols, rows }, { type: 'cell', row: r, col: c, text: input.value }).sheet.rows;
       if (choices(cols[c]).length) openPop(input, false);
       changed();
     });
@@ -697,12 +692,7 @@ namespace looprail.grid {
         // an empty cell of an item that holds nothing else; in an empty
         // cell beside other values it does nothing, so no data is lost.
         stop();
-        if (rows.length === 1) {
-          rows[0] = blank();
-          drawRows();
-          focusCell(0, c, true);
-          changed();
-        } else removeRow(r, c);
+        removeRow(r, c);
       }
     });
 
@@ -713,19 +703,7 @@ namespace looprail.grid {
       if (!/[\t\n]/.test(t.replace(/\r?\n$/, ''))) return;
       e.preventDefault();
       const [r, c] = where(input);
-      let block = pasted(t);
-      if (spec.type !== 'object') block = block.flatMap((row) => row.map((x) => [x]));
-      block.forEach((cells, i) => {
-        const at = r + i;
-        while (rows.length <= at) rows.push(blank());
-        cells.forEach((x, j) => {
-          if (c + j < cols.length) rows[at][c + j] = x.trim();
-        });
-      });
-      drawRows();
-      focusCell(Math.min(r + block.length - 1, rows.length - 1), c, true);
-      say('Pasted ' + block.length + (block.length === 1 ? ' row.' : ' rows.'));
-      changed();
+      apply({ type: 'paste', row: r, col: c, text: t });
     });
 
     function say(words: string): void {
@@ -765,12 +743,8 @@ namespace looprail.grid {
       picker.replaceChildren(set, acts);
       ok.addEventListener('click', () => {
         const ticked = Array.from(set.querySelectorAll<HTMLInputElement>('input:checked')).map((b) => b.value);
-        rows = rows.filter((row) => !blankRow(row)).concat(ticked.map((v) => [v]));
         closePicker();
-        drawRows();
-        say(ticked.length ? 'Added ' + ticked.length + (ticked.length === 1 ? ' item.' : ' items.') : 'Added nothing.');
-        changed();
-        focusCell(rows.length - 1, 0, false);
+        apply({ type: 'pick', values: ticked }, false);
       });
       cancel.addEventListener('click', () => {
         closePicker();
