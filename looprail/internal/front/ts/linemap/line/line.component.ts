@@ -327,6 +327,32 @@ for (const [name, d] of Object.entries(definitions)) {
   });
 }
 
+// L1-L4: every file of every definition drawn with no step, which no file
+// can be since spec refuses one, still writes both termini on both maps,
+// joined by one track, with the glance, the strip and the spotlight card
+// of each terminus. walk.component.ts draws one such file on its page.
+for (const [name, d] of Object.entries(definitions)) {
+  const { layout, marks, narrow, spotlight, wide, words } = lm;
+  test(name + ': each file with no step draws both termini, joined by one track', () => {
+    for (const [key, file] of Object.entries(d.files)) {
+      const f = { ...file, steps: [], outputs: undefined };
+      const at = name + ': ' + key + ' with no step: ';
+      assert.deepEqual([...layout.of(f).order], ['inputs', 'outputs'], at + 'the line');
+      const shown = marks.shownOf(['cond', 'state', 'life', 'facts']);
+      const here = hereOf(d, d.folder ? key : d.root, []);
+      assert.deepEqual(stepsOf(wide.stops(here, f, [], wide.columns(f), wide.laneGap(f), null, shown)), ['inputs', 'outputs'], at + 'the wide stops');
+      assert.deepEqual(stepsOf(narrow.rows(here, f, [], 'inputs', shown)), ['inputs', 'outputs'], at + 'the narrow stops');
+      const w = wide.lines(f, wide.columns(f), wide.laneGap(f));
+      assert.deepEqual(all(w.tracks, /<path class="e main" data-a="([^"]*" data-b="[^"]*)"/g).map((x) => x.replace('" data-b="', '>')), ['inputs>outputs'], at + 'the track');
+      assert.deepEqual(words.glance(f), ['no steps'], at + 'the glance');
+      for (const id of ['inputs', 'outputs']) {
+        assert.ok(spotlight.strip(f, [], id).html.includes('<b class="nm">' + id + '</b>'), at + 'the strip of ' + id);
+        assert.ok(spotlight.card(here, f, [], id, true).startsWith('<div class="spot" data-spot="' + id + '"'), at + 'the card of ' + id);
+      }
+    }
+  });
+}
+
 // keyTo is where the key k takes the focus from the stop at i of a line
 // of n stops, worked out by hand: one along, held at the termini, or to a
 // terminus.

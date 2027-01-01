@@ -725,45 +725,39 @@ func rowFeatures(d *Definition) map[string]bool {
 	return out
 }
 
-// TestRowComponents loads the pages of componentRowPages alone: between
-// them they hold every feature that any page of testdata/ holds, so a
-// fixture with a feature none of them has fails here until one of them
-// has it, or it takes one of their places. TestEachRowIsDrawn loads the
-// pages of rowPages, which are among them.
+// The pages of componentRowPages, which TestRowComponents alone draws in
+// jsdom, hold between them every feature of rowFeatures that any page of
+// testdata/ holds: a fixture with a feature none of them has fails here
+// until one of them has it, or it takes one of their places. The pages of
+// rowPages, which TestEachRowIsDrawn loads in Chromium, are among them.
 func TestRowPageSelection(t *testing.T) {
 	all := pages(t)
-	chosen := map[string]bool{}
 	for _, name := range rowPages {
 		if !slices.Contains(componentRowPages, name) {
-			t.Errorf("Chromium loads %s, which jsdom does not", name)
+			t.Errorf("Chromium loads %s of rowPages, which componentRowPages leaves out", name)
 		}
-	}
-	for _, name := range componentRowPages {
-		chosen[name] = true
-	}
-	covered := map[string]bool{}
-	for _, p := range all {
-		if chosen[p.name] {
-			for f := range rowFeatures(pageDocument(t, p.page)) {
-				covered[f] = true
-			}
-		}
-	}
-	found := 0
-	for _, p := range all {
-		found += len(rowFeatures(pageDocument(t, p.page)))
-		for f := range rowFeatures(pageDocument(t, p.page)) {
-			if !covered[f] {
-				t.Errorf("%s holds %s, which no page of rowPages holds", p.name, f)
-			}
-		}
-	}
-	if found == 0 {
-		t.Fatal("no page holds a feature")
 	}
 	for _, name := range componentRowPages {
 		if !slices.ContainsFunc(all, func(p drawn) bool { return p.name == name }) {
-			t.Errorf("the row page %s is no page of testdata/", name)
+			t.Errorf("%s of componentRowPages is no page of testdata/", name)
+		}
+	}
+	features := map[string]map[string]bool{}
+	covered := map[string]bool{}
+	for _, p := range all {
+		features[p.name] = rowFeatures(pageDocument(t, p.page))
+		if slices.Contains(componentRowPages, p.name) {
+			maps.Copy(covered, features[p.name])
+		}
+	}
+	if len(covered) == 0 {
+		t.Fatal("no page of componentRowPages holds a feature")
+	}
+	for _, p := range all {
+		for f := range features[p.name] {
+			if !covered[f] {
+				t.Errorf("%s holds %s, which no page of componentRowPages holds", p.name, f)
+			}
 		}
 	}
 }

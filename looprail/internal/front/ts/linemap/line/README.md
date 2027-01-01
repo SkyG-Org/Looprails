@@ -2,9 +2,9 @@
 
 `TestLineModels` in `linemap/map_test.go` runs the two suites of this folder in one Node process, with no page and no window, on every input of `modelInputs`. [The line map's visuals](../../../linemap/VISUALS.md) say what each row draws and which test holds it. This page says who owns each row, which faults the old and the new tests reject, and what they cost.
 
-- `line.component.ts` holds the line: its order, every stop's address under each of the sixteen sets of layers, what both map shapes write for each set, and the tracks, dots, gate bars, fans and ways back worked out from the needs. It holds the strip and spotlight card of every stop and every move of `nav.ts` too.
+- `line.component.ts` holds the line: its order, every stop's address under each of the sixteen sets of layers, what both map shapes write for each set, and the tracks, dots, gate bars, fans and ways back worked out from the needs. It holds the strip and spotlight card of every stop and every move of `nav.ts` too, and each file drawn with no step.
 - `pages.component.ts` holds the trail, the key to the map, the State and Setup pages, and the full card of every stop and of the overview in both views. Each row is held in full on the first of the routes that draw alike: the same file, the files it runs and what a mask reads as.
-- The addresses of every step link, the crumbs and a folder's chooser are held on every route, so a leaf two routes reach keeps an address at each. A row no input exercises fails, and `examples` holds some rows to values written out by hand.
+- The addresses of every step link, the crumbs, a folder's chooser, and the rows whose markup depends on the route are held on every route (`everyRoute`): the strips, the trail, the child's head, and the table links and dives of "Environment and secrets". So a leaf two routes reach keeps its addresses at each. A row no input exercises fails, and `examples` holds some rows to values written out by hand.
 - `line.component.ts` names its rows in its list `owns`, and `pages.component.ts` by the keys of its tables `rows` and `cardRows`.
 
 A component suite runs with `node --test --test-isolation=none`, which passes a file that throws as it registers its tests and leaves out every test after the throw. So each suite of `ts/linemap/` registers a first test that fails unless the file ran to its end.
@@ -40,7 +40,7 @@ The assertions of the walks that ran on every input at both widths now have thes
 | The address of each place read back | `TestLineModels`, every stop under every set, and every step link of every card and page |
 | A dive into every nested chip and Back, at any depth | `TestLineModels`, the dive and Back moves; `TestLineComponents` on the walks, the clicks |
 | A leaf two routes reach, at both | `TestLineModels`, with the addresses of each (`pages.component.ts`) |
-| The first four inputs drawn with no step | `TestLineComponents`, the first file of the walks |
+| The first four inputs drawn with no step | `TestLineModels`, every file of every input with its steps taken out, on both maps; `TestLineComponents`, the first file of the walks on its page |
 
 ## Faults the old and the new tests reject
 
@@ -82,4 +82,4 @@ The web check's two `linemap` runs, first attempts, each test binary built befor
 | Shell in jsdom, `linemap/shell` | 1, 0.8 to 1.0 | 1, 0.7 to 0.8 |
 | Chromium | 25 loads, 25.9 to 38.9 s of load wall time | 25 loads, 28.0 to 28.5 s of load wall time |
 
-The models cost about 6 CPU-s more, for every route of every input and the folders, and the walks and rows in jsdom about 110 to 180 CPU-s less. Both revisions start six Node processes on two CPUs. The Chromium tests are unchanged. The host's load varied, so the start revision's samples range widely; CI has not measured either.
+The models cost about 6 CPU-s more, for every route of every input and the folders, and the walks and rows in jsdom about 110 to 180 CPU-s less. Both revisions start six Node processes on two CPUs. Holding the Setup page's table links and dives on every route, and each file with no step, came after these samples: `TestLineModels` alone then took 8.7 to 10.3 s and 11.2 to 12.7 CPU-s in two runs on the same two CPUs. The Chromium tests are unchanged. The host's load varied, so the start revision's samples range widely; CI has not measured either.

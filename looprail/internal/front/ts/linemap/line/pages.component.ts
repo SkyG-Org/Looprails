@@ -630,12 +630,33 @@ const rows: Record<string, RouteCheck> = {
       where(r) + ': the groups',
     );
     if (!rows.length) assert.equal(flat(g.querySelector('p.from')), r.f.name + ' sets no environment variable, sends no request header and reads none from the environment.', where(r));
-    for (const a of $$(g, 'a.bl[data-block]')) {
-      const to = a.getAttribute('data-to') || '';
-      const got = address.read(a.getAttribute('href') || '', r.d);
-      assert.equal(got.page, 'setup', where(r) + ': a table link');
-      assert.equal(got.block, a.getAttribute('data-block'), where(r) + ': a table link');
-      assert.deepEqual([...got.at], to ? to.split('/') : [], where(r) + ': a table link');
+    // Each table a row names links to its block, of this looprail or of
+    // the nearest looprail above the route that holds the table's file,
+    // worked out from the route and the files alone.
+    for (const grp of groups) {
+      const lis = $$(g, '.eg[data-group="' + grp + '"] li.env');
+      for (const [i, e] of rows.filter((x) => x.group === grp).entries()) {
+        const what = where(r) + ': ' + grp + ' ' + e.name;
+        const want = e.at.filter((a) => !a.step).flatMap((a) => {
+          const table = a.table || '';
+          const at = a.file ? above(r, a.file) : r.at;
+          if (!at || !blocksOf(fileAt(r.d, r.from, at)).includes(table)) return [];
+          return [{ block: table, to: at.join('/'), of: at.join('/') === r.at.join('/') ? '' : ' of ' + base(fileAt(r.d, r.from, at).path) }];
+        });
+        const got = $$(lis[i], '[data-row="where"] a.bl');
+        assert.deepEqual(
+          got.map((a) => ({ block: a.getAttribute('data-block'), to: a.getAttribute('data-to'), of: text(a).slice(text(a.querySelector('code')).length) })),
+          want.map((w) => ({ block: w.block, to: w.to, of: w.of })),
+          what + ': the table links',
+        );
+        for (const [j, a] of got.entries()) {
+          const to = address.read(a.getAttribute('href') || '', r.d);
+          assert.equal(to.page, 'setup', what + ': a table link');
+          assert.equal(to.block, want[j].block, what + ': a table link');
+          assert.equal(to.file, r.from, what + ': a table link');
+          assert.deepEqual([...to.at], want[j].to ? want[j].to.split('/') : [], what + ': a table link');
+        }
+      }
     }
     unmasked(r, g, where(r) + ', Environment and secrets');
     return rows.length > 0;
@@ -665,6 +686,35 @@ const rows: Record<string, RouteCheck> = {
     return want.length > 0;
   },
 };
+
+// keyAt is the key of the file at the end of the dive at from r's file.
+function keyAt(r: Route, at: string[]): string {
+  let k = r.from;
+  for (const name of at) k = stepOf(r.d.files[k], name)?.runs?.file ?? '';
+  return k;
+}
+
+// above is the dive, of those r's route passes through, nearest first, to
+// the file keyed file, or null when the route passes through none.
+function above(r: Route, file: string): string[] | null {
+  for (let i = r.at.length; i >= 0; i--) if (keyAt(r, r.at.slice(0, i)) === file) return r.at.slice(0, i);
+  return null;
+}
+
+// blocksOf are the blocks of f's Setup page a table link can go to.
+function blocksOf(f: FileDef): string[] {
+  return [
+    ...(f.tmpdirs?.length ? ['config.tmpdirs'] : []),
+    ...(f.config?.length ? ['config'] : []),
+    'env',
+    ...(f.inputs?.length ? ['inputs'] : []),
+    ...(f.limits?.length ? ['limits'] : []),
+    ...(f.agents?.length ? ['agents'] : []),
+    ...(f.operator ? ['operator'] : []),
+    ...(f.outputs?.length ? ['outputs'] : []),
+    ...others(f).map((t) => t.name),
+  ];
+}
 
 // stateKeys runs check on the card of each state key of r's State page.
 function stateKeys(r: Route, check: (k: NonNullable<FileDef['state']>[number], li: Element, what: string) => void): boolean {
@@ -1043,17 +1093,20 @@ const run = (id: string, what: string, check: () => boolean): void => {
 
 // alike is what the pages of r draw from but the place: its file, the
 // files its steps run and its agents are defined in, and what a masked
-// value reads as. Routes alike draw the same but for their addresses,
-// their crumbs and a folder's chooser, so the rows are held in full on
-// the first of them, and those three on every route (addresses below).
+// value reads as. Routes alike draw the same but for what depends on the
+// route, so the rows are held in full on the first of them, and on every
+// route the addresses, the crumbs and a folder's chooser (addresses
+// below) and the rows of everyRoute.
 function alike(r: Route): string {
   const near = [...new Set([...r.f.steps.map((s) => s.runs?.file), ...(r.f.agents || []).map((a) => a.defined_in)])].filter((k): k is string => !!k);
   return JSON.stringify([r.f, near.map((k) => r.d.files[k] ?? null), r.d.hidden]);
 }
 
-// everyRoute are the rows whose markup holds the route itself, which
-// cost little, held on every route.
-const everyRoute = new Set(['B3', 'B5', 'T1', 'T2', 'T3']);
+// everyRoute are the rows whose markup depends on the route itself, held
+// on every route: the strips, the trail, the child's head, and the table
+// links and the dives of "Environment and secrets", which go to the
+// looprails above the route and below it.
+const everyRoute = new Set(['B3', 'B5', 'T1', 'T2', 'T3', 'U11', 'U17']);
 
 // anchors are the links of html, each with its address and its key.
 const anchors = (html: string): { href: string; key: string | null; cls: string }[] =>
