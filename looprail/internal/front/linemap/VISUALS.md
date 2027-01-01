@@ -2,9 +2,11 @@
 
 Each row is one element the page draws: what it shows, where the looprail file says it, the field of the definition document it is drawn from, and the TypeScript module and function under `ts/linemap/` that draws it. The doc comment of each drawing function names the rows it draws.
 
-Every row id has one check in `testdata/checks/rows.ts`, which takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row.
+Every row id has one check in `testdata/checks/rows.ts`, which takes what it expects from the fixture's definition document. `TestEveryRowHasASubTest` reads the ids from the tables here and fails when one has no check, or a check no row. `TestEveryRowHasAnOwner` fails when a row is neither held by a model nor listed in `pageOnly` of `page_test.go`, the rows only a page draws. [The line map's models](../ts/linemap/line/README.md) say who owns each row, and what the tests reject and cost.
 
-- `TestRowComponents` in `page_test.go` runs every check in jsdom on the pages of every fixture and folder of `testdata/`, at 390 px and at 1440 px. It holds all but what only a browser measures: position, size, computed colour and style, scrolling and real focus. It splits the pages into batches with `browsertest.Split`, one Node process each. Each batch reports to a file what it drew, and the test checks that every page is drawn once at each width and some page dives into a looprail step.
+- `TestLineModels` in `map_test.go` holds every row a renderer writes as markup, with no page and no window (`ts/linemap/line/`, one Node process). It runs on every input of `modelInputs`: every looprail file of `.agents/looprails/` and `docs/examples/`, every fixture, and every folder of `testdata/` from each of its files, at every route a dive reaches. Each renderer is given the document and the place it draws from (`address.Here`), as the page gives them. [Its suites](../ts/linemap/line/README.md) say what each holds.
+- `TestRowComponents` in `page_test.go` runs every check of `rows.ts` in jsdom on the pages of `componentRowPages` only, at 390 px and at 1440 px. It holds the page's own bindings and all but what only a browser measures.
+  - `TestRowPageSelection` (`page_test.go`) holds those pages to every feature any page of `testdata/` has, so a fixture with a new feature fails until one of them has it. The pages are split into batches with `browsertest.Split`, one Node process each, and each batch reports what it drew: every page is drawn once at each width and some page dives into a looprail step.
 - `TestEachRowIsDrawn` runs in Chromium, on the four pages of `rowPages` only, at both widths, the rows of the set `measured` of `rows.ts`, those whose checks measure. It holds only those measures there, not the text and markup jsdom held, with a sub-test per row id.
 
 The checks under `testdata/checks/` are strict TypeScript on the shared testkit (`ts/testkit/`), compiled by their `tsconfig.json` when a test loads them; `TestTheChecksTypeCheck` compiles each, and `TestPageScriptsLint` in `render` lints them.
@@ -12,17 +14,13 @@ The checks under `testdata/checks/` are strict TypeScript on the shared testkit 
 Beside the rows, `map_test.go` holds these tests.
 
 - `TestEveryLooprailFileDraws` renders the page of every looprail file of `.agents/looprails/` and `docs/examples/` and of every fixture, and finds a looprail in its definition document. It loads no page.
-- `TestLineComponents` checks how each of them draws, in jsdom at both widths (`ts/linemap/walk.component.ts`). It finds no script error, both termini and one stop per step in the order of the line's stages, with no stop picked and with one. After the walk it finds the same in every looprail step dived into, at any depth, and back out. It draws each of the first four looprails with no step too, which no file can be: both termini, joined by one track.
-  - It splits the looprails into batches with `browsertest.Split`, one Node process each. Every batch works out over all of them which route draws all sixteen sets of layers, so a file that batches share is drawn in full once.
-- `TestLineModels` runs `ts/linemap/line/line.component.ts` on each of them, with no page and no window. It covers:
-  - every file at every dive route, and the line's order;
-  - the address of every stop under each of the sixteen sets of layers;
-  - for each set, the stops, badges, zones, chips and ledger rows of the wide and the narrow map;
-  - the strip and the spotlight card of every stop.
+- `TestLineComponents` walks, in jsdom at both widths, the files of the table of walks below (`ts/linemap/walk.component.ts`): what the page's bindings do and no model holds.
+  - It finds no script error, both termini and one stop per step in the order of the line's stages, with no stop picked and with one. It draws the first file with no step too, which no file can be: both termini, joined by one track.
+  - It clicks every Show chip through all sixteen sets of layers on each distinct file, with the marks of each set on the page after each redraw. It presses the keys on a stop at every nested route, and dives with each nested chip and comes back with Back, at any depth. `keys.ts` runs the strip, card and step-link actions with their modifiers, as in Chromium.
 - `TestEveryLooprailStepRunsAFileOfTheDocument` holds every looprail step of them to a file of the document, so the chip's "file not found" form is never drawn for a file `spec` accepted.
-- `TestTheKeyboardWalksTheLine` loads the files of the table of walks below in Chromium, at both widths, and runs `testdata/checks/any.ts` and `keys.ts` for what jsdom cannot measure. That is the size of the window, the stops' reading order on the page and their natural Tab order, real focus, a focused stop that `:focus-visible` leaves undimmed, the scroll after a dive and that nothing is wider than the window. 
+- `TestTheKeyboardWalksTheLine` loads the files of the table of walks below in Chromium, at both widths, and runs `testdata/checks/any.ts` and `keys.ts` for what jsdom cannot measure. That is the size of the window, the stops' reading order on the page and their natural Tab order, real focus, a focused stop that `:focus-visible` leaves undimmed, the scroll after a dive and that nothing is wider than the window.
   - It walks the line with the keyboard, moves the spotlight and ends it in every way it moves and ends, and dives with Enter on a nested chip and comes back with Enter on Back.
-  - `TestLineComponents` runs the same walk, `keys.ts`, on every input.
+  - `TestLineComponents` runs the same walk, `keys.ts`, on the same files in jsdom.
 - `TestTheWalkHoldsStillUnderReducedMotion` takes the walks of the table that say both under reduced motion, and holds the page still, with a stop picked and dived in too.
 - `TestEveryKindHasAStepInTheKindsFixture` holds `testdata/kinds/kinds.toml` to a step of every kind of `spec.Kinds`.
 
@@ -283,7 +281,7 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 `TestWalkSelection` holds this table to at most four files, each of which has the feature of its row, and covering between them split and join, fan, return path, nested, long or overflowing names and layered state, with nested and return path under reduced motion too. `TestTheKeyboardWalksTheLine` loads each file once at each width, eight loads; `TestTheWalkHoldsStillUnderReducedMotion` the files of the rows that say both.
 
-`TestLineComponents` runs the same arrow, strip, card and step-link actions as `keys.ts` for every input at both widths. It keeps the DOM matrix: all 16 layer combinations per distinct file at each width, with their clicks, keys and dives into nested addresses. `TestLineModels` holds the address round trip and the marks of each set, with no page.
+`TestLineComponents` walks the same files in jsdom at both widths, with the same arrow, strip, card and step-link actions as `keys.ts`, all 16 layer combinations per distinct file, and every dive into a nested address. `TestLineModels` holds the address round trip, the moves and the marks of each set on every input, with no page.
 
 | Feature | File | Motion |
 | --- | --- | --- |
@@ -296,4 +294,6 @@ Everything the file says about the stop in the spotlight (`card.ts: draw()`), in
 
 ## Visual row pages
 
-`TestEachRowIsDrawn` loads in Chromium only the pages of `rowPages` in `page_test.go`: `layers/layers.toml`, `lines/lines.toml`, `env/env.toml` and the folder `nested/`. Between them they draw every layer, every kind of track, state keys, lifetimes, a Setup page with every group of variables, a dive two levels deep and a picker of several files. `TestRowComponents` runs every check on every fixture and folder in jsdom, so a row's text, markup, addresses and focus are held on all of them, and its geometry on those four, in Chromium alone.
+`TestEachRowIsDrawn` loads in Chromium only the pages of `rowPages` in `page_test.go`: `layers/layers.toml`, `lines/lines.toml`, `env/env.toml` and the folder `nested/`. Between them they draw every layer, every kind of track, state keys, lifetimes, a Setup page with every group of variables, a dive two levels deep and a picker of several files.
+
+`TestRowComponents` runs every check in jsdom on those and on `shape/a.toml`, `kinds/kinds.toml` and `shell/long.toml` (`componentRowPages`). They add `[config]`, `one_of`, a stacked ring, a stop of every kind and a long name. `TestRowPageSelection` holds the seven to every feature of `rowFeatures` that any page of `testdata/` has.

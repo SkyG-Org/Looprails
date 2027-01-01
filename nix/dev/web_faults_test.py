@@ -580,5 +580,88 @@ class HistoryTest(unittest.TestCase):
             faults.history([d / "base.json"])
 
 
+class KindsTest(unittest.TestCase):
+    FAULT = {
+        "id": "f",
+        "group": "simple",
+        "tests": ["simple/model.test.ts"],
+        "fails": [],
+        "new": [{"package": "./p/", "run": "^TestA$"}],
+        "old": [{"package": "./p/", "run": "^TestA$"}, {"package": "./p/", "run": "^TestB$"}],
+    }
+
+    def kinds_of(self, env: str | None) -> list[tuple[str, str]]:
+        with mock.patch.dict("os.environ", {} if env is None else {"LOOPRAIL_FAULT_KINDS": env}):
+            return [(c["kind"], c["test"]) for c in faults.checks(self.FAULT)]
+
+    def test_a_run_runs_the_kinds_asked_for(self) -> None:
+        every = [
+            ("node", "simple/model.test.ts"),
+            ("new", "^TestA$"),
+            ("old", "^TestA$"),
+            ("old", "^TestB$"),
+        ]
+        self.assertEqual(self.kinds_of(None), every)
+        self.assertEqual(self.kinds_of(""), every)
+        self.assertEqual(self.kinds_of("old"), [("old", "^TestA$"), ("old", "^TestB$")])
+        self.assertEqual(self.kinds_of("node, new"), every[:2])
+        with self.assertRaises(SystemExit):
+            self.kinds_of("older")
+
+    def test_a_site_fault_runs_its_go_tests_alone_on_its_file_under_the_root(self) -> None:
+        site = {
+            **self.FAULT,
+            "site": True,
+            "file": "site/ts/release.ts",
+            "tests": ["release.test.ts"],
+        }
+        self.assertEqual([c["kind"] for c in faults.checks(site)], ["new", "old", "old"])
+        self.assertEqual(faults.source(site), faults.ROOT / "site" / "ts" / "release.ts")
+        self.assertEqual(faults.page_of(site), "./sitegen/build/")
+        head = {**site, "file": "looprail/internal/front/ts/expert/theme/theme-head.ts"}
+        self.assertEqual(faults.page_of(head), "./internal/front/render/")
+        for file in ("site/templates/layout.html", "looprail/internal/front/model/requests.go"):
+            self.assertIsNone(faults.page_of({**site, "file": file}), file)
+        self.assertEqual(
+            faults.source({**self.FAULT, "file": "ts/simple/model.ts"}),
+            faults.FRONT / "ts" / "simple" / "model.ts",
+        )
+
+    def test_the_tables_merge_the_runs_and_mark_a_test_of_both_kinds(self) -> None:
+        def result(*tests: tuple[str, str, str]) -> dict[str, Any]:
+            return {
+                "tree": {"revision": "0" * 40, "dirty": True, "time": "t", "loadavg": "1"},
+                "control": {},
+                "faults": [
+                    {
+                        "id": "f",
+                        "group": "simple",
+                        "says": "A fault",
+                        "tests": [{"kind": k, "test": n, "outcome": o} for k, n, o in tests],
+                    }
+                ],
+            }
+
+        with tempfile.TemporaryDirectory() as d:
+            file = Path(d) / "faults.json"
+            file.write_text(json.dumps([{"id": "f"}]))
+            with mock.patch.object(faults, "FAULTS", file):
+                out = faults.tables(
+                    [
+                        result(
+                            ("node", "simple/model.test.ts", "caught"),
+                            ("new", "^TestA$", "survived"),
+                        ),
+                        result(
+                            ("old", "^TestA$", "caught"),
+                            ("old", "^TestB$", "survived"),
+                            ("new", "^TestA$", "caught"),
+                        ),
+                    ]
+                )
+        self.assertIn("| Fault | model.test | TestA (new) | TestA (old) | TestB |", out)
+        self.assertIn("| A fault | ✓ | ✓ | ✓ | ✗ |", out)
+
+
 if __name__ == "__main__":
     unittest.main()

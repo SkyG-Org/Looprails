@@ -2,10 +2,10 @@
 // stops with the spotlight card, nested chips and zones (L1, L13, P1, C1,
 // C2), the tracks with their dots, fans, gate bars, skip tracks and ways
 // back (L4-L12, C4) through where the rows put the discs, and the rails of
-// lives and their key (F1-F5). The page's theme, its definition block
-// and the app's addresses are stood in for by stubs: every kind has a
-// fill, the block holds the one child file a nested chip counts, and a
-// step link's address is its key.
+// lives and their key (F1-F5). The page's theme is stood in for by a
+// stub: every kind has a fill. The rows are given the document, which
+// holds the one child file a nested chip counts, and the place their
+// links are written from.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { globalsOf, load } from '../load.ts';
@@ -39,10 +39,10 @@ const all = (html: string, re: RegExp): string[] => [...html.matchAll(re)].map((
 const child = file([step('one'), step('two')], { path: 'b.toml', name: 'B' });
 const def: Definition = { version: '1', root: 'a.toml', files: { 'b.toml': child }, hidden: '‹hidden›' };
 Object.assign(globalsOf(lr), {
-  document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: JSON.stringify(def) } : null) },
+  document: { documentElement: {} },
   getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
 });
-Object.assign(lr.linemap, { app: { addressOf: (k: string) => '#sel=' + k } });
+const here = { d: def, place: lr.linemap.address.start(def) };
 
 // discs is where the rows of f would put each disc and each lane a track
 // passes through: across the gutter at its lane, 100 px a stage down.
@@ -75,7 +75,7 @@ test('the gutter is 92 px, 30 px wider per lane beyond two, up to 136, its lanes
 });
 
 test('L1, L10: one row per stop in line order, its disc at its lane, a fan as a capsule', () => {
-  const h = narrow.rows(f, ['up'], null, off);
+  const h = narrow.rows(here, f, ['up'], null, off);
   assert.deepEqual(all(h, /data-step="([^"]*)"/g), ['inputs', 'a', 'b', 'c', 'd', 'e', 'outputs']);
   assert.deepEqual(all(h, /<div class="vw([^"]*)">/g), ['', '', '', '', '', ' fanrow', '']);
   assert.deepEqual(all(h, /<span class="si" style="([^"]*)">/g), [
@@ -92,7 +92,7 @@ test('L1, L10: one row per stop in line order, its disc at its lane, a fan as a 
 });
 
 test('P1: the stop picked is pressed, its spotlight card right after it in its row', () => {
-  const h = narrow.rows(f, [], 'b', off);
+  const h = narrow.rows(here, f, [], 'b', off);
   assert.match(h, /<div class="vw spotted"><button class="st stop vrow k-shell cond" type="button" data-key="b" data-step="b" aria-pressed="true">[^]*?<\/button><div class="spot" data-spot="b" role="group" aria-label="b, in the spotlight">/);
   assert.equal(all(h, /class="spot"/g).length, 1);
   assert.ok(!h.includes('sp-h'), 'the narrow card has no head row');
@@ -100,11 +100,11 @@ test('P1: the stop picked is pressed, its spotlight card right after it in its r
 
 test('L13: a looprail step has its nested chip under its row', () => {
   const g = file([step('n', { kind: 'looprail', runs: { file: 'b.toml', path: 'flows/b.toml' }, for_each: { text: '{{ inputs.items }}' } })]);
-  assert.match(narrow.rows(g, [], null, off), /<div class="vw"><button class="st stop vrow k-looprail each nst"[^]*?<\/button><div class="vnest"><button class="nest" type="button" data-nest="n"[^]*<span>2 steps · for each item<\/span>/);
+  assert.match(narrow.rows(here, g, [], null, off), /<div class="vw"><button class="st stop vrow k-looprail each nst"[^]*?<\/button><div class="vnest"><button class="nest" type="button" data-nest="n"[^]*<span>2 steps · for each item<\/span>/);
 });
 
 test('C1, C2: with Conditions on, each stage that runs steps at once is a zone with its captions', () => {
-  const h = narrow.rows(f, [], null, cond);
+  const h = narrow.rows(here, f, [], null, cond);
   assert.deepEqual(all(h, /<div class="vzone" data-g="(\d)" title="([^"]*)"><p class="cap">([^<]*)<\/p>/g), ['2 when {{ inputs.go }} · 2 at once · all 2 join · or all skipped when go · 2 at once', '4 for each item · up to 4 at once · all join for each item · up to 4 at once']);
   assert.deepEqual(all(h, /<p class="cap">([^<]*)<\/p><\/div>/g), ['all 2 join · or all skipped', 'all join']);
 });

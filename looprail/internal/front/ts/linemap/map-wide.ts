@@ -4,6 +4,7 @@
 // sits around each stage that runs steps at once, and each way back is
 // labelled; with State or Lifetimes on, the ledger runs under the line.
 namespace looprail.linemap.wide {
+  type Here = looprail.linemap.address.Here;
   type FileDef = looprail.linemap.data.FileDef;
   type Node = looprail.linemap.layout.Node;
   type StepDef = looprail.linemap.data.StepDef;
@@ -120,8 +121,9 @@ namespace looprail.linemap.wide {
 
   // L1, L9-L11, L13: stops are the stops of f, the looprail at the end of
   // at, each in its box at its stage and lane, gap px apart, a looprail
-  // step's with its nested chip; the stop picked is pressed.
-  export function stops(f: FileDef, at: string[], C: Columns, gap: number, picked: string | null, shown: Shown): string {
+  // step's with its nested chip, of the document of here; the stop picked is
+  // pressed.
+  export function stops(here: Here, f: FileDef, at: string[], C: Columns, gap: number, picked: string | null, shown: Shown): string {
     const G = geo;
     const L = layout.of(f);
     const half = G.disc / 2;
@@ -137,7 +139,7 @@ namespace looprail.linemap.wide {
       const look = { narrow: false, fan, disc: fan ? 'height:' + fh + 'px' : '', picked: picked === marks.key(at, id), shown };
       const nest = marks.nests(s);
       const wide = nest ? ' nestw' : fan ? ' fanw' : '';
-      h += '<div class="sw' + (up ? ' up' : '') + wide + '" style="left:' + marks.f1(C.x[L.nodes.get(id)!.stage]) + 'px;' + pos + '">' + marks.stop(f, at, id, look) + (nest ? marks.nestChip(at, s!) : '') + '</div>';
+      h += '<div class="sw' + (up ? ' up' : '') + wide + '" style="left:' + marks.f1(C.x[L.nodes.get(id)!.stage]) + 'px;' + pos + '">' + marks.stop(f, at, id, look) + (nest ? marks.nestChip(here.d, at, s!) : '') + '</div>';
     }
     return h;
   }
@@ -200,8 +202,8 @@ namespace looprail.linemap.wide {
 
   // draw draws f, the looprail at the end of at, into map, scaled by zoom,
   // with the layers shown, and the spotlight card of the stop picked, if
-  // any, under the line, and the ledger under that.
-  export function draw(map: HTMLElement, f: FileDef, at: string[], zoom: number, picked: string | null, shown: Shown): void {
+  // any, under the line, its links those of here, and the ledger under that.
+  export function draw(map: HTMLElement, here: Here, f: FileDef, at: string[], zoom: number, picked: string | null, shown: Shown): void {
     const G = geo;
     const L = layout.of(f);
     const C = columns(f, room(f, shown));
@@ -214,7 +216,7 @@ namespace looprail.linemap.wide {
 
     // The stops first, so their words can be measured, and the zones'
     // captions, whose width the zone sets, so the text wraps inside it.
-    let h = stops(f, at, C, gap, picked, shown);
+    let h = stops(here, f, at, C, gap, picked, shown);
     const span = new Map<number, [number, number]>();
     for (const grp of groups) {
       const g = grp.stage;
@@ -330,7 +332,7 @@ namespace looprail.linemap.wide {
     let lead = '';
     if (spot) {
       const sw = [...lay.querySelectorAll<HTMLElement>(':scope > .sw')].find((el) => el.querySelector<HTMLElement>('.st')!.dataset.step === spot)!;
-      const placed = looprail.linemap.spotlight.place(lay, f, at, spot, X(spot), sw.offsetTop + sw.offsetHeight, maxB, C.W);
+      const placed = looprail.linemap.spotlight.place(lay, here, f, at, spot, X(spot), sw.offsetTop + sw.offsetHeight, maxB, C.W);
       lead = placed.lead;
       maxB = placed.bottom;
     }

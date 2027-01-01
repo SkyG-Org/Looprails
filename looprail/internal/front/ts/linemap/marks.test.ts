@@ -1,8 +1,9 @@
 // Tests of marks.ts: the markup of a stop and its words, the nested chip,
 // the state chips and the ledger's state marks, the way back's label and
-// the step links. The page's theme and definition block are stood in for by
-// two stubs: getComputedStyle knows the fills of shell and agent only, and
-// the block holds the one child file a nested chip counts.
+// the step links. The page's theme is stood in for by a stub:
+// getComputedStyle knows the fills of shell and agent only. The document
+// holds the one child file a nested chip counts, and is given to what
+// draws from it, as the page is to a link.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { globalsOf, load } from '../load.ts';
@@ -35,10 +36,10 @@ const text = (html: string): string => html.replace(/<[^>]+>/g, '').replace(/&qu
 const child = file('b.toml', [step('one'), step('two')]);
 const def: Definition = { version: '1', root: 'a.toml', files: { 'b.toml': child }, hidden: '‹hidden›' };
 Object.assign(globalsOf(lr), {
-  document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: JSON.stringify(def) } : null) },
+  document: { documentElement: {} },
   getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--f-shell' || name === '--f-agent' ? '#123456' : '') }),
 });
-Object.assign(lr.linemap, { app: { addressOf: (k: string) => '#map&sel=' + k } });
+const here = { d: def, place: lr.linemap.address.start(def) };
 
 const off = marks.shownOf([]);
 const look = (extra?: Partial<looprail.linemap.marks.StopLook>): looprail.linemap.marks.StopLook => ({ narrow: false, fan: 0, disc: '', picked: false, shown: off, ...extra });
@@ -106,10 +107,10 @@ test('C5: the way back in words, on the wide map and the narrow one', () => {
 });
 
 test('L13: the nested chip names the file it runs, its steps, a for_each, and dives in', () => {
-  const chip = marks.nestChip(['up'], f.steps[2]);
+  const chip = marks.nestChip(def, ['up'], f.steps[2]);
   assert.match(chip, /^<button class="nest" type="button" data-nest="up\/nest" title="Dive in: b\.toml, flows\/b\.toml" aria-label="Dive in: b\.toml, b\.toml, 2 steps"><svg class="ic"[^>]*><use href="#icon-looprail"\/><\/svg>/);
   assert.equal(text(chip), 'b.toml2 steps · for each item' + 'Dive in');
-  const lost = marks.nestChip([], step('gone', { kind: 'looprail', runs: { file: 'gone.toml', path: 'gone.toml' } }));
+  const lost = marks.nestChip(def, [], step('gone', { kind: 'looprail', runs: { file: 'gone.toml', path: 'gone.toml' } }));
   assert.match(lost, /^<span class="nest static" title="gone\.toml">/);
   assert.equal(text(lost), 'gone.tomlfile not found');
 });
@@ -151,8 +152,8 @@ test('S2-S6: a state mark is the glyph of how the stop touches the key', () => {
 });
 
 test('a step link puts its stop in the spotlight; a name that is no stop stays code', () => {
-  assert.equal(marks.stepLink(['up'], 'build', 'build', 'go'), '<a class="sl" href="#map&amp;sel=up/build" data-key="up/build" data-role="go"><code>build</code></a>');
-  assert.equal(marks.stepLinks(f, [], ['build', 'ghost']), '<a class="sl" href="#map&amp;sel=build" data-key="build"><code>build</code></a>, <code>ghost</code>');
+  assert.equal(marks.stepLink(here, ['up'], 'build', 'build', 'go'), '<a class="sl" href="#map&amp;sel=up/build" data-key="up/build" data-role="go"><code>build</code></a>');
+  assert.equal(marks.stepLinks(here, f, [], ['build', 'ghost']), '<a class="sl" href="#map&amp;sel=build" data-key="build"><code>build</code></a>, <code>ghost</code>');
 });
 
 test('a bend of the track is rounded, and a repeated point dropped', () => {

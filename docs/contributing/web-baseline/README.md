@@ -1,6 +1,6 @@
 # The web check's baseline
 
-This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It changes no check: the [results](report.md) and the [ledger](ledger.md) describe the check as it is.
+This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It changes no check. The [results](report.md) describe the check at the revision they name, wave 1's baseline, and the [ledger](ledger.md) at its samples', with what changed since. [The line map's models](../../../looprail/internal/front/ts/linemap/line/README.md) give #1995's line-map costs against that baseline.
 
 | File | Holds |
 | --- | --- |
@@ -10,6 +10,10 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | [state-transitions.md](state-transitions.md) | Wave 2's slice of #1988: the map's, the run controls' and the history's transitions moved out of the page, which tests catch which faults, the large-history timings, two two-CPU pairs against the base, and what the slice saves, measured apart from estimated |
 | [decision.md](decision.md) | Wave 2's go/no-go against #1978's target: the check's two-CPU budget by step and by kind of process, what each part could save at most, and the decision |
 | [build-once.md](build-once.md) | Task 3A of #1981: what is built once, what makes a product stale, the artifact interface, the unit tests' two batches, and four rounds of alternating two-CPU samples against the base |
+| [simple-decisions.md](simple-decisions.md) | Task 4E of #1999: the Simple page's and the chips' decisions moved out of the page, the page boots saved, the site's typed tests and shared builds, the CLI's boots kept, which tests catch which faults, two-CPU pairs, and wave 5's browser inventory |
+| `data/simple-decisions/faults-new.json`, `faults-old.json` | What `web_faults.py run` wrote for [simple-decisions.md](simple-decisions.md)'s fault table: the new tests on this change's test files, and the old ones on the base's, with the replay groups on |
+| `data/simple-decisions/site-faults-new.json`, `site-faults-old.json` | The same for the site's and the CLI's faults, the old run with the base's `sitetest/testdata/node/` in place |
+| `data/simple-decisions/samples.json` | [simple-decisions.md](simple-decisions.md)'s two-CPU samples, base and change, the warm-ups marked, each with its load, wall, CPU, memory, browser counts and distinct processes, and the first draft's under `draft` |
 | `data/state-transitions/<id>.json` | Those two pairs' four samples, base and branch, each with its `tree`. They record no load |
 | `data/state-transitions/faults.json` | What `nix/dev/web_faults.py run` wrote for the fault tables: its tree, with the Git tree ids of `looprail/` and `nix/dev/` it ran, and its load, the control, and for each fault and test the outcome, why, the exit, the time, the line its catch matched and each failing test's first lines |
 | `data/state-transitions/faults-order.json` | What `web_faults.py order` wrote: three history faults run in order, each alone and in reverse, and whether every outcome was the same |
@@ -36,7 +40,8 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 - `TestProbeCost`, in the same package, measures the probe's calls one kind at a time. `TestEachRowIsDrawnInOneTab`, in `internal/front/linemap`, loads every page of `TestEachRowIsDrawn` in one tab, history kept. Each runs only when its variable is set, so no check runs it.
 - `TestBrowserFloor`, in the same package, measures the pinned Chromium alone, on real line map pages. It runs only when `LOOPRAIL_BROWSER_FLOOR` names its output file, so no check runs it.
 - `nix/dev/web_ledger.py` writes `ledger.tsv` from the samples, the probe's samples, the one-tab run and the test sources.
-- `nix/dev/web_faults.py` runs each fault of `render/testdata/faults.json` alone against the tests it names, and sums the history check's CPU from a sample's trace, for [state-transitions.md](state-transitions.md). It also splits the check's two-CPU CPU by step, `budget`, and by every process's kind, `split`. Its doc comment lists its commands, and `web_faults_test.py`, which `tooling` runs, holds its outcomes, its putting back of each fault, its budget and its split.
+- `nix/dev/web_faults.py` runs each fault of `render/testdata/faults.json` and `sitegen/sitetest/testdata/faults.json` alone against the tests it names. A site fault changes its file under the repository's root; a fault of a template or a Go source runs its Go tests alone. `LOOPRAIL_FAULT_KINDS`, of `node`, `new` and `old`, narrows the kinds of test a run runs.
+  - It also sums the history check's CPU from a sample's trace, for [state-transitions.md](state-transitions.md). It also splits the check's two-CPU CPU by step, `budget`, and by every process's kind, `split`. Its doc comment lists its commands, and `web_faults_test.py`, which `tooling` runs, holds its outcomes, its putting back of each fault, its budget and its split.
 
 ## Profiles
 

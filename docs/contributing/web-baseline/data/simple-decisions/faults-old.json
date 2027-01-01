@@ -1,0 +1,557 @@
+{
+ "tree": {
+  "revision": "2db0bae2c07644170b0dcc1f219f8866c9f8e536",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/common/live-chips.test.ts",
+   "looprail/internal/front/ts/common/live-chips.ts",
+   "looprail/internal/front/ts/simple/page.component.ts",
+   "looprail/internal/front/web/simple/page_test.go",
+   "looprail/sitegen/sitetest/site_test.go",
+   "looprail/sitegen/sitetest/sitetest.go",
+   "looprail/sitegen/sitetest/testdata/node/release.test.ts",
+   "nix/dev/web_faults.py",
+   "nix/dev/web_faults_test.py",
+   "site/ts/guide/guide.ts",
+   "docs/contributing/web-baseline/data/simple-decisions/faults-new.json",
+   "docs/contributing/web-baseline/data/simple-decisions/faults-old.json",
+   "looprail/sitegen/sitetest/testdata/node/scripts.ts",
+   "looprail/sitegen/sitetest/testdata/node/search.test.ts"
+  ],
+  "trees": {
+   "looprail": "5516ea35e793a1632ef7478449dbc3f3c87182a7",
+   "nix/dev": "c036b52af855e27994a7db19a073d97fee63d2da"
+  },
+  "time": "2027-01-01T03:26:13-0500",
+  "loadavg": "5.29 7.07 12.73 4/2527 3760670",
+  "node": "v24.22.3",
+  "end": "2027-01-01T03:26:55-0500"
+ },
+ "order": [
+  "simple-flash-hold",
+  "simple-first-same",
+  "simple-hush-redraw",
+  "simple-hush-redrawing",
+  "simple-release-never",
+  "simple-release-flash",
+  "simple-follow-latest",
+  "simple-pin-place",
+  "simple-pin-focus",
+  "simple-title-error",
+  "chips-copy-rel",
+  "chips-flash-never"
+ ],
+ "control": {
+  "go test -json -count=1 -timeout=570s -run ^TestSimpleComponents$ ./internal/front/web/simple/": {
+   "kind": "old",
+   "test": "^TestSimpleComponents$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$ ./internal/front/web/simple/": {
+   "kind": "old",
+   "test": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestSimpleComponents$/^TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing$ ./internal/front/web/simple/": {
+   "kind": "old",
+   "test": "^TestSimpleComponents$/^TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestPressingAStopInThePage$ ./internal/front/web/simple/": {
+   "kind": "old",
+   "test": "^TestPressingAStopInThePage$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveHeader$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveHeader$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.3,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "simple-flash-hold",
+   "group": "simple",
+   "says": "A header is drawn anew while a chip flashes \"copied\" (premature replacement)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback (; TestSimpleComponents: AssertionError [ERR_ASSERTION]: Expected \"actual\" to be reference-equal to \"expected\"",
+     "exit": 1,
+     "s": 2.1,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback (91.586915ms)",
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: Expected \"actual\" to be reference-equal to \"expected\":"
+      ],
+      "failures": [
+       "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: page_test.go:339: file://<tmp>/TestSimpleComponentsTestTheHeaderKeepsItsChipsAsItIsDrawnAnew1014629804/001/page.html: the header was drawn while the chip flashed"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: the header was drawn while the chip flashed",
+     "exit": 1,
+     "s": 2.0,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: page_test.go:339: file://<tmp>/TestSimpleComponentsTestTheHeaderKeepsItsChipsAsItIsDrawnAnew505905050/001/page.html: the header was drawn while the chip flashed"
+      ],
+      "failures": [
+       "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: page_test.go:339: file://<tmp>/TestSimpleComponentsTestTheHeaderKeepsItsChipsAsItIsDrawnAnew505905050/001/page.html: the header was drawn while the chip flashed"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-first-same",
+   "group": "simple",
+   "says": "A first change that draws a part as the server drew it draws it anew (identical snapshot)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: ✖ identical update preserves every part, a change replaces only now (; TestSimpleComponents: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal",
+     "exit": 1,
+     "s": 2.2,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: ✖ identical update preserves every part, a change replaces only now (85.018884ms)",
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "TestSimpleComponents/TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing: page_test.go:333: file://<tmp>/TestSimpleComponentsTestAFirstUpdateThatDrawsThePageTheSameSwap1355031636/001/page.html: the first change swapped head, ident, now, op, runclock, slots, stack, state, time, views"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$/^TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents/TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing: the first change swapped",
+     "exit": 1,
+     "s": 2.1,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents/TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing: page_test.go:333: file://<tmp>/TestSimpleComponentsTestAFirstUpdateThatDrawsThePageTheSameSwap3143403975/001/page.html: the first change swapped head, ident, now, op, runclock, slots, stack, state, time, views"
+      ],
+      "failures": [
+       "TestSimpleComponents/TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing: page_test.go:333: file://<tmp>/TestSimpleComponentsTestAFirstUpdateThatDrawsThePageTheSameSwap3143403975/001/page.html: the first change swapped head, ident, now, op, runclock, slots, stack, state, time, views"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-hush-redraw",
+   "group": "simple",
+   "says": "The estimate's hush ends as the time part is drawn anew (lost hush)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: ✖ the estimate opens, hushes and forgets its tip through redraws (; TestSimpleComponents: AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew",
+     "exit": 1,
+     "s": 2.1,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: ✖ the estimate opens, hushes and forgets its tip through redraws (69.584576ms)",
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew"
+      ],
+      "failures": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew",
+       "TestSimpleComponents: ✔ the running page follows its view stream and swaps in a partial update and its title (79.844956ms)",
+       "TestSimpleComponents: ✔ identical update preserves every part, a change replaces only now (68.493713ms)",
+       "TestSimpleComponents: ✔ copy, announce and defer header replacement through feedback (94.36358ms)",
+       "TestSimpleComponents: ✖ the estimate opens, hushes and forgets its tip through redraws (69.584576ms)"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-hush-redrawing",
+   "group": "simple",
+   "says": "The focus a redraw takes ends the estimate's hush",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-release-never",
+   "group": "simple",
+   "says": "A header held while a chip flashed is never drawn (wrong title)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback (; TestSimpleComponents: 'Second' !== 'Third'",
+     "exit": 1,
+     "s": 2.1,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback (95.603913ms)",
+       "TestSimpleComponents: 'Second' !== 'Third'"
+      ],
+      "failures": [
+       "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: page_test.go:339: file://<tmp>/TestSimpleComponentsTestTheHeaderKeepsItsChipsAsItIsDrawnAnew4077126116/001/page.html: the header was not drawn once the flash ended"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: the header was not drawn once the flash ended",
+     "exit": 1,
+     "s": 2.0,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: page_test.go:339: file://<tmp>/TestSimpleComponentsTestTheHeaderKeepsItsChipsAsItIsDrawnAnew456695648/001/page.html: the header was not drawn once the flash ended"
+      ],
+      "failures": [
+       "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew: page_test.go:339: file://<tmp>/TestSimpleComponentsTestTheHeaderKeepsItsChipsAsItIsDrawnAnew456695648/001/page.html: the header was not drawn once the flash ended"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-release-flash",
+   "group": "simple",
+   "says": "A held header is drawn while a chip still flashes",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-follow-latest",
+   "group": "simple",
+   "says": "Follow live on draws the first change it held, not the latest (rapid updates)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-pin-place",
+   "group": "simple",
+   "says": "A Steps panel drawn for another pin keeps the last one's scroll",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestPressingAStopInThePage$",
+     "outcome": "caught",
+     "why": "it failed on TestPressingAStopInThePage: the panel of another stop opens scrolled to",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestPressingAStopInThePage: steps_test.go:515: file://<tmp>/TestPressingAStopInThePage4096696234/001/page.html: the panel of another stop opens scrolled to 30"
+      ],
+      "failures": [
+       "TestPressingAStopInThePage: steps_test.go:515: file://<tmp>/TestPressingAStopInThePage4096696234/001/page.html: the panel of another stop opens scrolled to 30"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-pin-focus",
+   "group": "simple",
+   "says": "Close sends the focus to a panel, not back to the stop",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestPressingAStopInThePage$",
+     "outcome": "caught",
+     "why": "it failed on TestPressingAStopInThePage: the focus did not go back to the stop",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestPressingAStopInThePage: steps_test.go:515: file://<tmp>/TestPressingAStopInThePage1003049419/001/page.html: the focus did not go back to the stop"
+      ],
+      "failures": [
+       "TestPressingAStopInThePage: steps_test.go:515: file://<tmp>/TestPressingAStopInThePage1003049419/001/page.html: the focus did not go back to the stop"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-title-error",
+   "group": "simple",
+   "says": "The title's field hides why the run refused the title",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "chips-copy-rel",
+   "group": "simple",
+   "says": "A path chip copies the relative path its tip shows (copied wrong path)",
+   "file": "ts/common/live-chips.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestLiveHeader$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveHeader: the run chip copied ",
+     "exit": 1,
+     "s": 1.0,
+     "evidence": {
+      "matched": [
+       "TestLiveHeader/1400,1000: page_test.go:289: file://<tmp>/TestLiveHeader2488959136/001/live.html: the run chip copied .tmp/agents/looprail/runs/planned-next-74d1034453af"
+      ],
+      "failures": [
+       "TestLiveHeader/1400,1000: page_test.go:289: file://<tmp>/TestLiveHeader2488959136/001/live.html: the run chip copied .tmp/agents/looprail/runs/planned-next-74d1034453af",
+       "TestLiveHeader/390,844: page_test.go:289: file://<tmp>/TestLiveHeader2488959136/001/live.html: the run chip copied .tmp/agents/looprail/runs/planned-next-74d1034453af",
+       "TestLiveHeader/900,900: page_test.go:289: file://<tmp>/TestLiveHeader2488959136/001/live.html: the run chip copied .tmp/agents/looprail/runs/planned-next-74d1034453af"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-chips.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "chips-flash-never",
+   "group": "simple",
+   "says": "A chip's \"copied\" never ends (feedback expiry)",
+   "file": "ts/common/live-chips.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "old",
+     "test": "^TestLiveHeader$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveHeader: timed out waiting for the run chip to read run again",
+     "exit": 1,
+     "s": 1.1,
+     "evidence": {
+      "matched": [
+       "TestLiveHeader/1400,1000: page_test.go:289: file://<tmp>/TestLiveHeader2884521960/001/live.html: timed out waiting for the run chip to read run again"
+      ],
+      "failures": [
+       "TestLiveHeader/1400,1000: page_test.go:289: file://<tmp>/TestLiveHeader2884521960/001/live.html: timed out waiting for the run chip to read run again",
+       "TestLiveHeader/390,844: page_test.go:289: file://<tmp>/TestLiveHeader2884521960/001/live.html: timed out waiting for the run chip to read run again",
+       "TestLiveHeader/900,900: page_test.go:289: file://<tmp>/TestLiveHeader2884521960/001/live.html: timed out waiting for the run chip to read run again"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-chips.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}

@@ -3,6 +3,15 @@ import * as fs from 'node:fs';
 import { test } from 'node:test';
 import { fixtures, page } from '../../dom.ts';
 
+// registered is set as the last line of this file runs. node --test
+// --test-isolation=none, as the component tests run, passes a file that
+// throws as it registers its tests and leaves out every test after the
+// throw, so this first test fails when the file did not run to its end.
+let registered = false;
+test('the file registers every test', () => {
+  assert.ok(registered, 'the file threw before it registered all its tests');
+});
+
 // Each check of rows.ts runs on the page of every fixture of the batch at
 // both widths, each page a jsdom of its own, which takes a second or more
 // of one CPU: TestRowComponents splits the fixtures into batches, each a
@@ -67,3 +76,5 @@ for (const size of widths) {
     fs.appendFileSync(report, JSON.stringify({ size, names, dived }) + '\n');
   });
 }
+
+registered = true;
