@@ -104,9 +104,8 @@ func script(t *testing.T, file string) string {
 // the script it runs (LOOPRAIL_FAULT), and the tests it names must fail on
 // the assertions it names (caught): not pass, and not fail for another
 // reason, as a fault that no longer applies. docs/contributing/web-baseline/state-transitions.md
-// and simple-decisions.md say which old tests reject the same faults, and
-// for the requests' groups docs/contributing/web-baseline/data/request-flows/faults.json
-// holds what nix/dev/web_faults.py found.
+// simple-decisions.md and request-flows.md say which old tests reject the
+// same faults.
 func TestTheNodeTestsRejectTheirFaults(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

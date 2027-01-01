@@ -169,6 +169,13 @@ test('a question opens by itself with the keys in its box, keeps a refusal and w
     await tick(1);
     assert.ok(named(rsheet(), 'Send the answer').disabled);
     assert.equal(rsheet().getAttribute('aria-busy'), 'true');
+    // Ctrl+Enter while it is on its way is taken, and posts nothing more.
+    const again = new w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+    const before = posts.length;
+    rbox()?.dispatchEvent(again);
+    await tick(1);
+    assert.ok(again.defaultPrevented, 'Ctrl+Enter while the answer is on its way was left to the page');
+    assert.equal(posts.length, before, 'a second Ctrl+Enter posted again');
     await answered({ id: 'q1', text: 'yes, ship it' }, 409, { error: 'the run no longer waits for this answer' });
     assert.equal(rmsg(), 'the run no longer waits for this answer');
     assert.equal(named(rsheet(), 'Send the answer').disabled, false);

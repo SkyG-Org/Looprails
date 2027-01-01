@@ -1488,7 +1488,7 @@
         "fails": [
           {
             "test": "TestLiveComponents/requests",
-            "line": "a refused reply belongs to its question and keeps its draft"
+            "line": "a second Ctrl+Enter posted again"
           }
         ]
       }

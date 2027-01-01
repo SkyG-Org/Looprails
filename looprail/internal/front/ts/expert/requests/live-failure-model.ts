@@ -31,6 +31,8 @@
 //                         Continue or Stop the run posts; and what Feedback
 //                         or Ask posts, or the words that say why not.
 //   desk(), step(d, a)    The Desk, what the modal keeps between events,
+//                         reading a reply as looprail.requestsModel's taken
+//                         and refusal do,
 //                         and the next Desk with the Effects live-failure.js
 //                         carries out for one Action.
 //
@@ -315,7 +317,7 @@ namespace looprail.failureModel {
         const on = d.sent[a.id];
         if (!on || on.taken || on.token !== a.token) return stay(d);
         const sent = without(d.sent, a.id);
-        const ok = a.status >= 200 && a.status < 300;
+        const ok = looprail.requestsModel.taken(a.status);
         if (on.gone) return { state: { ...d, sent }, effects: { ...none, toast: ok ? 'Sent: ' + on.what + '.' : null } };
         if (ok) {
           return {
@@ -329,7 +331,7 @@ namespace looprail.failureModel {
             effects: { ...none, toast: 'Sent: ' + on.what + '.', moveOn: true },
           };
         }
-        const words = a.error || 'The run refused the answer (' + a.status + ').';
+        const words = looprail.requestsModel.refusal(a.status, a.error);
         return { state: { ...d, sent }, effects: { ...none, changed: true, say: words, focus: 'first' } };
       }
       case 'left': {

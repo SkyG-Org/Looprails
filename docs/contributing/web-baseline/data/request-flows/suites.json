@@ -1,0 +1,245 @@
+{
+ "about": "TestLiveComponents/requests and /confirm, each alone in render's test binary, built outside the checkout with go test -c, on CPUs 2 and 3 with GOMAXPROCS=2 and CI=true. base is this change's scripts with requests/ship.component.ts, confirm/ship.component.ts and requests.component.ts put back from aeb14881, the merge before this round; change is this change. cpu_s is the binary's and its children's user and system CPU; node the Node processes it started; load the one-minute load at the end. cases is not read.",
+ "runs": [
+  {
+   "round": 0,
+   "side": "base",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 7.23,
+   "cpu_s": 5.37,
+   "node": 1,
+   "load": "8.96"
+  },
+  {
+   "round": 0,
+   "side": "base",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.65,
+   "cpu_s": 2.71,
+   "node": 1,
+   "load": "9.28"
+  },
+  {
+   "round": 0,
+   "side": "change",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.33,
+   "cpu_s": 4.63,
+   "node": 1,
+   "load": "9.02"
+  },
+  {
+   "round": 0,
+   "side": "change",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 2.97,
+   "cpu_s": 2.27,
+   "node": 1,
+   "load": "9.02"
+  },
+  {
+   "round": 1,
+   "side": "change",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.03,
+   "cpu_s": 4.53,
+   "node": 1,
+   "load": "8.85"
+  },
+  {
+   "round": 1,
+   "side": "change",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 2.4,
+   "cpu_s": 2.13,
+   "node": 1,
+   "load": "8.85"
+  },
+  {
+   "round": 1,
+   "side": "base",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.88,
+   "cpu_s": 5.45,
+   "node": 1,
+   "load": "8.86"
+  },
+  {
+   "round": 1,
+   "side": "base",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.7,
+   "cpu_s": 2.83,
+   "node": 1,
+   "load": "9.03"
+  },
+  {
+   "round": 2,
+   "side": "base",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 7.03,
+   "cpu_s": 5.48,
+   "node": 1,
+   "load": "9.51"
+  },
+  {
+   "round": 2,
+   "side": "base",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.75,
+   "cpu_s": 2.78,
+   "node": 1,
+   "load": "9.51"
+  },
+  {
+   "round": 2,
+   "side": "change",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.86,
+   "cpu_s": 5.01,
+   "node": 1,
+   "load": "9.52"
+  },
+  {
+   "round": 2,
+   "side": "change",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.35,
+   "cpu_s": 2.44,
+   "node": 1,
+   "load": "9.52"
+  },
+  {
+   "round": 3,
+   "side": "change",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.56,
+   "cpu_s": 4.65,
+   "node": 1,
+   "load": "9.89"
+  },
+  {
+   "round": 3,
+   "side": "change",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 2.96,
+   "cpu_s": 2.26,
+   "node": 1,
+   "load": "9.89"
+  },
+  {
+   "round": 3,
+   "side": "base",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 7.38,
+   "cpu_s": 5.31,
+   "node": 1,
+   "load": "10.05"
+  },
+  {
+   "round": 3,
+   "side": "base",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.62,
+   "cpu_s": 2.69,
+   "node": 1,
+   "load": "9.81"
+  },
+  {
+   "round": 4,
+   "side": "base",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 7.06,
+   "cpu_s": 5.32,
+   "node": 1,
+   "load": "9.98"
+  },
+  {
+   "round": 4,
+   "side": "base",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.35,
+   "cpu_s": 2.65,
+   "node": 1,
+   "load": "9.58"
+  },
+  {
+   "round": 4,
+   "side": "change",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.75,
+   "cpu_s": 4.76,
+   "node": 1,
+   "load": "9.70"
+  },
+  {
+   "round": 4,
+   "side": "change",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 2.91,
+   "cpu_s": 2.2,
+   "node": 1,
+   "load": "9.72"
+  },
+  {
+   "round": 5,
+   "side": "change",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.03,
+   "cpu_s": 4.51,
+   "node": 1,
+   "load": "9.34"
+  },
+  {
+   "round": 5,
+   "side": "change",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 2.8,
+   "cpu_s": 2.22,
+   "node": 1,
+   "load": "9.34"
+  },
+  {
+   "round": 5,
+   "side": "base",
+   "suite": "requests",
+   "ok": true,
+   "wall_s": 6.29,
+   "cpu_s": 5.24,
+   "node": 1,
+   "load": "8.91"
+  },
+  {
+   "round": 5,
+   "side": "base",
+   "suite": "confirm",
+   "ok": true,
+   "wall_s": 3.0,
+   "cpu_s": 2.71,
+   "node": 1,
+   "load": "8.91"
+  }
+ ]
+}

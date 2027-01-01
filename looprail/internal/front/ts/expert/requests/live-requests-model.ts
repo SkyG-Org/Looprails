@@ -40,6 +40,11 @@
 //   answer(press)         The body a button of a request posts, and what
 //                         the toast says of it, or null when it posts
 //                         nothing.
+//   taken(status), refusal(status, error)
+//                         Whether the run took an answer it replied to with
+//                         status, and the words of one it refused: its
+//                         error, else the page's own. Every desk of the
+//                         requests' scripts reads a reply by them.
 //   desk(), step(d, a)    The Desk, what the request modal keeps between
 //                         events, and the next Desk with the Effects
 //                         live-requests.js carries out for one Action.
@@ -72,9 +77,10 @@
 //             changes nothing.
 //   closed    The person closed the request's modal without an answer: it
 //             opens no more by itself.
-//   left      The open requests changed: what was kept for one that left
-//             goes, and when the modal showed it, the modal moves on if its
-//             answer was on its way, as the run took it, and else closes.
+//   left      The open requests changed: when the modal showed one that
+//             left, the modal moves on if its answer was on its way, as the
+//             run took it, and else closes. What was kept for it stays, as
+//             it does for one that comes again with the same id.
 //             posting says an answer of another drawer, live-ask.js's or
 //             live-confirm.js's, was on its way.
 namespace looprail.requestsModel {
@@ -286,6 +292,14 @@ namespace looprail.requestsModel {
     effects: Effects;
   }
 
+  export function taken(status: number): boolean {
+    return status >= 200 && status < 300;
+  }
+
+  export function refusal(status: number, error?: string | null): string {
+    return error || 'The run refused the answer (' + status + ').';
+  }
+
   export function desk(): Desk {
     return { drafts: {}, kept: {}, shut: [], sending: {}, seq: 0 };
   }
@@ -298,10 +312,6 @@ namespace looprail.requestsModel {
     const rest = { ...o };
     delete rest[id];
     return rest;
-  }
-
-  function only<T>(o: Record<string, T>, keep: ReadonlySet<string>): Record<string, T> {
-    return Object.fromEntries(Object.entries(o).filter(([id]) => keep.has(id)));
   }
 
   function posting(d: Desk, id: string, body: Answer | object, what: string): Step {
@@ -328,22 +338,21 @@ namespace looprail.requestsModel {
         const on = d.sending[a.id];
         if (!on || on.token !== a.token) return stay(d);
         const sending = without(d.sending, a.id);
-        if (a.status >= 200 && a.status < 300) {
+        if (taken(a.status)) {
           return { state: { ...d, sending, drafts: without(d.drafts, a.id), kept: without(d.kept, a.id) }, effects: { ...none, sent: on.what } };
         }
-        const words = a.error || 'The run refused the answer (' + a.status + ').';
+        const words = refusal(a.status, a.error);
         const errors = Array.isArray(a.errors) && a.errors.length ? a.errors.slice() : null;
         return { state: { ...d, sending, kept: { ...d.kept, [a.id]: words } }, effects: { ...none, say: words, errors, busy: false, focus: 'first' } };
       }
       case 'closed':
         return d.shut.includes(a.id) ? stay(d) : stay({ ...d, shut: [...d.shut, a.id] });
-      case 'left': {
-        const open = new Set(a.open);
-        // An answer on its way stays until its reply, which then only toasts.
-        const next = { ...d, drafts: only(d.drafts, open), kept: only(d.kept, open), shut: d.shut.filter((id) => open.has(id)) };
-        if (a.shown === null || open.has(a.shown)) return stay(next);
-        return { state: next, effects: { ...none, modal: d.sending[a.shown] || a.posting ? 'move' : 'close' } };
-      }
+      case 'left':
+        // What was typed, the error shown and a close outlive the request
+        // while the page is open, as one that comes again keeps them; an
+        // answer on its way stays until its reply, which then only toasts.
+        if (a.shown === null || a.open.includes(a.shown)) return stay(d);
+        return { state: d, effects: { ...none, modal: d.sending[a.shown] || a.posting ? 'move' : 'close' } };
     }
   }
 

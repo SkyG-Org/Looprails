@@ -216,7 +216,10 @@ test('a request that leaves while its answer is on its way moves the modal on, a
   // What the run took then only toasts.
   assert.equal(s.act({ type: 'reply', id: 'q1', token: 1, status: 200 }).sent, 'your answer');
   assert.equal(s.act({ type: 'left', open: [], shown: 'q2' }).modal, 'close');
-  assert.deepEqual([s.d().drafts, s.d().kept, s.d().shut], [{}, {}, []], 'what was kept for requests that left stays');
+  // One that comes again with the same id, as around a snapshot, finds
+  // what was typed, and a request closed stays closed.
+  assert.deepEqual([s.d().drafts, s.d().shut], [{ q2: 'other' }, ['q2']], 'what was kept for requests that left is lost');
+  assert.equal(M.handoff([q('q2')], 'q1', s.d(), [], ['q2']), null, 'a request closed opens again when it comes back');
   assert.equal(s.act({ type: 'left', open: [], shown: 'q3', posting: true }).modal, 'move', "another drawer's answer on its way");
 });
 

@@ -7,7 +7,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const M = load('expert/confirm/live-migrate-model').migrateModel;
+const M = load('expert/requests/live-requests-model', 'expert/confirm/live-migrate-model').migrateModel;
 
 const place: LooprailMigratePlace = { fix: 'llm-removed-provider', text: 'Replace an llm row of a removed provider.', field: 'agents.reviewer.llm[0].provider', line: 12 };
 const file = (path: string, extra: Partial<LooprailMigrateFile> = {}): LooprailMigrateFile => ({ path, version: '1', automatic: 1, by_hand: 0, counts: '1 automatic', ...extra });

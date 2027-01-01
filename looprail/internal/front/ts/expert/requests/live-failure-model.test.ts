@@ -6,7 +6,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../../load.ts';
 
-const F = load('expert/requests/live-failure-model').failureModel;
+const F = load('expert/requests/live-requests-model', 'expert/requests/live-failure-model').failureModel;
 
 const failed = (id: string, extra: Partial<LooprailRequestView> = {}): LooprailRequestView => ({
   id,

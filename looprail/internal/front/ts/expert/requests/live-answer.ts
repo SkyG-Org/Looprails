@@ -19,11 +19,6 @@
 //   setBusy(c, on)        Marks c busy, or not, while its answer is in
 //                         flight: the modal too while it shows c, and c's
 //                         row.
-//   post(id, body, on)    Posts body to answer the request id, and calls
-//                         on.taken or on.refused with the reply, or
-//                         neither once on.alive() is false.
-//   taken(res)            Whether the run took the answer res replies.
-//   refusal(res)          The error of a reply that refused the answer.
 //   refocus(sheet, first) Puts focus back on first after a refusal, unless
 //                         it is elsewhere in sheet than on its close button.
 //   signIn(form)          Which server of the sign-in form the page shows,
@@ -122,42 +117,9 @@ namespace looprail.answer {
     if (c.busyChanged) c.busyChanged();
   }
 
-  export function taken(res: LooprailReply): boolean {
-    return res.status >= 200 && res.status < 300;
-  }
-
-  export function refusal(res: LooprailReply): string {
-    return (res.body && res.body.error) || 'The run refused the answer (' + res.status + ').';
-  }
-
   export function refocus(sheet: HTMLElement, first: HTMLElement | null): void {
     const a = document.activeElement;
     if (first && (!a || !sheet.contains(a) || a.closest('.lrq-x'))) first.focus({ preventScroll: true });
-  }
-
-  // Outcome is what post does with the run's reply: taken when the run
-  // took the answer, refused, with its error, when not. Neither runs once
-  // alive says the drawer no longer waits for the reply.
-  export interface Outcome {
-    alive?(): boolean;
-    taken?(res: LooprailReply): void;
-    refused(res: LooprailReply, words: string): void;
-  }
-
-  // post posts body to answer the request id, through looprail.live.answer,
-  // and hands the reply to on. It keeps no token: the request modal, the
-  // failure modal and the offer to update the files post through
-  // looprail.live.answer themselves, as the desks of their models say,
-  // which keep the tokens that tell a stale reply.
-  export function post(id: string, body: object, on: Outcome): void {
-    void looprail.live.answer(id, body).then((res) => {
-      if (on.alive && !on.alive()) return;
-      if (taken(res)) {
-        if (on.taken) on.taken(res);
-        return;
-      }
-      on.refused(res, refusal(res));
-    });
   }
 
   // SignIn is the server of the sign-in form the page shows, its index,

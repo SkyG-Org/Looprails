@@ -4,8 +4,8 @@ looprail/internal/front/render/testdata/faults.json, put in its
 TypeScript source alone, against the Node tests it names, the new Go tests
 and the old journeys beside them, and the history check's CPU from the
 samples' Node trace. docs/contributing/web-baseline/state-transitions.md
-gives the results, and docs/contributing/web-baseline/data/request-flows/
-holds those of the requests' groups.
+gives the results, and docs/contributing/web-baseline/request-flows.md
+those of the requests' groups.
 
     web_faults.py run OUT [ID...]
         Runs the faults named, in the order named, or every fault in the

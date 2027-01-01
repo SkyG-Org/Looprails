@@ -31,6 +31,8 @@
 //                         says, and whether it lists the places left by
 //                         hand.
 //   desk(), step(d, a)    The Desk, what the offer keeps between events,
+//                         reading a reply as looprail.requestsModel's taken
+//                         and refusal do,
 //                         and the next Desk with the Effects
 //                         live-migrate.js carries out for one Action.
 //
@@ -281,11 +283,11 @@ namespace looprail.migrateModel {
       }
       case 'reply': {
         if (!d.busy || a.id !== d.seen || a.token !== d.token) return stay(d);
-        if (a.status >= 200 && a.status < 300) return stay(d);
+        if (looprail.requestsModel.taken(a.status)) return stay(d);
         const from = d.chose ? 'update' : 'cancel';
         return {
           state: { ...d, busy: false, token: 0, chose: null },
-          effects: { ...none, draw: 'again', say: a.error || 'The run refused the answer (' + a.status + ').', focus: from },
+          effects: { ...none, draw: 'again', say: looprail.requestsModel.refusal(a.status, a.error), focus: from },
         };
       }
       case 'later':
