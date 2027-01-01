@@ -6,7 +6,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture, load } from '../load.ts';
 
-const { relative, runId, said } = load('common/escape', 'common/kit', 'common/live-chips').chips;
+const { copyOf, relative, runId, said, tipOf } = load('common/escape', 'common/kit', 'common/live-chips').chips;
 
 type HeadCases = {
   relative: { name: string; path: string; root: string; rel: string }[];
@@ -26,6 +26,14 @@ test('a page told no folder shows a path short', () => {
 test('the run id is as the shared cases say', () => {
   for (const c of cases.runId) assert.equal(runId(c.dir), c.id, c.name);
   assert.equal(runId(undefined), '');
+});
+
+test('a chip copies its absolute path, and its tip shows the relative one', () => {
+  const chip = { chip: 'run', path: '/home/a/proj/.looprail/runs/x-0123456789ab', rel: '.looprail/runs/x-0123456789ab', what: 'the run folder' };
+  assert.equal(copyOf(chip), '/home/a/proj/.looprail/runs/x-0123456789ab', 'a press copies the absolute path');
+  assert.equal(tipOf(chip), '.looprail/runs/x-0123456789ab', 'the tip shows the relative path');
+  assert.equal(copyOf({ chip: 'run', rel: 'r' }), '', 'a chip with no path copies nothing');
+  assert.equal(tipOf({ chip: 'run', path: '/r' }), '', 'a chip with no relative path shows no tip');
 });
 
 test('a screen reader hears whether the path copied', () => {

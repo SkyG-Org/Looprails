@@ -179,14 +179,15 @@ func script(t *testing.T, file string) string {
 	return string(b)
 }
 
-// The pure transitions of the Line map, the run's controls and the read of
-// a state entry's history, and the fake search the page's checks answer
-// with, are held by Node tests with no window. Each fault of
+// The pure transitions of the Line map, the run's controls, the read of
+// a state entry's history and the Simple page's parts, tip, stream and
+// pins, and the fake search the page's checks answer with, are held by
+// Node tests with no window. Each fault of
 // testdata/faults.json changes one decision of them, as load.ts puts it in
 // the script it runs (LOOPRAIL_FAULT), and the tests it names must fail on
 // the assertions it names (caught): not pass, and not fail for another
 // reason, as a fault that no longer applies. docs/contributing/web-baseline/state-transitions.md
-// says which old tests reject the same faults.
+// and simple-decisions.md say which old tests reject the same faults.
 func TestTheNodeTestsRejectTheirFaults(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -212,7 +213,7 @@ func TestTheNodeTestsRejectTheirFaults(t *testing.T) {
 		seen[f.ID] = true
 		groups[f.Group]++
 	}
-	for _, g := range []string{"map", "controls", "history"} {
+	for _, g := range []string{"map", "controls", "history", "simple"} {
 		if groups[g] == 0 {
 			t.Errorf("no fault of the group %s", g)
 		}

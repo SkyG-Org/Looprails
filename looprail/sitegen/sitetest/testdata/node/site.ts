@@ -126,9 +126,33 @@ function stripStyles(page: string): string {
   return page.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
 }
 
+// headOf is the built page at name cut to what runs before its body: its
+// <html> tag, as the page draws it, and the inline scripts of its <head>,
+// in order, with nothing else.
+export function headOf(name: string): string {
+  const page = html(name);
+  const root = /<html\b[^>]*>/i.exec(page);
+  const end = page.search(/<\/head>/i);
+  if (!root || end < 0) throw new Error(name + ' has no <html> or no </head>');
+  const scripts = [...page.slice(0, end).matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[0]);
+  if (scripts.length === 0) throw new Error(name + ' runs no inline script in its head');
+  return '<!doctype html>' + root[0] + '<head>' + scripts.join('') + '</head><body></body></html>';
+}
+
 // open opens the built page at name and runs it until its scripts have
 // started.
-export async function open(name: string, o: Options = {}): Promise<Page> {
+export function open(name: string, o: Options = {}): Promise<Page> {
+  return openMarkup(name, html(name), o);
+}
+
+// head runs the head of the built page at name alone (headOf), as open runs
+// the page, at the page's address: what the page does before it paints,
+// with none of its body to read.
+export function head(name: string, o: Options = {}): Promise<Page> {
+  return openMarkup(name, headOf(name), o);
+}
+
+async function openMarkup(name: string, markup: string, o: Options): Promise<Page> {
   const problems: string[] = [];
   const fetches: Post[] = [];
   const copied: string[] = [];
@@ -139,7 +163,7 @@ export async function open(name: string, o: Options = {}): Promise<Page> {
   }
   let clock: Clock | undefined;
   const width = o.width ?? 1280;
-  const dom = new JSDOM(stripStyles(html(name)), {
+  const dom = new JSDOM(stripStyles(markup), {
     url: o.url ?? 'https://looprails.io/' + name.replace(/index\.html$/, ''),
     referrer: o.referrer,
     runScripts: 'dangerously',

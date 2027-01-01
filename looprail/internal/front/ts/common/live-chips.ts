@@ -42,6 +42,27 @@ namespace looprail.chips {
     return looprail.kit.short(path);
   }
 
+  // ChipData is what a path chip holds, as its data attributes: its name,
+  // its absolute path, its path relative to the folder the run started in,
+  // and what it names.
+  export interface ChipData {
+    chip?: string;
+    path?: string;
+    rel?: string;
+    what?: string;
+  }
+
+  // copyOf is the path a press on the chip c copies: its absolute path,
+  // not the relative one its tip shows (tipOf).
+  export function copyOf(c: ChipData): string {
+    return c.path || '';
+  }
+
+  // tipOf is what the tip under the chip c shows.
+  export function tipOf(c: ChipData): string {
+    return c.rel || '';
+  }
+
   // said is what a screen reader hears once a chip naming what, with path,
   // copied it, or did not.
   export function said(what: string, path: string, ok: boolean): string {
@@ -72,7 +93,7 @@ namespace looprail.chips {
     if (!box || !tip) return;
     const f = focused === undefined ? document.activeElement : focused;
     const c = over && box.contains(over) ? over : f instanceof HTMLElement && box.contains(f) && f.matches('.pathchip') ? f : null;
-    tip.textContent = c ? c.dataset.rel || '' : '';
+    tip.textContent = c ? tipOf(c.dataset) : '';
     tip.hidden = !tip.textContent;
     if (c && !tip.hidden) place(tip, c);
   }
@@ -129,7 +150,7 @@ namespace looprail.chips {
   }
 
   function copy(c: HTMLElement): void {
-    const path = c.dataset.path || '';
+    const path = copyOf(c.dataset);
     if (path)
       void looprail.kit.copy(path).then((ok) => {
         flash(c, ok);

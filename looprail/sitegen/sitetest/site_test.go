@@ -297,3 +297,25 @@ func TestNoPageRepeatsAnID(t *testing.T) {
 		}
 	}
 }
+
+// A build Build shares is read-only: no test, in parallel or not, can
+// change a page another reads, nor add a file beside them.
+func TestASharedBuildCannotBeChanged(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder; Main's digest still holds the build")
+	}
+	out := Build(t, "")
+	if err := os.WriteFile(filepath.Join(out, "index.html"), []byte("changed"), 0o644); err == nil {
+		t.Error("a test changed index.html of the shared build")
+	}
+	if err := os.WriteFile(filepath.Join(out, "docs", "new.html"), nil, 0o644); err == nil {
+		t.Error("a test added a file to the shared build")
+	}
+	if err := os.Remove(filepath.Join(out, "sitemap.xml")); err == nil {
+		t.Error("a test removed sitemap.xml from the shared build")
+	}
+	if Build(t, "") != out {
+		t.Error("a second Build of the version built it again")
+	}
+}
