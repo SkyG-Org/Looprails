@@ -187,8 +187,10 @@ test('while the server offers it, the title or its pencil opens a field that pos
     assert.equal(runtitle().textContent, 'Ship the title');
     assert.ok(shown(runtitle()) && shown(pen()));
 
-    // A click on the title opens the field with it; a refusal keeps the
-    // field open and says why beside it.
+    // A click on the title opens the field with it; the server's refusal
+    // reaches the field, which shows what looprail.retitleModel makes of
+    // it. That a refusal keeps the field open, with its reason, is
+    // live-retitle-model.test.ts's.
     refuse('the run takes no title now');
     await click(runtitle());
     assert.ok(shown(field()));
@@ -200,8 +202,11 @@ test('while the server offers it, the title or its pencil opens a field that pos
     assert.ok(shown(field()));
     field().value = 'Another title';
     await submit();
-    assert.ok(shown(note()));
-    assert.equal(note().textContent, 'the run takes no title now');
-    assert.ok(shown(field()));
     assert.deepEqual(titles, ['Ship the title', 'Another title']);
+    const held = w.looprail.retitle.held();
+    assert.equal(held.sending, null, 'the reply did not reach the field');
+    const v = w.looprail.retitleModel.view(held, true, false, true);
+    assert.equal(shown(field()), v.open, 'the field does not show as its state says');
+    assert.equal(shown(note()), !v.note.hidden, 'the note does not show as its state says');
+    assert.equal(note().textContent, v.note.text);
   }));

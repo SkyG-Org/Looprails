@@ -1,33 +1,23 @@
 {
  "tree": {
-  "revision": "a9d5362d19f26db7b739d81c86c9c4e8b43e3bc7",
+  "revision": "ea5ac2d8288f697bf2fae91459e8a5f993a8dfbd",
   "dirty": true,
   "changed": [
-   "looprail/internal/front/render/faults_test.go",
    "looprail/internal/front/render/testdata/checks/live-records.ts",
-   "looprail/internal/front/render/testdata/checks/live-state.ts",
    "looprail/internal/front/render/testdata/faults.json",
-   "looprail/internal/front/ts/expert/core/live.test.ts",
-   "looprail/internal/front/ts/expert/core/live.ts",
-   "looprail/internal/front/ts/expert/line/live-io.ts",
-   "looprail/internal/front/ts/expert/line/live-nodes.ts",
-   "looprail/internal/front/ts/expert/line/live-rows.ts",
-   "looprail/internal/front/ts/expert/line/live-runs.ts",
    "looprail/internal/front/ts/expert/op/opctl.component.ts",
-   "looprail/internal/front/ts/expert/shell/live-operator.ts",
-   "looprail/internal/front/ts/expert/state/live-state-line.ts",
-   "looprail/internal/front/ts/expert/state/live-state.ts",
-   "nix/dev/web_faults.py",
-   "docs/contributing/web-baseline/data/shell-transitions/faults-before-spec.json"
+   "looprail/internal/front/ts/expert/shell/live-retitle.ts",
+   "looprail/internal/front/ts/expert/shell/outputs.component.ts",
+   "looprail/internal/front/ts/expert/shell/retitle.component.ts"
   ],
   "trees": {
-   "looprail": "9e9b41b38f80fd1509798b6a74c84f3d3477044e",
-   "nix/dev": "4cdf492cb3b6badfa5309918b41873dc3b48c057"
+   "looprail": "a2a19cd442b4940a8c48bd035863e070ba6fca2e",
+   "nix/dev": "fae219359ed5b646dadb77d57126a0b27844a6f4"
   },
-  "time": "2027-01-01T09:17:27-0500",
-  "loadavg": "28.66 23.02 11.73 13/2915 534814",
+  "time": "2027-01-01T10:00:01-0500",
+  "loadavg": "16.29 13.55 15.00 42/3515 1253082",
   "node": "v24.22.3",
-  "end": "2027-01-01T09:20:03-0500"
+  "end": "2027-01-01T10:01:49-0500"
  },
  "order": [
   "title-refusal-closes",
@@ -56,7 +46,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 0.1,
+   "s": 0.2,
    "evidence": {
     "matched": [],
     "failures": []
@@ -68,7 +58,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 2.7,
+   "s": 6.0,
    "evidence": {
     "matched": [],
     "failures": []
@@ -80,7 +70,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 0.1,
+   "s": 0.2,
    "evidence": {
     "matched": [],
     "failures": []
@@ -92,7 +82,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 1.0,
+   "s": 3.3,
    "evidence": {
     "matched": [],
     "failures": []
@@ -104,7 +94,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 0.1,
+   "s": 0.2,
    "evidence": {
     "matched": [],
     "failures": []
@@ -116,7 +106,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 0.9,
+   "s": 1.8,
    "evidence": {
     "matched": [],
     "failures": []
@@ -128,7 +118,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 1.2,
+   "s": 2.0,
    "evidence": {
     "matched": [],
     "failures": []
@@ -140,7 +130,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 1.0,
+   "s": 1.3,
    "evidence": {
     "matched": [],
     "failures": []
@@ -152,7 +142,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 2.2,
+   "s": 3.0,
    "evidence": {
     "matched": [],
     "failures": []
@@ -176,7 +166,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 9.5,
+   "s": 8.0,
    "evidence": {
     "matched": [],
     "failures": []
@@ -188,7 +178,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 4.8,
+   "s": 2.1,
    "evidence": {
     "matched": [],
     "failures": []
@@ -200,7 +190,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 3.9,
+   "s": 1.1,
    "evidence": {
     "matched": [],
     "failures": []
@@ -212,7 +202,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 3.9,
+   "s": 1.1,
    "evidence": {
     "matched": [],
     "failures": []
@@ -224,7 +214,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 3.4,
+   "s": 1.1,
    "evidence": {
     "matched": [],
     "failures": []
@@ -258,21 +248,13 @@
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^shell$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal",
-     "exit": 1,
-     "s": 5.9,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.0,
      "evidence": {
-      "matched": [
-       "TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal (189.193599ms)"
-      ],
-      "failures": [
-       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
-       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (822.988488ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (322.411934ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (252.509895ms)",
-       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (537.273874ms)"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     }
@@ -313,7 +295,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 6.8,
+     "s": 3.6,
      "evidence": {
       "matched": [],
       "failures": []
@@ -341,7 +323,7 @@
      "outcome": "caught",
      "why": "it failed on Enter posts the title trimmed, once, and the field closes when it is taken",
      "exit": 1,
-     "s": 0.3,
+     "s": 0.1,
      "evidence": {
       "matched": [
        "Enter posts the title trimmed, once, and the field closes when it is taken: AssertionError: Expected values to be strictly deep-equal:"
@@ -357,7 +339,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 10.7,
+     "s": 2.6,
      "evidence": {
       "matched": [],
       "failures": []
@@ -385,7 +367,7 @@
      "outcome": "caught",
      "why": "it failed on a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field",
      "exit": 1,
-     "s": 0.3,
+     "s": 0.1,
      "evidence": {
       "matched": [
        "a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field: AssertionError: a reply to another title was taken"
@@ -401,7 +383,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 6.6,
+     "s": 4.0,
      "evidence": {
       "matched": [],
       "failures": []
@@ -429,7 +411,7 @@
      "outcome": "caught",
      "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
      "exit": 1,
-     "s": 0.3,
+     "s": 0.2,
      "evidence": {
       "matched": [
        "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued while the run goes"
@@ -446,7 +428,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 7.3,
+     "s": 3.9,
      "evidence": {
       "matched": [],
       "failures": []
@@ -459,7 +441,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.6,
+     "s": 1.3,
      "evidence": {
       "matched": [],
       "failures": []
@@ -487,7 +469,7 @@
      "outcome": "caught",
      "why": "it failed on a paint that sees the same outputs, exit and end draws nothing again, and a change draws once",
      "exit": 1,
-     "s": 0.2,
+     "s": 0.1,
      "evidence": {
       "matched": [
        "a paint that sees the same outputs, exit and end draws nothing again, and a change draws once: AssertionError: Expected values to be strictly deep-equal:"
@@ -503,7 +485,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.8,
+     "s": 2.3,
      "evidence": {
       "matched": [],
       "failures": []
@@ -516,7 +498,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.2,
+     "s": 1.0,
      "evidence": {
       "matched": [],
       "failures": []
@@ -560,7 +542,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 3.1,
+     "s": 2.7,
      "evidence": {
       "matched": [],
       "failures": []
@@ -573,7 +555,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.1,
+     "s": 1.0,
      "evidence": {
       "matched": [],
       "failures": []
@@ -601,7 +583,7 @@
      "outcome": "caught",
      "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
      "exit": 1,
-     "s": 0.2,
+     "s": 0.1,
      "evidence": {
       "matched": [
        "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: a page opened on a run already over queued the modal"
@@ -614,21 +596,13 @@
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^shell$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only",
-     "exit": 1,
-     "s": 3.9,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.6,
      "evidence": {
-      "matched": [
-       "TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only (112.545462ms)"
-      ],
-      "failures": [
-       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
-       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (430.5008ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (151.75311ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (122.993846ms)",
-       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (597.752292ms)"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     },
@@ -638,7 +612,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.5,
+     "s": 1.0,
      "evidence": {
       "matched": [],
       "failures": []
@@ -681,21 +655,13 @@
     {
      "kind": "old",
      "test": "^TestLiveRecords$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveRecords: the summary is",
-     "exit": 1,
-     "s": 3.2,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
      "evidence": {
-      "matched": [
-       "TestLiveRecords: Error: the summary is 3 items · 18 calls · ✗1 on try 1, then ✓ · 9s"
-      ],
-      "failures": [
-       "TestLiveRecords: Error: the summary is 3 items · 18 calls · ✗1 on try 1, then ✓ · 9s",
-       "TestLiveRecords: ✖ the scenario at 1440 (341.145243ms)",
-       "TestLiveRecords: ℹ tests 1",
-       "TestLiveRecords: ℹ suites 0",
-       "TestLiveRecords: ℹ pass 0"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     },
@@ -705,7 +671,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.7,
+     "s": 1.1,
      "evidence": {
       "matched": [],
       "failures": []
@@ -733,7 +699,7 @@
      "outcome": "caught",
      "why": "it failed on the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
      "exit": 1,
-     "s": 0.2,
+     "s": 0.1,
      "evidence": {
       "matched": [
        "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: the page holds more records, or fewer, than RECORDS"
@@ -746,21 +712,13 @@
     {
      "kind": "old",
      "test": "^TestLiveRecords$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveRecords: the script holds",
-     "exit": 1,
-     "s": 4.4,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
      "evidence": {
-      "matched": [
-       "TestLiveRecords: Error: the script holds {\"records\":100,\"nodes\":12,\"rows\":31,\"latest\":7,\"open\":200,\"steps\":2,\"calls\":10,\"counts\":2}"
-      ],
-      "failures": [
-       "TestLiveRecords: Error: the script holds {\"records\":100,\"nodes\":12,\"rows\":31,\"latest\":7,\"open\":200,\"steps\":2,\"calls\":10,\"counts\":2}",
-       "TestLiveRecords: ✖ the scenario at 1440 (624.545084ms)",
-       "TestLiveRecords: ℹ tests 1",
-       "TestLiveRecords: ℹ suites 0",
-       "TestLiveRecords: ℹ pass 0"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     },
@@ -770,7 +728,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.9,
+     "s": 1.0,
      "evidence": {
       "matched": [],
       "failures": []
@@ -798,7 +756,7 @@
      "outcome": "caught",
      "why": "it failed on a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again",
      "exit": 1,
-     "s": 0.2,
+     "s": 0.1,
      "evidence": {
       "matched": [
        "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: a reconnect with no gap moved since"
@@ -814,7 +772,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.2,
+     "s": 0.9,
      "evidence": {
       "matched": [],
       "failures": []
@@ -827,7 +785,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.2,
+     "s": 1.1,
      "evidence": {
       "matched": [],
       "failures": []
@@ -879,7 +837,7 @@
       ],
       "failures": [
        "TestLiveRecords: Error: the records were handed on as r1,r2,r3",
-       "TestLiveRecords: ✖ the scenario at 1440 (187.493263ms)",
+       "TestLiveRecords: ✖ the scenario at 1440 (185.642919ms)",
        "TestLiveRecords: ℹ tests 1",
        "TestLiveRecords: ℹ suites 0",
        "TestLiveRecords: ℹ pass 0"
@@ -893,7 +851,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.1,
+     "s": 1.2,
      "evidence": {
       "matched": [],
       "failures": []
@@ -938,7 +896,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.5,
+     "s": 2.6,
      "evidence": {
       "matched": [],
       "failures": []
@@ -982,7 +940,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.1,
+     "s": 0.9,
      "evidence": {
       "matched": [],
       "failures": []
@@ -995,7 +953,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.0,
+     "s": 1.3,
      "evidence": {
       "matched": [],
       "failures": []
@@ -1041,21 +999,13 @@
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^op$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened",
-     "exit": 1,
-     "s": 5.1,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.5,
      "evidence": {
-      "matched": [
-       "TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened (84.407188ms)"
-      ],
-      "failures": [
-       "TestLiveComponents/op: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
-       "TestLiveComponents/op: ✔ the operator's note shows under its step's row, and a tap opens it whole (264.875453ms)",
-       "TestLiveComponents/op: ✔ the failure modal shows the operator's response, keeps an edit to its fix, and runs it (330.556179ms)",
-       "TestLiveComponents/op: ✔ the Ask Operator view asks a question, shows it waiting, then under Past questions with its transcript (217.162861ms)",
-       "TestLiveComponents/op: ✔ once the run ended, Self-reflect and a question wait with a Stop that ends them, and once looprail stopped serving the page both are greyed out (252.622995ms)"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     }
@@ -1096,21 +1046,13 @@
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^op$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened",
-     "exit": 1,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
      "s": 4.4,
      "evidence": {
-      "matched": [
-       "TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened (103.09736ms)"
-      ],
-      "failures": [
-       "TestLiveComponents/op: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
-       "TestLiveComponents/op: ✔ the operator's note shows under its step's row, and a tap opens it whole (236.997676ms)",
-       "TestLiveComponents/op: ✔ the failure modal shows the operator's response, keeps an edit to its fix, and runs it (254.221912ms)",
-       "TestLiveComponents/op: ✔ the Ask Operator view asks a question, shows it waiting, then under Past questions with its transcript (183.913214ms)",
-       "TestLiveComponents/op: ✔ once the run ended, Self-reflect and a question wait with a Stop that ends them, and once looprail stopped serving the page both are greyed out (234.487727ms)"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     }
@@ -1153,14 +1095,14 @@
      "outcome": "caught",
      "why": "it failed on TestLiveRows: timed out waiting for the earlier run",
      "exit": 1,
-     "s": 3.4,
+     "s": 3.3,
      "evidence": {
       "matched": [
        "TestLiveRows: Error: timed out waiting for the earlier run"
       ],
       "failures": [
        "TestLiveRows: Error: timed out waiting for the earlier run",
-       "TestLiveRows: ✖ the scenario at 1440 (767.254668ms)",
+       "TestLiveRows: ✖ the scenario at 1440 (748.786517ms)",
        "TestLiveRows: ℹ tests 1",
        "TestLiveRows: ℹ suites 0",
        "TestLiveRows: ℹ pass 0"
@@ -1174,19 +1116,19 @@
      "outcome": "caught",
      "why": "it failed on TestLiveLoops/rows: timed out waiting for loop 1 open",
      "exit": 1,
-     "s": 3.7,
+     "s": 3.4,
      "evidence": {
       "matched": [
        "TestLiveLoops/rows: Error: timed out waiting for loop 1 open"
       ],
       "failures": [
        "TestLiveLoops/rows: Error: timed out waiting for loop 1 open",
-       "TestLiveLoops/rows: ✖ the scenario at 1440 (957.790909ms)",
+       "TestLiveLoops/rows: ✖ the scenario at 1440 (802.365128ms)",
        "TestLiveLoops/rows: ℹ tests 1",
        "TestLiveLoops/rows: ℹ suites 0",
        "TestLiveLoops/rows: ℹ pass 0",
        "TestLiveLoops/ship: Error: timed out waiting for loop 1 open",
-       "TestLiveLoops/ship: ✖ the scenario at 1440 (747.864902ms)",
+       "TestLiveLoops/ship: ✖ the scenario at 1440 (635.975767ms)",
        "TestLiveLoops/ship: ℹ tests 1",
        "TestLiveLoops/ship: ℹ suites 0",
        "TestLiveLoops/ship: ℹ pass 0"
@@ -1200,7 +1142,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.2,
+     "s": 1.1,
      "evidence": {
       "matched": [],
       "failures": []
@@ -1244,7 +1186,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.2,
+     "s": 1.1,
      "evidence": {
       "matched": [],
       "failures": []

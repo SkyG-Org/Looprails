@@ -106,7 +106,7 @@ function parts({ w, $, $$ }: Outputs) {
 test('a page opened on a run already over shows the button only', () =>
   outputs(async (c) => {
     const { send, markdown } = c;
-    const { M, ov, button, rows, shown } = parts(c);
+    const { ov, button, rows, shown } = parts(c);
     assert.equal(c.maybe('#runouts') ?? c.maybe('.runouts'), null, 'the page has an Outputs section in its flow');
     assert.ok(ov().hidden);
     assert.ok(!button().matches('[data-el]'));
@@ -114,8 +114,9 @@ test('a page opened on a run already over shows the button only', () =>
     await send({ type: 'snapshot', run: ended(1, { outputs: { report: markdown, artifact: 'out/app', files: ['a', 'b'], log: LOG } }).run, steps: steps(markdown), requests: [], limits: {} });
     assert.ok(!button().hidden);
     assert.equal(button().textContent, 'Outputs (4)');
-    assert.equal(M.open(), null);
-    assert.ok(!M.queue.has('run-outputs'));
+    // That the modal does not open by itself here is
+    // live-outputs-model.test.ts's and live.test.ts's: the page never saw
+    // the run go.
     button().click();
     assert.ok(shown());
     assert.equal(rows().length, 4);

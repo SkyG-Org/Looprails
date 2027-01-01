@@ -11,7 +11,8 @@
 // the Line in place and its Simple leads to the Simple page; and back on
 // the Line a new update shows the badge again. How many updates the badge
 // counts, as marks come and go, is common/live-opctl.test.ts's, with no
-// page; here it is read once. How the control looks and that it
+// page: here the badge shows what looprail.opctl counts. How the control
+// looks and that it
 // fits the screen is render/testdata/checks/live-opctl.ts's, in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -39,6 +40,18 @@ test('the Ask Operator control of the served Expert page counts new updates, ope
     };
     const ctl = () => $('header.top [data-op-open]');
     const badge = () => $('header.top [data-op-new]');
+    // badgeShows checks the badge shows what looprail.opctl counts of the
+    // updates marks, against the mark this browser stored, else the one the
+    // page first counted as seen. How many it counts is
+    // common/live-opctl.test.ts's: this holds only that the control reads
+    // its marks and the stored mark, and writes the count.
+    const O = w.looprail.opctl;
+    const seenAt = () => w.localStorage.getItem(O.seenKey(run)) ?? O.firstSeen(O.marks('1 2'));
+    const badgeShows = (marks: string, why: string) => {
+      const k = O.unread(O.marks(marks), seenAt());
+      assert.equal(badge().hidden, k === 0, why);
+      assert.equal(badge().textContent, k > 0 ? k + ' new' : '', why);
+    };
     const cta = () => $('header.top [data-op-open] .opcta').textContent;
     const sw = (mode: string) => $('header.top .pageswitch a[data-to="' + mode + '"]');
     const current = (a: HTMLElement) => a.getAttribute('aria-current') === 'page';
@@ -103,8 +116,7 @@ test('the Ask Operator control of the served Expert page counts new updates, ope
     assert.ok(ctl().closest('.opwrap') === wrap);
     assert.equal(cta(), 'Ask Operator');
     assert.ok(!ctl().hasAttribute('aria-pressed') && !ctl().hasAttribute('aria-current'), 'the control says the view shows');
-    assert.ok(!badge().hidden);
-    assert.equal(badge().textContent, '1 new');
+    badgeShows('1 2', 'the badge of the updates found as the page loaded');
 
     // Ask Operator, then Close Operator: what the view shows is seen, and
     // Close Operator returns to the Line it was opened from.
@@ -113,13 +125,13 @@ test('the Ask Operator control of the served Expert page counts new updates, ope
     assert.equal(ctl().getAttribute('aria-current'), 'page');
     assert.equal(cta(), 'Close Operator');
     assert.ok(!current(sw('expert')) && !current(sw('simple')), 'the selector marks an entry on the view');
-    assert.ok(badge().hidden, 'the badge shows on the view');
+    badgeShows('1 2', 'the badge on the view');
     assert.equal(w.localStorage.getItem('looprail-operator-seen-n:' + run), '2');
     await parts({ op: op('1 2 3', run) });
     assert.equal(ctl().getAttribute('aria-current'), 'page', 'the control drawn again lost its state');
     assert.ok(!ctl().hasAttribute('aria-pressed'));
     assert.equal(cta(), 'Close Operator');
-    assert.ok(badge().hidden, 'an update the view shows counts as new');
+    badgeShows('1 2 3', 'the badge of an update the view shows');
     await click($('header.top [data-op-open] .opcta'));
     await mode('line');
     assert.equal(w.location.hash, '#overview~line');
@@ -156,5 +168,5 @@ test('the Ask Operator control of the served Expert page counts new updates, ope
     await mode('line');
     assert.ok(!ctl().hasAttribute('aria-current'), 'the control stays current on the Line');
     await parts({ op: op('1 2 3 4', run) });
-    assert.ok(!badge().hidden, 'a new update after the view was seen shows no badge');
+    badgeShows('1 2 3 4', 'the badge of a new update after the view was seen');
   }));

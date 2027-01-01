@@ -1094,13 +1094,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^shell$",
-        "fails": [
-          {
-            "test": "TestLiveComponents/shell",
-            "line": "✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal"
-          }
-        ]
+        "run": "^TestLiveComponents$/^shell$"
       }
     ]
   },
@@ -1280,13 +1274,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^shell$",
-        "fails": [
-          {
-            "test": "TestLiveComponents/shell",
-            "line": "✖ a page opened on a run already over shows the button only"
-          }
-        ]
+        "run": "^TestLiveComponents$/^shell$"
       },
       {
         "package": "./internal/front/render/",
@@ -1314,13 +1302,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveRecords$",
-        "fails": [
-          {
-            "test": "TestLiveRecords",
-            "line": "the summary is"
-          }
-        ]
+        "run": "^TestLiveRecords$"
       },
       {
         "package": "./internal/front/render/",
@@ -1348,13 +1330,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveRecords$",
-        "fails": [
-          {
-            "test": "TestLiveRecords",
-            "line": "the script holds"
-          }
-        ]
+        "run": "^TestLiveRecords$"
       },
       {
         "package": "./internal/front/render/",
@@ -1496,13 +1472,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^op$",
-        "fails": [
-          {
-            "test": "TestLiveComponents/op",
-            "line": "✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened"
-          }
-        ]
+        "run": "^TestLiveComponents$/^op$"
       }
     ]
   },
@@ -1526,13 +1496,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^op$",
-        "fails": [
-          {
-            "test": "TestLiveComponents/op",
-            "line": "✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened"
-          }
-        ]
+        "run": "^TestLiveComponents$/^op$"
       }
     ]
   },

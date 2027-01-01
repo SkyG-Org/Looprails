@@ -25,6 +25,12 @@ namespace looprail.retitle {
   let editing: Element | null = null;
   let state = M.start();
 
+  // held is the field's state now, which the page's tests read to hold the
+  // page to what looprail.retitleModel.view makes of it.
+  export function held(): looprail.retitleModel.State {
+    return state;
+  }
+
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
