@@ -492,7 +492,10 @@ func TestEachRowIsDrawnInOneTab(t *testing.T) {
 
 // eachRowIsDrawn loads each page of rowPages at both widths with load,
 // side by side when parallel, and checks each measured row on them all.
+// With no Chromium it skips, or fails when CI is set, as its pages would:
+// it checks what they found once they have all loaded.
 func eachRowIsDrawn(t *testing.T, parallel bool, load func(t *testing.T, size, url string) string) {
+	browsertest.Chromium(t)
 	type found struct {
 		page, size string
 		rows       map[string]string

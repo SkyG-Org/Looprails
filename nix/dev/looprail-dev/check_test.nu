@@ -2221,13 +2221,89 @@ def "test the help names looprail-dev and its commands, never main or custom" []
   assert equal $unknown.stderr "looprail-dev: \"nope\" is not a command\n"
 }
 
-def "test web-threads bounds web parallelism by GOMAXPROCS" [] {
+def "test web-threads bounds web parallelism by the effective CPU quota" [] {
   with-env { GOMAXPROCS: "1" } { assert equal (web-threads) 1 }
   with-env { GOMAXPROCS: "2" } { assert equal (web-threads) 1 }
   with-env { GOMAXPROCS: "4" } { assert equal (web-threads) 2 }
   with-env { GOMAXPROCS: "8" } { assert equal (web-threads) 3 }
   hide-env --ignore-errors GOMAXPROCS
-  assert equal (web-threads) 3
+  let root = ^mktemp -d -t looprail-cgroup.XXXXXX | str trim
+  let outer = $root | path join outer
+  let inner = $outer | path join inner
+  mkdir $inner
+  for dir in [$root $outer $inner] { "" | save ($dir | path join cgroup.controllers) }
+  "max 100000\n" | save ($inner | path join cpu.max)
+  assert equal (quota-cpus $inner) null
+  assert equal (effective-cpus --cgroup $inner --affinity 32) 32
+  "250000 100000\n" | save ($outer | path join cpu.max)
+  assert equal (quota-cpus $inner) 3 "a quota of 2.5 CPUs above the cgroup rounds up"
+  "150000 100000\n" | save --force ($inner | path join cpu.max)
+  assert equal (quota-cpus $inner) 2 "the fewest CPUs of the cgroup and those above it"
+  assert equal (effective-cpus --cgroup $inner --affinity 32) 2
+  assert equal (effective-cpus --cgroup $inner --affinity 1) 1
+  with-env { GOMAXPROCS: "6" } { assert equal (effective-cpus --cgroup $inner --affinity 32) 6 }
+  rm --recursive --force $root
+}
+
+# A stand-in for browserd: it writes its endpoint as browserd does, but
+# when MODE is early, and on SIGTERM notes it in DIR's mark, writes its
+# report and exits 0: 3 when MODE is broken, and not at all when stubborn.
+def fake-browserd [dir: path, mode: string] {
+  let script = $dir | path join $"browserd-($mode)"
+  let report = '{"launches":1,"contexts":2,"tabs":3,"addresses":4,"launch_s":0.1,"wall_s":1.5,"cpu_s":2.25,"peak_rss_kib":2048,"peak_processes":5}'
+  [
+    "#!/bin/sh"
+    'while [ $# -gt 0 ]; do case $1 in -endpoint) endpoint=$2; shift 2;; -report) report=$2; shift 2;; *) shift;; esac; done'
+    $"mode=($mode); mark=($dir)/mark"
+    'if [ $mode = early ]; then echo "no chromium" >&2; exit 1; fi'
+    $"stop\(\) { echo stopped >> \"$mark\"; [ $mode = stubborn ] && return; echo '($report)' > \"$report\"; [ $mode = broken ] && exit 3; exit 0; }"
+    'trap stop TERM'
+    'printf "{\"url\":\"ws://127.0.0.1:9/devtools/browser/fake\",\"pid\":%s}" $$ > "$endpoint.part" && mv "$endpoint.part" "$endpoint"'
+    'while :; do sleep 0.05; done'
+  ] | str join "\n" | save --force $script
+  ^chmod +x $script
+  $script
+}
+
+def "test the shared browser serves the web runs and stops when one fails" [] {
+  let dir = ^mktemp -d -t looprail-browser.XXXXXX | str trim
+  let mark = $dir | path join mark
+  let error_of = {|body| try { do $body; null } catch {|e| $e.msg } }
+
+  let server = fake-browserd $dir clean
+  let seen = $dir | path join seen
+  let report = with-shared-browser $dir [$server] { $env.LOOPRAIL_BROWSER | save $seen }
+  assert equal (open --raw $seen) "ws://127.0.0.1:9/devtools/browser/fake" "the runs see the browser's address"
+  assert equal (open --raw $mark | lines) [stopped] "the server is stopped once"
+  assert (job list | is-empty) "no server job is left"
+  assert equal (browser-line $report) "browser: 1 launch, 2 contexts, 3 tabs, 4 addresses; launch 0.1 s, 1.5 s wall, 2.25 CPU-s, peak 5 processes and 2 MiB RSS"
+
+  rm $mark
+  let injected = do $error_of { with-shared-browser $dir [$server] { error make --unspanned { msg: "a test binary failed" } } }
+  assert equal $injected "a test binary failed" "a failed run fails the check with its own error alone"
+  assert equal (open --raw $mark | lines) [stopped] "a failed run still stops the server"
+  assert (job list | is-empty)
+
+  let early = do $error_of { with-shared-browser $dir [(fake-browserd $dir early)] { error make { msg: "a run started" } } }
+  assert str contains $early "browserd: it ended before it served"
+  assert str contains $early "no chromium" "the failure holds what the server said"
+  assert not ($early | str contains "a run started") "no run starts without a browser"
+
+  rm $mark
+  let stubborn = do $error_of { with-shared-browser $dir [(fake-browserd $dir stubborn)] {} --wait 300ms }
+  assert str contains $stubborn "it did not end within 300ms of SIGTERM, so it was killed"
+  assert (job list | is-empty) "a server that ignores SIGTERM is killed"
+
+  let broken = do $error_of { with-shared-browser $dir [(fake-browserd $dir broken)] {} }
+  assert str contains $broken "browserd: it exited 3 as it stopped"
+
+  let silent = $dir | path join silent
+  "#!/bin/sh\nexec sleep 30\n" | save $silent
+  ^chmod +x $silent
+  let hung = do $error_of { with-shared-browser $dir [$silent] { error make { msg: "a run started" } } --wait 300ms }
+  assert str contains $hung "browserd: it served no browser within 300ms"
+  assert (job list | is-empty) "a server that never serves is killed"
+  rm --recursive --force $dir
 }
 
 def main [] {
@@ -2321,7 +2397,8 @@ def main [] {
     { name: "the launcher hands main each argument whole, also one that starts with a dash", run: { test the launcher hands main each argument whole, also one that starts with a dash } }
     { name: "an unknown command prints one line naming it and exits 2, and so does a bare looprail-dev with its help", run: { test an unknown command prints one line naming it and exits 2, and so does a bare looprail-dev with its help } }
     { name: "the help names looprail-dev and its commands, never main or custom", run: { test the help names looprail-dev and its commands, never main or custom } }
-    { name: "web-threads bounds web parallelism by GOMAXPROCS", run: { test web-threads bounds web parallelism by GOMAXPROCS } }
+    { name: "web-threads bounds web parallelism by the effective CPU quota", run: { test web-threads bounds web parallelism by the effective CPU quota } }
+    { name: "the shared browser serves the web runs and stops when one fails", run: { test the shared browser serves the web runs and stops when one fails } }
   ]
   let failed = $tests | each {|t|
     try { do $t.run; print $"ok  ($t.name)"; null } catch {|e| print --stderr $"FAIL ($t.name): ($e.msg)"; $t.name }

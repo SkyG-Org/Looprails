@@ -43,7 +43,7 @@ func TestProbeCost(t *testing.T) {
 	const n = 1000
 	pg := floorPages(t)[0]
 	w, h := parseSize(t, pg.size)
-	b, err := launch()
+	b, err := launch(false)
 	if err != nil {
 		t.Fatal(err)
 	}

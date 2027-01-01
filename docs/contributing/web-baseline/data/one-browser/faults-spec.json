@@ -1,0 +1,66 @@
+[
+ {
+  "id": "shared-stop-hidden",
+  "group": "shared-browser",
+  "says": "The line map draws its stops but hides them",
+  "file": "linemap/assets/linemap.css",
+  "find": ".lmap-map .st.stop { all: unset; box-sizing: border-box; cursor: pointer;",
+  "replace": ".lmap-map .st.stop { all: unset; box-sizing: border-box; visibility: hidden; cursor: pointer;",
+  "tests": [],
+  "new": [],
+  "old": [
+   {
+    "package": "./internal/front/linemap/",
+    "run": "^TestTheKeyboardWalksTheLine$"
+   }
+  ]
+ },
+ {
+  "id": "shared-focus-leak",
+  "group": "shared-browser",
+  "says": "Close sends the focus to a panel, not back to the stop",
+  "file": "ts/simple/model.ts",
+  "find": "return unpin ? { loop: before } : { panel: true };",
+  "replace": "return unpin && before === '' ? { loop: before } : { panel: true };",
+  "tests": [],
+  "new": [],
+  "old": [
+   {
+    "package": "./internal/front/web/simple/",
+    "run": "^TestPressingAStopInThePage$"
+   }
+  ]
+ },
+ {
+  "id": "shared-phone-dialog",
+  "group": "shared-browser",
+  "says": "A tall modal on a phone runs past the bottom of the window",
+  "file": "render/assets/css/modal.css",
+  "find": "flex-direction: column; width: 100%; max-height: 100%;",
+  "replace": "flex-direction: column; width: 100%; max-height: none;",
+  "tests": [],
+  "new": [],
+  "old": [
+   {
+    "package": "./internal/front/web/simple/",
+    "run": "^TestTheExpertModalsAnswerTheRunOnThePage$"
+   }
+  ]
+ },
+ {
+  "id": "shared-history",
+  "group": "shared-browser",
+  "says": "A move the line map should add to the history replaces the entry",
+  "file": "ts/linemap/app.ts",
+  "find": "if (push) history.pushState(null, '', hash);",
+  "replace": "if (push) history.replaceState(null, '', hash);",
+  "tests": [],
+  "new": [],
+  "old": [
+   {
+    "package": "./internal/front/linemap/",
+    "run": "^TestEachRowIsDrawn$"
+   }
+  ]
+ }
+]

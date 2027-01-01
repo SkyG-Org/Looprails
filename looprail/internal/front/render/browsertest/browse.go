@@ -1,13 +1,20 @@
-// Package browsertest runs page tests in one headless Chromium per test
-// binary and component tests in Node with jsdom: a browser page passes when
-// its checks mark the body data-test="passed", and fails with its
-// data-failure text. A load ends as soon as the page sets either, so its
-// virtual time budget only caps a page that never does. Only tests import it. Headless Chromium and jsdom
+// Package browsertest runs page tests in headless Chromium, one per test
+// binary or one a suite shares, and component tests in Node with jsdom: a
+// browser page passes when its checks mark the body data-test="passed",
+// and fails with its data-failure text. A load ends as soon as the page
+// sets either, so its virtual time budget only caps a page that never
+// does. Only tests and browserd import it. Headless Chromium and jsdom
 // component runs for every page's tests go through it.
 //
 // A test binary starts its Chromium on the first page a test opens and
 // drives it with chromedp. The TestMain of each package that opens pages
-// calls Run, which stops it when the tests end.
+// calls Run, which stops it when the tests end. When EndpointEnv names a
+// browser that a suite owns, as `looprail-dev check web` does with
+// browserd, the binary connects to that one instead: it launches none, and
+// as it ends it disposes of every browser context it made and leaves the
+// browser running for the suite to stop. Serve starts such a browser. The
+// binaries of one suite share its browser but no context, so no storage:
+// each binary's Shared profile is its own.
 //
 // Each page opens in a tab of a browser context of its own, so pages share
 // no storage unless a test opens them in one NewProfile, as a reload does,
@@ -39,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,6 +67,7 @@ import (
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
 )
 
 func Chromium(t testing.TB) {
@@ -73,6 +82,11 @@ func Chromium(t testing.TB) {
 
 // SiteHost is the site's host, which the browser resolves to 127.0.0.1.
 const SiteHost = "looprails.io"
+
+// EndpointEnv names the DevTools websocket address of a Chromium that the
+// suite running the tests owns, such as the one Serve starts. Unset, each
+// test binary launches a Chromium of its own.
+const EndpointEnv = "LOOPRAIL_BROWSER"
 
 type Option func(*tab)
 
@@ -111,12 +125,7 @@ func NewProfile(t testing.TB) *Profile {
 	if err != nil {
 		t.Fatalf("browser context: %v", err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		defer trace(Span{Kind: "dispose context"}, time.Now())
-		_, _ = cdp.Call(ctx, b.browser(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: p.id})
-	})
+	t.Cleanup(func() { b.dispose(p.id) })
 	return p
 }
 
@@ -153,7 +162,25 @@ func (b *shared) newProfile() (*Profile, error) {
 	if err != nil {
 		return nil, err
 	}
+	b.contextsMu.Lock()
+	b.contexts[res.BrowserContextID] = true
+	b.contextsMu.Unlock()
 	return &Profile{id: res.BrowserContextID}, nil
+}
+
+// dispose disposes of the context id, once: its tabs close with it.
+func (b *shared) dispose(id cdp.BrowserContextID) {
+	b.contextsMu.Lock()
+	made := b.contexts[id]
+	delete(b.contexts, id)
+	b.contextsMu.Unlock()
+	if !made {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	defer trace(Span{Kind: "dispose context"}, time.Now())
+	_, _ = cdp.Call(ctx, b.browser(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: id})
 }
 
 func Browse(t testing.TB, budget time.Duration, size, url string, opts ...Option) string {
@@ -309,6 +336,9 @@ func slots() int {
 	return max(2, runtime.GOMAXPROCS(0)/2)
 }
 
+// shared is the browser of the test binary: one it launched, with its
+// process and folder, or, with proc nil, one a suite owns that it
+// connected to.
 type shared struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -316,6 +346,12 @@ type shared struct {
 	proc   *os.Process
 	tmp    string
 	slots  chan struct{}
+
+	// contexts are the browser contexts the binary made and has not
+	// disposed of, which stop disposes of in a browser it did not launch.
+	contextsMu sync.Mutex
+	contexts   map[cdp.BrowserContextID]bool
+	detached   sync.Once
 }
 
 var (
@@ -329,7 +365,13 @@ var (
 func start(t testing.TB) *shared {
 	t.Helper()
 	Chromium(t)
-	once.Do(func() { the, launchErr = launch() })
+	once.Do(func() {
+		if url := os.Getenv(EndpointEnv); url != "" {
+			the, launchErr = connect(url)
+		} else {
+			the, launchErr = launch(false)
+		}
+	})
 	if launchErr != nil {
 		t.Fatalf("browser: %v", launchErr)
 	}
@@ -373,7 +415,8 @@ func chromiumBase() string {
 // own, in a base chromiumBase picks short enough for its socket path.
 // SiteHost resolves to this machine, so a test serves a page as the site
 // at http://looprails.io:<port>/ and no test ever reaches the real one.
-func launch() (*shared, error) {
+// listen opens a DevTools port on 127.0.0.1 that Chromium picks, for Serve.
+func launch(listen bool) (*shared, error) {
 	defer trace(Span{Kind: "launch"}, time.Now())
 	path, err := exec.LookPath("chromium")
 	if err != nil {
@@ -409,6 +452,9 @@ func launch() (*shared, error) {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 		}),
 	}
+	if listen {
+		opts = append(opts, remote.WebSocket, chromedp.Flag("remote-debugging-address", "127.0.0.1"), chromedp.Flag("remote-debugging-port", "0"))
+	}
 	actx, acancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	ctx, cancel := chromedp.NewContext(actx)
 	started := make(chan error, 1)
@@ -424,7 +470,33 @@ func launch() (*shared, error) {
 		os.RemoveAll(tmp)
 		return nil, err
 	}
-	return &shared{ctx: ctx, cancel: cancel, alloc: acancel, proc: chromedp.FromContext(ctx).Browser.Process(), tmp: tmp, slots: make(chan struct{}, slots())}, nil
+	return &shared{ctx: ctx, cancel: cancel, alloc: acancel, proc: chromedp.FromContext(ctx).Browser.Process(), tmp: tmp,
+		slots: make(chan struct{}, slots()), contexts: map[cdp.BrowserContextID]bool{}}, nil
+}
+
+// connect attaches to the browser at the DevTools websocket address url,
+// which a suite owns: it opens no tab, and stop leaves the browser running.
+func connect(url string) (*shared, error) {
+	defer trace(Span{Kind: "connect"}, time.Now())
+	actx, acancel := remote.NewAllocator(context.Background(), url, remote.NoModifyURL)
+	ctx, cancel := chromedp.NewContext(actx)
+	attached := make(chan error, 1)
+	go func() {
+		_, err := chromedp.Targets(ctx)
+		attached <- err
+	}()
+	var err error
+	select {
+	case err = <-attached:
+	case <-time.After(time.Minute):
+		err = errors.New("the browser did not answer within a minute")
+	}
+	if err != nil {
+		cancel()
+		acancel()
+		return nil, fmt.Errorf("%s %s: %w", EndpointEnv, url, err)
+	}
+	return &shared{ctx: ctx, cancel: cancel, alloc: acancel, slots: make(chan struct{}, slots()), contexts: map[cdp.BrowserContextID]bool{}}, nil
 }
 
 func (b *shared) browser() *chromedp.Browser {
@@ -680,6 +752,10 @@ func Close() {
 }
 
 func (b *shared) stop() {
+	if b.proc == nil {
+		b.detach()
+		return
+	}
 	defer trace(Span{Kind: "teardown"}, time.Now())
 	done := make(chan struct{})
 	go func() {
@@ -702,4 +778,22 @@ func (b *shared) stop() {
 	// Helpers left in the group outlive the browser otherwise.
 	_ = syscall.Kill(group, syscall.SIGKILL)
 	os.RemoveAll(b.tmp)
+}
+
+// detach leaves a browser the suite owns as the binary found it: it
+// disposes of each context the binary made and did not dispose of, such as
+// the Shared one or that of a test that failed before its cleanup, with
+// their tabs, and closes the connection, once.
+func (b *shared) detach() {
+	b.detached.Do(func() {
+		defer trace(Span{Kind: "disconnect"}, time.Now())
+		b.contextsMu.Lock()
+		left := slices.Collect(maps.Keys(b.contexts))
+		b.contextsMu.Unlock()
+		for _, id := range left {
+			b.dispose(id)
+		}
+		b.cancel()
+		b.alloc()
+	})
 }

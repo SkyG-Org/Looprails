@@ -1,0 +1,204 @@
+{
+ "revision": "0d0f4cad005664a7f9eefacaaf1101758be4db57",
+ "changes": [
+  " 6 files changed, 361 insertions(+), 49 deletions(-)"
+ ],
+ "time": "2027-01-01T13:06:44-0500",
+ "load": "5.60 4.53 3.90 4/2172 2777819",
+ "faults": [
+  {
+   "id": "shared-stop-hidden",
+   "says": "The line map draws its stops but hides them",
+   "file": "linemap/assets/linemap.css",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 1.95,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": true,
+     "s": 1.48,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 1.83,
+     "failures": [
+      "map_test.go:150: 8 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml@390,8441312118883/001/page.html?viewport=390%2C844: a stop is outside natural Tab order",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,844801678996/001/page.html?viewport=390%2C844: a stop is outside natural Tab order"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": false,
+     "s": 1.07,
+     "failures": [
+      "map_test.go:150: 8 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml@390,8442229129351/001/page.html?viewport=390%2C844: a stop is outside natural Tab order",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalineslines.toml@390,8443699609126/001/page.html?viewport=390%2C844: a stop is outside natural Tab order"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shared-focus-leak",
+   "says": "Close sends the focus to a panel, not back to the stop",
+   "file": "ts/simple/model.ts",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 1.17,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": true,
+     "s": 0.71,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 1.25,
+     "failures": [
+      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage2439132990/001/page.html: the focus did not go back to the stop"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": false,
+     "s": 0.74,
+     "failures": [
+      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage3408864656/001/page.html: the focus did not go back to the stop"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shared-phone-dialog",
+   "says": "A tall modal on a phone runs past the bottom of the window",
+   "file": "render/assets/css/modal.css",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 1.3,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": true,
+     "s": 0.84,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 1.71,
+     "failures": [
+      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage3097161025/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": false,
+     "s": 0.73,
+     "failures": [
+      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage562930321/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shared-history",
+   "says": "A move the line map should add to the history replaces the entry",
+   "file": "ts/linemap/app.ts",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 2.83,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": true,
+     "s": 2.34,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 2.89,
+     "failures": [
+      "page_test.go:565: env/env.toml at 390,844: a dive made 0 history entries",
+      "page_test.go:565: env/env.toml at 1440,1000: a dive made 0 history entries"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": false,
+     "s": 2.33,
+     "failures": [
+      "page_test.go:565: env/env.toml at 390,844: a dive made 0 history entries",
+      "page_test.go:565: env/env.toml at 1440,1000: a dive made 0 history entries"
+     ]
+    }
+   ]
+  }
+ ]
+}

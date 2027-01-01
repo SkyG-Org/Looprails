@@ -1,0 +1,196 @@
+{
+ "base": "20270101T134053-pinned-2cpu-warm",
+ "change": "20270101T133830-pinned-2cpu-warm",
+ "packages": {
+  "internal/browsertest": {
+   "base_cases": 9,
+   "change_cases": 9,
+   "base_top": 7,
+   "change_top": 7,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "internal/cli": {
+   "base_cases": 44,
+   "change_cases": 44,
+   "base_top": 36,
+   "change_top": 36,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "internal/front/linemap": {
+   "base_cases": 505,
+   "change_cases": 505,
+   "base_top": 42,
+   "change_top": 42,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [
+    "TestEachRowIsDrawnInOneTab"
+   ],
+   "skipped_change": [
+    "TestEachRowIsDrawnInOneTab"
+   ],
+   "outcome_differs": []
+  },
+  "internal/front/progress": {
+   "base_cases": 15,
+   "change_cases": 15,
+   "base_top": 10,
+   "change_top": 10,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "internal/front/render": {
+   "base_cases": 305,
+   "change_cases": 305,
+   "base_top": 110,
+   "change_top": 110,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "internal/front/render/browsertest": {
+   "base_cases": 0,
+   "change_cases": 3,
+   "base_top": 0,
+   "change_top": 3,
+   "only_base": [],
+   "only_change": [
+    "TestTheSuitesBrowserKeepsEachBinaryApart",
+    "TestTheSuitesBrowserMustAnswer",
+    "TestTheSuitesBrowserNotesItsEnd"
+   ],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "internal/front/ts/tsbuild": {
+   "base_cases": 7,
+   "change_cases": 7,
+   "base_top": 7,
+   "change_top": 7,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "internal/front/web/simple": {
+   "base_cases": 129,
+   "change_cases": 129,
+   "base_top": 89,
+   "change_top": 89,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "sitegen": {
+   "base_cases": 3,
+   "change_cases": 3,
+   "base_top": 3,
+   "change_top": 3,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "sitegen/build": {
+   "base_cases": 21,
+   "change_cases": 21,
+   "base_top": 9,
+   "change_top": 9,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "sitegen/guide": {
+   "base_cases": 17,
+   "change_cases": 17,
+   "base_top": 17,
+   "change_top": 17,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "sitegen/highlight": {
+   "base_cases": 14,
+   "change_cases": 14,
+   "base_top": 2,
+   "change_top": 2,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "sitegen/linkcheck": {
+   "base_cases": 49,
+   "change_cases": 49,
+   "base_top": 3,
+   "change_top": 3,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  },
+  "sitegen/sitetest": {
+   "base_cases": 87,
+   "change_cases": 87,
+   "base_top": 38,
+   "change_top": 38,
+   "only_base": [],
+   "only_change": [],
+   "twice_base": [],
+   "twice_change": [],
+   "skipped_base": [],
+   "skipped_change": [],
+   "outcome_differs": []
+  }
+ }
+}
