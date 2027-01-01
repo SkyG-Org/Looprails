@@ -115,27 +115,33 @@ acp = [
   }
 ]
 shell = [{ run = "^TestShell", packages = ["./internal/run/kinds"] }]
-# docs/contributing/web-baseline/report.md times each run of web, by its
-# index here, with its CPU, pages and Node processes.
+# The web check runs these in one browser, each run's packages in one go
+# test, as check.nu's web-tests says. docs/contributing/web-baseline/
+# report.md times wave 1's ten runs, which one-browser.md maps to these two.
 web = [
-  # render's browser tests and live component suite can pass five minutes
-  # together on a loaded CI runner, so split them into two runs.
-  { run = "^TestLive[A-O]", packages = ["./internal/front/render"] },
-  { skip = "^TestLive[A-O]", packages = ["./internal/front/render"] },
-  # linemap's jsdom walk and row suites take minutes on a 2-CPU CI runner, so
-  # split TestLineComponents from the rest so each run gets its own timeout.
-  { run = "^TestLineComponents$", packages = ["./internal/front/linemap"] },
-  { skip = "^TestLineComponents$", packages = ["./internal/front/linemap"] },
-  # The suites' store and the pages' build, whose tests hold that each is
-  # built once and never stale.
-  { packages = ["./internal/browsertest", "./internal/front/ts/tsbuild"] },
-  { packages = ["./internal/front/progress"] },
-  { packages = ["./internal/front/web/simple"] },
+  {
+    packages = [
+      "./internal/front/render",
+      "./internal/front/linemap",
+      # The suites' store and the pages' build, whose tests hold that each
+      # is built once and never stale.
+      "./internal/browsertest",
+      "./internal/front/ts/tsbuild",
+      "./internal/front/progress",
+      "./internal/front/web/simple",
+      "./sitegen/..."
+    ]
+  },
+  # The browser the runs share, each binary's part of it, its teardown
+  # and the pool of tabs each binary lends its tests.
+  {
+    run = "^(TestTheSuitesBrowser|TestAPooledTab)",
+    packages = ["./internal/front/render/browsertest"]
+  },
   {
     run = "^(TestRender|TestWebServesAWaitingRun|TestStatusWebPageDraws|TestStatusWebShowsWhatRunWebShows|TestStatusWebShowsAFailureAsRunWebDoes|TestStatusWebCheckScriptsTypeCheck)",
     packages = ["./internal/cli"]
   },
-  { packages = ["./sitegen/..."] },
 ]
 structure-vocabulary = [
   { run = "^TestVocabulary", packages = ["./internal/structure"] }
@@ -264,5 +270,4 @@ looprails = '^(\.agents/looprails/|docs/examples/|looprail/internal/spec/)'
 # These filtered runs together cover the entire package. For partial
 # coverage test affected runs the complement of the check filters.
 [split_coverage]
-web = ["./internal/front/render", "./internal/front/linemap"]
 "structure structure-vocabulary" = ["./internal/structure"]

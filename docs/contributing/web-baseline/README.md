@@ -1,6 +1,8 @@
 # The web check's baseline
 
-This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It changes no check. The [results](report.md) describe the check at the revision they name, wave 1's baseline, and the [ledger](ledger.md) at its samples', with what changed since. [The line map's models](../../../looprail/internal/front/ts/linemap/line/README.md) give #1995's line-map costs against that baseline.
+This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It measures the check and changes none of it; [one-browser.md](one-browser.md) records the wave that changed how the check runs.
+
+The [results](report.md) describe the check at the revision they name, wave 1's baseline, with its ten runs; one-browser.md gives the three it runs now. The [ledger](ledger.md) describes the check at its samples', with what changed since. [The line map's models](../../../looprail/internal/front/ts/linemap/line/README.md) give #1995's line-map costs against that baseline.
 
 | File | Holds |
 | --- | --- |
@@ -19,6 +21,8 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | `data/request-flows/faults.json` | What `web_faults.py run` wrote for [request-flows.md](request-flows.md)'s fault table: its tree, the control, and for each fault the new Node test and the old component suite |
 | `data/request-flows/suites.json`, `parts.json` | The component suites timed alone, base and change alternating, and the changed test steps timed alone, each run with its load |
 | `data/request-flows/samples.json` | [request-flows.md](request-flows.md)'s two-CPU samples of the whole check, base and change, the warm-ups marked, each with its load, wall, CPU, browser counts and distinct processes |
+| [one-browser.md](one-browser.md) | Task 5A of #1983, #2000: the check in one browser that `browserd` serves, its three runs, the tab pool and the looks that merged 16 loads. What keeps the tests apart, its teardown, the faults old and new tests reject, the tests it runs, and two-CPU samples against its base and wave 1 |
+| `data/one-browser/` | Its data: `base/` and `change/`, the pairs' samples, `no-shuffle/` and `two-at-once/`, one trial each, `faults.json` and `looks-faults.json` with their specs, and `discovery.json`, the tests each side ran |
 | [trail-decisions.md](trail-decisions.md) | Task 4C of #1982, #1997: the trail's, keys', flat view's, links' and notes' decisions moved out of the page, the boots saved, which old and new tests reject which faults, and alternating two-CPU pairs of the whole check against its base and wave 1 |
 | `data/trail-decisions/` | Its data: `web_faults.py run`'s fault results, `replay-*.json` with the old journeys and `check-*.json` as `check web` runs, `samples-merged/`, the whole check's three pairs on `b0b429ee`, and `samples/`, its earlier two pairs |
 | `data/state-transitions/<id>.json` | Those two pairs' four samples, base and branch, each with its `tree`. They record no load |
@@ -43,7 +47,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 ## What it measures with
 
 - `nix/dev/web_baseline.py` runs the check and reads what it used. Its doc comment lists its commands.
-- `LOOPRAIL_WEB_TRACE`, read by `internal/front/render/browsertest`, names a folder where each test binary writes a line per browser launch, context, tab, page load, teardown and Node run. A load line counts the protocol calls the harness sent; chromedp's own calls are left out. Unset, nothing is written.
+- `LOOPRAIL_WEB_TRACE`, read by `internal/front/render/browsertest`, names a folder where each test binary writes a line per browser launch, connection, context, tab, page load, teardown and Node run. `browserd` writes the shared browser's launch and teardown there too. A load line counts the protocol calls the harness sent; chromedp's own calls are left out. Unset, nothing is written.
 - `LOOPRAIL_WEB_PROBE`, set with it, makes each tab run a probe that notes the storage keys its pages read before they set them, and those they set. A load line then lists those it read, those still set when the page reported, and the page's origin. The samples of `data/samples/` ran the trace alone.
 - A binary's last trace line gives the wall time writing the trace took, and the probe's apart.
 - `TestProbeCost`, in the same package, measures the probe's calls one kind at a time. `TestEachRowIsDrawnInOneTab`, in `internal/front/linemap`, loads every page of `TestEachRowIsDrawn` in one tab, history kept. Each runs only when its variable is set, so no check runs it.

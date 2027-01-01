@@ -1,7 +1,7 @@
 // The checks of a looprail file's page that only a browser measures, which
 // TestTheKeyboardWalksTheLine and TestTheWalkHoldsStillUnderReducedMotion
-// run on the files of their walks: the window has the size and the motion
-// asked for, no script error, the stops in reading order on the page and
+// run on the files of their walks, at a phone's size and a desktop's in one
+// load, a look each: the window has the size and the motion asked for, no script error, the stops in reading order on the page and
 // in natural Tab order, both termini, one stop per step of the file shown,
 // and nothing wider than the window, also with a stop picked. Then it
 // dives into each looprail step, at any depth, once for each step of each
@@ -82,10 +82,10 @@
     }
   };
 
-  const run = async () => {
-    const query = new URLSearchParams(location.search);
+  const query = new URLSearchParams(location.search);
+  const walk = async (l: looprailTest.Look) => {
     const viewport = innerWidth + ',' + innerHeight;
-    looprailTest.check(!query.has('viewport') || query.get('viewport') === viewport, 'actual viewport ' + viewport + ', wanted ' + query.get('viewport'));
+    looprailTest.check(viewport === l.width + ',' + l.height, 'actual viewport ' + viewport + ', wanted ' + l.width + ',' + l.height);
     looprailTest.check(!query.has('motion') || matchMedia('(prefers-reduced-motion: reduce)').matches, 'reduced motion was not enabled');
     const d = looprail.linemap.data.parse($('#looprail-definition').textContent || '{}');
     const key = d.folder ? d.folder.entries.find((e) => e.key && d.files[e.key])?.key || '' : d.root;
@@ -114,6 +114,33 @@
     }
     await dives(d, key, [], new Set());
     looprailTest.check(!errors.length, errors.join('; '));
+  };
+
+  // run walks the page at a phone's size and a desktop's, in one load, a
+  // look each, with reduced motion when the query says motion. Before
+  // each, the page goes back to the address it loaded at, then takes the
+  // look, and walks with no focus, from its top.
+  const start = location.hash;
+  const run = async () => {
+    const still = query.has('motion');
+    const sizes: looprailTest.Look[] = [
+      { width: 390, height: 844, still },
+      { width: 1440, height: 1000, still },
+    ];
+    for (const l of sizes) {
+      if (location.hash !== start) {
+        location.hash = start;
+        await tick();
+      }
+      await looprailTest.look(l);
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      scrollTo(0, 0);
+      try {
+        await walk(l);
+      } catch (e) {
+        throw new Error(looprailTest.lookName(l) + ': ' + looprailTest.formatError(e));
+      }
+    }
   };
 
   addEventListener('load', () => {

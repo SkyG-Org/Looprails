@@ -151,12 +151,20 @@ func TestTheChecksTypeCheck(t *testing.T) {
 	}
 }
 
-// browse loads url in a tab of the test binary's one browser context, as
-// no check of the package writes storage or changes the theme, and a
-// context per page would cost about half a CPU-second each.
+// browse loads url in a tab the test borrows from the binary's pool, which
+// clears what the page before it stored: a tab and a context per page would
+// cost a renderer and about half a CPU-second each.
 func browse(t *testing.T, size, url string, opts ...browsertest.Option) string {
 	t.Helper()
-	return browsertest.Shared(t).Browse(t, 20*time.Second, size, url, opts...)
+	return browsertest.Pooled(t).Browse(t, 20*time.Second, size, url, opts...)
+}
+
+// browseAlone is browse in a new tab, for a page that moves through its
+// history with history.go: in a borrowed tab it could reach the page of the
+// test before.
+func browseAlone(t *testing.T, size, url string) string {
+	t.Helper()
+	return browsertest.Shared(t).Browse(t, 20*time.Second, size, url)
 }
 
 // dataBlock is the definition document's block of a page.
@@ -490,9 +498,13 @@ func TestEachRowIsDrawnInOneTab(t *testing.T) {
 	})
 }
 
-// eachRowIsDrawn loads each page of rowPages at both widths with load,
-// side by side when parallel, and checks each measured row on them all.
+// eachRowIsDrawn loads each page of rowPages with load, side by side when
+// parallel, in one load that looks at both widths, and checks each
+// measured row on them all.
+// With no Chromium it skips, or fails when CI is set, as its pages would:
+// it checks what they found once they have all loaded.
 func eachRowIsDrawn(t *testing.T, parallel bool, load func(t *testing.T, size, url string) string) {
+	browsertest.Chromium(t)
 	type found struct {
 		page, size string
 		rows       map[string]string
@@ -517,33 +529,45 @@ func eachRowIsDrawn(t *testing.T, parallel bool, load func(t *testing.T, size, u
 	}
 	t.Run("pages", func(t *testing.T) {
 		for _, p := range chosen {
-			for _, size := range widths {
-				t.Run(p.name+"@"+size, func(t *testing.T) {
-					if parallel {
-						t.Parallel()
-					}
-					tag := bodyTag.FindString(load(t, size, checked(t, p.page, "rows.ts", nil, "")))
-					m := bodyAttr("rows").FindStringSubmatch(tag)
-					if m == nil {
-						t.Fatalf("the checks wrote no rows: %s", tag)
-					}
-					rows := map[string]string{}
-					if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &rows); err != nil {
+			t.Run(p.name, func(t *testing.T) {
+				if parallel {
+					t.Parallel()
+				}
+				// rows.ts runs the rows at each of widths in one load, a
+				// look each, and writes each look's answers by its size.
+				tag := bodyTag.FindString(load(t, widths[0], checked(t, p.page, "rows.ts", nil, "")))
+				m := bodyAttr("rows").FindStringSubmatch(tag)
+				if m == nil {
+					t.Fatalf("the checks wrote no rows: %s", tag)
+				}
+				bySize := map[string]map[string]string{}
+				if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &bySize); err != nil {
+					t.Fatal(err)
+				}
+				var divedAt []string
+				if d := bodyAttr("dived").FindStringSubmatch(tag); d != nil {
+					if err := json.Unmarshal([]byte(html.UnescapeString(d[1])), &divedAt); err != nil {
 						t.Fatal(err)
+					}
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				for _, size := range widths {
+					rows, ok := bySize[size]
+					if !ok {
+						t.Fatalf("the checks wrote no rows at %s: %s", size, tag)
 					}
 					for id := range rows {
 						if !slices.Contains(registered, id) {
 							t.Errorf("unregistered row %s ran", id)
 						}
 					}
-					mu.Lock()
-					defer mu.Unlock()
 					all = append(all, found{p.name, size, rows})
-					if bodyAttr("dived").MatchString(tag) {
+					if slices.Contains(divedAt, size) {
 						dived[size] = true
 					}
-				})
-			}
+				}
+			})
 		}
 	})
 	if t.Failed() {
@@ -602,18 +626,15 @@ func TestTheShell(t *testing.T) {
 // The page's colours follow the theme: in every style, light and dark,
 // and every colour-vision correction, its background, a track and a
 // string token of the TOML view take their variables' colours, which
-// change with the style and the mode (testdata/checks/theme.ts).
+// change with the style and the mode, at both widths, in one load, a look
+// each (testdata/checks/theme.ts).
 func TestTheColoursFollowTheTheme(t *testing.T) {
 	page := filePage(t, filepath.Join(pkgDir, "testdata", "card", "card.toml"))
 	if page == nil {
 		t.Fatal("the fixture does not load")
 	}
-	for _, size := range widths {
-		t.Run(size, func(t *testing.T) {
-			t.Parallel()
-			browse(t, size, checked(t, page, "theme.ts", nil, ""), browsertest.ReducedMotion)
-		})
-	}
+	t.Parallel()
+	browse(t, widths[0], checked(t, page, "theme.ts", nil, ""), browsertest.ReducedMotion)
 }
 
 func TestLooprailPicker(t *testing.T) {
@@ -638,7 +659,7 @@ func TestLooprailPicker(t *testing.T) {
 	for _, size := range []string{"390,844", "1280,900"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
-			browse(t, size, checked(t, page, "picker.ts", nil, "#map&file=noinput.toml&sel=make&card=1"))
+			browseAlone(t, size, checked(t, page, "picker.ts", nil, "#map&file=noinput.toml&sel=make&card=1"))
 		})
 	}
 }

@@ -16,7 +16,8 @@ import (
 
 // TraceEnv names a folder where each test binary appends what its browser
 // and Node processes did, one JSON object per line in <binary>-<pid>.jsonl:
-// the launch, each context, tab and load, the teardown and each Node run,
+// the launch, or the connection to a suite's browser and its end, each
+// context, tab and load, the teardown and each Node run,
 // with their start, wall time and the protocol calls a load made. The
 // binary's last line, "trace cost", is the wall time writing the trace
 // took, and the probe's apart. The web baseline (nix/dev/web_baseline.py)

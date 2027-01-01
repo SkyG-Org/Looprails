@@ -1,5 +1,5 @@
 // header.ts checks the Simple page's header at a phone's width and a
-// desktop's: no row of it runs past the window, the description keeps to
+// desktop's, in each theme, in one load, a look each: no row of it runs past the window, the description keeps to
 // one line until a press opens it whole, the folded status bar holds its
 // progress bar on a row of its own across its width, the button rows are
 // centred, Pause and Stop… alike wide, and the status bar takes at most a
@@ -31,6 +31,15 @@ looprailTest.runCheck(async () => {
     `the controls: ${document.querySelector('.runcontrols')?.outerHTML ?? 'none'}`,
   );
   await simpleTest.settled();
+  const looks = [
+    { width: 390, height: 844 },
+    { width: 390, height: 844, dark: true },
+    { width: 1440, height: 900 },
+    { width: 1440, height: 900, dark: true },
+  ];
+  await looprailTest.eachLook(looks, async (l) => {
+  const at = `${looprailTest.lookName(l)}: `;
+  const from = failures.length;
   const narrow = innerWidth < 700;
   const doc = document.documentElement;
   if (doc.scrollWidth > doc.clientWidth) fail(`the page is ${doc.scrollWidth}px wide in ${doc.clientWidth}`);
@@ -111,5 +120,10 @@ looprailTest.runCheck(async () => {
     if (box(s).bottom > 0) fail(`scrolled, ${s} is still on the page at ${box(s).bottom}`);
   }
   if (narrow && getComputedStyle($('.nowbody .sline')).display !== 'none') fail('scrolled on a phone, the status bar keeps its full form');
+  spacer.remove();
+  scrollTo(0, 0);
+  await looprailTest.tick(50);
+  for (let i = from; i < failures.length; i++) failures[i] = at + failures[i];
+  });
   looprailTest.check(failures.length === 0, failures.join('; '));
 });

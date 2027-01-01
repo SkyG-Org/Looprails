@@ -170,7 +170,7 @@ The ledger flags 106 rows where one check runs in jsdom and in Chromium. It does
 
 A func is found by its package's name. A method, called on a value such as one another package's func returned, is found by its name alone, in every package of the module the test's imports reach; a method of the same name in another of them is read too.
 
-Storage is shared only within an origin, and only within one package's test binary, which runs a Chromium of its own. Every `file://` page shares one origin. A page a test serves has a port of its own server, so its origin is that test's alone. So the column compares a case's keys only with those of the cases of its package on its origin, and each storage finding names that origin, such as `on the file:// pages of ./internal/front/render`.
+Storage is shared only within an origin, and only within one package's test binary, which keeps browser contexts of its own, in a Chromium of its own or, since [one browser](one-browser.md#what-the-binaries-share), the check's. Every `file://` page shares one origin. A page a test serves has a port of its own server, so its origin is that test's alone. So the column compares a case's keys only with those of the cases of its package on its origin, and each storage finding names that origin, such as `on the file:// pages of ./internal/front/render`.
 
 A leaver that opens a context of its own keeps its keys there, wherever a later wave puts the other cases, so its readers' rows name it but take no class from it. Any other leaver is `leaves storage`, and each of its readers `reads storage`: nothing clears that key today, and clearing storage after the leaver or before the reader keeps it from the reader.
 

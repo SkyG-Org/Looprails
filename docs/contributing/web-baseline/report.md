@@ -70,7 +70,7 @@ The two runs differ by up to 0.08 ms a call of Chromium CPU, as much as some cal
 
 ## Each run of `checks.web`
 
-Each run is one `go test` the web check starts: its timing owner. The index is its place in `checks.web` of `nix/dev/go-packages.toml`. "Binary" is the median time from the call to its test binary's start, so compiling and linking. CI is the package's time in the passing second attempt of the one CI job on `8ff632fa`.
+Each run is one `go test` the web check started: its timing owner. The index is its place in `checks.web` of `nix/dev/go-packages.toml` at `8ff632fa`. [One browser](one-browser.md#how-the-check-runs) maps these runs to the three the check runs now. "Binary" is the median time from the call to its test binary's start, so compiling and linking. CI is the package's time in the passing second attempt of the one CI job on `8ff632fa`.
 
 | # | Run | pinned warm wall s, median [min–max] | CPU s | Binary s | pinned cold wall s | local warm wall s | local CPU s | CI s |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

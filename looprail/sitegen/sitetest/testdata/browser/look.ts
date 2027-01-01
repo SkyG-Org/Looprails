@@ -2,16 +2,19 @@
 // built site, after guard.ts, in headless Chromium. It marks the body
 // data-test="passed" when every check holds. The query says what the tab
 // emulates: dark (browsertest.Dark), reduced (browsertest.ReducedMotion)
-// and phone (a 375 px viewport, browsertest.ExactViewport). Everything a
-// script decides with no layout under it is held by the node tests in
-// ../node/ instead.
+// and phone (a 375 px viewport, browsertest.ExactViewport). With looks it
+// checks the page twice in one load, a look each: 1280 px wide and light,
+// then on a phone, dark and with reduced motion. Everything a script
+// decides with no layout under it is held by the node tests in ../node/
+// instead.
 namespace looprailSite.look {
   const check: (cond: unknown, msg: string) => asserts cond = looprailTest.check;
   const { tick, $, $$, maybe } = looprailTest;
   const query = new URLSearchParams(location.search);
-  const dark = query.has('dark');
-  const reduced = query.has('reduced');
-  const phone = query.has('phone');
+  // dark, reduced and phone are what the look the checks run in emulates.
+  let dark = query.has('dark');
+  let reduced = query.has('reduced');
+  let phone = query.has('phone');
   // home says the page is Home; the head runs before the body is there.
   const home = (): boolean => document.body.classList.contains('page-landing');
 
@@ -193,9 +196,24 @@ namespace looprailSite.look {
     check(problems.length === 0, problems.join('; '));
   }
 
+  // all runs the checks in the look the tab loaded in, or with looks in
+  // each of the two.
+  async function all(): Promise<void> {
+    if (!query.has('looks')) return run();
+    const looks: looprailTest.Look[] = [
+      { width: 1280, height: 900 },
+      { width: 375, height: 800, dark: true, still: true },
+    ];
+    await looprailTest.eachLook(looks, async (l) => {
+      [dark, reduced, phone] = [!!l.dark, !!l.still, l.width < 600];
+      scrollTo(0, 0);
+      await run();
+    });
+  }
+
   window.addEventListener('load', () => {
     setTimeout(() => {
-      run().then(
+      all().then(
         () => {
           document.body.dataset.test = 'passed';
         },

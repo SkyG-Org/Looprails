@@ -662,7 +662,7 @@ ask = "Go on?"
 		if err := os.WriteFile(file, []byte(statusCheck(t, page, "status-header.ts")), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		browsertest.Shared(t).Browse(t, 20*time.Second, "390,844", "file://"+file)
+		browsertest.Pooled(t).Browse(t, 20*time.Second, "390,844", "file://"+file)
 	})
 	run.post(map[string]any{"id": asked["id"], "text": "yes"})
 	if res := run.exit(); res.code != 0 {

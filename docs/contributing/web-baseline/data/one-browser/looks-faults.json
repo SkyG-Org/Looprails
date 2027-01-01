@@ -1,0 +1,319 @@
+{
+ "here": "d5a1da764e3f1caa35529e332c71b4688644dc0b",
+ "base": "0d0f4cad005664a7f9eefacaaf1101758be4db57",
+ "time": "2027-01-01T16:20:49-0500",
+ "load": "4.92 4.09 4.60 4/2319 3787231",
+ "faults": [
+  {
+   "id": "looks-simple-panel",
+   "group": "Simple page layout",
+   "says": "The Simple page's panel is 70% of a desktop's window, not 80%",
+   "file": "looprail/internal/front/web/simple/assets/page.css",
+   "tests": [
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestThePageAtADesktopsWidthAndAPhones$",
+     "passed": true,
+     "s": 1.51,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestThePageAtADesktopsWidthAndAPhones$",
+     "passed": true,
+     "s": 1.72,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestThePageAtADesktopsWidthAndAPhones$",
+     "passed": false,
+     "s": 1.61,
+     "failures": [
+      "page_test.go:278: file://<tmp>/TestThePageAtADesktopsWidthAndAPhones1281350619/001/page.html: the panel is 1400px wide at 300px in a 2000px viewport"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestThePageAtADesktopsWidthAndAPhones$",
+     "passed": false,
+     "s": 1.67,
+     "failures": [
+      "page_test.go:271: file://<tmp>/TestThePageAtADesktopsWidthAndAPhones1459696152/001/page.html: 2000x1000: the panel is 1400px wide at 300px in a 2000px viewport"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "looks-header-switch",
+   "group": "Simple page layout",
+   "says": "The entries of the views' selector are 30px high, under the 44px a press needs",
+   "file": "looprail/internal/front/render/assets/css/page.css",
+   "tests": [
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestTheHeaderAtAPhonesWidthAndADesktops$",
+     "passed": true,
+     "s": 1.38,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestTheHeaderAtAPhonesWidthAndADesktops$",
+     "passed": true,
+     "s": 1.3,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestTheHeaderAtAPhonesWidthAndADesktops$",
+     "passed": false,
+     "s": 1.76,
+     "failures": [
+      "page_test.go:183: file://<tmp>/TestTheHeaderAtAPhonesWidthAndADesktops1841299517/001/page.html: Gen is at 69.96875..118.484375, 128.609375+30, 47px wide in 47; Simple is at 117.484375..166.015625, 128.609375+30, 48px wide in 47; Expert is at 165.015625..213.546875, 128.609375+30, 47px wide in 47; Setup is at 212.546875..261.078125, 128.609375+30, 47px wide in 47; State123 is at 260.078125..308.609375, 128.609375+30, 47px wide in 47"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestTheHeaderAtAPhonesWidthAndADesktops$",
+     "passed": false,
+     "s": 1.83,
+     "failures": [
+      "page_test.go:180: file://<tmp>/TestTheHeaderAtAPhonesWidthAndADesktops2602312912/001/page.html: 390x844: Gen is at 69.96875..118.484375, 128.609375+30, 47px wide in 47; 390x844: Simple is at 117.484375..166.015625, 128.609375+30, 48px wide in 47; 390x844: Expert is at 165.015625..213.546875, 128.609375+30, 47px wide in 47; 390x844: Setup is at 212.546875..261.078125, 128.609375+30, 47px wide in 47; 390x844: State123 is at 260.078125..308.609375, 128.609375+30, 47px wide in 47; 390x844 dark: Gen is at 69.96875..118.484375, 128.609375+30, 47px wide in 47; 390x844 dark: Simple is at 117.484375..166.015625, 128.609375+30, 48px wide in 47; 390x844 dark: Expert is at 165.015625..213.546875, 128.609375+30, 47px wide in 47; 390x844 dark: Setup is at 212.546875..261.078125, 128.609375+30, 47px wide in 47; 390x844 dark: State123 is at 260.078125..308.609375, 128.609375+30, 47px wide in 47; 1440x900: Gen is at 971.734375..1027.625, 46.234375+30, 54px wide in 54; 1440x900: Simple is at 1026.625..1103.390625, 46.234375+30, 75px wide in 75; 1440x900: Expert is at 1102.390625..1177.25, 46.234375+30, 73px wide in 73; 1440x900: Setup is at 1176.25..1246.140625, 46.234375+30, 68px wide in 68; 1440x900: State123 is at 1245.140625..1351.40625, 46.234375+30, 104px wide in 104; 1440x900 dark: Gen is at 971.734375..1027.625, 46.234375+30, 54px wide in 54; 1440x900 dark: Simple is at 1026.625..1103.390625, 46.234375+30, 75px wide in 75; 1440x900 dark: Expert is at 1102.390625..1177.25, 46.234375+30, 73px wide in 73; 1440x900 dark: Setup is at 1176.25..1246.140625, 46.234375+30, 68px wide in 68; 1440x900 dark: State123 is at 1245.140625..1351.40625, 46.234375+30, 104px wide in 104"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "looks-trail-desktop",
+   "group": "Line map rows and walks",
+   "says": "On a desktop the bar of a dive runs past the window; a phone's rule sets its own margin",
+   "file": "looprail/internal/front/linemap/assets/linemap.css",
+   "tests": [
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestEachRowIsDrawn$",
+     "passed": true,
+     "s": 2.93,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "passed": true,
+     "s": 1.88,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestEachRowIsDrawn$",
+     "passed": true,
+     "s": 2.97,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "passed": true,
+     "s": 2.11,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestEachRowIsDrawn$",
+     "passed": false,
+     "s": 2.93,
+     "failures": [
+      "page_test.go:565: env/env.toml at 1440,1000: dived in, the page is 1735 px wide",
+      "page_test.go:565: env/env.toml at 1440,1000: the trail scrolls sideways",
+      "page_test.go:565: env/env.toml at 1440,1000: with the head of a child, the page is 1735 px wide"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "passed": false,
+     "s": 1.94,
+     "failures": [
+      "map_test.go:150: 8 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml@1440,10002586940645/001/page.html?viewport=1440%2C1000: dived into one: the page is 1735 px wide in a 1440 px window"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestEachRowIsDrawn$",
+     "passed": false,
+     "s": 3.19,
+     "failures": [
+      "page_test.go:589: env/env.toml at 1440,1000: dived in, the page is 1735 px wide",
+      "page_test.go:589: env/env.toml at 1440,1000: the trail scrolls sideways",
+      "page_test.go:589: env/env.toml at 1440,1000: with the head of a child, the page is 1735 px wide"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "passed": false,
+     "s": 2.03,
+     "failures": [
+      "map_test.go:150: 4 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml1896880807/001/page.html: 1440x1000: dived into one: the page is 1735 px wide in a 1440 px window"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "looks-motion",
+   "group": "Line map rows and walks",
+   "says": "Under reduced motion transitions still run",
+   "file": "looprail/internal/front/render/assets/css/base.css",
+   "tests": [
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestTheWalkHoldsStillUnderReducedMotion$",
+     "passed": true,
+     "s": 1.68,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestTheWalkHoldsStillUnderReducedMotion$",
+     "passed": true,
+     "s": 1.9,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestTheWalkHoldsStillUnderReducedMotion$",
+     "passed": false,
+     "s": 1.91,
+     "failures": [
+      "map_test.go:156: 4 page loads",
+      "map_test.go:175: file://<tmp>/TestTheWalkHoldsStillUnderReducedMotiontestdatanestedroot.tom4183195995/001/page.html?motion=reduce&viewport=390%2C844: 7 animations run",
+      "map_test.go:175: file://<tmp>/TestTheWalkHoldsStillUnderReducedMotiontestdatanestedroot.tom863498110/001/page.html?motion=reduce&viewport=1440%2C1000: 7 animations run"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestTheWalkHoldsStillUnderReducedMotion$",
+     "passed": false,
+     "s": 1.79,
+     "failures": [
+      "map_test.go:156: 2 page loads",
+      "map_test.go:175: file://<tmp>/TestTheWalkHoldsStillUnderReducedMotiontestdatanestedroot.tom123097630/001/page.html?motion=reduce: 390x844 still: 7 animations run",
+      "map_test.go:175: file://<tmp>/TestTheWalkHoldsStillUnderReducedMotiontestdatalineslines.tom1079414012/001/page.html?motion=reduce: 390x844 still: 9 animations run"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "looks-string-dark",
+   "group": "Line map colours",
+   "says": "A string token is as dark in the dark theme as in the light one",
+   "file": "looprail/internal/front/render/assets/css/tokens.css",
+   "tests": [
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestTheColoursFollowTheTheme$",
+     "passed": true,
+     "s": 1.41,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestTheColoursFollowTheTheme$",
+     "passed": true,
+     "s": 1.58,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestTheColoursFollowTheTheme$",
+     "passed": false,
+     "s": 1.38,
+     "failures": [
+      "page_test.go:614: file://<tmp>/TestTheColoursFollowTheTheme390,8441653501171/001/page.html: the default, standard vision: the str is the same in light and dark",
+      "page_test.go:614: file://<tmp>/TestTheColoursFollowTheTheme1440,10001714730851/001/page.html: the default, standard vision: the str is the same in light and dark"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestTheColoursFollowTheTheme$",
+     "passed": false,
+     "s": 1.4,
+     "failures": [
+      "page_test.go:637: file://<tmp>/TestTheColoursFollowTheTheme1115319258/001/page.html: 390x844 still: the default, standard vision: the str is the same in light and dark"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "looks-site-phone-header",
+   "group": "Site pages",
+   "says": "On a phone Home's header sticks to the top",
+   "file": "site/static/site.css",
+   "tests": [
+    {
+     "phase": "control",
+     "kind": "old",
+     "run": "^TestThePagesInTheBrowser$/^home-375-dark-reduced-motion$",
+     "passed": true,
+     "s": 2.33,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "kind": "new",
+     "run": "^TestThePagesInTheBrowser$/^home-1280-light-then-375-dark-reduced-motion$",
+     "passed": true,
+     "s": 2.45,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "kind": "old",
+     "run": "^TestThePagesInTheBrowser$/^home-375-dark-reduced-motion$",
+     "passed": false,
+     "s": 2.17,
+     "failures": [
+      "browser_test.go:92: http://127.0.0.1:40249/index.html?phone&dark&reduced: the header is sticky"
+     ]
+    },
+    {
+     "phase": "fault",
+     "kind": "new",
+     "run": "^TestThePagesInTheBrowser$/^home-1280-light-then-375-dark-reduced-motion$",
+     "passed": false,
+     "s": 2.35,
+     "failures": [
+      "browser_test.go:92: http://127.0.0.1:39037/index.html?looks: 375x800 dark still: the header is sticky"
+     ]
+    }
+   ]
+  }
+ ]
+}

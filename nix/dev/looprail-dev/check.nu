@@ -67,32 +67,194 @@ export def go-test-runs [top: path, name: string] {
   $args
 }
 
-# How many go test runs the web check starts at once: 3 normally, or bounded by
-# GOMAXPROCS on a small-quota runner (such as GOMAXPROCS=2 on a 2-CPU, 8 GiB
-# container, where three concurrent browser/Node runs thrash memory and time
-# out).
-export def web-threads [] {
+# The CPUs the check may use: GOMAXPROCS when it is set, else the fewest
+# of the CPUs its affinity allows and the quota of its cgroup and of each
+# cgroup above it, rounded up. CGROUP is the cgroup's folder, and AFFINITY
+# the CPUs `nproc` counts, both read from this process when not given.
+export def effective-cpus [--cgroup: path, --affinity: int] {
   let procs = try { $env.GOMAXPROCS? | into int } catch { null }
-  if $procs == null or $procs <= 0 { return 3 }
-  [1 ([($procs // 2) 3] | math min)] | math max
+  if $procs != null and $procs > 0 { return $procs }
+  let affinity = $affinity | default (try { ^nproc | str trim | into int } catch { 1 })
+  let cgroup = $cgroup | default (own-cgroup)
+  let quota = if $cgroup == null { null } else { quota-cpus $cgroup }
+  if $quota == null { $affinity } else { [$affinity $quota] | math min }
+}
+
+# This process's cgroup v2 folder, or null outside one.
+def own-cgroup [] {
+  let line = try { open --raw /proc/self/cgroup | lines | where {|l| $l | str starts-with "0::" } | first } catch { null }
+  if $line == null { return null }
+  let dir = "/sys/fs/cgroup" | path join ($line | str replace "0::/" "")
+  if ($dir | path exists) { $dir } else { null }
+}
+
+# The fewest CPUs the cpu.max of DIR and of each folder above it, up to the
+# cgroup root, allow, rounded up, or null when none sets a quota.
+export def quota-cpus [dir: path] {
+  mut quotas = []
+  mut at = $dir
+  loop {
+    let file = $at | path join cpu.max
+    if ($file | path exists) {
+      let f = open --raw $file | str trim | split row " "
+      if ($f | length) == 2 and $f.0 != "max" {
+        let quota = $f.0 | into int
+        let period = $f.1 | into int
+        if $period > 0 { $quotas ++= [((($quota + $period - 1) // $period) | into int)] }
+      }
+    }
+    let up = $at | path dirname
+    if $up == $at or not ($up | path join cgroup.controllers | path exists) { break }
+    $at = $up
+  }
+  if ($quotas | is-empty) { null } else { [1 ($quotas | math min)] | math max }
+}
+
+# How many test binaries the web check runs at once: half the effective
+# CPUs, at least one and at most three. On a 2-CPU, 8 GiB runner, more than
+# one browser and Node binary at once thrashes its memory and times out,
+# and with one browser for all, two at once on two CPUs used 10% more CPU
+# for 2% less wall time: docs/contributing/web-baseline/one-browser.md.
+export def web-threads [] {
+  [1 ([((effective-cpus) // 2) 3] | math min)] | math max
 }
 
 def go-tests [c: record, name: string] {
   go-generate-in $c
   let runs = go-test-runs $c.root $name
-  # The web check's browser and Node tests take minutes on a loaded runner, so
-  # its runs get twice the usual timeout.
-  let timeout = if $name == "web" { "10m" } else { "5m" }
   if $name == "web" {
-    let threads = web-threads
-    if $threads > 1 {
-      parallel-runs $runs {|args| go-test $c $timeout ...$args } --threads $threads
-    } else {
-      for args in $runs { go-test $c $timeout ...$args }
-    }
+    web-tests $c $runs
   } else {
-    for args in $runs { go-test $c $timeout ...$args }
+    for args in $runs { go-test $c 5m ...$args }
   }
+}
+
+# The web check's runs, one after another, in one browser that browserd
+# serves from before the first to after the last, whether they pass or
+# fail. With no chromium on the PATH, no browser is shared, and the
+# binaries' browser tests skip, or fail when CI is set, as each test says.
+#
+# Each run shuffles its tests, runs at most web-threads test binaries at
+# once, and gets twice the usual timeout: its browser and Node tests take
+# minutes on a loaded runner. A run that fails does not stop the next, and
+# the check fails with every run's error. It prints each step's span, and
+# the CPU the check's processes used.
+def web-tests [c: record, runs: list] {
+  let dir = $c.log | path dirname
+  let server = $dir | path join browserd
+  let threads = web-threads
+  let cpu = children-cpu
+  let begun = date now
+  let each_run = {
+    let errors = $runs | each {|args|
+      try { timed $c $"go test ($args | str join ' ')" { go-test $c 10m -shuffle=on $"-p=($threads)" ...$args }; null } catch {|e| $e.msg }
+    } | compact
+    if ($errors | is-not-empty) { error make --unspanned { msg: ($errors | str join "\n") } }
+  }
+  let error = try {
+    if (which chromium | is-empty) {
+      # As before, each browser test then skips, or fails when CI is set.
+      print --stderr "web: no chromium on the PATH, so no browser is shared"
+      do $each_run
+    } else {
+      timed $c "go build browserd" { do { cd ($c.root | path join looprail); logged $c go build -o $server ./internal/front/render/browsertest/browserd | ignore } }
+      with-shared-browser $dir [$server] $each_run | ignore
+    }
+    null
+  } catch {|e| $e.msg }
+  let used = (children-cpu) - $cpu
+  print --stderr $"web: ((date now) - $begun | format duration sec) wall, ($used | math round --precision 2) CPU-s of its processes, test binaries at once: ($threads)"
+  if $error != null { error make --unspanned { msg: $error } }
+}
+
+# Runs BODY and prints how long it took as STEP, passed or failed.
+def timed [c: record, step: string, body: closure] {
+  let begun = date now
+  let error = try { do $body; null } catch {|e| $e }
+  let line = $"span: ((date now) - $begun | format duration sec) ($step)(if $error != null { ', failed' } else { '' })"
+  print --stderr $line
+  $"($line)\n" | save --raw --append $c.log
+  if $error != null { error make --unspanned { msg: $error.msg } }
+}
+
+# The CPU seconds, user and system, of this shell and the children it has
+# reaped, with theirs: /proc/<pid>/stat's utime, stime, cutime and cstime.
+def children-cpu [] {
+  let stat = open --raw $"/proc/($nu.pid)/stat"
+  let after = ($stat | str index-of --end ")") + 2
+  let fields = $stat | str substring $after.. | split row " "
+  ($fields | slice 11..14 | each { into int } | math sum) / 100
+}
+
+# Runs BODY with LOOPRAIL_BROWSER naming the browser that SERVER, a
+# command and its arguments that take browserd's flags, serves. It starts
+# the server with its files in a new folder in DIR, waits at most WAIT for
+# its endpoint, and once BODY ends, passed or failed, stops it with
+# SIGTERM, waits at most WAIT for it to end, and kills it if it has not.
+# Then it prints what the browser did and used, and returns browserd's
+# report, or null without one. It fails with BODY's error, or the server's
+# when it did not start, ended before it was stopped, or failed as it
+# stopped. A killed server's job can still write its files after it is
+# gone, so each call has a folder of its own.
+export def with-shared-browser [dir: path, server: list<string>, body: closure, --wait: duration = 1min] {
+  let files = ^mktemp -d -p $dir browser.XXXXXX | str trim
+  let endpoint = $files | path join endpoint.json
+  let report = $files | path join report.json
+  let log = $files | path join browserd.log
+  let status = $files | path join status
+  let job = job spawn {
+    let r = ^$server.0 ...($server | skip 1) -endpoint $endpoint -report $report | complete
+    $r.stdout + $r.stderr | save --raw --force $log
+    $r.exit_code | into string | save --raw --force $status
+  }
+  let deadline = (date now) + $wait
+  mut failed: any = null
+  while not ($endpoint | path exists) {
+    if ($status | path exists) or not (job-running $job) { $failed = "it ended before it served"; break }
+    if (date now) > $deadline { $failed = $"it served no browser within ($wait)"; break }
+    sleep 10ms
+  }
+  if $failed != null {
+    stop-server $job null $wait
+    error make --unspanned { msg: $"browserd: ($failed):\n(server-log $log)" }
+  }
+  let info = open $endpoint
+  let error = try { with-env { LOOPRAIL_BROWSER: $info.socket } { do $body }; null } catch {|e| $e.msg }
+  let ended = if ($status | path exists) { "it ended before it was stopped" } else { null }
+  let stopped = stop-server $job $info.pid $wait
+  let code = if ($status | path exists) { open --raw $status | str trim } else { "killed" }
+  let stats = if ($report | path exists) { open $report } else { null }
+  if $stats != null { print --stderr (browser-line $stats) }
+  let trouble = if $ended != null { $ended } else if not $stopped { $"it did not end within ($wait) of SIGTERM, so it was killed" } else if $code != "0" { $"it exited ($code) as it stopped" } else { null }
+  let problems = [$error (if $trouble != null { $"browserd: ($trouble):\n(server-log $log)" })] | compact
+  if ($problems | is-not-empty) { error make --unspanned { msg: ($problems | str join "\n") } }
+  $stats
+}
+
+def job-running [job: int] { job list | where id == $job | is-not-empty }
+
+# Stops the server of JOB: SIGTERM to PID, when known, then at most WAIT for
+# its job to end, and a kill of the job after. Returns whether it ended of
+# itself.
+def stop-server [job: int, pid: any, wait: duration] {
+  if $pid != null { try { ^kill -TERM $pid o+e>| ignore } }
+  let deadline = (date now) + $wait
+  while (job-running $job) and (date now) < $deadline { sleep 10ms }
+  if (job-running $job) {
+    try { job kill $job }
+    let killed = (date now) + 10sec
+    while (job-running $job) and (date now) < $killed { sleep 10ms }
+    return false
+  }
+  $pid != null
+}
+
+def server-log [log: path] { if ($log | path exists) { open --raw $log } else { "(no output)" } }
+
+# One line of what browserd's REPORT says the browser did and used.
+export def browser-line [report: record] {
+  let r = $report
+  $"browser: ($r.launches) launch, ($r.contexts) contexts, ($r.tabs) tabs, ($r.navigations) navigations, ($r.calls) round trips; launch ($r.launch_s | math round --precision 2) s, ($r.wall_s | math round --precision 2) s wall, at least ($r.cpu_s | math round --precision 2) CPU-s, peak ($r.peak_processes) processes and (($r.peak_rss_kib / 1024) | math round) MiB RSS"
 }
 
 # Join every worker before reporting failures or removing its working files.

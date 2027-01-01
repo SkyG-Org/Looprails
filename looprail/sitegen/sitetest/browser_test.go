@@ -59,9 +59,10 @@ func guarded(t *testing.T) string {
 	return policy + "<script>window.testBuilt = " + string(b) + ";</script><script>" + js + "</script>"
 }
 
-// TestThePagesInTheBrowser opens three loads of a release build in headless
-// Chromium, served over HTTP: Home wide and light, Home on a phone, dark
-// and with reduced motion, and the Spec page, the longest, wide and light.
+// TestThePagesInTheBrowser opens two loads of a release build in headless
+// Chromium, served over HTTP: Home, wide and light and then on a phone,
+// dark and with reduced motion, a look each in one load, and the Spec
+// page, the longest, wide and light.
 // testdata/browser/look.ts checks only what needs the layout: the colours
 // the scheme gives, the rails behind the page, the header's label and rows,
 // the sticky header and figure, the page's width, the TOML's contrast,
@@ -79,8 +80,7 @@ func TestThePagesInTheBrowser(t *testing.T) {
 		phone             bool
 		opts              []browsertest.Option
 	}{
-		{"home-1280-light", "index.html", "", false, nil},
-		{"home-375-dark-reduced-motion", "index.html", "?phone&dark&reduced", true, []browsertest.Option{browsertest.Dark, browsertest.ReducedMotion}},
+		{"home-1280-light-then-375-dark-reduced-motion", "index.html", "?looks", false, nil},
 		{"guide-1280-light", "guide/index.html", "", false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestThePagesInTheBrowser(t *testing.T) {
 			if c.phone {
 				size, opts = "375,800", append(opts, browsertest.ExactViewport)
 			}
-			browsertest.Shared(t).Browse(t, 10*time.Second, size, base+c.page+c.query, opts...)
+			browsertest.Pooled(t).Browse(t, 10*time.Second, size, base+c.page+c.query, opts...)
 		})
 	}
 }

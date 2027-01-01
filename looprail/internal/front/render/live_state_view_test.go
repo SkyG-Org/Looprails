@@ -24,7 +24,7 @@ func TestLiveStateView(t *testing.T) {
 	for _, size := range []string{"390,844", "820,1000", "1440,1000"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
-			browse(t, size, "file://"+file)
+			browseAlone(t, size, "file://"+file)
 		})
 	}
 }

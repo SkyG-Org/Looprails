@@ -1,0 +1,204 @@
+{
+ "revision": "d5a1da764e3f1caa35529e332c71b4688644dc0b",
+ "changes": [
+  " 19 files changed, 955 insertions(+), 314 deletions(-)"
+ ],
+ "time": "2027-01-01T16:26:38-0500",
+ "load": "8.08 8.40 6.43 4/2346 3878272",
+ "faults": [
+  {
+   "id": "shared-stop-hidden",
+   "says": "The line map draws its stops but hides them",
+   "file": "linemap/assets/linemap.css",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 2.19,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": true,
+     "s": 1.64,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 1.64,
+     "failures": [
+      "map_test.go:150: 4 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatalayerslayers.toml570324459/001/page.html: 390x844: a stop is outside natural Tab order",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml2391322318/001/page.html: 390x844: a stop is outside natural Tab order"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheKeyboardWalksTheLine$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": false,
+     "s": 1.02,
+     "failures": [
+      "map_test.go:150: 4 page loads",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatanestedroot.toml596019650/001/page.html: 390x844: a stop is outside natural Tab order",
+      "map_test.go:175: file://<tmp>/TestTheKeyboardWalksTheLinetestdatashelllong.toml1840630332/001/page.html: 390x844: a stop is outside natural Tab order"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shared-focus-leak",
+   "says": "Close sends the focus to a panel, not back to the stop",
+   "file": "ts/simple/model.ts",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 1.24,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": true,
+     "s": 0.76,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 1.2,
+     "failures": [
+      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage764045100/001/page.html: the focus did not go back to the stop"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestPressingAStopInThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": false,
+     "s": 0.73,
+     "failures": [
+      "steps_test.go:515: file://<tmp>/TestPressingAStopInThePage3279295845/001/page.html: the focus did not go back to the stop"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shared-phone-dialog",
+   "says": "A tall modal on a phone runs past the bottom of the window",
+   "file": "render/assets/css/modal.css",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 1.38,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": true,
+     "s": 0.86,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 1.72,
+     "failures": [
+      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage2504255393/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestTheExpertModalsAnswerTheRunOnThePage$",
+     "package": "./internal/front/web/simple/",
+     "mode": "shared",
+     "passed": false,
+     "s": 0.77,
+     "failures": [
+      "page_test.go:148: file://<tmp>/TestTheExpertModalsAnswerTheRunOnThePage3615021259/001/page.html: the tall request modal fits its content, so it checks no tall sheet"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shared-history",
+   "says": "A move the line map should add to the history replaces the entry",
+   "file": "ts/linemap/app.ts",
+   "tests": [
+    {
+     "phase": "control",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": true,
+     "s": 3.09,
+     "failures": []
+    },
+    {
+     "phase": "control",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": true,
+     "s": 2.63,
+     "failures": []
+    },
+    {
+     "phase": "fault",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "standalone",
+     "passed": false,
+     "s": 3.32,
+     "failures": [
+      "page_test.go:589: env/env.toml at 390,844: a dive made 0 history entries",
+      "page_test.go:589: env/env.toml at 1440,1000: a dive made 0 history entries"
+     ]
+    },
+    {
+     "phase": "fault",
+     "run": "^TestEachRowIsDrawn$",
+     "package": "./internal/front/linemap/",
+     "mode": "shared",
+     "passed": false,
+     "s": 2.67,
+     "failures": [
+      "page_test.go:589: env/env.toml at 390,844: a dive made 0 history entries",
+      "page_test.go:589: env/env.toml at 1440,1000: a dive made 0 history entries"
+     ]
+    }
+   ]
+  }
+ ]
+}

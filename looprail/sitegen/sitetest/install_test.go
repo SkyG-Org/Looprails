@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -238,6 +239,9 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 			cmd.Env = append(cmd.Env, c.env...)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			// The script's background send stays in its process group, so
+			// the group ends once every send the script made has ended.
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			start := time.Now()
 			err := cmd.Run()
 			took := time.Since(start)
@@ -279,17 +283,19 @@ func TestTheInstallScriptSendsOneEventPerRun(t *testing.T) {
 				t.Errorf("install.sh printed curl's error:\n%s", stderr.String())
 			}
 
-			// The send runs in the background, after the script exits.
+			// The send runs in the background, after the script exits: every
+			// send it made has reached the collector, or failed, once the
+			// script's process group has ended.
 			want := 0
 			if c.data != nil {
 				want = 1
 			}
 			deadline := time.Now().Add(5 * time.Second)
-			for len(col.got()) < want && time.Now().Before(deadline) {
+			for syscall.Kill(-cmd.Process.Pid, 0) == nil && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			if want == 0 {
-				time.Sleep(300 * time.Millisecond)
+			if syscall.Kill(-cmd.Process.Pid, 0) == nil {
+				t.Fatal("the script's background send did not end within 5 s")
 			}
 			posts := col.got()
 			if len(posts) != want {

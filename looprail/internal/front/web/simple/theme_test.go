@@ -57,7 +57,7 @@ func TestTheThemeDialogPostsTheLook(t *testing.T) {
 		json.NewEncoder(rw).Encode(map[string]bool{"ok": true})
 	}))
 	defer srv.Close()
-	tab := browsertest.NewTab(t)
+	tab := browsertest.Pooled(t)
 	for _, size := range []string{"390,844", "1440,900"} {
 		mu.Lock()
 		posts = nil
