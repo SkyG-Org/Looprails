@@ -149,6 +149,36 @@ func TestEveryPageHasTheLayout(t *testing.T) {
 	}
 }
 
+var (
+	shellOrTOML = regexp.MustCompile(`(?s)<code class="language-(toml|sh)"[^>]*>(.*?)</code>`)
+	bodyPart    = regexp.MustCompile(`(?s)<body\b.*</body>`)
+	tokeniser   = regexp.MustCompile(`function (?:toml|colour)\(|Demo\.colour\(`)
+)
+
+// Every page's code is highlighted when the site is built: each TOML and
+// shell block holds the highlight's spans, and no script of its body holds
+// a tokeniser that would colour it in the browser.
+func TestEveryPagesCodeIsHighlightedAtBuildTime(t *testing.T) {
+	t.Parallel()
+	out := Build(t, testVersion)
+	for _, name := range Pages {
+		page := Page(t, out, name)
+		if !strings.Contains(page, `<span class="tk-`) {
+			t.Errorf("%s: no code is highlighted", name)
+		}
+		for _, m := range shellOrTOML.FindAllStringSubmatch(page, -1) {
+			if !strings.Contains(m[2], `<span class="tk-`) {
+				t.Errorf("%s: a %s block is not highlighted: %.80s", name, m[1], html.UnescapeString(m[2]))
+			}
+		}
+		for _, m := range inlineScript.FindAllStringSubmatch(bodyPart.FindString(page), -1) {
+			if tokeniser.MatchString(m[1]) {
+				t.Errorf("%s: a script of its body holds a tokeniser", name)
+			}
+		}
+	}
+}
+
 // heads are the title and description each page's head gives, for search
 // results and link previews.
 var heads = map[string]struct{ title, description string }{

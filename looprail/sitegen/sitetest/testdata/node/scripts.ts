@@ -12,15 +12,38 @@ import * as vm from 'node:vm';
 // site/ts/tsconfig.json's outDir says.
 const gen = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'build', 'assets', 'gen', 'site', 'ts');
 
+// fault is what LOOPRAIL_FAULT names, as site.ts reads it: here it
+// changes the compiled script of its file, which must hold its text once.
+const fault = process.env.LOOPRAIL_FAULT ? (JSON.parse(process.env.LOOPRAIL_FAULT) as { file: string; find: string; replace: string }) : null;
+
+// script is the compiled script of the file under site/ts/ name, with the
+// fault in it when it is that file's.
+function script(name: string): { file: string; text: string } {
+  const file = path.join(gen, name + '.js');
+  const text = fs.readFileSync(file, 'utf8');
+  if (!fault || fault.file !== 'site/ts/' + name + '.ts') return { file, text };
+  const n = text.split(fault.find).length - 1;
+  if (n !== 1) throw new Error('LOOPRAIL_FAULT: ' + JSON.stringify(fault.find) + ' is in ' + fault.file + ' ' + n + ' times, not once');
+  return { file, text: text.replace(fault.find, () => fault.replace) };
+}
+
 // load runs the scripts named, each by its path under site/ts/ without
 // .ts, in order, and gives the namespace they fill.
 export function load(...names: string[]): typeof looprail {
+  return loadIn({}, ...names).root;
+}
+
+// loadIn runs the scripts named as load does, then gives their context
+// the globals of window, such as a small document, for a decision that
+// reads nodes. They are set after the scripts ran, so no script starts.
+export function loadIn(window: Record<string, unknown>, ...names: string[]): { root: typeof looprail } {
   const context = vm.createContext({ URL });
   for (const name of names) {
-    const file = path.join(gen, name + '.js');
-    vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+    const s = script(name);
+    vm.runInContext(s.text, context, { filename: s.file });
   }
+  Object.assign(context, window);
   const root = (context as { looprail?: typeof looprail }).looprail;
   if (!root) throw new Error('the scripts ' + names.join(', ') + ' fill no looprail namespace');
-  return root;
+  return { root };
 }

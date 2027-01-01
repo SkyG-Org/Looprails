@@ -608,6 +608,25 @@ class KindsTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.kinds_of("older")
 
+    def test_a_site_fault_runs_its_go_tests_alone_on_its_file_under_the_root(self) -> None:
+        site = {
+            **self.FAULT,
+            "site": True,
+            "file": "site/ts/release.ts",
+            "tests": ["release.test.ts"],
+        }
+        self.assertEqual([c["kind"] for c in faults.checks(site)], ["new", "old", "old"])
+        self.assertEqual(faults.source(site), faults.ROOT / "site" / "ts" / "release.ts")
+        self.assertEqual(faults.page_of(site), "./sitegen/build/")
+        head = {**site, "file": "looprail/internal/front/ts/expert/theme/theme-head.ts"}
+        self.assertEqual(faults.page_of(head), "./internal/front/render/")
+        for file in ("site/templates/layout.html", "looprail/internal/front/model/requests.go"):
+            self.assertIsNone(faults.page_of({**site, "file": file}), file)
+        self.assertEqual(
+            faults.source({**self.FAULT, "file": "ts/simple/model.ts"}),
+            faults.FRONT / "ts" / "simple" / "model.ts",
+        )
+
     def test_the_tables_merge_the_runs_and_mark_a_test_of_both_kinds(self) -> None:
         def result(*tests: tuple[str, str, str]) -> dict[str, Any]:
             return {

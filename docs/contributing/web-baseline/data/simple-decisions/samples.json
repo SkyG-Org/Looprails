@@ -1,6 +1,6 @@
 {
  "base": "dcb9a0ef7fe75625933c41673064271c01f4cfdb",
- "change": "this change as reviewed and fixed, uncommitted on 2db0bae2, applied and taken off as one patch against the base",
+ "change": "this change after the second review, uncommitted on db0f6a5b, applied and taken off as one patch of looprail/, nix/ and site/ against the base",
  "profile": "pinned-2cpu",
  "cache": "warm",
  "tool": "nix/dev/ts_toolchain.py sample pinned-2cpu warm tsc",
@@ -251,45 +251,15 @@
  },
  "samples": [
   {
-   "id": "20270101T033420-pinned-2cpu-warm",
+   "id": "20270101T041308-pinned-2cpu-warm",
    "side": "change",
    "warm_up": true,
    "exit": 0,
    "retried": false,
-   "loadavg": "5.45 5.68 9.64 4/2510 3785483",
-   "wall_s": 197.7,
-   "cpu_s": 343.69,
-   "memory_peak_mib": 1942,
-   "browser": {
-    "launches": 6,
-    "contexts": 49,
-    "tabs": 87,
-    "navigations": 114,
-    "protocol_calls": 874,
-    "node_runs": 39
-   },
-   "distinct": {
-    "chromium browser": 17,
-    "chromium": 17,
-    "node": 80,
-    "test binary": 16,
-    "compile": 32,
-    "go": 16,
-    "tsc": 19,
-    "nu": 1
-   },
-   "peak_count": 25
-  },
-  {
-   "id": "20270101T033743-pinned-2cpu-warm",
-   "side": "base",
-   "warm_up": false,
-   "exit": 0,
-   "retried": false,
-   "loadavg": "6.07 6.09 9.02 5/2522 3796593",
-   "wall_s": 205.06,
-   "cpu_s": 347.05,
-   "memory_peak_mib": 1641,
+   "loadavg": "3.62 4.80 6.55 4/2619 3995081",
+   "wall_s": 196.16,
+   "cpu_s": 343.3,
+   "memory_peak_mib": 1514,
    "browser": {
     "launches": 6,
     "contexts": 49,
@@ -299,106 +269,292 @@
     "node_runs": 39
    },
    "distinct": {
-    "chromium browser": 14,
-    "chromium": 14,
-    "node": 74,
+    "chromium browser": 16,
+    "chromium": 16,
+    "node": 92,
     "test binary": 15,
-    "compile": 30,
+    "compile": 29,
     "go": 16,
-    "tsc": 21,
+    "tsc": 19,
     "nu": 1
    },
    "peak_count": 23
   },
   {
-   "id": "20270101T034111-pinned-2cpu-warm",
-   "side": "change",
+   "id": "20270101T041630-pinned-2cpu-warm",
+   "side": "base",
    "warm_up": false,
    "exit": 0,
    "retried": false,
-   "loadavg": "5.81 6.34 8.55 4/2384 3807590",
-   "wall_s": 188.17,
-   "cpu_s": 328.52,
-   "memory_peak_mib": 1574,
+   "loadavg": "6.63 5.75 6.58 4/2599 4006084",
+   "wall_s": 199.64,
+   "cpu_s": 347.74,
+   "memory_peak_mib": 1659,
    "browser": {
     "launches": 6,
     "contexts": 49,
     "tabs": 87,
     "navigations": 114,
-    "protocol_calls": 872,
+    "protocol_calls": 879,
     "node_runs": 39
    },
    "distinct": {
-    "chromium browser": 16,
-    "chromium": 16,
-    "node": 80,
-    "test binary": 15,
-    "compile": 13,
+    "chromium browser": 22,
+    "chromium": 22,
+    "node": 74,
+    "test binary": 16,
+    "compile": 31,
     "go": 16,
+    "tsc": 20,
+    "nu": 1
+   },
+   "peak_count": 22
+  },
+  {
+   "id": "20270101T041953-pinned-2cpu-warm",
+   "side": "change",
+   "warm_up": false,
+   "exit": 0,
+   "retried": false,
+   "loadavg": "7.14 6.51 6.72 4/2606 4016934",
+   "wall_s": 189.97,
+   "cpu_s": 325.83,
+   "memory_peak_mib": 1568,
+   "browser": {
+    "launches": 6,
+    "contexts": 49,
+    "tabs": 87,
+    "navigations": 114,
+    "protocol_calls": 876,
+    "node_runs": 39
+   },
+   "distinct": {
+    "chromium browser": 19,
+    "chromium": 19,
+    "node": 88,
+    "test binary": 16,
+    "compile": 12,
+    "go": 17,
+    "tsc": 19,
+    "nu": 1
+   },
+   "peak_count": 22
+  },
+  {
+   "id": "20270101T042315-pinned-2cpu-warm",
+   "side": "base",
+   "warm_up": false,
+   "exit": 0,
+   "retried": false,
+   "loadavg": "6.93 6.85 6.82 4/2637 4027821",
+   "wall_s": 192.46,
+   "cpu_s": 331.88,
+   "memory_peak_mib": 1596,
+   "browser": {
+    "launches": 6,
+    "contexts": 49,
+    "tabs": 87,
+    "navigations": 114,
+    "protocol_calls": 874,
+    "node_runs": 39
+   },
+   "distinct": {
+    "chromium browser": 18,
+    "chromium": 18,
+    "node": 75,
+    "test binary": 15,
+    "compile": 12,
+    "go": 17,
     "tsc": 21,
     "nu": 1
    },
    "peak_count": 22
   },
   {
-   "id": "20270101T034432-pinned-2cpu-warm",
-   "side": "base",
+   "id": "20270101T042630-pinned-2cpu-warm",
+   "side": "change",
    "warm_up": false,
    "exit": 0,
    "retried": false,
-   "loadavg": "7.80 6.93 8.34 4/2497 3818938",
-   "wall_s": 191.04,
-   "cpu_s": 332.7,
-   "memory_peak_mib": 1593,
+   "loadavg": "7.16 7.02 6.89 4/2603 4038353",
+   "wall_s": 189.12,
+   "cpu_s": 327.81,
+   "memory_peak_mib": 1398,
    "browser": {
     "launches": 6,
     "contexts": 49,
     "tabs": 87,
     "navigations": 114,
-    "protocol_calls": 873,
+    "protocol_calls": 877,
     "node_runs": 39
    },
    "distinct": {
     "chromium browser": 18,
     "chromium": 18,
-    "node": 73,
-    "test binary": 17,
-    "compile": 11,
-    "go": 17,
-    "tsc": 18,
-    "nu": 1
-   },
-   "peak_count": 23
-  },
-  {
-   "id": "20270101T034746-pinned-2cpu-warm",
-   "side": "change",
-   "warm_up": false,
-   "exit": 0,
-   "retried": false,
-   "loadavg": "7.32 7.16 8.16 4/2519 3829403",
-   "wall_s": 191.58,
-   "cpu_s": 333.33,
-   "memory_peak_mib": 1619,
-   "browser": {
-    "launches": 6,
-    "contexts": 49,
-    "tabs": 87,
-    "navigations": 114,
-    "protocol_calls": 878,
-    "node_runs": 39
-   },
-   "distinct": {
-    "chromium browser": 17,
-    "chromium": 17,
-    "node": 81,
+    "node": 92,
     "test binary": 16,
-    "compile": 11,
+    "compile": 12,
     "go": 17,
-    "tsc": 18,
+    "tsc": 19,
     "nu": 1
    },
    "peak_count": 23
   }
- ]
+ ],
+ "second_draft": {
+  "note": "the change after the first review, before the second: its samples, kept as they were taken",
+  "change": "this change as reviewed and fixed, uncommitted on 2db0bae2, applied and taken off as one patch against the base",
+  "samples": [
+   {
+    "id": "20270101T033420-pinned-2cpu-warm",
+    "side": "change",
+    "warm_up": true,
+    "exit": 0,
+    "retried": false,
+    "loadavg": "5.45 5.68 9.64 4/2510 3785483",
+    "wall_s": 197.7,
+    "cpu_s": 343.69,
+    "memory_peak_mib": 1942,
+    "browser": {
+     "launches": 6,
+     "contexts": 49,
+     "tabs": 87,
+     "navigations": 114,
+     "protocol_calls": 874,
+     "node_runs": 39
+    },
+    "distinct": {
+     "chromium browser": 17,
+     "chromium": 17,
+     "node": 80,
+     "test binary": 16,
+     "compile": 32,
+     "go": 16,
+     "tsc": 19,
+     "nu": 1
+    },
+    "peak_count": 25
+   },
+   {
+    "id": "20270101T033743-pinned-2cpu-warm",
+    "side": "base",
+    "warm_up": false,
+    "exit": 0,
+    "retried": false,
+    "loadavg": "6.07 6.09 9.02 5/2522 3796593",
+    "wall_s": 205.06,
+    "cpu_s": 347.05,
+    "memory_peak_mib": 1641,
+    "browser": {
+     "launches": 6,
+     "contexts": 49,
+     "tabs": 87,
+     "navigations": 114,
+     "protocol_calls": 876,
+     "node_runs": 39
+    },
+    "distinct": {
+     "chromium browser": 14,
+     "chromium": 14,
+     "node": 74,
+     "test binary": 15,
+     "compile": 30,
+     "go": 16,
+     "tsc": 21,
+     "nu": 1
+    },
+    "peak_count": 23
+   },
+   {
+    "id": "20270101T034111-pinned-2cpu-warm",
+    "side": "change",
+    "warm_up": false,
+    "exit": 0,
+    "retried": false,
+    "loadavg": "5.81 6.34 8.55 4/2384 3807590",
+    "wall_s": 188.17,
+    "cpu_s": 328.52,
+    "memory_peak_mib": 1574,
+    "browser": {
+     "launches": 6,
+     "contexts": 49,
+     "tabs": 87,
+     "navigations": 114,
+     "protocol_calls": 872,
+     "node_runs": 39
+    },
+    "distinct": {
+     "chromium browser": 16,
+     "chromium": 16,
+     "node": 80,
+     "test binary": 15,
+     "compile": 13,
+     "go": 16,
+     "tsc": 21,
+     "nu": 1
+    },
+    "peak_count": 22
+   },
+   {
+    "id": "20270101T034432-pinned-2cpu-warm",
+    "side": "base",
+    "warm_up": false,
+    "exit": 0,
+    "retried": false,
+    "loadavg": "7.80 6.93 8.34 4/2497 3818938",
+    "wall_s": 191.04,
+    "cpu_s": 332.7,
+    "memory_peak_mib": 1593,
+    "browser": {
+     "launches": 6,
+     "contexts": 49,
+     "tabs": 87,
+     "navigations": 114,
+     "protocol_calls": 873,
+     "node_runs": 39
+    },
+    "distinct": {
+     "chromium browser": 18,
+     "chromium": 18,
+     "node": 73,
+     "test binary": 17,
+     "compile": 11,
+     "go": 17,
+     "tsc": 18,
+     "nu": 1
+    },
+    "peak_count": 23
+   },
+   {
+    "id": "20270101T034746-pinned-2cpu-warm",
+    "side": "change",
+    "warm_up": false,
+    "exit": 0,
+    "retried": false,
+    "loadavg": "7.32 7.16 8.16 4/2519 3829403",
+    "wall_s": 191.58,
+    "cpu_s": 333.33,
+    "memory_peak_mib": 1619,
+    "browser": {
+     "launches": 6,
+     "contexts": 49,
+     "tabs": 87,
+     "navigations": 114,
+     "protocol_calls": 878,
+     "node_runs": 39
+    },
+    "distinct": {
+     "chromium browser": 17,
+     "chromium": 17,
+     "node": 81,
+     "test binary": 16,
+     "compile": 11,
+     "go": 17,
+     "tsc": 18,
+     "nu": 1
+    },
+    "peak_count": 23
+   }
+  ]
+ }
 }

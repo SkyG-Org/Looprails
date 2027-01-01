@@ -72,9 +72,34 @@ export interface Fixtures {
 
 export const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES || '', 'utf8')) as Fixtures;
 
-// html is the built page at name, as sitetest.Pages names it.
+// Fault is a change to one script of the site, or to the theme-head script
+// every page runs, that its tests must reject: sitetest's
+// TestTheSiteTestsRejectTheirFaults puts it in LOOPRAIL_FAULT as JSON.
+// file is the source under the repository's root, and find and replace the
+// text of its compiled script and what goes in its place. Unset, nothing
+// is changed.
+export interface Fault {
+  file: string;
+  find: string;
+  replace: string;
+}
+export const fault: Fault | null = process.env.LOOPRAIL_FAULT ? (JSON.parse(process.env.LOOPRAIL_FAULT) as Fault) : null;
+
+// faulted is text with the fault's change in it, where it holds the
+// fault's text once, as a page holds the scripts it carries once each. A
+// text that holds it more than once fails, so a change cannot land in the
+// wrong place.
+export function faulted(text: string, what: string): string {
+  if (!fault) return text;
+  const n = text.split(fault.find).length - 1;
+  if (n > 1) throw new Error('LOOPRAIL_FAULT: ' + JSON.stringify(fault.find) + ' is in ' + what + ' ' + n + ' times, not once');
+  return n === 1 ? text.replace(fault.find, () => fault.replace) : text;
+}
+
+// html is the built page at name, as sitetest.Pages names it, with the
+// fault in it when LOOPRAIL_FAULT names one.
 export function html(name: string): string {
-  return fs.readFileSync(path.join(site || '', name), 'utf8');
+  return faulted(fs.readFileSync(path.join(site || '', name), 'utf8'), name);
 }
 
 // Post is a request the page made, with what it sent.

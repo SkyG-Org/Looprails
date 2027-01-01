@@ -1,0 +1,409 @@
+[
+  {
+    "id": "theme-vision",
+    "group": "theme",
+    "says": "A saved deuteranopia is dropped from <html>",
+    "file": "looprail/internal/front/ts/expert/theme/theme-head.ts",
+    "find": "vision === 'protanopia' || vision === 'deuteranopia' || vision === 'tritanopia'",
+    "replace": "vision === 'protanopia' || vision === 'tritanopia'",
+    "tests": [
+      "theme.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a saved look is on <html> on every page",
+        "message": "index.html"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^theme$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "✖ a saved look is on <html> on every page ("
+          },
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "AssertionError [ERR_ASSERTION]: index.html"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^theme$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "✖ a saved look is on <html> on every page ("
+          },
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "AssertionError [ERR_ASSERTION]: index.html"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "theme-style",
+    "group": "theme",
+    "says": "A look style that is not a name is kept",
+    "file": "looprail/internal/front/ts/expert/theme/theme-head.ts",
+    "find": "if (style && /^[a-z-]+$/.test(style) && style !== 'autumn')",
+    "replace": "if (style && style !== 'autumn')",
+    "tests": [
+      "theme.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the head script ignores a look it does not know, and a page with no storage",
+        "message": "index.html"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^theme$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "✖ the head script ignores a look it does not know, and a page with no storage ("
+          },
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "AssertionError [ERR_ASSERTION]: index.html"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^theme$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "✖ the head script ignores a look it does not know, and a page with no storage ("
+          },
+          {
+            "test": "TestThePagesInNode/theme",
+            "line": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "release-host",
+    "group": "release",
+    "says": "The release label takes a page off github.com (stale or wrong version)",
+    "file": "site/ts/release.ts",
+    "find": "if (url.protocol !== 'https:' || url.hostname !== 'github.com')",
+    "replace": "if (url.protocol !== 'https:')",
+    "tests": [
+      "release.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "GitHub's answer gives the release its tag names and its page on github.com, or none",
+        "message": "a page off github.com gives a release"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^release$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "AssertionError [ERR_ASSERTION]: a page off github.com gives a release"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^release$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "✖ the label shows the built version, then what it has when GitHub answers a page off github.com; a second page asks nothing ("
+          },
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "AssertionError [ERR_ASSERTION]: after the answer"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "release-tag",
+    "group": "release",
+    "says": "The release label keeps looprail- in the version",
+    "file": "site/ts/release.ts",
+    "find": "const version = tag.replace(/^looprail-/, '');",
+    "replace": "const version = tag;",
+    "tests": [
+      "release.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "GitHub's answer gives the release its tag names and its page on github.com, or none",
+        "message": "the release is not the tag without looprail- and its page"
+      },
+      {
+        "test": "the label shows the built version, then what it has when GitHub answers; a second page asks nothing",
+        "message": "after the answer"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^release$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "AssertionError [ERR_ASSERTION]: the release is not the tag without looprail- and its page"
+          },
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "AssertionError [ERR_ASSERTION]: after the answer"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^release$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "✖ the label shows the built version, then what it has when GitHub answers; a second page asks nothing ("
+          },
+          {
+            "test": "TestThePagesInNode/release",
+            "line": "AssertionError [ERR_ASSERTION]: after the answer"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "search-cap",
+    "group": "search",
+    "says": "The search lists 50 results, not 40",
+    "file": "site/ts/guide/guide.ts",
+    "find": ".slice(0, 40)",
+    "replace": ".slice(0, 50)",
+    "tests": [
+      "search.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the results are the entries that match, a card before its section, best first, at most 40",
+        "message": "the results are not cut at 40"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^search$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/search",
+            "line": "AssertionError [ERR_ASSERTION]: the results are not cut at 40"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^guide$"
+      }
+    ]
+  },
+  {
+    "id": "search-dash",
+    "group": "search",
+    "says": "A word the title starts after a dash scores as a part of the title",
+    "file": "site/ts/guide/guide.ts",
+    "find": "(at === 0 || /[^a-z0-9]/.test(e.lt[at - 1]))",
+    "replace": "(at === 0)",
+    "tests": [
+      "search.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "an entry scores most for its whole title, then a word it starts, then a part of its title, then its text, and nothing when a word is missing",
+        "message": "a word the title starts after a dash scores otherwise"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^search$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/search",
+            "line": "AssertionError [ERR_ASSERTION]: a word the title starts after a dash scores otherwise"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^guide$"
+      }
+    ]
+  },
+  {
+    "id": "search-snippet",
+    "group": "search",
+    "says": "The line under a result starts at its word, not before it",
+    "file": "site/ts/guide/guide.ts",
+    "find": "Math.max(0, at - 40)",
+    "replace": "Math.max(0, at)",
+    "tests": [
+      "search.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the line under a result starts a little before its first word, and says where it is when its text holds none",
+        "message": "the line leaves out the word"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^search$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/search",
+            "line": "AssertionError [ERR_ASSERTION]: the line leaves out the word"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^guide$"
+      }
+    ]
+  },
+  {
+    "id": "content-where",
+    "group": "content",
+    "says": "A card, heading or row is found under no section (content relationships)",
+    "file": "site/ts/guide/guide.ts",
+    "find": "return (s && s.getAttribute('data-title')) || '';",
+    "replace": "return (s && s.getAttribute('data-name')) || '';",
+    "tests": [
+      "search.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the search finds each card, section, heading and named row under its section, with its own text",
+        "message": "a card is not under its section"
+      }
+    ],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^search$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/search",
+            "line": "AssertionError [ERR_ASSERTION]: a card is not under its section"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^guide$"
+      }
+    ]
+  },
+  {
+    "id": "nav-current",
+    "group": "navigation",
+    "says": "The header's nav marks no page current (broken navigation)",
+    "file": "site/templates/layout.html",
+    "find": "<a class=\"btn\" href=\"{{.Href}}\"{{if .Current}} aria-current=\"page\"{{end}}>{{.Label}}</a>",
+    "replace": "<a class=\"btn\" href=\"{{.Href}}\">{{.Label}}</a>",
+    "tests": [],
+    "fails": [],
+    "new": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestEveryPageHasTheLayout$",
+        "fails": [
+          {
+            "test": "TestEveryPageHasTheLayout",
+            "line": "the header's link Home: aria-current is false"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestThePagesInNode$/^pages$",
+        "fails": [
+          {
+            "test": "TestThePagesInNode/pages",
+            "line": "AssertionError [ERR_ASSERTION]: the current page is not marked"
+          }
+        ]
+      },
+      {
+        "package": "./sitegen/sitetest/",
+        "run": "^TestEveryPageHasTheLayout$",
+        "fails": [
+          {
+            "test": "TestEveryPageHasTheLayout",
+            "line": "the header's link Home: aria-current is false"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "cli-failure",
+    "group": "cli",
+    "says": "The status page's failure question has no failure (wrong CLI failure data)",
+    "file": "looprail/internal/front/model/requests.go",
+    "find": "Choices: ev.Choices, Failure: ev.Failure, About:",
+    "replace": "Choices: ev.Choices, Failure: nil, About:",
+    "tests": [],
+    "fails": [],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/cli/",
+        "run": "^TestStatusWebShowsAFailureAsRunWebDoes$",
+        "fails": [
+          {
+            "test": "TestStatusWebShowsAFailureAsRunWebDoes",
+            "line": "the status page's failure question"
+          },
+          {
+            "test": "TestStatusWebShowsAFailureAsRunWebDoes/the_page_draws_it",
+            "line": "the failure is not a row of the bar"
+          }
+        ]
+      }
+    ]
+  }
+]
