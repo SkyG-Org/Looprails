@@ -25,6 +25,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | `data/ci-web.json` | The `check web` jobs of the last main-checks runs on main: their revision, runner, step times and test lines |
 | `data/toolchain.json` | What `nix/dev/ts_toolchain.py` measured for [toolchain.md](toolchain.md): each part's distributions, each sample and its tsc calls, the slice and the faults. `ts_toolchain.py generation` reads `go generate`'s share from it |
 | `data/build-once.json` | [build-once.md](build-once.md)'s samples, base and change, round by round, each with its tree, load, steps, processes and tsc calls, the warm-ups marked, and round 4's distributions |
+| `data/build-once-samples/<id>.json` | Round 4's four change samples of [build-once.md](build-once.md), published whole with their go test events, from which `web_ledger.py` writes `ledger.tsv` |
 
 ## What it measures with
 
@@ -76,7 +77,7 @@ python3 nix/dev/web_baseline.py one-tab pinned-2cpu .tmp/one-tab.json
 python3 nix/dev/web_baseline.py publish .tmp/web-baseline-probe docs/contributing/web-baseline/data/probe
 python3 nix/dev/web_baseline.py summary docs/contributing/web-baseline/data/probe > docs/contributing/web-baseline/data/probe.json
 cp .tmp/probe-cost.json .tmp/one-tab.json docs/contributing/web-baseline/data/
-python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/samples docs/contributing/web-baseline/ledger.tsv \
+python3 nix/dev/web_ledger.py docs/contributing/web-baseline/data/build-once-samples docs/contributing/web-baseline/ledger.tsv \
   docs/contributing/web-baseline/data/probe docs/contributing/web-baseline/data/one-tab.json
 ```
 
