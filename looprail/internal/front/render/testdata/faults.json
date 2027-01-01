@@ -1073,5 +1073,479 @@
         ]
       }
     ]
+  },
+  {
+    "id": "requests-lost-draft",
+    "group": "requests",
+    "says": "A refused answer forgets what every question's box held (lost draft)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "return { state: { ...d, sending, kept: { ...d.kept, [a.id]: words } }",
+    "replace": "return { state: { ...d, sending, drafts: {}, kept: { ...d.kept, [a.id]: words } }",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a question's draft stays across a refusal, a retry goes with it, and only the run taking it forgets it",
+        "message": "the refusal lost the draft"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "requests-second-press",
+    "group": "requests",
+    "says": "A Submit of Ask or Confirm while its answer is on its way posts again (duplicate submission)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "if (d.sending[a.id] || a.uploading)",
+    "replace": "if (a.uploading)",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly",
+        "message": "a second Submit posted again"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "requests-stale-reply",
+    "group": "requests",
+    "says": "A reply with an older token is taken (stale reply)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "if (!on || on.token !== a.token)",
+    "replace": "if (!on)",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "requests-handoff-shut",
+    "group": "requests",
+    "says": "The modal moves on to a request the person closed (stale handoff)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "!d.shut.includes(r.id) && !busy.includes(r.id)",
+    "replace": "!busy.includes(r.id)",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the modal moves on in arrival order, past requests closed, busy, undrawn or answered elsewhere, and routes by kind",
+        "message": "past a closed one, one answered elsewhere and one on its way"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "the modal moved on to a closed request"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "requests-left-close",
+    "group": "requests",
+    "says": "A request that closes while its answer is on its way closes the modal instead of moving on (stale handoff)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "modal: d.sending[a.shown] || a.posting ? 'move' : 'close'",
+    "replace": "modal: a.posting ? 'move' : 'close'",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a request that leaves while its answer is on its way moves the modal on, and one that leaves unanswered closes it",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "failure-lost-draft",
+    "group": "failure",
+    "says": "A refused answer to a failure forgets the box and its text (lost draft)",
+    "file": "ts/expert/requests/live-failure-model.ts",
+    "find": "return { state: { ...d, sent }, effects: { ...none, changed: true, say: words, focus: 'first' } };",
+    "replace": "return { state: { ...d, sent, drafts: {}, composer: {} }, effects: { ...none, changed: true, say: words, focus: 'first' } };",
+    "tests": [
+      "expert/requests/live-failure-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Feedback keeps its box and its text across a refusal, a retry posts the text again, and the run taking it forgets both",
+        "message": "the refusal lost the box or its text"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "failure-late-toast",
+    "group": "failure",
+    "says": "The late reply to a failure that closed first says nothing (stale handoff)",
+    "file": "ts/expert/requests/live-failure-model.ts",
+    "find": "toast: ok ? 'Sent: ' + on.what + '.' : null",
+    "replace": "toast: null",
+    "tests": [
+      "expert/requests/live-failure-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a failure that closes before its reply is done at once: its late reply only toasts, and a stale one changes nothing",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "'' !== 'Sent: Skip.'"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "signal-wrong-message",
+    "group": "signal",
+    "says": "Fail… posts the message as typed, untrimmed (wrong payload)",
+    "file": "ts/expert/requests/live-signal-model.ts",
+    "find": "message: message(s.fail, a.text)",
+    "replace": "message: a.text",
+    "tests": [
+      "expert/requests/live-signal-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Fail… posts its step, the failure and the message trimmed, once, and the modal says what the run said",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "message: 'kept out'"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "signal-stale-reply",
+    "group": "signal",
+    "says": "A reply to an older signal speaks in the modal (stale reply)",
+    "file": "ts/expert/requests/live-signal-model.ts",
+    "find": "if (!s.open || !s.sending || a.token !== s.sending)",
+    "replace": "if (!s.open || !s.sending)",
+    "tests": [
+      "expert/requests/live-signal-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Release… posts no message, and a reply to a signal the modal no longer waits for is stale",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "migrate-cancel-forgotten",
+    "group": "migrate",
+    "says": "Cancel does not hold its choice, so a run that ends at the offer does not say you cancelled it (migration cancellation)",
+    "file": "ts/expert/confirm/live-migrate-model.ts",
+    "find": "state: { ...d, busy: true, token, seq: token, chose: a.update }",
+    "replace": "state: { ...d, busy: true, token, seq: token, chose: null }",
+    "tests": [
+      "expert/confirm/live-migrate-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Cancel posts once and holds from then, and a run that ends at the offer says you cancelled it",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^confirm$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/confirm",
+            "line": "a step left by hand is listed with its guide step, a refusal keeps the modal"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "migrate-stale-reply",
+    "group": "migrate",
+    "says": "A refusal of an older answer to the offer gives the buttons back (stale reply)",
+    "file": "ts/expert/confirm/live-migrate-model.ts",
+    "find": "if (!d.busy || a.id !== d.seen || a.token !== d.token)",
+    "replace": "if (!d.busy)",
+    "tests": [
+      "expert/confirm/live-migrate-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a refused Update forgets the choice and gives the buttons back, and a reply to another offer is stale",
+        "message": "an older token"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^confirm$"
+      }
+    ]
+  },
+  {
+    "id": "confirm-lost-edits",
+    "group": "drafts",
+    "says": "A refusal of Start forgets the edits of the review (lost draft)",
+    "file": "ts/expert/confirm/live-confirm-model.ts",
+    "find": "return { ...k, errors: a.errors.slice() };",
+    "replace": "return { values: {}, errors: a.errors.slice() };",
+    "tests": [
+      "expert/confirm/live-confirm-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^confirm$"
+      }
+    ]
+  },
+  {
+    "id": "ask-lost-entry",
+    "group": "drafts",
+    "says": "A message shown forgets what a question's controls held (lost draft)",
+    "file": "ts/expert/requests/live-ask-model.ts",
+    "find": "return { ...k, msg: a.msg };",
+    "replace": "return { ...k, entered: null, msg: a.msg };",
+    "tests": [
+      "expert/requests/live-ask-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
+  },
+  {
+    "id": "confirm-draft-redraw",
+    "group": "drafts",
+    "says": "A review drawn again shows the run's text, not the edits kept (lost draft)",
+    "file": "ts/expert/confirm/live-confirm-model.ts",
+    "find": "return { ...shown, ...(answers ? k.values : {}) };",
+    "replace": "return { ...shown, ...(answers ? {} : k.values) };",
+    "tests": [
+      "expert/confirm/live-confirm-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them",
+        "message": "a wrong limit keeps Start from sending"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^confirm$"
+      }
+    ]
+  },
+  {
+    "id": "ask-proposal-missed",
+    "group": "drafts",
+    "says": "A proposal that comes while a person answers is not drawn (proposal edits)",
+    "file": "ts/expert/requests/live-ask-model.ts",
+    "find": "return 'proposal';",
+    "replace": "return null;",
+    "tests": [
+      "expert/requests/live-ask-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "no .lra-proposal"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "requests-press-twice",
+    "group": "requests",
+    "says": "A press while an answer is on its way posts again (duplicate submission)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "if (!answerable(a.press.r) || d.sending[a.press.r.id])",
+    "replace": "if (!answerable(a.press.r))",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "a second Ctrl+Enter posted again"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "requests-refusal-errors",
+    "group": "drafts",
+    "says": "A refusal of an Ask or Confirm answer drops the errors by field the run named (wrong payload)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "const errors = Array.isArray(a.errors) && a.errors.length ? a.errors.slice() : null;",
+    "replace": "const errors = null;",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "- '3 is too many'"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "grid-last-row",
+    "group": "drafts",
+    "says": "Removing the only item of a grid leaves it no row to type in (lost draft)",
+    "file": "ts/expert/requests/live-grid-model.ts",
+    "find": "if (sh.rows.length <= 1)",
+    "replace": "if (sh.rows.length < 1)",
+    "tests": [
+      "expert/requests/live-grid-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "edits take the sheet to the list the answer posts: a paste adds items, the last row is emptied, and no sheet given is changed",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
+      }
+    ]
   }
 ]

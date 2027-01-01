@@ -30,6 +30,30 @@
 //   ending(mine, end, m)  What the note of a run that ended at the offer
 //                         says, and whether it lists the places left by
 //                         hand.
+//   desk(), step(d, a)    The Desk, what the offer keeps between events,
+//                         reading a reply as looprail.requestsModel's taken
+//                         and refusal do,
+//                         and the next Desk with the Effects
+//                         live-migrate.js carries out for one Action.
+//
+// The Actions of step, which live-migrate-model.test.ts drives with
+// replies it gives itself and no timer:
+//
+//   offer     The offer open now, or null once it closed. A new one starts
+//             afresh, with its dialog open; the same one again keeps what
+//             it holds; one that closed shuts the dialog, but what the
+//             person chose stays for the note of a run that ends there.
+//   answer    Update or Cancel: posts it once, and holds the choice from
+//             now, as the run may end before the reply. A press while one
+//             is on its way posts nothing.
+//   reply     The run's reply to the answer: a refusal forgets the choice
+//             and gives the buttons back, with its error and the focus on
+//             the button pressed. A reply to another offer, or to no answer
+//             on its way, is stale and changes nothing.
+//   later     Answer later, or Esc: the dialog shuts and leaves the card,
+//             and opens no more by itself.
+//   review    Review the update, on the card: the dialog opens again.
+//   toggle    A diff, or every diff with no path, opens or closes.
 namespace looprail.migrateModel {
   // Offer is a request of the kind migrate, with the offer it carries.
   export type Offer = LooprailRequestView & { migrate: LooprailMigrateView };
@@ -180,5 +204,100 @@ namespace looprail.migrateModel {
     else if (how === true) why = 'The run ended after the update, before its looprail loaded.';
     else why = 'The run ended while it offered to update ' + file + ', with no answer from this page.';
     return { why, places };
+  }
+
+  // Desk is what the offer keeps: seen the id of the offer drawn, shut
+  // whether the person shut its dialog, busy whether an answer is on its
+  // way and token its token, opened the paths whose diff is open, chose
+  // what the last answer chose, and seq the last token given.
+  export interface Desk {
+    seen: string;
+    shut: boolean;
+    busy: boolean;
+    token: number;
+    opened: string[];
+    chose: boolean | null;
+    seq: number;
+  }
+
+  export type Action =
+    | { type: 'offer'; now: Offer | null }
+    | { type: 'answer'; update: boolean }
+    | { type: 'reply'; id: string; token: number; status: number; error?: string }
+    | { type: 'later' }
+    | { type: 'review' }
+    | { type: 'toggle'; path: string; files: readonly LooprailMigrateFile[] };
+
+  // Post is the answer to send: the offer, its body and its reply's token.
+  export interface Post {
+    id: string;
+    token: number;
+    body: MigratePost;
+  }
+
+  // Effects are what live-migrate.js does after a step: draw the dialog and
+  // the card again, as fresh when the offer is new; open or shut the
+  // dialog; post; say the refusal; and put the focus on the dialog's first
+  // button, on the button the refused answer was pressed on, or on the
+  // card's.
+  export interface Effects {
+    draw: 'fresh' | 'again' | null;
+    dialog: 'open' | 'shut' | null;
+    post: Post | null;
+    say: string | null;
+    focus: 'first' | 'update' | 'cancel' | 'card' | null;
+  }
+
+  export interface Step {
+    state: Desk;
+    effects: Effects;
+  }
+
+  export function desk(): Desk {
+    return { seen: '', shut: false, busy: false, token: 0, opened: [], chose: null, seq: 0 };
+  }
+
+  const none: Effects = { draw: null, dialog: null, post: null, say: null, focus: null };
+  const stay = (d: Desk): Step => ({ state: d, effects: none });
+
+  export function step(d: Desk, a: Action): Step {
+    switch (a.type) {
+      case 'offer': {
+        if (!a.now) {
+          if (!d.seen) return stay(d);
+          return { state: { ...d, seen: '', busy: false, token: 0 }, effects: { ...none, dialog: 'shut' } };
+        }
+        if (a.now.id === d.seen) return { state: d, effects: { ...none, dialog: d.shut ? null : 'open' } };
+        return {
+          state: { ...d, seen: a.now.id, shut: false, busy: false, token: 0, opened: [], chose: null },
+          effects: { ...none, draw: 'fresh', dialog: 'open' },
+        };
+      }
+      case 'answer': {
+        if (!d.seen || d.busy) return stay(d);
+        const token = d.seq + 1;
+        return {
+          state: { ...d, busy: true, token, seq: token, chose: a.update },
+          effects: { ...none, draw: 'again', post: { id: d.seen, token, body: post(a.update) }, focus: 'first' },
+        };
+      }
+      case 'reply': {
+        if (!d.busy || a.id !== d.seen || a.token !== d.token) return stay(d);
+        if (looprail.requestsModel.taken(a.status)) return stay(d);
+        const from = d.chose ? 'update' : 'cancel';
+        return {
+          state: { ...d, busy: false, token: 0, chose: null },
+          effects: { ...none, draw: 'again', say: looprail.requestsModel.refusal(a.status, a.error), focus: from },
+        };
+      }
+      case 'later':
+        if (!d.seen) return stay(d);
+        return { state: { ...d, shut: true }, effects: { ...none, dialog: 'shut', focus: 'card' } };
+      case 'review':
+        if (!d.seen) return stay(d);
+        return { state: { ...d, shut: false }, effects: { ...none, dialog: 'open' } };
+      case 'toggle':
+        return stay({ ...d, opened: [...toggled(new Set(d.opened), a.files, a.path)] });
+    }
   }
 }
