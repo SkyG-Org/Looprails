@@ -14,7 +14,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(hometest.Run(func() int { return browsertest.Run(m) }))
+	os.Exit(hometest.Run(func() int { return Main(func() int { return browsertest.Run(m) }) }))
 }
 
 // latest is the one request a page makes to another site.

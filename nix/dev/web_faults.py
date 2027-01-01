@@ -16,6 +16,11 @@ gives the results.
         and checks that they are back. It writes OUT, JSON, and prints one
         line a fault and the Markdown tables.
 
+        With LOOPRAIL_FAULT_KINDS, a comma-separated list of node, new
+        and old, it runs only the tests of those kinds, as when the old
+        tests run on the base's test files and the new ones on the
+        change's: docs/contributing/web-baseline/simple-decisions.md.
+
     web_faults.py order OUT ID...
         Runs the faults in the order named, each alone, then in the
         reverse order, and writes OUT: the three runs and whether each
@@ -23,8 +28,11 @@ gives the results.
         differs.
 
     web_faults.py table RESULT...
-        Prints the Markdown tables of the run outputs named, the later
-        ones' faults over the earlier ones'.
+        Prints the Markdown tables of the run outputs named. A fault's
+        tests of a later output replace its tests of the same kind and
+        name of an earlier one, and add to the rest. A Go test that a
+        group's faults name both as new and as old has a column of each,
+        marked (new) and (old).
 
     web_faults.py history BASE BRANCH [BASE BRANCH...]
         Prints, as JSON then Markdown, the CPU of
@@ -120,6 +128,11 @@ baseline = toolchain.baseline
 MODULE = ROOT / "looprail"
 FRONT = MODULE / "internal" / "front"
 FAULTS = FRONT / "render" / "testdata" / "faults.json"
+# SITE_FAULTS are the faults of the site's scripts, templates and the Go
+# sources its tests and the CLI's hold, each file under the repository's
+# root. Their Node tests run in sitetest's TestTheSiteTestsRejectTheirFaults,
+# so a run here runs their Go tests alone.
+SITE_FAULTS = MODULE / "sitegen" / "sitetest" / "testdata" / "faults.json"
 TS = FRONT / "ts"
 
 # PAGES are the packages go generate builds each page's scripts in, by the
@@ -182,6 +195,23 @@ GO_ERRORS = [
 
 def page(file: str) -> str | None:
     return next((pkg for prefix, pkg in PAGES.items() if file.startswith(prefix)), None)
+
+
+def source(f: dict[str, Any]) -> Path:
+    """The file a fault changes: under internal/front/, or under the
+    repository's root for a fault of SITE_FAULTS."""
+    return (ROOT if f.get("site") else FRONT) / f["file"]
+
+
+def page_of(f: dict[str, Any]) -> str | None:
+    """The package go generate builds the fault's file in, None for a file
+    no generate builds, such as a template or a Go source."""
+    if not f.get("site"):
+        return page(f["file"])
+    if f["file"].startswith("site/ts/"):
+        return "./sitegen/build/"
+    rest = f["file"].removeprefix("looprail/internal/front/")
+    return page(rest) if rest != f["file"] else None
 
 
 # Reading what a test printed.
@@ -449,17 +479,30 @@ def go_cmd(g: dict[str, Any]) -> list[str]:
     ]
 
 
+def run_kinds() -> set[str]:
+    """The kinds of test a run runs, as LOOPRAIL_FAULT_KINDS says: every
+    kind when it is unset or empty."""
+    asked = {k.strip() for k in os.environ.get("LOOPRAIL_FAULT_KINDS", "").split(",") if k.strip()}
+    unknown = asked - {"node", "new", "old"}
+    if unknown:
+        raise SystemExit("LOOPRAIL_FAULT_KINDS: no kind " + ", ".join(sorted(unknown)))
+    return asked or {"node", "new", "old"}
+
+
 def checks(f: dict[str, Any]) -> list[dict[str, Any]]:
     """The tests a fault names, each with its kind, its command and the
-    failures it must show."""
-    out = [
-        {
-            "kind": "node",
-            "test": " ".join(f["tests"]),
-            "cmd": node_cmd(f),
-            "fails": f.get("fails", []),
-        }
-    ]
+    failures it must show, of the kinds the run runs (run_kinds)."""
+    run = run_kinds()
+    out = []
+    if not f.get("site"):
+        out.append(
+            {
+                "kind": "node",
+                "test": " ".join(f["tests"]),
+                "cmd": node_cmd(f),
+                "fails": f.get("fails", []),
+            }
+        )
     for kind in ("new", "old"):
         for g in f[kind]:
             out.append(
@@ -471,7 +514,7 @@ def checks(f: dict[str, Any]) -> list[dict[str, Any]]:
                     "fails": g.get("fails", []),
                 }
             )
-    return out
+    return [c for c in out if c["kind"] in run]
 
 
 def judge(c: dict[str, Any], exit: int | None, out: str) -> tuple[str, str, dict[str, list[str]]]:
@@ -585,7 +628,7 @@ def run_faults(
         "faults": [],
     }
     snap = snapshot()
-    sources = {f["file"]: (FRONT / f["file"]).read_bytes() for f in faults}
+    sources = {f["file"]: source(f).read_bytes() for f in faults}
     control: dict[str, dict[str, Any]] = {}
     for f in faults:
         for c in checks(f):
@@ -660,7 +703,7 @@ def one(
     run_check: Callable[[dict[str, Any], dict[str, Any] | None], tuple[int | None, str, float]],
     regenerate: Callable[[str], tuple[bool, str]],
 ) -> dict[str, Any]:
-    path = FRONT / f["file"]
+    path = source(f)
     src = sources[f["file"]]
     text = src.decode()
     r: dict[str, Any] = {**head(f), "applied": False, "tests": []}
@@ -668,7 +711,7 @@ def one(
         why = f"{f['find']!r} is not in {f['file']} once"
         r["tests"] = [row(c, "invalid", why, None, 0.0, None) for c in checks(f)]
         return r
-    pkg = page(f["file"])
+    pkg = page_of(f)
     try:
         path.write_text(text.replace(f["find"], f["replace"]))
         r["applied"] = True
@@ -700,8 +743,16 @@ def one(
     return r
 
 
-def load(ids: list[str]) -> list[dict[str, Any]]:
+def all_faults() -> list[dict[str, Any]]:
+    """The faults of FAULTS, then those of SITE_FAULTS, marked site."""
     faults: list[dict[str, Any]] = json.loads(FAULTS.read_text())
+    if SITE_FAULTS.exists():
+        faults += [{**f, "site": True} for f in json.loads(SITE_FAULTS.read_text())]
+    return faults
+
+
+def load(ids: list[str]) -> list[dict[str, Any]]:
+    faults = all_faults()
     by = {f["id"]: f for f in faults}
     unknown = [i for i in ids if i not in by]
     if unknown:
@@ -792,13 +843,50 @@ def tables(results: list[dict[str, Any]]) -> str:
     by: dict[str, dict[str, Any]] = {}
     for res in results:
         for r in res["faults"]:
-            by[r["id"]] = r
-    order_ids = [f["id"] for f in json.loads(FAULTS.read_text()) if f["id"] in by]
+            if r["id"] not in by:
+                by[r["id"]] = {**r, "tests": list(r["tests"])}
+                continue
+            tests = by[r["id"]]["tests"]
+            for t in r["tests"]:
+                at = [
+                    i
+                    for i, o in enumerate(tests)
+                    if (o["kind"], o["test"]) == (t["kind"], t["test"])
+                ]
+                if at:
+                    tests[at[0]] = t
+                else:
+                    tests.append(t)
+    order_ids = [f["id"] for f in all_faults() if f["id"] in by]
     out = []
-    for group in ("map", "controls", "history"):
+    for group in (
+        "map",
+        "controls",
+        "history",
+        "simple",
+        "theme",
+        "release",
+        "search",
+        "content",
+        "navigation",
+        "cli",
+    ):
         rows = [by[i] for i in order_ids if by[i]["group"] == group]
         if not rows:
             continue
+        # A Go test named as new by one fault and old by another, or both,
+        # has a column of each kind.
+        seen: dict[str, set[str]] = {}
+        for r in rows:
+            for t in r["tests"]:
+                if t["kind"] != "node":
+                    seen.setdefault(t["test"], set()).add(t["kind"])
+        both = {n for n, k in seen.items() if len(k) > 1}
+
+        def column(t: dict[str, Any]) -> str:
+            name = test_column(t)
+            return f"{name} ({t['kind']})" if t["test"] in both else name
+
         cols: list[str] = []
         for r in rows:
             for t in r["tests"]:
@@ -827,7 +915,7 @@ def tables(results: list[dict[str, Any]]) -> str:
     return "\n".join(out)
 
 
-def column(t: dict[str, Any]) -> str:
+def test_column(t: dict[str, Any]) -> str:
     if t["kind"] == "node":
         return t["test"].split("/")[-1].removesuffix(".ts")
     return t["test"].strip("^$").replace("$/^", "/")

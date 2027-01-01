@@ -34,17 +34,6 @@ func viewOf(t *testing.T, pin string, evs ...any) View {
 	return Build(Input{Run: run, Now: time.Now(), Pin: pin})
 }
 
-func runningUpdate(t *testing.T) ([]byte, map[string]any) {
-	t.Helper()
-	started := time.Now()
-	running := &events.Step{Event: "step", Step: "ask", Status: "running", Loops: 1, Started: &started}
-	page, err := Page(viewOf(t, "", running))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return page, map[string]any{"parts": map[string]string{"now": "<p>swapped in</p>"}, "title": "Needs you · demo", "icon": "", "end": "", "needs": 1}
-}
-
 // checks is the strict TypeScript checks of testdata/ named, compiled with
 // the shared testkit and testdata/kit.ts, as one script for the page's
 // head, where it runs before the page's own scripts.
@@ -291,9 +280,11 @@ func TestThePageAtADesktopsWidthAndAPhones(t *testing.T) {
 }
 
 // TestSimpleComponents runs ts/simple/page.component.ts in jsdom against
-// pages drawn here: the parts a change swaps in, the header's chips, the
-// estimate's tip, the Expert page's modals the page carries, which answer
-// and post as on the Expert page, and Release… of a wait on until.signal.
+// four pages drawn here, each booted once: the parts a change swaps in and
+// the title; the header's chips and, on the same page, the estimate's
+// tip; the Expert page's modals the page carries, which answer and post
+// as on the Expert page; and Release… of a wait on until.signal. What the
+// page decides with no page under it is ts/simple/model.test.ts's.
 func TestSimpleComponents(t *testing.T) {
 	r := replayRun(t, "wave_tickets", atQuestion("q1")).named("/home/a/proj/.looprail/runs/20261206-0123456789ab", "checkpoint.json", "Ship the header", "/home/a/proj/.looprail/wave_tickets.toml")
 	v := r.view(Input{Root: "/home/a/proj"})
@@ -306,9 +297,20 @@ func TestSimpleComponents(t *testing.T) {
 		t.Fatal(err)
 	}
 	header := replayRun(t, "single_ticket", atLine(400)).named("/home/a/proj/.looprail/runs/x-0123456789ab", "checkpoint.json", "Home", "/home/a/proj/ship.toml")
-	chips, err := Page(header.view(Input{Root: "/home/a/proj"}))
+	chipsView := header.view(Input{Root: "/home/a/proj"})
+	chips, err := Page(chipsView)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The estimate's tip is checked on the header's page, as its time part
+	// draws it.
+	chipsSame, err := UpdateOf(chipsView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time1 := chipsSame.Parts["time"]
+	if !strings.Contains(time1, "data-eta-tip") || !strings.Contains(time1, "Excludes") {
+		t.Fatalf("the header's page draws no estimate with a tip: %s", time1)
 	}
 	var heads []string
 	for _, title := range []string{"Second", "Third"} {
@@ -317,15 +319,6 @@ func TestSimpleComponents(t *testing.T) {
 			t.Fatal(err)
 		}
 		heads = append(heads, update.Parts["head"])
-	}
-	estimate := replayRun(t, "single_ticket", atLine(400)).view(Input{})
-	estimatePage, err := Page(estimate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	estimateSame, err := UpdateOf(estimate)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if browsertest.Replay("updates") {
 		t.Run("TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing", func(t *testing.T) {
@@ -339,11 +332,8 @@ func TestSimpleComponents(t *testing.T) {
 			browsertest.Shared(t).Browse(t, 4*time.Second, "1000,900", pageFile(t, chips, fixture(t, map[string]any{"heads": heads})+checks(t, "replay-header.ts")))
 		})
 	}
-	running, check := runningUpdate(t)
 	browsertest.Components(t, "../../ts", "simple", map[string]any{
-		"page": string(page), "same": same, "chips": string(chips), "heads": heads,
-		"running": string(running), "update": check,
-		"estimate": string(estimatePage), "estimateSame": estimateSame,
+		"page": string(page), "same": same, "chips": string(chips), "heads": heads, "time": time1,
 		"modals": string(modalsPage(t)), "signal": string(signalPage(t)),
 	})
 }
