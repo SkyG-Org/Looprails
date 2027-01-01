@@ -38,14 +38,15 @@ A `go generate` with nothing changed runs no tsc at all now. On CPUs 2 and 3 it 
 ## What makes a product stale
 
 - **A page's scripts.** `builtFrom` is the hash of its `tsconfig.json` and each source's path and bytes, `common/`'s among them, then each referenced project's `tsconfig.json`, then the resolved path of the tsc that built them (`tsbuild.Stamp`), such as `/nix/store/<hash>-typescript-7.0.2/lib/typescript/tsc`.
-- **Its build.** `tsbuild.Build`, which the stamp runs, runs `tsc -p` for a project whose record is not its `Stamp` now, or any of whose scripts or declarations is missing. It builds each referenced project first, and writes the record, `<folder>.built` in the `outDir`, only once tsc passes.
+- **Its build.** `tsbuild.Build`, which the stamp runs, runs `tsc -p` for a project whose record is not its `Stamp` now, or any of whose scripts or declarations is missing. It builds each referenced project first. Before tsc runs it removes the project's build info, since with it `tsc -p` writes only the scripts of changed sources and passes with a deleted script still gone. It writes the record, `<folder>.built` in the `outDir`, only once tsc passes and every script and declaration is there.
 - **In a test binary.** `tsbuild.Fresh` recomputes the stamp, and `tsbuild.Passed` asks for the record of a build that passed with that stamp. A source added, changed or deleted, an option changed, another tsc first on `PATH`, or a stamp with no passing build fails it with `run "go generate ./..."`.
 - **Deleted inputs.** `tsbuild.Prune` removes each script of an `outDir` that its project does not write (`Config.Emits`): the script of a source gone, and a page's old copy of `common/`.
 - **A suite's build.** Its key, `suiteKey` in `internal/browsertest`, hashes the compiler, tsc's arguments, the suite's `tsconfig.json` and every source tsc reads for it. A build is read only when its `built.json` holds that key and each script has the hash the build wrote. Anything else builds it again; a type error builds and keeps nothing.
 
 | Test | What it builds | Compiler |
 | --- | --- | --- |
-| `TestBuildCompilesEachProjectOnceAndNeverStale`, `tsbuild` | A page and its shared project: fresh; unchanged; a shared source changed at once; a page's own source; a shared source added, then deleted and pruned; a type error; a script gone | A stand-in |
+| `TestBuildCompilesEachProjectOnceAndNeverStale`, `tsbuild` | A page and its shared project: fresh; unchanged; a shared source changed at once; a page's own source; a shared source added, then deleted and pruned; a type error; a script gone; a tsc that passes and writes a script short | A stand-in |
+| `TestBuildWithTscRebuildsAPartialClean`, `tsbuild` | A composite shared project and a page, some scripts and declarations deleted beside their build info; where tsc keeps that build info | tsc |
 | `TestADeletedOrAddedSourceMakesTheScriptsStale`, `TestAnotherCompilerMakesTheScriptsStale`, `TestTheHashFollowsTheSourcesAPageCompiles`, `TestAPageReadsTheOneBuildOfTheSharedProject`, `tsbuild` | The stamp and the reference | None |
 | `TestASuiteIsBuiltOnceAndNeverStale`, `TestSuitesOfLikeNamesKeepTheirOwnBuilds`, `internal/browsertest` | A suite: fresh, unchanged, a changed shared source, a deleted check, another option, another compiler, a script changed in the store, a type error; two suites whose paths flatten alike | A stand-in |
 | `TestCompileChecksConsumerAndRejectsStrictErrors`, `internal/browsertest` | A suite with a strict error, which must fail | tsc |

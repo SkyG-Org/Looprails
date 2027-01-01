@@ -31,7 +31,7 @@
 //     folder, which it writes beside the scripts as scripts.pack and
 //     ts_gen.go embeds, so the package embeds the pack and not them. A
 //     page compiles none of the shared common/ modules: its tsconfig
-//     references ../common, which tsc -b builds once into render's outDir,
+//     references ../common, which tsbuild.Build builds once into render's outDir,
 //     so render's pack alone holds them, and the binary carries them once.
 //   - builtPacked, what the pack holds, and builtPackage, the package's
 //     folder from the root of the module, with which the package holds the

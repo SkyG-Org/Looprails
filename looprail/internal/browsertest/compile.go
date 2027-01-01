@@ -283,8 +283,10 @@ type compiler struct {
 // tscCompiler is the tsc of path, by the file it is with every link
 // resolved, as /nix/store/<hash>-typescript-7.0.2/lib/typescript/tsc: a
 // path that names its version and its build, so another tsc gives another
-// key. tsbuild.Compiler names the pages' tsc alike, but the two need not
-// agree: each id is only held to the builds it keyed.
+// key. tsbuild.Compiler names the pages' tsc alike, and this copy of it is
+// deliberate: this package imports nothing of looprail, and tsbuild imports
+// packfs. The two need not agree, since no build is held to the other's
+// id: the suite's key holds this one, a page's stamp tsbuild's.
 func tscCompiler(tsc string) compiler {
 	id := tsc
 	if real, err := filepath.EvalSymlinks(id); err == nil {
