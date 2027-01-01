@@ -6,8 +6,12 @@
 // brings the name back once the title goes away; and, while the server
 // offers it, a click on the title or on the pencil beside it opens a
 // one-line field: Enter posts the title, Escape cancels, and a refusal
-// shows beside the field. That the title is the larger text, with the name
-// under it, is render/testdata/checks/live-opwork.ts's, in Chromium.
+// shows beside the field. What the field decides, the same title that
+// posts nothing, the empty title, a title sent twice, a stale reply and
+// the field that closes once the title is no longer offered, is
+// live-retitle-model.test.ts's, with no page. That the title is the larger
+// text, with the name under it, is render/testdata/checks/live-opwork.ts's,
+// in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Case, live } from '../../dom.ts';
@@ -183,33 +187,26 @@ test('while the server offers it, the title or its pencil opens a field that pos
     assert.equal(runtitle().textContent, 'Ship the title');
     assert.ok(shown(runtitle()) && shown(pen()));
 
-    // A click on the title opens the field with it; a refusal keeps the
-    // field open and says why beside it.
+    // A click on the title opens the field with it; the server's refusal
+    // reaches the field, which shows what looprail.retitleModel makes of
+    // it. That a refusal keeps the field open, with its reason, is
+    // live-retitle-model.test.ts's.
     refuse('the run takes no title now');
     await click(runtitle());
     assert.ok(shown(field()));
     assert.equal(field().value, 'Ship the title');
     assert.ok(!shown(runtitle()));
-    // The same title posts nothing and closes the field.
-    await submit();
-    assert.deepEqual(titles, ['Ship the title']);
-    assert.ok(!shown(field()));
+    await key(field(), 'Escape');
     // Enter on the title opens the field too.
     await key(runtitle(), 'Enter');
     assert.ok(shown(field()));
     field().value = 'Another title';
     await submit();
-    assert.ok(shown(note()));
-    assert.equal(note().textContent, 'the run takes no title now');
-    assert.ok(shown(field()));
     assert.deepEqual(titles, ['Ship the title', 'Another title']);
-
-    // An empty title posts as empty, which hands the title back to the
-    // operator.
-    refuse('');
-    field().value = '';
-    await submit();
-    assert.deepEqual(titles, ['Ship the title', 'Another title', '']);
-    assert.ok(!shown(field()), 'the field stays open once the empty title was taken');
-    assert.ok(!shown(note()));
+    const held = w.looprail.retitle.held();
+    assert.equal(held.sending, null, 'the reply did not reach the field');
+    const v = w.looprail.retitleModel.view(held, true, false, true);
+    assert.equal(shown(field()), v.open, 'the field does not show as its state says');
+    assert.equal(shown(note()), !v.note.hidden, 'the note does not show as its state says');
+    assert.equal(note().textContent, v.note.text);
   }));

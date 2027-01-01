@@ -159,6 +159,19 @@
 //                         after a reconnect hands on only the records it
 //                         did not hand on before, by their id. A record
 //                         repaints nothing: a listener paints what it needs.
+//   onRows(fn)            Registers fn(), called at each rowsChanged, in the
+//                         order registered, one that throws stopping none
+//                         after it.
+//   rowsChanged()         Says the reader changed what the Line's rows
+//                         show: a toggle, a run picked, a filter cleared,
+//                         a dive. The scripts that draw on the rows paint
+//                         again. It replaces the document event
+//                         looprail-rows, which no check heard.
+//   onRowsDrawn(fn)       Registers fn(), called at each rowsDrawn, as
+//                         onRows.
+//   rowsDrawn()           Says the rows were drawn anew, for the scripts
+//                         that add to them. It replaces the document event
+//                         looprail-rows-drawn.
 //   work()                What the run's operator does now, null while the
 //                         page heard of no operator: running, every turn
 //                         it takes at once, oldest first, each with the
@@ -1377,6 +1390,21 @@ namespace looprail.live {
   }
   export function onRecord(fn: (record: LooprailRecord) => void): void {
     hearers.push(fn);
+  }
+  // rowsHearers hear rowsChanged, and drawnHearers rowsDrawn.
+  const rowsHearers: (() => void)[] = [];
+  const drawnHearers: (() => void)[] = [];
+  export function onRows(fn: () => void): void {
+    rowsHearers.push(fn);
+  }
+  export function rowsChanged(): void {
+    rowsHearers.slice().forEach(safely);
+  }
+  export function onRowsDrawn(fn: () => void): void {
+    drawnHearers.push(fn);
+  }
+  export function rowsDrawn(): void {
+    drawnHearers.slice().forEach(safely);
   }
   export function work(): LooprailWork | null {
     return store.work;

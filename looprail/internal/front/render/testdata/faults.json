@@ -1547,5 +1547,503 @@
         "run": "^TestLiveComponents$/^requests$"
       }
     ]
+  },
+  {
+    "id": "title-refusal-closes",
+    "group": "title",
+    "says": "A refusal closes the field (refused edit)",
+    "file": "ts/expert/shell/live-retitle-model.ts",
+    "find": "if (a.status === 200 || a.gone)",
+    "replace": "if (a.status !== 0 || a.gone)",
+    "tests": [
+      "expert/shell/live-retitle-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter",
+        "message": "a refusal closed the field"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "title-same-posts",
+    "group": "title",
+    "says": "The title shown now posts again (no-op update)",
+    "file": "ts/expert/shell/live-retitle-model.ts",
+    "find": "if (title === a.title)",
+    "replace": "if (title === a.title && !title)",
+    "tests": [
+      "expert/shell/live-retitle-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the title it shows now posts nothing and closes the field, and an empty one posts as empty",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "title-busy-guard",
+    "group": "title",
+    "says": "Enter while a title is sent posts it again (missing busy guard)",
+    "file": "ts/expert/shell/live-retitle-model.ts",
+    "find": "if (!s.editing || s.sending !== null)",
+    "replace": "if (!s.editing)",
+    "tests": [
+      "expert/shell/live-retitle-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Enter posts the title trimmed, once, and the field closes when it is taken",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "title-stale-reply",
+    "group": "title",
+    "says": "A reply to another title is taken (stale reply)",
+    "file": "ts/expert/shell/live-retitle-model.ts",
+    "find": "if (s.sending === null || a.title !== s.sending)",
+    "replace": "if (s.sending === null)",
+    "tests": [
+      "expert/shell/live-retitle-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field",
+        "message": "a reply to another title was taken"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "outputs-while-going",
+    "group": "outputs",
+    "says": "The outputs show while the run goes",
+    "file": "ts/expert/shell/live-outputs-model.ts",
+    "find": "const o = seen.over && run.outputs",
+    "replace": "const o = run.outputs",
+    "tests": [
+      "expert/shell/live-outputs-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+        "message": "the modal queued while the run goes"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveOutputs$"
+      }
+    ]
+  },
+  {
+    "id": "outputs-redraw",
+    "group": "outputs",
+    "says": "A paint that sees the same outputs draws them again (no-op update)",
+    "file": "ts/expert/shell/live-outputs-model.ts",
+    "find": "if (key !== s.key) {",
+    "replace": "if (key !== s.key || names.length) {",
+    "tests": [
+      "expert/shell/live-outputs-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a paint that sees the same outputs, exit and end draws nothing again, and a change draws once",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveOutputs$"
+      }
+    ]
+  },
+  {
+    "id": "outputs-queue-twice",
+    "group": "outputs",
+    "says": "The modal queues to open by itself again once its outputs change",
+    "file": "ts/expert/shell/live-outputs-model.ts",
+    "find": "if (next.names.length && seen.watched && !next.queued) {",
+    "replace": "if (next.names.length && seen.watched && (effects.draw || !next.queued)) {",
+    "tests": [
+      "expert/shell/live-outputs-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+        "message": "the modal queued again"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveOutputs$"
+      }
+    ]
+  },
+  {
+    "id": "outputs-unwatched",
+    "group": "outputs",
+    "says": "A page opened on a run already over opens the modal by itself",
+    "file": "ts/expert/shell/live-outputs-model.ts",
+    "find": "if (next.names.length && seen.watched && !next.queued) {",
+    "replace": "if (next.names.length && !next.queued) {",
+    "tests": [
+      "expert/shell/live-outputs-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+        "message": "a page opened on a run already over queued the modal"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveOutputs$"
+      }
+    ]
+  },
+  {
+    "id": "core-record-twice",
+    "group": "core",
+    "says": "A record heard again is handed on again (stale records)",
+    "file": "ts/expert/core/live.ts",
+    "find": "if (this.handed.has(id))",
+    "replace": "if (this.handed.has(id + ' '))",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
+        "message": "a record heard twice was handed on twice"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveRecords$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveCore$"
+      }
+    ]
+  },
+  {
+    "id": "core-record-cap",
+    "group": "core",
+    "says": "The page holds twice RECORDS records",
+    "file": "ts/expert/core/live.ts",
+    "find": "RECORDS = 50,",
+    "replace": "RECORDS = 100,",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
+        "message": "the page holds more records, or fewer, than RECORDS"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveRecords$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveCore$"
+      }
+    ]
+  },
+  {
+    "id": "core-reconnect-gap",
+    "group": "core",
+    "says": "A reconnect that shares records with the page begins its records again (disconnection)",
+    "file": "ts/expert/core/live.ts",
+    "find": "else if (full && !met)",
+    "replace": "else if (full && (met || !met))",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again",
+        "message": "a reconnect with no gap moved since"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveRecords$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveCore$"
+      }
+    ]
+  },
+  {
+    "id": "core-record-wiring",
+    "group": "core",
+    "says": "A record event is not handed on (broken stream wiring)",
+    "file": "ts/expert/core/live.ts",
+    "find": "this.record(m.record);",
+    "replace": "this.record(null);",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a view moved under its loop path leaves its page path",
+        "message": "the record was not moved with its view"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveRecords$",
+        "fails": [
+          {
+            "test": "TestLiveRecords",
+            "line": "the records were handed on as"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveCore$"
+      }
+    ]
+  },
+  {
+    "id": "core-watched",
+    "group": "core",
+    "says": "A run that starts and ends before a step came is not watched (run completion)",
+    "file": "ts/expert/core/live.ts",
+    "find": "if (this.ran)",
+    "replace": "if (this.ran && this.steps.size)",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the page sees the run end only once a message said it was not done, in the same batch too",
+        "message": "a run with no steps that started and ended at once was not watched"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^shell$"
+      }
+    ]
+  },
+  {
+    "id": "core-state-noop",
+    "group": "core",
+    "says": "A state view the page held is handed on again (no-op update)",
+    "file": "ts/expert/core/live.ts",
+    "find": "if (had && JSON.stringify(had) === JSON.stringify(s))",
+    "replace": "if (had && had === s)",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a state view the page already held, again or in a snapshot, is no change",
+        "message": "a state view the page held was handed on again"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveState$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateView$"
+      }
+    ]
+  },
+  {
+    "id": "badge-seen-counts",
+    "group": "badge",
+    "says": "The update the browser saw counts as new (incorrect badge count)",
+    "file": "ts/common/live-opctl.ts",
+    "find": "updates.filter((m) => Number(m) > last)",
+    "replace": "updates.filter((m) => Number(m) >= last)",
+    "tests": [
+      "common/live-opctl.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a browser that showed the operator's view counts what came since",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^op$"
+      }
+    ]
+  },
+  {
+    "id": "badge-backlog",
+    "group": "badge",
+    "says": "A browser that never opened the operator counts no new update in the backlog",
+    "file": "ts/common/live-opctl.ts",
+    "find": "updates[updates.length - 2] : null",
+    "replace": "updates[updates.length - 1] : null",
+    "tests": [
+      "common/live-opctl.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a browser that never showed the operator's view counts the backlog as one new update",
+        "message": "Expected values to be strictly equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^op$"
+      }
+    ]
+  },
+  {
+    "id": "rows-change-wiring",
+    "group": "rows",
+    "says": "A change of the rows reaches no script that draws on them (broken subscription)",
+    "file": "ts/expert/core/live.ts",
+    "find": "rowsHearers.slice().forEach(safely);",
+    "replace": "rowsHearers.slice(0, 0).forEach(safely);",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rows' changes and draws reach their listeners in the order they registered, with no document event",
+        "message": "a change reached the wrong listeners, or out of order"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveRows$",
+        "fails": [
+          {
+            "test": "TestLiveRows",
+            "line": "timed out waiting for the earlier run"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveLoops$",
+        "fails": [
+          {
+            "test": "TestLiveLoops/rows",
+            "line": "timed out waiting for loop 1 open"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateOnTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "rows-drawn-wiring",
+    "group": "rows",
+    "says": "Rows drawn anew reach no script that adds to them (broken subscription)",
+    "file": "ts/expert/core/live.ts",
+    "find": "drawnHearers.slice().forEach(safely);",
+    "replace": "drawnHearers.slice(0, 0).forEach(safely);",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rows' changes and draws reach their listeners in the order they registered, with no document event",
+        "message": "a draw reached the wrong listeners"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateOnTheLine$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateOnTheLineInTheBrowser$"
+      }
+    ]
   }
 ]

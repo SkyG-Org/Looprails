@@ -351,7 +351,7 @@ namespace looprail.nodes {
     r.toggles.forEach((t) => {
       if (!M.on(t, false)) M.flip(t, false);
     });
-    document.dispatchEvent(new Event('looprail-rows'));
+    L.rowsChanged();
     const el = r.stop ? r.it : main(k, r.attempt ? null : loop);
     if (!el) return null;
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

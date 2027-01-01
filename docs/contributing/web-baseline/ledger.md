@@ -34,6 +34,17 @@ The samples ran 366 Go tests, `TestEachRowIsDrawnInOneTab` among them, which ski
 - The counts below still hold them: 24 component suites run now, not 26.
 - [Request flows](request-flows.md#fewer-page-boots) says where each removed case's assertions are held now.
 
+#1998 moved the title's, the Outputs' and the Store's decisions out of their pages after these samples, and `ledger.tsv` is not yet rebuilt for it:
+
+| Row of `ledger.tsv` | Its scope now |
+| --- | --- |
+| None yet | `ts/expert/shell/live-retitle-model.test.ts` and `live-outputs-model.test.ts`: 58 page-module units, not 56 |
+| `ts/expert/shell/outputs.component.ts` | One case fewer: `a run that starts and ends with no paint between…` is retired |
+| `render/testdata/checks/live-records.ts`, `live-state.ts` | Fewer assertions: the Store's decisions are `live.test.ts`'s |
+
+- It adds 18 faults, of the title, outputs, core, badge and rows groups, so some rows' `control` would read demonstrated after a rebuild.
+- [Shell transitions](shell-transitions.md#which-tests-catch-which-faults) says which tests catch each fault.
+
 ## Its rows
 
 | Layer | Rows | Each is | Counted from |

@@ -1,7 +1,9 @@
 // live-records.ts feeds the live page of rows.toml a faked run's log
 // records and checks what live.js and live-records.js make of them, with
-// nothing drawn: live.js hands each record on once, a reconnect's snapshot
-// included, and repaints nothing for one; pairs and blocks fold into one
+// nothing drawn: live.js hands each record event on, in order, and
+// records() and since() say what it holds, as live.test.ts holds the Store
+// to with none (once each, a reconnect's snapshot included, the newest
+// RECORDS, and no repaint); pairs and blocks fold into one
 // row each, and step records into none; the joins of a top step, a plain
 // item and a step three levels down; each node's newest rows and a
 // parent's rolled-up row after a burst from parallel items; the summary of
@@ -99,9 +101,7 @@
       rec('plan', 'shell', 'result', 'exit 0', { data: { index: 0, exit: 0 } }),
     ];
     await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: seeds });
-    check(ids(heard) === 'r1,r2,r3', 'the snapshot handed on ' + ids(heard));
     await frame();
-    const paints = updates;
 
     // Then one record event for each kind of row.
     const live = [
@@ -123,7 +123,6 @@
     ];
     for (const r of live) await push({ type: 'record', record: r });
     await frame();
-    check(updates === paints, 'a record repainted the page: ' + (updates - paints) + ' paints');
     check(heard.length === 18 && heard.every((r, i) => r.id === 'r' + (i + 1)), 'the records were handed on as ' + ids(heard));
     check(ids(L.records()) === ids(heard), 'records() holds ' + ids(L.records()));
 
@@ -176,11 +175,15 @@
     );
     check(R.id({ step: 'region[0]/zones', seq: 4 } as LooprailRecord) === 'region[0]/zones#4', 'a record with no id has no identity');
 
-    // A reconnect's snapshot hands on only what it did not hand on before.
-    const extra = rec('plan', 'harness', 'stderr', 'warming up');
+    // A reconnect's snapshot, which hands on only the record it did not
+    // hand on before.
+    rec('plan', 'harness', 'stderr', 'warming up');
     await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: fed.slice(-9) });
-    check((heard.length as number) === 19 && heard[18].id === extra.id, 'the reconnect handed on ' + ids(heard.slice(18)));
 
+    // A reconnect after a gap, whose snapshot shares no record with what
+    // the page held, so the page holds every record only from its oldest,
+    // as since() says. What a reconnect hands on is live.test.ts's, on the
+    // Store.
     const reconnectAfterGap = async () => {
       const later = Array.from({ length: 10 }, (_, i) => rec('region[1]/zones', 'harness', 'stderr', 'later ' + i, { at: at(200 + i) }));
       await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: later });
@@ -241,8 +244,10 @@
       'the listeners heard ' + changes.length + ' times of ' + [...keys].join(),
     );
 
-    // The summary of a node that failed on try 1 and passed on try 2.
-    const calls = fed.filter((r) => r.step === 'check' && r.kind === 'call').length;
+    // The summary of a node that failed on try 1 and passed on try 2, which
+    // counts the calls live.js handed on: that it hands each on once is
+    // live.test.ts's.
+    const calls = heard.filter((r) => r.step === 'check' && r.kind === 'call').length;
     const sum = R.summary('check', 2);
     check(sum === '3 items · ' + calls + ' calls · ✗1 on try 1, then ✓ · 9s', 'the summary is ' + sum);
     check(R.summary('check', 2) === sum && R.summary('check', 2) === sum, 'the summary changed when asked again');
@@ -332,7 +337,8 @@
       'the count asked ' + searches.slice(m).join(' | '),
     );
 
-    // A thousand records: what the script holds stays bounded.
+    // A thousand records: what the script holds stays bounded. How many
+    // records live.js keeps, records(), is live.test.ts's.
     for (let i = 0; i < 1000; i++) {
       const r = rec('check', i % 4 ? 'agent' : 'shell', i % 4 ? 'thought' : 'call', 'piece ' + i, {
         item: i % 7,
@@ -344,10 +350,11 @@
     await frame();
     const h = R.held();
     check(
-      h.records <= 50 && h.rows <= 3 * h.nodes && h.nodes < 20 && h.latest < 20 && h.open <= 200 && h.steps < 20 && h.calls < 20,
+      h.rows <= 3 * h.nodes && h.nodes < 20 && h.latest < 20 && h.open <= 200 && h.steps < 20 && h.calls < 20,
       'the script holds ' + JSON.stringify(h),
     );
-    check(L.records().length === 50 && L.records()[49].text === 'piece 999', 'records() holds ' + L.records().length);
+    const kept = L.records();
+    check(kept.length > 0 && kept[kept.length - 1].text === 'piece 999', 'records() does not end with the newest record: ' + kept.length);
 
     pass();
   });

@@ -668,17 +668,17 @@ namespace looprail.rows {
         }
         if (swap(host, [drawn])) changed = true;
       });
-      // looprail-rows-drawn tells the scripts that add to the rows they were
-      // drawn anew, as a filter does with no event of its own.
+      // rowsDrawn tells the scripts that add to the rows they were drawn
+      // anew, as a filter does with no event of its own.
       if (changed) {
         line.draw();
-        document.dispatchEvent(new Event('looprail-rows-drawn'));
+        L.rowsDrawn();
       }
     }
 
     L.onPaint(paint);
     document.addEventListener('looprail-line-drawn', paint);
-    document.addEventListener('looprail-rows', paint);
+    L.onRows(paint);
     // A toggle anywhere on the line flips what it opens and paints the rows
     // again.
     document.addEventListener(
@@ -690,7 +690,7 @@ namespace looprail.rows {
         // The stop's toggle of the timelines sets every row's.
         if (b.dataset.forget) M.forget(b.dataset.forget);
         M.flip(data(b, 'tog'), b.dataset.on === '1');
-        document.dispatchEvent(new Event('looprail-rows'));
+        L.rowsChanged();
       },
       true,
     );

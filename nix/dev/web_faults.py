@@ -4,12 +4,14 @@ looprail/internal/front/render/testdata/faults.json, put in its
 TypeScript source alone, against the Node tests it names, the new Go tests
 and the old journeys beside them, and the history check's CPU from the
 samples' Node trace. docs/contributing/web-baseline/state-transitions.md
-gives the results, and docs/contributing/web-baseline/request-flows.md
-those of the requests' groups.
+gives the results, docs/contributing/web-baseline/request-flows.md those
+of the requests' groups, and shell-transitions.md those of the shell's.
 
-    web_faults.py run OUT [ID...]
+    web_faults.py run OUT [--faults FILE] [ID...]
         Runs the faults named, in the order named, or every fault in the
         order of faults.json, from the checkout root in `nix develop`.
+        With --faults, it reads the faults from FILE, in faults.json's
+        format, as for old tests whose assertions differ from faults.json's.
         It builds every page first and keeps its sources and generated
         files, then runs each test the faults name with no fault, the
         control. For each fault it changes the source, builds its page
@@ -753,8 +755,9 @@ def all_faults() -> list[dict[str, Any]]:
     return faults
 
 
-def load(ids: list[str]) -> list[dict[str, Any]]:
-    faults = all_faults()
+def load(ids: list[str], path: Path | None = None) -> list[dict[str, Any]]:
+    """The faults named, or every fault, of all_faults, or of path when given."""
+    faults: list[dict[str, Any]] = json.loads(path.read_text()) if path else all_faults()
     by = {f["id"]: f for f in faults}
     unknown = [i for i in ids if i not in by]
     if unknown:
@@ -762,10 +765,10 @@ def load(ids: list[str]) -> list[dict[str, Any]]:
     return [by[i] for i in ids] if ids else faults
 
 
-def run(out: Path, ids: list[str]) -> int:
+def run(out: Path, ids: list[str], path: Path | None = None) -> int:
     global LOGS
     LOGS = logs(out)
-    faults = load(ids)
+    faults = load(ids, path)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     build_all()
@@ -861,7 +864,7 @@ def tables(results: list[dict[str, Any]]) -> str:
                     tests.append(t)
     order_ids = [f["id"] for f in all_faults() if f["id"] in by]
     out = []
-    for group in (
+    known = (
         "map",
         "controls",
         "history",
@@ -877,7 +880,10 @@ def tables(results: list[dict[str, Any]]) -> str:
         "signal",
         "migrate",
         "drafts",
-    ):
+    )
+    seen = dict.fromkeys(by[i]["group"] for i in order_ids)
+    groups = list(known) + [g for g in seen if g not in known]
+    for group in groups:
         rows = [by[i] for i in order_ids if by[i]["group"] == group]
         if not rows:
             continue
@@ -1522,6 +1528,8 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
+    if cmd == "run" and len(rest) > 2 and rest[1] == "--faults":
+        return run(Path(rest[0]).resolve(), rest[3:], Path(rest[2]).resolve())
     if cmd == "run" and rest:
         return run(Path(rest[0]).resolve(), rest[1:])
     if cmd == "order" and len(rest) > 2:
