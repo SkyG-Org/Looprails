@@ -11,25 +11,10 @@
 // run, within the trail's scope, counts the matches, selects each hit in
 // its episode, fetched around it when it is not on the page, and marks
 // the matching text of every hit drawn. A line of the keys sits at the
-// panel's foot on a desktop.
+// panel's foot on a desktop. What each key does, the chords and the walk of
+// the matches, the pages it asks and the replies it takes, are
+// looprail.trailModel's; this script reads the events and the page.
 namespace looprail.trailKeys {
-  // Search is the search the box asked: its text, the scope and view it
-  // asked them in, its filter, the matches held, newest first, the cursor
-  // of the older ones, how many match in all and which one is selected.
-  interface Search {
-    q: string;
-    sig: string;
-    f: looprail.records.Filter | null;
-    list: LooprailRecord[];
-    ids: Set<string>;
-    before: string;
-    count: number;
-    capped: boolean;
-    i: number;
-    busy: boolean;
-    error: string;
-  }
-
   // Box is the search box, once built.
   interface Box {
     box: HTMLElement;
@@ -42,17 +27,12 @@ namespace looprail.trailKeys {
     const TM = looprail.trailModel;
     const R = looprail.records;
     const P = looprail.panel;
-    // PAGE matches are fetched at a time; a second key of gg or za counts
-    // within TM.TWICE ms of the first.
-    const PAGE = 50;
+    // A second key of gg or za counts within TM.TWICE ms of the first. Q is
+    // the search, its walk by TM.seek and TM.took, and f what it asks.
     let ui: Box | null = null;
     let chord: looprail.trailModel.Chord = { key: '', at: 0 };
-    let Q = blank();
-    let asked = 0;
-
-    function blank(): Search {
-      return { q: '', sig: '', f: null, list: [], ids: new Set(), before: '', count: 0, capped: false, i: -1, busy: false, error: '' };
-    }
+    let Q = TM.walk(0);
+    let f: looprail.records.Filter | null = null;
     function phone(): boolean {
       return window.matchMedia('(max-width: 899px)').matches;
     }
@@ -105,7 +85,7 @@ namespace looprail.trailKeys {
     function paint(): void {
       if (!ui) return;
       const said = ui.said;
-      const c = TM.counter({ q: Q.q, asked: !!Q.f, busy: Q.busy, error: Q.error, count: Q.count, capped: Q.capped, i: Q.i });
+      const c = TM.counter({ q: Q.q, asked: !!f, busy: Q.busy, error: Q.error, count: Q.count, capped: Q.capped, i: Q.i });
       said.textContent = c.text;
       said.classList.toggle('is-bad', c.bad);
       said.title = c.title;
@@ -139,116 +119,58 @@ namespace looprail.trailKeys {
 
     // run searches anew for q, from the newest match.
     function run(q: string): void {
-      const mine = ++asked;
       unmark();
-      Q = blank();
-      const f = filter(q);
-      Q.q = q;
-      Q.sig = sig();
-      Q.f = f;
-      Q.busy = true;
+      Q = TM.begin(Q, q, sig());
+      f = filter(q);
       if (ui && ui.input.value.trim() !== q) ui.input.value = q;
       paint();
       T.follow(false);
-      void R.search.page(f, { limit: PAGE, count: 1 }).then((p) => {
-        if (mine !== asked) return;
-        Q.busy = false;
-        if (p.error) {
-          Q.error = p.error;
-          paint();
-          return;
-        }
-        take(p.records, false);
-        Q.before = p.before;
-        Q.count = p.count || 0;
-        Q.capped = !!p.capped;
-        if (Q.list.length) go(0);
+      ask({ page: 'first' });
+    }
+
+    // ask asks the search for the page a, and takes its answer unless a
+    // search began since.
+    function ask(a: looprail.trailModel.Ask): void {
+      if (!f) return;
+      const mine = Q.asked;
+      Q = TM.asking(Q);
+      const o: looprail.records.At & { count?: number } =
+        a.page === 'first' ? { limit: TM.PAGE, count: 1 } : a.page === 'older' ? { limit: TM.PAGE, before: a.before } : { limit: TM.PAGE, after: a.after, count: 1 };
+      void R.search.page(f, o).then((p) => {
+        const t = TM.took(Q, mine, a, p);
+        if (t.w === Q) return;
+        Q = t.w;
+        if (t.go !== null) go(t.go);
         else paint();
       });
     }
 
-    // take adds a page, newest first, after the matches held, or before
-    // them for newer ones.
-    function take(recs: LooprailRecord[], newer: boolean): void {
-      recs.forEach((r) => {
-        Q.ids.add(R.id(r));
-      });
-      Q.list = newer ? recs.concat(Q.list) : Q.list.concat(recs);
-    }
-
     function go(i: number): void {
-      const mine = asked;
-      Q.i = i;
+      const mine = Q.asked;
+      Q = Object.assign({}, Q, { i });
       paint();
       const id = R.id(Q.list[i]);
       void T.select(id).then(() => {
-        if (mine === asked) {
+        if (mine === Q.asked) {
           mark();
           paint();
         }
       });
     }
 
-    // next walks the matches: n to older ones, fetched before the oldest
-    // held, N to newer ones, fetched after the newest held, and around at
-    // either end once every match is held.
+    // next walks the matches: n to older ones, N to newer ones, as TM.seek
+    // says.
     function next(dir: number): void {
-      const f = Q.f;
-      if (!Q.q || Q.busy || !Q.list.length || !f) return;
-      const mine = asked;
-      if (dir > 0) {
-        if (Q.i + 1 < Q.list.length) {
-          go(Q.i + 1);
-          return;
-        }
-        if (!Q.before) {
-          go(0);
-          return;
-        }
-        Q.busy = true;
-        void R.search.page(f, { limit: PAGE, before: Q.before }).then((p) => {
-          if (mine !== asked) return;
-          Q.busy = false;
-          if (p.error) {
-            Q.error = p.error;
-            paint();
-            return;
-          }
-          Q.before = p.before;
-          take(p.records, false);
-          if (Q.i + 1 < Q.list.length) go(Q.i + 1);
-        });
-        return;
-      }
-      if (Q.i > 0) {
-        go(Q.i - 1);
-        return;
-      }
-      Q.busy = true;
-      void R.search.page(f, { limit: PAGE, after: R.id(Q.list[0]), count: 1 }).then((p) => {
-        if (mine !== asked) return;
-        Q.busy = false;
-        if (p.error) {
-          Q.error = p.error;
-          paint();
-          return;
-        }
-        if (p.count !== undefined) {
-          Q.count = p.count;
-          Q.capped = !!p.capped;
-        }
-        if (p.records.length) {
-          take(p.records, true);
-          go(p.records.length - 1);
-        } else if (!Q.before) go(Q.list.length - 1);
-        else paint();
-      });
+      const s = TM.seek(Q, dir, R.id);
+      if (!s) return;
+      if ('go' in s) go(s.go);
+      else ask(s.ask);
     }
 
     function clear(): void {
-      asked++;
+      Q = TM.walk(Q.asked + 1);
+      f = null;
       unmark();
-      Q = blank();
       if (ui) ui.input.value = '';
       paint();
       toTrail();
@@ -298,10 +220,11 @@ namespace looprail.trailKeys {
     // mark marks the hits drawn, and counts on each header the hits held
     // in its episode.
     function mark(): void {
-      if (!Q.q || !Q.ids.size) return;
+      if (!Q.q || !Q.list.length) return;
       const q = Q.q;
+      const ids = new Set(Q.list.map(R.id));
       T.rows().forEach((r) => {
-        if (!r.ids.some((id) => Q.ids.has(id))) return;
+        if (!r.ids.some((id) => ids.has(id))) return;
         if (r.el.dataset.marked === q) return;
         r.el.classList.add('is-hit');
         r.el.dataset.marked = q;
@@ -342,32 +265,24 @@ namespace looprail.trailKeys {
       return t instanceof Element && !!t.closest('button, a[href], summary, [role="button"], [role="separator"], [tabindex]:not(.lp-body)');
     }
 
-    function twice(k: string): boolean {
-      const t = TM.twice(chord, k, Date.now());
-      chord = t.chord;
-      return t.was;
-    }
-
     function openPanel(): void {
-      if (P.collapsed()) P.open();
-      if (phone() && P.sheet() === 'peek') P.sheet('half');
+      const o = TM.reopen(P.collapsed(), phone(), P.sheet());
+      if (o.open) P.open();
+      if (o.sheet) P.sheet(o.sheet);
     }
 
     function key(e: KeyboardEvent): void {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.body.dataset.mode !== 'line' || !ui || field(e.target)) return;
       const input = ui.input;
-      const k = e.key;
       const collapsed = P.collapsed();
-      const act = TM.action(k, {
-        z: chord.key === 'z' && Date.now() - chord.at < TM.TWICE,
+      const p = TM.press(chord, e.key, Date.now(), {
         collapsed,
         searching: !!(Q.q || input.value),
         selected: !!T.selected(),
         control: control(e.target),
-        // A g counts towards gg only where it acts.
-        gg: k === 'g' && !collapsed && twice('g'),
       });
-      switch (act) {
+      chord = p.chord;
+      switch (p.act) {
         case 'panel':
           if (collapsed) openPanel();
           else P.collapse();
@@ -378,11 +293,9 @@ namespace looprail.trailKeys {
           input.select();
           break;
         case 'fold':
-          chord = { key: '', at: 0 };
           T.toggle();
           break;
         case 'chord':
-          chord = { key: 'z', at: Date.now() };
           break;
         case 'next':
           next(1);

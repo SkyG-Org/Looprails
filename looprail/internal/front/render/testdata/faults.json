@@ -623,5 +623,759 @@
         "run": "^TestLiveStateViewTruncatedHistory$"
       }
     ]
+  },
+  {
+    "id": "keys-bracket-reversed",
+    "group": "keys",
+    "says": "] moves to the previous episode (reversed movement)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "return 'forth';",
+    "replace": "return 'back';",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "] and [ walk the episodes forward and back, held at both ends, and j and k the marks",
+        "message": "] with nothing selected goes to the first episode"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "] went to"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "] went to"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveKeys$",
+        "fails": [
+          {
+            "test": "TestLiveKeys",
+            "line": "] went to"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "keys-skip-across-pages",
+    "group": "keys",
+    "says": "n past the matches held skips the first of the page it asked (wrong row bounds)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "return { w: n, go: w.i + 1 < n.list.length ? w.i + 1 : null };",
+    "replace": "return { w: n, go: w.i + 1 < n.list.length ? w.i + 2 : null };",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "n walks every match once, newest to oldest across pages, then around; N walks back",
+        "message": "n selects each match once, newest first"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for tick 50 at 51/120"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for tick 50 at 51/120"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveKeys$",
+        "fails": [
+          {
+            "test": "TestLiveKeys",
+            "line": "timed out waiting for tick 50 at 51/120"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "keys-stale-reply",
+    "group": "keys",
+    "says": "A reply to an older search is taken (stale reply)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "asked !== w.asked",
+    "replace": "asked < 0",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a reply to an older search, or one that failed, is taken as it should be",
+        "message": "the first search's reply is dropped"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveKeys$"
+      }
+    ]
+  },
+  {
+    "id": "trail-budget-doubled",
+    "group": "trail",
+    "says": "The trail draws 600 rows, not 300 (row bounds)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "BUDGET = 300;",
+    "replace": "BUDGET = 600;",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rows drawn stay within the budget, from the focus, and the held within their caps",
+        "message": "out from the focus, one side then the other"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "with every earlier row asked for, the trail draws"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "with every earlier row asked for, the trail draws"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveTrail$",
+        "fails": [
+          {
+            "test": "TestLiveTrail",
+            "line": "with every earlier row asked for, the trail draws"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "trail-row-picks-header",
+    "group": "trail",
+    "says": "A click on a row selects its header (stale selection)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "return { id: row, header: false, focus: true };",
+    "replace": "return { id: ep, header: true, focus: false };",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the selection is a row, a record no episode holds, a header or a send-back, and the body scrolls to show it",
+        "message": "a row of its episode"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "G went to"
+          },
+          {
+            "test": "TestLiveComponents",
+            "line": "the clicked row is not the selection"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "G went to"
+          },
+          {
+            "test": "TestLiveComponents",
+            "line": "the clicked row is not the selection"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveTrail$",
+        "fails": [
+          {
+            "test": "TestLiveTrail",
+            "line": "the clicked row is not the selection"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "trail-follow-down",
+    "group": "trail",
+    "says": "Scrolling down, not up, pauses follow-live",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "follow && s.top < mine)",
+    "replace": "follow && s.top > mine)",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "follow-live pauses when the reader scrolls up, resumes at the end, and ignores the trail’s own scrolls",
+        "message": "follow-live over the scrolls"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveTrail$",
+        "fails": [
+          {
+            "test": "TestLiveTrail",
+            "line": "scrolling up did not pause"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "flat-wide-narrow",
+    "group": "flat",
+    "says": "A panel of 400 px shows every column (the width rule)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "WIDE = 640;",
+    "replace": "WIDE = 400;",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view",
+        "message": "the default panel is narrow"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveFlat$",
+        "fails": [
+          {
+            "test": "TestLiveFlat",
+            "line": "the table is wide at 460 px"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "flat-opens-header",
+    "group": "flat",
+    "says": "The flat view opens a selected header's row, not the selected row",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "selRow: sel && !sel.header ? sel.id : null",
+    "replace": "selRow: sel && sel.header ? sel.id : null",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view",
+        "message": "a selected row opens itself"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for the selected row"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for the selected row"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveFlat$",
+        "fails": [
+          {
+            "test": "TestLiveFlat",
+            "line": "timed out waiting for the selected row"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "link-no-nearest",
+    "group": "link",
+    "says": "A node folded away lights no note above it",
+    "file": "ts/expert/trail/live-link-model.ts",
+    "find": "const ks = [k].concat(above(k));",
+    "replace": "const ks = [k];",
+    "tests": [
+      "expert/trail/live-link-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a node without a note lights the note of the nearest step or item above it",
+        "message": "the nearest above it, not the farther"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "the canary rang"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "the canary rang"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveLink$",
+        "fails": [
+          {
+            "test": "TestLiveLink",
+            "line": "the canary rang"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "link-no-pin",
+    "group": "link",
+    "says": "A tap on a phone pins nothing to the peek bar",
+    "file": "ts/expert/trail/live-link-model.ts",
+    "find": "return { sel, pin: phone ? {",
+    "replace": "return { sel, pin: !phone ? {",
+    "tests": [
+      "expert/trail/live-link-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "on a phone a tap pins its episode to the peek bar until the trail selects another or the sheet moves",
+        "message": "the pin keeps the sheet and 60 characters"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for the peek bar on plan"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for the peek bar on plan"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveLink$",
+        "fails": [
+          {
+            "test": "TestLiveLink",
+            "line": "timed out waiting for the peek bar on plan"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "link-summary-of-another-run",
+    "group": "link",
+    "says": "A header marks the summary of another run (incorrect note scope)",
+    "file": "ts/expert/trail/live-link-model.ts",
+    "find": "Number(l.loop) === s.loop)",
+    "replace": "Number(l.loop) !== s.loop)",
+    "tests": [
+      "expert/trail/live-link-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the selection marks its record’s note lines, else the summary of its run once settled",
+        "message": "a record gone from the notes: its summary"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "the summary line is not marked"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "the summary line is not marked"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveLink$",
+        "fails": [
+          {
+            "test": "TestLiveLink",
+            "line": "the summary line is not marked"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "notes-scope-first-key",
+    "group": "notes",
+    "says": "A note of many keys scopes to the first it holds, not to the subtree of all (incorrect note scope)",
+    "file": "ts/expert/notes/live-notes-model.ts",
+    "find": "ks.every((x) => env.within(at, x))",
+    "replace": "ks.some((x) => env.within(at, x))",
+    "tests": [
+      "expert/notes/live-notes-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys",
+        "message": "steps of one parent scope to it"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveNotes$"
+      }
+    ]
+  },
+  {
+    "id": "notes-fold-keyed",
+    "group": "notes",
+    "says": "A fold stands for the first item it hides, not for what it rolls up",
+    "file": "ts/expert/notes/live-notes-model.ts",
+    "find": "return ks.length === 1 && !fold ? ks[0] : null;",
+    "replace": "return ks.length === 1 || fold ? ks[0] : null;",
+    "tests": [
+      "expert/notes/live-notes-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys",
+        "message": "a fold rolls up what it hides"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveNotes$"
+      }
+    ]
+  },
+  {
+    "id": "notes-first-run",
+    "group": "notes",
+    "says": "A note whose node shows no run stands for the first, not the step’s latest",
+    "file": "ts/expert/notes/live-notes-model.ts",
+    "find": "return latest || 1;",
+    "replace": "return Math.min(latest || 1, 1);",
+    "tests": [
+      "expert/notes/live-notes-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys",
+        "message": "else the step view’s latest"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveNotes$"
+      }
+    ]
+  },
+  {
+    "id": "notes-toggle-off",
+    "group": "notes",
+    "says": "The notes are off until a stored choice turns them on",
+    "file": "ts/expert/notes/live-notes-model.ts",
+    "find": "return storage.getItem(KEY) !== '0';",
+    "replace": "return storage.getItem(KEY) === '1';",
+    "tests": [
+      "expert/notes/live-notes-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the toggle is on unless a stored 0 says it is off",
+        "message": "on when nothing is stored"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "Expected values to be strictly equal:"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "Expected values to be strictly equal:"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for the note of a node with no rows"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveNotes$",
+        "fails": [
+          {
+            "test": "TestLiveNotes",
+            "line": "the notes do not start on"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "notes-summary-next-run",
+    "group": "notes",
+    "says": "A settled node's summary line names the run after its own (incorrect note scope)",
+    "file": "ts/expert/notes/live-notes-model.ts",
+    "find": "rowLoop: String(x.loop), title: x.sum",
+    "replace": "rowLoop: String(Number(x.loop) + 1), title: x.sum",
+    "tests": [
+      "expert/notes/live-notes-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a settled node says its summary, a running one its rows",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "Expected values to be strictly equal:"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^notes$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "Expected values to be strictly equal:"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^trail$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "timed out waiting for the plan header selected"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveNotes$"
+      }
+    ]
   }
 ]

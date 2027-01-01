@@ -795,7 +795,7 @@ def tables(results: list[dict[str, Any]]) -> str:
             by[r["id"]] = r
     order_ids = [f["id"] for f in json.loads(FAULTS.read_text()) if f["id"] in by]
     out = []
-    for group in ("map", "controls", "history"):
+    for group in ("map", "controls", "history", "keys", "trail", "flat", "link", "notes"):
         rows = [by[i] for i in order_ids if by[i]["group"] == group]
         if not rows:
             continue

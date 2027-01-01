@@ -20,7 +20,8 @@
 //                           live, and when they last did something.
 //   inside(e, id), opens(e, scope, holds)
 //   sorted(list, frozen)    Siblings in the trail's order.
-//   focusOf(ids, focus, follow, anchor), share(want, focus, budget)
+//   focusOf(ids, focus, follow, anchor), wants(held, windows),
+//   share(want, focus, budget)
 //   crumbs(key, labelOf), chain(e), path(e)
 //   index(all), tally(groups), controlKey(data)
 //   tag(w), tail(w), text(w), what(w), peekWords(...), idleWords(...)
@@ -33,9 +34,25 @@
 //                           The Episodes view's words and lines.
 //   real(t), nameOf(e), idParts(e, short), flatText(w), entries(list, o)
 //                           The flat view's words and lines.
+//   opened(sel)             What the selection opens of the flat view.
+//   pickOf(data, row, ep)   What a header, divider or row selects.
+//   nearBy(el, body, top, header), inSight(bottoms, top)
+//                           Where the body scrolls to show the selection,
+//                           and the first mark in sight.
+//   scrolled(s, mine, follow), atEnd(s), paused(s, mine, follow)
+//                           What a scroll of the body does to follow-live.
+//   reopen(collapsed, phone, sheet)
+//                           What a key that needs the trail does to the
+//                           panel: the keys' one rule a width changes.
+//   wide(width)             Whether a panel that wide shows every column
+//                           of the flat view.
 //   counter(q), twice(chord, k, now), under(h, key, loop, inside),
-//   pieces(s, q), action(k, s)
+//   pieces(s, q), action(k, s), press(chord, k, now, s)
 //                           The keys and the search box.
+//   walk(asked), begin(w, q, sig), seek(w, dir, id), asking(w),
+//   took(w, asked, ask, page)
+//                           The search's walk of its matches: n and N,
+//                           the pages it asks and the replies it takes.
 namespace looprail.trailModel {
   type Row = looprail.records.Row;
   type Run = looprail.items.Run;
@@ -185,6 +202,15 @@ namespace looprail.trailModel {
 
   // LINES lines of a failed output show at first.
   export const LINES = 12;
+  // The trail's bounds: PER rows of an episode are drawn at first, STEP
+  // more each time; BUDGET rows are drawn in all, KIDS episodes of one
+  // for_each; HOLD records are held per episode and CAP in all.
+  export const PER = 30;
+  export const STEP = 30;
+  export const BUDGET = 300;
+  export const KIDS = 100;
+  export const HOLD = 400;
+  export const CAP = 3000;
   // STICK levels of headers stick, each HEAD px below the one above.
   export const STICK = 3;
   export const HEAD = 31;
@@ -346,6 +372,12 @@ namespace looprail.trailModel {
 
   // share gives out budget rows to the episodes that want them, from the
   // one at focus outwards, one side then the other: how many each gets.
+  // wants is how many rows each open episode asks to draw: what it holds,
+  // up to its window, PER until the reader widened it.
+  export function wants(held: number[], windows: (number | undefined)[]): number[] {
+    return held.map((n, i) => Math.min(n, windows[i] || PER));
+  }
+
   export function share(want: number[], focus: number, budget: number): number[] {
     let left = budget;
     const got = want.map(() => 0);
@@ -573,6 +605,103 @@ namespace looprail.trailModel {
     return back > win ? back + 5 : win;
   }
 
+  // ---- the selection, and what the body scrolls to ----
+
+  // Pick is what a header, divider or row selects: the id it selects,
+  // whether that is a header's, and whether its episode takes the focus.
+  export interface Pick {
+    id: string;
+    header: boolean;
+    focus: boolean;
+  }
+
+  // pickOf is what the mark of data selects in the episode ep: the row
+  // row, when an episode holds it; a row no episode holds, such as a step
+  // record a view draws, by its id; else the header, or the send-back of a
+  // divider.
+  export function pickOf(d: { ep?: string; back?: string; id?: string }, row: string | null, ep: string): Pick {
+    if (row) return { id: row, header: false, focus: true };
+    if (!d.ep && !d.back && d.id) return { id: d.id, header: false, focus: true };
+    return { id: d.back || ep, header: true, focus: false };
+  }
+
+  // STUCK px is the room the stuck headers take at the top of the body.
+  export const STUCK = 96;
+
+  // Span is the top and the bottom of a box, in the page's px.
+  export interface Span {
+    top: number;
+    bottom: number;
+  }
+
+  // nearBy is where the body, scrolled to top, scrolls so that the mark el
+  // is in sight below the stuck headers, which a header itself sticks
+  // among; null when it is in sight already.
+  export function nearBy(el: Span, body: Span, top: number, header: boolean): number | null {
+    const stuck = header ? 0 : Math.min(STUCK, (body.bottom - body.top) / 3);
+    if (el.top < body.top + stuck) return top + el.top - body.top - stuck;
+    if (el.bottom > body.bottom) return top + Math.min(el.bottom - body.bottom + 8, el.top - body.top - stuck);
+    return null;
+  }
+
+  // inSight is the index of the first mark whose bottom, of bottoms, is
+  // below the stuck headers of a body whose top is top, else the last.
+  export function inSight(bottoms: number[], top: number): number {
+    const line = top + STUCK;
+    for (let i = 0; i < bottoms.length; i++) if (bottoms[i] > line) return i;
+    return bottoms.length - 1;
+  }
+
+  // Scroll is the body's scroll: where it is, how tall its content and
+  // its box are.
+  export interface Scroll {
+    top: number;
+    height: number;
+    client: number;
+  }
+
+  // END px from the bottom, the body is at its end.
+  export const END = 24;
+
+  // scrolled is what a scroll of the body to s does to follow-live, from
+  // mine, where the trail last saw it: on at the end, off scrolling up
+  // from it, and where the trail sees it now; null for a scroll of less
+  // than 2 px, such as the trail's own.
+  export function scrolled(s: Scroll, mine: number, follow: boolean): { follow: boolean; mine: number } | null {
+    if (Math.abs(s.top - mine) < 2) return null;
+    const end = atEnd(s);
+    if (end && !follow) return { follow: true, mine: s.top };
+    if (!end && follow && s.top < mine) return { follow: false, mine: s.top };
+    return { follow, mine: s.top };
+  }
+
+  // atEnd is whether the body scrolled as s is at its end.
+  export function atEnd(s: Scroll): boolean {
+    return s.height - s.top - s.client < END;
+  }
+
+  // paused is whether a draw, before the scroll event comes, finds the
+  // reader scrolled up from mine, off the end, while it follows.
+  export function paused(s: Scroll, mine: number, follow: boolean): boolean {
+    return follow && s.top < mine - 2 && !atEnd(s);
+  }
+
+  // reopen is what a key that needs the trail does to the panel: opens it
+  // when collapsed and, on a phone, raises the sheet from its peek bar to
+  // half, the one rule of the keys a width changes.
+  export function reopen(collapsed: boolean, phone: boolean, sheet: string): { open: boolean; sheet: 'half' | null } {
+    return { open: collapsed, sheet: phone && sheet === 'peek' ? 'half' : null };
+  }
+
+  // WIDE px of panel, not of window, shows the flat view's seven columns;
+  // narrower shows the time, the type, a short step and the text.
+  export const WIDE = 640;
+
+  // wide is whether a panel width px wide shows every column.
+  export function wide(width: number): boolean {
+    return width >= WIDE;
+  }
+
   // ---- the Episodes view ----
 
   // count is n and the noun, one for 1, else many or one with an s.
@@ -783,6 +912,12 @@ namespace looprail.trailModel {
     error: (key: string, loop: number) => string;
   }
 
+  // opened is what the selection sel opens of the flat view: its row, or
+  // for a header its episode, which entries reads as selRow and selEp.
+  export function opened(sel: { id: string; key: string; loop: number; header: boolean } | null): { selRow: string | null; selEp: string | null } {
+    return { selRow: sel && !sel.header ? sel.id : null, selEp: sel && sel.header ? idOf(sel.key, sel.loop) : null };
+  }
+
   // Entry's lines without where they sort.
   type Body = Entry extends infer E ? (E extends Entry ? Omit<E, 't' | 'rank' | 'i' | 'e'> : never) : never;
 
@@ -857,6 +992,109 @@ namespace looprail.trailModel {
     return { text: t, bad: !!s.error, title: s.q && s.count ? 'Match ' + (s.i + 1) + ' of ' + n + ' in the run' : '' };
   }
 
+  // Walk is a search of the box and the matches it holds: its text, the
+  // scope and view it asked them in (sig), the matches held, newest first,
+  // the cursor of older ones, how many match in all and whether that is
+  // capped, which is selected, whether a page is asked, its error, and
+  // asked, the search's number, which a reply must match to be taken.
+  export interface Walk {
+    q: string;
+    sig: string;
+    list: LooprailRecord[];
+    before: string;
+    count: number;
+    capped: boolean;
+    i: number;
+    busy: boolean;
+    error: string;
+    asked: number;
+  }
+
+  // Ask is a page of matches to ask for: the newest, with the count, the
+  // older ones before a cursor, or the newer ones after a match, with the
+  // count again.
+  export type Ask = { page: 'first' } | { page: 'older'; before: string } | { page: 'newer'; after: string };
+
+  // Found is a page the search gave.
+  export interface Found {
+    records: LooprailRecord[];
+    before: string;
+    count?: number;
+    capped?: boolean;
+    error?: string;
+  }
+
+  // Seek is what a walk does next: select the match go, ask for a page,
+  // or nothing.
+  export type Seek = { go: number } | { ask: Ask } | null;
+
+  // PAGE matches are asked for at a time.
+  export const PAGE = 50;
+
+  // walk is no search, numbered asked.
+  export function walk(asked: number): Walk {
+    return { q: '', sig: '', list: [], before: '', count: 0, capped: false, i: -1, busy: false, error: '', asked };
+  }
+
+  // begin is a new search for q, in the scope and view sig, after w: its
+  // number one on, busy with the first page.
+  export function begin(w: Walk, q: string, sig: string): Walk {
+    return Object.assign(walk(w.asked + 1), { q, sig, busy: true });
+  }
+
+  // seek is where n (dir 1) or N (dir -1) goes: to older matches, asking
+  // for them before the oldest held, or to newer ones, asking after the
+  // newest held, by id; around at either end once every match is held.
+  export function seek(w: Walk, dir: number, id: (r: LooprailRecord) => string): Seek {
+    if (!w.q || w.busy || !w.list.length) return null;
+    if (dir > 0) {
+      if (w.i + 1 < w.list.length) return { go: w.i + 1 };
+      if (!w.before) return { go: 0 };
+      return { ask: { page: 'older', before: w.before } };
+    }
+    if (w.i > 0) return { go: w.i - 1 };
+    return { ask: { page: 'newer', after: id(w.list[0]) } };
+  }
+
+  // asking is w once it asked for a page.
+  export function asking(w: Walk): Walk {
+    return Object.assign({}, w, { busy: true });
+  }
+
+  // took is the walk once the page p answered ask, of the search asked:
+  // the walk as it was for a reply to an older search, whose go is null;
+  // else the page held, newer ones before the rest, the count a page gives
+  // taken, and the match to select, if any.
+  export function took(w: Walk, asked: number, ask: Ask, p: Found): { w: Walk; go: number | null } {
+    if (asked !== w.asked) return { w, go: null };
+    const n: Walk = Object.assign({}, w, { busy: false });
+    if (p.error) {
+      n.error = p.error;
+      return { w: n, go: null };
+    }
+    if (ask.page === 'first') {
+      n.list = w.list.concat(p.records);
+      n.before = p.before;
+      n.count = p.count || 0;
+      n.capped = !!p.capped;
+      return { w: n, go: n.list.length ? 0 : null };
+    }
+    if (ask.page === 'older') {
+      n.before = p.before;
+      n.list = w.list.concat(p.records);
+      return { w: n, go: w.i + 1 < n.list.length ? w.i + 1 : null };
+    }
+    if (p.count !== undefined) {
+      n.count = p.count;
+      n.capped = !!p.capped;
+    }
+    if (p.records.length) {
+      n.list = p.records.concat(w.list);
+      return { w: n, go: p.records.length - 1 };
+    }
+    return { w: n, go: w.before ? null : w.list.length - 1 };
+  }
+
   // Chord is the first key of gg or za, and when it came.
   export interface Chord {
     key: string;
@@ -871,6 +1109,24 @@ namespace looprail.trailModel {
   export function twice(c: Chord, k: string, now: number): { was: boolean; chord: Chord } {
     const was = c.key === k && now - c.at < TWICE;
     return { was, chord: was ? { key: '', at: 0 } : { key: k, at: now } };
+  }
+
+  // press is what the key k pressed at now does, after the chord c, where
+  // s says it was pressed: its act, by action, and the chord after it. A z
+  // starts za, which a fold ends; a g counts towards gg only where it acts.
+  export function press(c: Chord, k: string, now: number, s: Omit<Keys, 'z' | 'gg'>): { act: Act; chord: Chord } {
+    const z = c.key === 'z' && now - c.at < TWICE;
+    let chord = c;
+    let gg = false;
+    if (k === 'g' && !s.collapsed) {
+      const t = twice(c, 'g', now);
+      gg = t.was;
+      chord = t.chord;
+    }
+    const act = action(k, Object.assign({ z, gg }, s));
+    if (act === 'fold') chord = { key: '', at: 0 };
+    else if (act === 'chord') chord = { key: 'z', at: now };
+    return { act, chord };
   }
 
   // under is whether a hit of the step run key~loop lies in the episode of
