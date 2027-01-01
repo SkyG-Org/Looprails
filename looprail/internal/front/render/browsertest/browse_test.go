@@ -112,3 +112,78 @@ func TestTheSharedProfileIsOne(t *testing.T) {
 	first.Browse(t, 20*time.Second, "800,600", testPage(t, 15*time.Second, `localStorage.setItem("shared", "v"); return "";`))
 	second.Browse(t, 20*time.Second, "800,600", testPage(t, 15*time.Second, `return localStorage.getItem("shared") === "v" ? "" : "no shared";`))
 }
+
+// failing is a test that has failed, whose cleanups run when it says.
+type failing struct {
+	*testing.T
+	cleanups []func()
+}
+
+func (f *failing) Failed() bool      { return true }
+func (f *failing) Cleanup(fn func()) { f.cleanups = append(f.cleanups, fn) }
+func (f *failing) end() {
+	for i := len(f.cleanups) - 1; i >= 0; i-- {
+		f.cleanups[i]()
+	}
+}
+
+// A pooled tab that a passing test gives back is the next test's, and its
+// load finds none of the storage, the theme, the reduced motion or the size
+// the page before it had. One whose history has grown past maxHistory is
+// closed, so a later test can still push entries, and so is one a failed
+// test gives back, with its context. It runs alone, so no other test
+// borrows a tab between the steps.
+func TestAPooledTabIsLentAgainAsANewTab(t *testing.T) {
+	Chromium(t)
+	borrow := func(t *testing.T, size, check string, opts ...Option) *openTab {
+		t.Helper()
+		tab := Pooled(t)
+		tab.Browse(t, 20*time.Second, size, testPage(t, 0, check), opts...)
+		return tab.o
+	}
+	var first, second, third *openTab
+	t.Run("leaves", func(t *testing.T) {
+		first = borrow(t, "1440,1000", `
+  localStorage.setItem("k", "v");
+  sessionStorage.setItem("k", "v");
+  return matchMedia("(prefers-color-scheme: dark)").matches && matchMedia("(prefers-reduced-motion: reduce)").matches ? "" : "not dark and still";`, Dark, ReducedMotion)
+	})
+	t.Run("finds nothing", func(t *testing.T) {
+		second = borrow(t, "390,844", `
+  if (outerHeight !== 844 || innerWidth !== 390) return "window height " + outerHeight + ", page width " + innerWidth;
+  if (matchMedia("(prefers-color-scheme: dark)").matches || matchMedia("(prefers-reduced-motion: reduce)").matches) return "the media leaked";
+  if (localStorage.getItem("k") !== null || sessionStorage.getItem("k") !== null) return "k leaked";
+  for (let i = 0; i < 60; i++) history.pushState(null, "", "#" + i);
+  return "";`)
+	})
+	if first == nil || second != first {
+		t.Fatal("the second test did not get the tab the first gave back")
+	}
+	t.Run("pushes", func(t *testing.T) {
+		third = borrow(t, "800,600", `
+  const start = history.length;
+  history.pushState(null, "", "#mine");
+  return history.length === start + 1 ? "" : "a push made " + (history.length - start) + " entries";`)
+	})
+	if third == first {
+		t.Fatal("a tab with a full history was lent again")
+	}
+	f := &failing{T: t}
+	tab := Pooled(f)
+	tab.Browse(t, 20*time.Second, "800,600", testPage(t, 0, `return "";`))
+	if tab.o != third {
+		t.Fatal("the failing test did not get the idle tab")
+	}
+	id := tab.p.id
+	f.end()
+	b := start(t)
+	b.contextsMu.Lock()
+	kept := b.contexts[id]
+	b.contextsMu.Unlock()
+	if kept {
+		t.Error("a failed test's tab went back with its context")
+	}
+	if next := borrow(t, "800,600", `return "";`); next == third {
+		t.Error("a failed test's tab was lent again")
+	}
+}

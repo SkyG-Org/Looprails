@@ -132,9 +132,10 @@ web = [
       "./sitegen/..."
     ]
   },
-  # The browser the runs share, each binary's part of it and its teardown.
+  # The browser the runs share, each binary's part of it, its teardown
+  # and the pool of tabs each binary lends its tests.
   {
-    run = "^TestTheSuitesBrowser",
+    run = "^(TestTheSuitesBrowser|TestAPooledTab)",
     packages = ["./internal/front/render/browsertest"]
   },
   {

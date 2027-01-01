@@ -851,7 +851,7 @@ func TestTheGenViewAtAPhonesWidthInEachTheme(t *testing.T) {
 	if err := os.WriteFile(file, []byte(host.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tab := browsertest.NewTab(t)
+	tab := browsertest.Pooled(t)
 	for _, opts := range [][]browsertest.Option{nil, {browsertest.Dark}} {
 		tab.Browse(t, 8*time.Second, "1300,900", "file://"+file, opts...)
 	}

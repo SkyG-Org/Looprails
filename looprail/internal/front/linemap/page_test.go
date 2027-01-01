@@ -151,12 +151,20 @@ func TestTheChecksTypeCheck(t *testing.T) {
 	}
 }
 
-// browse loads url in a tab of the test binary's one browser context, as
-// no check of the package writes storage or changes the theme, and a
-// context per page would cost about half a CPU-second each.
+// browse loads url in a tab the test borrows from the binary's pool, which
+// clears what the page before it stored: a tab and a context per page would
+// cost a renderer and about half a CPU-second each.
 func browse(t *testing.T, size, url string, opts ...browsertest.Option) string {
 	t.Helper()
-	return browsertest.Shared(t).Browse(t, 20*time.Second, size, url, opts...)
+	return browsertest.Pooled(t).Browse(t, 20*time.Second, size, url, opts...)
+}
+
+// browseAlone is browse in a new tab, for a page that moves through its
+// history with history.go: in a borrowed tab it could reach the page of the
+// test before.
+func browseAlone(t *testing.T, size, url string) string {
+	t.Helper()
+	return browsertest.Shared(t).Browse(t, 20*time.Second, size, url)
 }
 
 // dataBlock is the definition document's block of a page.
@@ -641,7 +649,7 @@ func TestLooprailPicker(t *testing.T) {
 	for _, size := range []string{"390,844", "1280,900"} {
 		t.Run(size, func(t *testing.T) {
 			t.Parallel()
-			browse(t, size, checked(t, page, "picker.ts", nil, "#map&file=noinput.toml&sel=make&card=1"))
+			browseAlone(t, size, checked(t, page, "picker.ts", nil, "#map&file=noinput.toml&sel=make&card=1"))
 		})
 	}
 }

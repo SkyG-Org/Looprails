@@ -114,7 +114,7 @@ export def quota-cpus [dir: path] {
 # CPUs, at least one and at most three. On a 2-CPU, 8 GiB runner, more than
 # one browser and Node binary at once thrashes its memory and times out,
 # and with one browser for all, two at once on two CPUs used 11% more CPU
-# for 2% less wall time: docs/contributing/web-baseline/one-browser.md.
+# for the same wall time: docs/contributing/web-baseline/one-browser.md.
 export def web-threads [] {
   [1 ([((effective-cpus) // 2) 3] | math min)] | math max
 }
@@ -132,11 +132,13 @@ def go-tests [c: record, name: string] {
 # The web check's runs, one after another, in one browser that browserd
 # serves from before the first to after the last, whether they pass or
 # fail. With no chromium on the PATH, no browser is shared, and the
-# binaries' browser tests skip, or fail when CI is set, as each test says. Each runs its tests in shuffled order, with at most web-threads
-# test binaries at once, and twice the usual timeout: its browser and Node
-# tests take minutes on a loaded runner. A run that fails does not stop
-# the next, and the check fails with every run's error. It prints each
-# step's span, and the CPU the check's processes used.
+# binaries' browser tests skip, or fail when CI is set, as each test says.
+#
+# Each run shuffles its tests, runs at most web-threads test binaries at
+# once, and gets twice the usual timeout: its browser and Node tests take
+# minutes on a loaded runner. A run that fails does not stop the next, and
+# the check fails with every run's error. It prints each step's span, and
+# the CPU the check's processes used.
 def web-tests [c: record, runs: list] {
   let dir = $c.log | path dirname
   let server = $dir | path join browserd

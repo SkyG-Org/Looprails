@@ -116,7 +116,7 @@ func TestSetupAndStateFromTheSimplePageOpenTheExpertPage(t *testing.T) {
 			mux.Handle("/run/expert", serve(expert, check))
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
-			browsertest.Shared(t).Browse(t, 6*time.Second, "1200,900", srv.URL+"/run/")
+			browsertest.Pooled(t).Browse(t, 6*time.Second, "1200,900", srv.URL+"/run/")
 		})
 	}
 }

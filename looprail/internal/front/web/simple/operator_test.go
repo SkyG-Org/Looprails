@@ -330,7 +330,7 @@ func TestTheOperatorsControl(t *testing.T) {
 	}{{"390,844", nil}, {"1200,900", []browsertest.Option{browsertest.Dark}}} {
 		t.Run(look.size, func(t *testing.T) {
 			t.Parallel()
-			browsertest.NewTab(t).Browse(t, 3*time.Second, look.size, url, look.opts...)
+			browsertest.Pooled(t).Browse(t, 3*time.Second, look.size, url, look.opts...)
 		})
 	}
 }

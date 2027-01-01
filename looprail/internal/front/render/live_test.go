@@ -281,7 +281,7 @@ func TestLiveHeader(t *testing.T) {
 func TestLiveEnd(t *testing.T) {
 	browserTest(t)
 	file := liveFile(t, "ship.toml", "live-end.ts")
-	tab := browsertest.NewTab(t)
+	tab := browsertest.Pooled(t)
 	for _, c := range []struct {
 		name, size, query string
 		opts              []browsertest.Option

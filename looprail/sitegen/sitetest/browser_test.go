@@ -89,7 +89,7 @@ func TestThePagesInTheBrowser(t *testing.T) {
 			if c.phone {
 				size, opts = "375,800", append(opts, browsertest.ExactViewport)
 			}
-			browsertest.Shared(t).Browse(t, 10*time.Second, size, base+c.page+c.query, opts...)
+			browsertest.Pooled(t).Browse(t, 10*time.Second, size, base+c.page+c.query, opts...)
 		})
 	}
 }

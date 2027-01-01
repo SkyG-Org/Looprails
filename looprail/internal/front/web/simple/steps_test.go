@@ -512,7 +512,7 @@ func TestPressingAStopInThePage(t *testing.T) {
 	}
 	// The panel is styled low, so it scrolls, and testdata/stops.ts presses.
 	head := `<style>#steps { max-height: 90px; overflow: auto; }</style>` + fixture(t, map[string]any{"open": u, "shut": closed, "other": another}) + checks(t, "stops.ts")
-	browsertest.Shared(t).Browse(t, 4*time.Second, "390,844", pageFile(t, page, head))
+	browsertest.Pooled(t).Browse(t, 4*time.Second, "390,844", pageFile(t, page, head))
 }
 
 // A step's output too long to draw whole is a chip whose viewer shows a

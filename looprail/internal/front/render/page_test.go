@@ -282,7 +282,7 @@ func browseIn(t *testing.T, p *browsertest.Profile, size, url string) {
 // that runs two scenarios holds one tab slot at a time.
 func browseSizes(t *testing.T, url string, sizes ...string) {
 	t.Helper()
-	tab := browsertest.NewTab(t)
+	tab := browsertest.Pooled(t)
 	defer tab.Close()
 	for _, size := range sizes {
 		t.Run(size, func(t *testing.T) {
@@ -292,8 +292,18 @@ func browseSizes(t *testing.T, url string, sizes ...string) {
 }
 
 // browseWithin is browse with a virtual time budget of its own, for a page
-// whose checks need longer. The deadline grows with the budget.
+// whose checks need longer. The deadline grows with the budget. It loads in
+// a tab the test borrows from the binary's pool, which clears what the page
+// before it stored.
 func browseWithin(t *testing.T, budget time.Duration, size, url string, opts ...browsertest.Option) {
 	t.Helper()
-	browsertest.Browse(t, budget, size, url, opts...)
+	browsertest.Pooled(t).Browse(t, budget, size, url, opts...)
+}
+
+// browseAlone is browse in a tab and a context of the test's own, for a
+// page that goes back in its history: in a borrowed tab it could go back to
+// the page of the test before.
+func browseAlone(t *testing.T, size, url string) {
+	t.Helper()
+	browsertest.Browse(t, 20*time.Second, size, url)
 }

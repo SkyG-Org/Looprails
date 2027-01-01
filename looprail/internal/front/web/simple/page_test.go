@@ -143,7 +143,7 @@ func TestTheExpertModalsAnswerTheRunOnThePage(t *testing.T) {
 	browsertest.Chromium(t)
 	html := strings.Replace(string(modalsPage(t)), "</head>", checks(t, "modals.ts")+"</head>", 1)
 	url := pageFile(t, []byte(html), "")
-	tab := browsertest.NewTab(t)
+	tab := browsertest.Pooled(t)
 	for _, size := range []string{"390,844", "1200,900"} {
 		tab.Browse(t, 6*time.Second, size, url)
 	}
@@ -177,7 +177,7 @@ func TestTheHeaderAtAPhonesWidthAndADesktops(t *testing.T) {
 	// The run's events offer its controls, which the Expert page's script
 	// draws in the status bar, as testdata/header.ts checks.
 	url := pageFile(t, page, checks(t, "header.ts"))
-	tab := browsertest.NewTab(t)
+	tab := browsertest.Pooled(t)
 	for _, size := range []string{"390,844", "1440,900"} {
 		for _, opts := range [][]browsertest.Option{nil, {browsertest.Dark}} {
 			tab.Browse(t, 4*time.Second, size, url, opts...)
@@ -219,7 +219,7 @@ func TestAValueOpensInTheViewer(t *testing.T) {
 			t.Errorf("the page draws %s", not)
 		}
 	}
-	browsertest.Shared(t).Browse(t, 4*time.Second, "1000,900", pageFile(t, page, fixture(t, map[string]any{"details": u.Parts["details"]})+checks(t, "viewer.ts")))
+	browsertest.Pooled(t).Browse(t, 4*time.Second, "1000,900", pageFile(t, page, fixture(t, map[string]any{"details": u.Parts["details"]})+checks(t, "viewer.ts")))
 }
 
 // The Run details card is closed until a person opens it, and it stays
@@ -249,7 +249,7 @@ func TestTheRunDetailsCardAndEveryInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browsertest.Shared(t).Browse(t, 4*time.Second, "390,844", pageFile(t, page, fixture(t, map[string]any{"details": u.Parts["details"]})+checks(t, "details.ts")))
+	browsertest.Pooled(t).Browse(t, 4*time.Second, "390,844", pageFile(t, page, fixture(t, map[string]any{"details": u.Parts["details"]})+checks(t, "details.ts")))
 }
 
 // At a desktop's width the panel takes at least 90% of the window, and at
@@ -275,7 +275,7 @@ func TestThePageAtADesktopsWidthAndAPhones(t *testing.T) {
 	}
 	url := pageFile(t, page, checks(t, "widths.ts"))
 	for _, size := range []string{"2000,1000", "390,844"} {
-		browsertest.Shared(t).Browse(t, 4*time.Second, size, url)
+		browsertest.Pooled(t).Browse(t, 4*time.Second, size, url)
 	}
 }
 
@@ -323,13 +323,13 @@ func TestSimpleComponents(t *testing.T) {
 	if browsertest.Replay("updates") {
 		t.Run("TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing", func(t *testing.T) {
 			browsertest.Chromium(t)
-			browsertest.Shared(t).Browse(t, 2*time.Second, "1000,900", pageFile(t, page, fixture(t, map[string]any{"same": same})+checks(t, "replay-update.ts")))
+			browsertest.Pooled(t).Browse(t, 2*time.Second, "1000,900", pageFile(t, page, fixture(t, map[string]any{"same": same})+checks(t, "replay-update.ts")))
 		})
 	}
 	if browsertest.Replay("chips") {
 		t.Run("TestTheHeaderKeepsItsChipsAsItIsDrawnAnew", func(t *testing.T) {
 			browsertest.Chromium(t)
-			browsertest.Shared(t).Browse(t, 4*time.Second, "1000,900", pageFile(t, chips, fixture(t, map[string]any{"heads": heads})+checks(t, "replay-header.ts")))
+			browsertest.Pooled(t).Browse(t, 4*time.Second, "1000,900", pageFile(t, chips, fixture(t, map[string]any{"heads": heads})+checks(t, "replay-header.ts")))
 		})
 	}
 	browsertest.Components(t, "../../ts", "simple", map[string]any{

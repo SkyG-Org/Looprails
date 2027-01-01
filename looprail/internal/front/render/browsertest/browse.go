@@ -261,8 +261,74 @@ func NewTab(t testing.TB) *Tab {
 	return tab
 }
 
-// Close closes the tab and frees its slot.
+// Close closes the tab and frees its slot. A Pooled tab goes back to the
+// pool instead, unless its test failed.
 func (tb *Tab) Close() { tb.close() }
+
+// pooledTab is an idle tab of the binary's pool, in its own context.
+type pooledTab struct {
+	p *Profile
+	o *openTab
+}
+
+// Pooled is a Tab the test borrows from the binary's pool of idle tabs,
+// or a new one when none is idle, each in a browser context of its own.
+// It loads as a Tab does: each load after the tab's first sets the window
+// to its size and its media, and clears the local and session storage the
+// page before it left, whichever test loaded that page. As each tab has a
+// context of its own, no other tab sees that storage in the meantime. The
+// test gives the tab back as it ends, or at Close: the tab clears what its
+// page stored and leaves it for about:blank. A test that failed closes the
+// tab with its context instead, so no later test meets what it left, and so
+// does a tab whose history holds more than maxHistory entries.
+//
+// A borrowed tab starts with the history of the pages before it, at most
+// maxHistory entries and one, so a test that goes back or forward past the
+// entries its own page pushed, or needs history.length to be 1, needs
+// NewTab or Browse. So does a page that keeps state
+// another way: cookies, IndexedDB, or storage of a frame of another origin.
+// A pool saves a tab, its renderer and a context per test: the binary
+// holds at most as many tabs as it runs at once.
+func Pooled(t testing.TB) *Tab {
+	t.Helper()
+	b := start(t)
+	b.slots <- struct{}{}
+	tab := &Tab{b: b}
+	b.poolMu.Lock()
+	if n := len(b.idle); n > 0 {
+		tab.p, tab.o = b.idle[n-1].p, b.idle[n-1].o
+		b.idle = b.idle[:n-1]
+	}
+	b.poolMu.Unlock()
+	if tab.p == nil {
+		p, err := b.newProfile()
+		if err != nil {
+			<-b.slots
+			t.Fatalf("browser context: %v", err)
+		}
+		tab.p = p
+	}
+	tab.close = sync.OnceFunc(func() {
+		defer func() { <-b.slots }()
+		if tab.o == nil || t.Failed() {
+			if tab.o != nil {
+				tab.o.close()
+			}
+			b.dispose(tab.p.id)
+			return
+		}
+		if err := tab.o.park(); err != nil {
+			tab.o.close()
+			b.dispose(tab.p.id)
+			return
+		}
+		b.poolMu.Lock()
+		b.idle = append(b.idle, pooledTab{tab.p, tab.o})
+		b.poolMu.Unlock()
+	})
+	t.Cleanup(tab.Close)
+	return tab
+}
 
 // Browse loads url in the tab, as Profile.Browse does in a tab of its own.
 // Loads of one tab run one after another.
@@ -352,6 +418,10 @@ type shared struct {
 	contextsMu sync.Mutex
 	contexts   map[cdp.BrowserContextID]bool
 	detached   sync.Once
+
+	// idle are the Pooled tabs no test holds.
+	poolMu sync.Mutex
+	idle   []pooledTab
 }
 
 var (
@@ -560,6 +630,57 @@ func (b *shared) newTab(id cdp.BrowserContextID, width, height int64) (*openTab,
 func (o *openTab) close() {
 	defer trace(Span{Kind: "close tab"}, time.Now())
 	o.cancel()
+}
+
+// maxHistory is the most history entries a pooled tab may hold as it is
+// given back, or it is closed. Chromium keeps at most 50, so a tab that
+// kept every test's entries would push no new one once full.
+const maxHistory = 25
+
+// errLongHistory is park's answer for a tab whose history is too long to
+// lend again.
+var errLongHistory = errors.New("the tab's history is too long to lend again")
+
+// park clears what the tab's page stored, as the next load would, and
+// leaves the page for about:blank, so an idle tab holds no page and the
+// next load resizes no layout of the last one. It fails, and the tab is
+// closed, when the history holds more than maxHistory entries.
+func (o *openTab) park() error {
+	ctx, cancel := context.WithTimeout(o.ctx, 10*time.Second)
+	defer cancel()
+	defer trace(Span{Kind: "park"}, time.Now())
+	_, err := chromedp.Run(ctx, func(ctx context.Context, t *chromedp.Target) (struct{}, error) {
+		res, err := cdp.Call(ctx, t, cdpruntime.Evaluate, cdpruntime.EvaluateParams{Expression: clearStorage + " history.length", ReturnByValue: new(true)})
+		if err != nil {
+			return struct{}{}, err
+		}
+		if res.ExceptionDetails != nil {
+			return struct{}{}, errors.New(res.ExceptionDetails.Text)
+		}
+		var entries int
+		if err := json.Unmarshal(res.Result.Value, &entries); err != nil {
+			return struct{}{}, err
+		}
+		if entries > maxHistory {
+			return struct{}{}, errLongHistory
+		}
+		navigated, stop := t.Subscribe(page.FrameNavigated.Method)
+		defer stop()
+		nav, err := cdp.Call(ctx, t, page.Navigate, page.NavigateParams{URL: "about:blank"})
+		if err == nil && nav.ErrorText != "" {
+			err = errors.New(nav.ErrorText)
+		}
+		if err != nil {
+			return struct{}{}, err
+		}
+		select {
+		case <-navigated:
+		case <-ctx.Done():
+			return struct{}{}, fmt.Errorf("the tab did not leave for about:blank: %w", ctx.Err())
+		}
+		return struct{}{}, nil
+	})
+	return err
 }
 
 // clearStorage is what a load after the first runs in the page before it.

@@ -1,6 +1,6 @@
 {
- "base": "20270101T134053-pinned-2cpu-warm",
- "change": "20270101T133830-pinned-2cpu-warm",
+ "base": "20270101T152139-pinned-2cpu-warm",
+ "change": "20270101T152357-pinned-2cpu-warm",
  "packages": {
   "internal/browsertest": {
    "base_cases": 9,
@@ -73,11 +73,15 @@
   },
   "internal/front/render/browsertest": {
    "base_cases": 0,
-   "change_cases": 3,
+   "change_cases": 7,
    "base_top": 0,
-   "change_top": 3,
+   "change_top": 4,
    "only_base": [],
    "only_change": [
+    "TestAPooledTabIsLentAgainAsANewTab",
+    "TestAPooledTabIsLentAgainAsANewTab/finds_nothing",
+    "TestAPooledTabIsLentAgainAsANewTab/leaves",
+    "TestAPooledTabIsLentAgainAsANewTab/pushes",
     "TestTheSuitesBrowserKeepsEachBinaryApart",
     "TestTheSuitesBrowserMustAnswer",
     "TestTheSuitesBrowserNotesItsEnd"
