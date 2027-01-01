@@ -1,9 +1,15 @@
 // The Simple page's component tests, which TestSimpleComponents in
 // web/simple runs in jsdom against the pages it draws: the parts a change
-// swaps in, the header's chips, the estimate's tip, the Expert page's
+// swaps in, the header's chips and the estimate's tip, the Expert page's
 // modals the page carries, which answer and post as on the Expert page,
-// and Release… of a wait on until.signal. Layout, real focus and native
-// modals stay in web/simple's Chromium checks.
+// and Release… of a wait on until.signal. What the page decides with no
+// page under it, which part a change draws anew, holds or keeps, when a
+// held header is drawn, the tip's state, what Follow live holds and where
+// the focus goes after a pin, is model.test.ts's: these hold what only a
+// page shows, the nodes each part keeps or loses, what is copied and
+// announced, and the state the page's sheet reads, each page booted once.
+// Layout, real focus and native modals stay in web/simple's Chromium
+// checks.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ComponentWindow, fixtures, page } from '../dom.ts';
@@ -22,10 +28,7 @@ const html = fixtures.page as string;
 const same = fixtures.same as Update;
 const chips = fixtures.chips as string;
 const heads = fixtures.heads as string[];
-const running = fixtures.running as string;
-const update = fixtures.update as Update;
-const estimate = fixtures.estimate as string;
-const estimateSame = fixtures.estimateSame as Update;
+const time = fixtures.time as string;
 const modals = fixtures.modals as string;
 const signal = fixtures.signal as string;
 
@@ -52,19 +55,12 @@ function clipboard(w: ComponentWindow): string[] {
   return copied;
 }
 
-test('the running page follows its view stream and swaps in a partial update and its title', () =>
-  page(running, ({ w, document }) => {
-    assert.equal(w.viewFeed.url, 'view');
-    const first = find('[data-part="now"]', document).firstElementChild;
-    w.viewFeed.onmessage({ data: JSON.stringify(update) });
-    const now = find('[data-part="now"]', document);
-    assert.notEqual(now.firstElementChild, first);
-    assert.equal(now.textContent, 'swapped in');
-    assert.equal(document.title, 'Needs you · demo');
-  }));
-
-test('identical update preserves every part, a change replaces only now', () =>
+// The page follows its view stream: a first change that draws each part
+// as the server drew it keeps every node, and a change of one part, with
+// the title, swaps in that part alone.
+test('an identical update preserves every part, and a partial one replaces only now and the title', () =>
   page(html, async ({ w, document, tick }) => {
+    assert.equal(w.viewFeed.url, 'view');
     const parts = [...document.querySelectorAll<HTMLElement>('[data-part]')];
     assert.ok(parts.length >= 8);
     const children = parts.map((p) => p.firstElementChild);
@@ -78,19 +74,26 @@ test('identical update preserves every part, a change replaces only now', () =>
       await tick(50);
     };
     await send(same);
-    assert.deepEqual(swapped, []);
+    assert.deepEqual(swapped, [], 'the first change swapped a part');
     parts.forEach((p, i) => {
       assert.equal(p.firstElementChild, children[i]);
     });
-    await send({ ...same, parts: { ...same.parts, now: '<p>swapped in</p>' } });
+    await send({ ...same, title: 'Needs you · demo', parts: { now: '<p>swapped in</p>' } });
     assert.deepEqual(swapped, ['now']);
     const i = parts.findIndex((p) => p.dataset.part === 'now');
     assert.notEqual(parts[i].firstElementChild, children[i]);
     assert.equal(parts[i].textContent, 'swapped in');
+    parts.forEach((p, j) => {
+      if (j !== i) assert.equal(p.firstElementChild, children[j], p.dataset.part + ' lost its nodes to a change of now');
+    });
+    assert.equal(document.title, 'Needs you · demo');
     watch.disconnect();
   }));
 
-test('copy, announce and defer header replacement through feedback', () =>
+// The header copies a chip's path and announces it, and holds a change
+// of itself until the chip's "copied" ends. The same page's estimate then
+// keeps its tip through redraws, as estimate below says.
+test('copy, announce and defer header replacement through feedback, and keep the estimate\'s tip through redraws', () =>
   page(chips, async ({ w, document, tick }) => {
     const copied = clipboard(w);
     const chip = () => find('.pathchip[data-chip="run"]', document);
@@ -108,7 +111,7 @@ test('copy, announce and defer header replacement through feedback', () =>
     assert.equal(tip().textContent, '.looprail/runs/x-0123456789ab');
     before.click();
     await tick(50);
-    assert.deepEqual(copied, ['/home/a/proj/.looprail/runs/x-0123456789ab']);
+    assert.deepEqual(copied, ['/home/a/proj/.looprail/runs/x-0123456789ab'], 'the chip copied another path');
     assert.ok(before.classList.contains('copied'));
     assert.equal(before.textContent, 'copied');
     assert.equal(said(), 'Copied the absolute path of the run folder.');
@@ -134,71 +137,71 @@ test('copy, announce and defer header replacement through feedback', () =>
     assert.equal(flashed.textContent, 'copied');
     send(heads[1]);
     await tick(50);
-    assert.equal(chip(), flashed);
+    assert.equal(chip(), flashed, 'the header was drawn while the chip flashed');
     assert.equal(chip().textContent, 'copied');
     assert.equal(title(), 'Second');
     assert.equal(said(), 'Copied the absolute path of the run folder.');
     await tick(1200);
-    assert.equal(title(), 'Third');
+    assert.equal(title(), 'Third', 'the header was not drawn once the flash ended');
     assert.notEqual(chip(), flashed);
     assert.equal(chip().textContent, 'run');
     assert.equal(said(), '');
+    await estimate(w, document, tick);
   }));
 
-// The estimate's tip shows, as page.css says, while the estimate has the
-// keyboard's focus, until Escape hushes it, which holds as the part is
-// drawn anew, and once a click or a tap opens it, as the part is drawn
-// anew, until a click outside closes it; drawn with no tip, it forgets it
-// was open. jsdom lays nothing out, so this holds the state the sheet
-// reads: aria-expanded and the wrap's data-hush.
-test('the estimate opens, hushes and forgets its tip through redraws', () =>
-  page(estimate, async ({ w, document, tick }) => {
-    const eta = () => document.querySelector<HTMLElement>('.time1 [data-eta-tip]');
-    const shownEta = (): HTMLElement => {
-      const e = eta();
-      assert.ok(e, 'no estimate with a tip');
-      return e;
-    };
-    const tip = () => find('#' + (shownEta().getAttribute('aria-describedby') ?? ''), document);
-    const hushed = () => find('.time1 .etawrap', document).dataset.hush !== undefined;
-    const open = () => shownEta().getAttribute('aria-expanded') === 'true';
-    const send = async (parts: Record<string, string>) => {
-      w.viewFeed.onmessage({ data: JSON.stringify({ ...estimateSame, parts: { ...estimateSame.parts, ...parts } }) });
-      await tick(20);
-    };
-    assert.match(tip().textContent ?? '', /Repeat of code/);
-    assert.ok(!open() && !hushed());
-    shownEta().focus();
-    shownEta().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+// estimate holds the estimate's tip of the page in w, as page.css shows
+// it: while the estimate has the keyboard's focus, until Escape hushes
+// it, which holds as the part is drawn anew, with the estimate's node
+// drawn anew; once a click or a tap opens it, as the part is drawn anew,
+// until a click outside closes it; drawn with no tip, it forgets it was
+// open. jsdom lays nothing out, so this holds the state the sheet reads:
+// aria-expanded and the wrap's data-hush. model.test.ts holds every
+// action's outcome.
+async function estimate(w: ComponentWindow, document: Document, tick: (ms: number) => Promise<void>): Promise<void> {
+  const eta = () => document.querySelector<HTMLElement>('.time1 [data-eta-tip]');
+  const shownEta = (): HTMLElement => {
+    const e = eta();
+    assert.ok(e, 'no estimate with a tip');
+    return e;
+  };
+  const tip = () => find('#' + (shownEta().getAttribute('aria-describedby') ?? ''), document);
+  const hushed = () => find('.time1 .etawrap', document).dataset.hush !== undefined;
+  const open = () => shownEta().getAttribute('aria-expanded') === 'true';
+  const send = async (part: string) => {
+    w.viewFeed.onmessage({ data: JSON.stringify({ parts: { time: part }, title: 'demo', icon: '', end: '', needs: 0 }) });
     await tick(20);
-    assert.ok(hushed() && !open(), 'Escape hushes the tip the focus shows');
-    const time = estimateSame.parts.time;
-    await send({ time: time.replace('Excludes', 'Omits') });
-    assert.match(tip().textContent ?? '', /Omits/);
-    assert.ok(hushed(), 'the hush holds as the part is drawn anew');
-    shownEta().blur();
-    assert.ok(!hushed(), 'the hush ends once the focus leaves the estimate');
-    shownEta().click();
-    await tick(20);
-    assert.ok(open(), 'a click opens the tip');
-    await send({ time: '<section class="time1" aria-label="Time"><p class="eta1">Can’t tell yet</p></section>' });
-    assert.equal(eta(), null);
-    await send({ time: time.replace('Excludes', 'Omits') });
-    assert.ok(!open(), 'a tip drawn away and back opens by itself');
-    shownEta().click();
-    await tick(20);
-    assert.ok(open(), 'a click opens the tip again');
-    await send({ time: time.replace('Excludes', 'Leaves out') });
-    assert.match(tip().textContent ?? '', /Leaves out/);
-    assert.ok(open(), 'the tip stays open as the part is drawn anew');
-    find('.clockrow', document).click();
-    await tick(20);
-    assert.ok(!open(), 'a click outside closes the tip');
-    shownEta().click();
-    shownEta().click();
-    await tick(20);
-    assert.ok(!open(), 'a second click closes the tip');
-  }));
+  };
+  assert.match(tip().textContent ?? '', /Repeat of code/);
+  assert.ok(!open() && !hushed());
+  const before = shownEta();
+  before.focus();
+  before.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await tick(20);
+  assert.ok(hushed() && !open(), 'Escape hushes the tip the focus shows');
+  await send(time.replace('Excludes', 'Omits'));
+  assert.match(tip().textContent ?? '', /Omits/);
+  assert.notEqual(shownEta(), before, 'the time part was not drawn anew');
+  assert.ok(hushed(), 'the hush holds as the part is drawn anew');
+  shownEta().focus();
+  shownEta().blur();
+  assert.ok(!hushed(), 'the hush ends once the focus leaves the estimate');
+  shownEta().click();
+  await tick(20);
+  assert.ok(open(), 'a click opens the tip');
+  await send('<section class="time1" aria-label="Time"><p class="eta1">Can’t tell yet</p></section>');
+  assert.equal(eta(), null);
+  await send(time.replace('Excludes', 'Omits'));
+  assert.ok(!open(), 'a tip drawn away and back opens by itself');
+  shownEta().click();
+  await tick(20);
+  assert.ok(open(), 'a click opens the tip again');
+  await send(time.replace('Excludes', 'Leaves out'));
+  assert.match(tip().textContent ?? '', /Leaves out/);
+  assert.ok(open(), 'the tip stays open as the part is drawn anew');
+  find('.clockrow', document).click();
+  await tick(20);
+  assert.ok(!open(), 'a click outside closes the tip');
+}
 
 // Post is a reply the page posted to reply.
 type Post = Record<string, unknown>;

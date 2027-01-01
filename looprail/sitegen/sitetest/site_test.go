@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 	nethtml "golang.org/x/net/html"
 )
@@ -145,6 +146,36 @@ func TestEveryPageHasTheLayout(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+var (
+	shellOrTOML = regexp.MustCompile(`(?s)<code class="language-(toml|sh)"[^>]*>(.*?)</code>`)
+	bodyPart    = regexp.MustCompile(`(?s)<body\b.*</body>`)
+	tokeniser   = regexp.MustCompile(`function (?:toml|colour)\(|Demo\.colour\(`)
+)
+
+// Every page's code is highlighted when the site is built: each TOML and
+// shell block holds the highlight's spans, and no script of its body holds
+// a tokeniser that would colour it in the browser.
+func TestEveryPagesCodeIsHighlightedAtBuildTime(t *testing.T) {
+	t.Parallel()
+	out := Build(t, testVersion)
+	for _, name := range Pages {
+		page := Page(t, out, name)
+		if !strings.Contains(page, `<span class="tk-`) {
+			t.Errorf("%s: no code is highlighted", name)
+		}
+		for _, m := range shellOrTOML.FindAllStringSubmatch(page, -1) {
+			if !strings.Contains(m[2], `<span class="tk-`) {
+				t.Errorf("%s: a %s block is not highlighted: %.80s", name, m[1], html.UnescapeString(m[2]))
+			}
+		}
+		for _, m := range inlineScript.FindAllStringSubmatch(bodyPart.FindString(page), -1) {
+			if tokeniser.MatchString(m[1]) {
+				t.Errorf("%s: a script of its body holds a tokeniser", name)
+			}
+		}
 	}
 }
 
@@ -294,6 +325,71 @@ func TestNoPageRepeatsAnID(t *testing.T) {
 				}
 				seen[a.Val] = true
 			}
+		}
+	}
+}
+
+// A build Build shares is read-only: no test, in parallel or not, can
+// write over a page another reads. A file added or removed is caught by
+// Main's digest, as TestTheDigestSeesEveryChange holds.
+func TestASharedBuildCannotBeChanged(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes over a read-only file; Main's digest still holds the build")
+	}
+	out := Build(t, "")
+	if err := os.WriteFile(filepath.Join(out, "index.html"), []byte("changed"), 0o644); err == nil {
+		t.Error("a test wrote over index.html of the shared build")
+	}
+	if home := os.Getenv(hometest.Env); home == "" || !strings.HasPrefix(out, home+string(filepath.Separator)) {
+		t.Errorf("the shared build %s is not under the binary's HOME %q", out, home)
+	}
+	if Build(t, "") != out {
+		t.Error("a second Build of the version built it again")
+	}
+}
+
+// The digest Main checks a shared build with changes with any file of it
+// written, added or removed, even one written with the same length.
+func TestTheDigestSeesEveryChange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum := func() string {
+		t.Helper()
+		s, err := digest(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	write("index.html", "home")
+	write("docs/index.html", "docs")
+	before := sum()
+	for _, c := range []struct {
+		why    string
+		change func()
+		undo   func()
+	}{
+		{"a file written with the same length", func() { write("index.html", "HOME") }, func() { write("index.html", "home") }},
+		{"a file added", func() { write("docs/new.html", "") }, func() { os.Remove(filepath.Join(dir, "docs", "new.html")) }},
+		{"a file removed", func() { os.Remove(filepath.Join(dir, "docs", "index.html")) }, func() { write("docs/index.html", "docs") }},
+	} {
+		c.change()
+		if sum() == before {
+			t.Errorf("the digest did not change with %s", c.why)
+		}
+		c.undo()
+		if sum() != before {
+			t.Fatalf("the digest did not come back after %s was undone", c.why)
 		}
 	}
 }

@@ -9,6 +9,7 @@
 // and 9 px per rail, and the key to the rails sits under the map.
 namespace looprail.linemap.narrow {
   type FileDef = looprail.linemap.data.FileDef;
+  type Here = looprail.linemap.address.Here;
   const layout = looprail.linemap.layout;
   const marks = looprail.linemap.marks;
   const data = looprail.linemap.data;
@@ -67,8 +68,8 @@ namespace looprail.linemap.narrow {
   // fan's as a capsule; the stop picked is pressed, with its spotlight
   // card under it; a looprail step's nested chip after that; and with
   // Conditions on, the rows of each stage that runs steps at once in a
-  // zone with its captions.
-  export function rows(f: FileDef, at: string[], picked: string | null, shown: Shown): string {
+  // zone with its captions. The card's links are those of here.
+  export function rows(here: Here, f: FileDef, at: string[], picked: string | null, shown: Shown): string {
     const L = layout.of(f);
     const groups = new Map((shown.cond ? layout.groups(f) : []).map((g) => [g.stage, g]));
     const { fanN, tx, fanW } = ruler(f, gutter(f));
@@ -86,9 +87,9 @@ namespace looprail.linemap.narrow {
           picked: picked === marks.key(at, n.id),
           shown,
         };
-        const spot = look.picked ? looprail.linemap.spotlight.card(f, at, n.id, false) : '';
+        const spot = look.picked ? looprail.linemap.spotlight.card(here, f, at, n.id, false) : '';
         const s = data.step(f, n.id);
-        const nest = marks.nests(s) ? '<div class="vnest">' + marks.nestChip(at, s!) + '</div>' : '';
+        const nest = marks.nests(s) ? '<div class="vnest">' + marks.nestChip(here.d, at, s!) + '</div>' : '';
         list += '<div class="vw' + (fan ? ' fanrow' : '') + (spot ? ' spotted' : '') + '">' + marks.stop(f, at, n.id, look) + spot + nest + '</div>';
       }
       // C1, C2: a stage that runs steps at once, in its zone.
@@ -211,15 +212,15 @@ namespace looprail.linemap.narrow {
 
   // draw draws f, the looprail at the end of at, into map, with the
   // layers shown, and the spotlight card of the stop picked, if any, in the
-  // line right under its row.
-  export function draw(map: HTMLElement, f: FileDef, at: string[], picked: string | null, shown: Shown): void {
+  // line right under its row, its links those of here.
+  export function draw(map: HTMLElement, here: Here, f: FileDef, at: string[], picked: string | null, shown: Shown): void {
     const L = layout.of(f);
     const lives = shown.life ? layout.lives(f) : [];
     const shownRails = lives.slice(0, most);
     const PR = shownRails.length ? 14 + shownRails.length * 9 : 0;
     const { w: GW, lane: lg } = gutter(f);
     const MX = GW / 2;
-    const h = rows(f, at, picked, shown);
+    const html = rows(here, f, at, picked, shown);
     map.className = 'lmap-map vmap';
     map.style.zoom = '';
     map.style.removeProperty('--zoom');
@@ -227,7 +228,7 @@ namespace looprail.linemap.narrow {
     map.style.height = '';
     map.style.setProperty('--gw', GW + 'px');
     map.style.setProperty('--pr', PR + 'px');
-    looprail.markup.put(map, '<svg class="trk" aria-hidden="true" focusable="false"></svg>' + (shownRails.length ? '<p class="cap rcap">Lives for</p>' : '') + h + lifeKey(lives));
+    looprail.markup.put(map, '<svg class="trk" aria-hidden="true" focusable="false"></svg>' + (shownRails.length ? '<p class="cap rcap">Lives for</p>' : '') + html + lifeKey(lives));
 
     // Where the rows put each disc, and each lane a track passes through:
     // at the middle of its stage's rows.

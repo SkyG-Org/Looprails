@@ -102,13 +102,11 @@ func looprails(t *testing.T) []drawn {
 
 // Every looprail of looprails renders a page whose definition document
 // shows a looprail. This test loads no page, so run alone it does not
-// check how a page draws: TestLineComponents does, in jsdom, for each of
-// them at each width (ts/linemap/walk.component.ts): no script error, both
-// termini, one stop per step in the line's order, with no stop picked and
-// with one, and the same in every looprail step dived into, at any depth,
-// and the line left back after Back. TestLineModels holds what the maps
-// write and every address with no page. TestTheKeyboardWalksTheLine
-// measures what jsdom cannot on the few files of walks.
+// check how a page draws: TestLineModels holds, for each of them with no
+// page, the line's order, what the maps, cards and pages write and every
+// address at every route; TestLineComponents walks the files of the table
+// of walks in jsdom, and TestTheKeyboardWalksTheLine measures them in
+// Chromium.
 func TestEveryLooprailFileDraws(t *testing.T) {
 	for _, p := range looprails(t) {
 		d := pageDocument(t, p.page)
@@ -146,8 +144,8 @@ func TestEveryLooprailStepRunsAFileOfTheDocument(t *testing.T) {
 // VISUALS.md alone, at both widths: testdata/checks/any.ts and keys.ts,
 // for what a browser alone measures, the reading order of the stops on the
 // page, real focus and Tab, :focus-visible and that nothing is wider than
-// the window. TestLineComponents walks every looprail of looprails the
-// same way in jsdom.
+// the window. TestLineComponents walks the same files the same way in
+// jsdom.
 func TestTheKeyboardWalksTheLine(t *testing.T) {
 	browserWalks(t, false)
 }
@@ -299,8 +297,17 @@ func TestWalkSelection(t *testing.T) {
 	}
 }
 
+// The walk in jsdom, on the files of the table of walks in VISUALS.md, at
+// both widths (ts/linemap/walk.component.ts): what the page's own bindings
+// do, which no model holds. A click on a stop, a nested chip, Back and each
+// Show chip, and the keys on a stop, move the page, write the address and
+// put the focus where nav.ts says, and after each redraw the page draws
+// the marks of the layers shown; keys.ts runs the same strip, card and
+// step-link actions with their modifiers as Chromium does. It draws the
+// first file with no step too, which no file can be: both termini, joined
+// by one track. TestLineModels holds every input with no page.
 func TestLineComponents(t *testing.T) {
-	all := looprails(t)
+	all := walkPages(t, false)
 	keys := checkScript(t, "keys.ts")
 	definitions := componentDefinitions(t, all)
 	var order []string
@@ -326,15 +333,33 @@ func TestLineComponents(t *testing.T) {
 	})
 }
 
-// The line of every looprail of looprails, with no page and no window
-// (ts/linemap/line/line.component.ts): every file of each at every route a
-// dive reaches it by, the line's order, the address of every stop under
-// each of the sixteen sets of layers, and the stops, badges, zones, chips,
-// ledger rows and nested chips the wide and the narrow map write for each
-// set, and the strip and spotlight card of every stop. TestLineComponents
-// walks the same looprails on their pages in jsdom.
-func TestLineModels(t *testing.T) {
+// modelInputs are the inputs of the models: every looprail of looprails
+// and every folder of testdata/, each folder's page starting from each of
+// its files, so a new file in either is one more input.
+func modelInputs(t *testing.T) []drawn {
+	t.Helper()
 	all := looprails(t)
+	for _, p := range pages(t) {
+		if strings.HasSuffix(p.name, "/") {
+			all = append(all, drawn{"testdata/" + p.name, p.page})
+		}
+	}
+	return all
+}
+
+// The line and the pages of every input of modelInputs, with no page and
+// no window, in one Node process (ts/linemap/line/): every file of each at
+// every route a dive reaches it by, from every file its page starts from.
+// line.component.ts holds the line's order, the address of every stop
+// under each of the sixteen sets of layers, and the stops, badges, zones,
+// chips, ledger rows and nested chips the wide and the narrow map write
+// for each set, the strip and spotlight card of every stop, and the moves
+// of nav.ts. pages.component.ts holds the trail, the key, the State and
+// Setup pages and the full card of every stop in both views. Every step
+// link's address is read back to its stop. TestLineComponents and
+// TestRowComponents hold what only a page does on a few inputs.
+func TestLineModels(t *testing.T) {
+	all := modelInputs(t)
 	t.Parallel()
 	browsertest.Components(t, "../ts", "linemap/line", map[string]any{"definitions": componentDefinitions(t, all)})
 }

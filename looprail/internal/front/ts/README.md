@@ -150,10 +150,10 @@ The shell builds jsdom and its helpers from `nix/dev/page-tests/package-lock.jso
 
 - Each Go test hands generated fixtures to `node --test`, one Node process per suite or batch, which runs with no worker threads.
 - `browsertest.Split` deals a suite's inputs, largest first, into at most `browsertest.Lanes()` batches: `GOMAXPROCS`, bounded by `-test.parallel` and `MaxLanes`, 8. `browsertest.Components` waits for a slot of the test binary's lanes, so no more Node processes run at once than there are lanes.
-- Put a strict `*.component.ts`, on `dom.ts`, in an Expert area, in `simple/`, in `linemap/` for walks, in `linemap/line/` for the line models, which run with no page or window, in `linemap/shell/` for the shell or in `linemap/rows/` for visual rows. Node runs it by stripping its types. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.ts`, which runs each check script of `internal/cli` on the page and records `status --web` served.
+- Put a strict `*.component.ts`, on `dom.ts`, in an Expert area, in `simple/`, in `linemap/` for walks, in `linemap/line/` for the line and page models, which run with no page or window, in `linemap/shell/` for the shell or in `linemap/rows/` for visual rows. Node runs it by stripping its types. The suite of the pages `status --web` serves is `internal/cli/testdata/status.component.ts`, which runs each check script of `internal/cli` on the page and records `status --web` served.
 - `dom.ts` opens a fresh window per case. It parses only the markup `prepare` leaves, and `runPrepared` runs the cut scripts in document order, including the Expert fixture's fake stream and content server. Use `tick` to advance the window clock and `ship` to hold a reply until the test answers it.
 - The component window sets `data-component` on the document element, which shared scenarios use to separate assertions. A component checks key selection, DOM node replacement and posted payloads. Keep real focus, layout, CSS, scrolling, native dialogs and history in Chromium.
-- [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners. A new file enters the smoke tests automatically.
+- [The line map inventory](../linemap/VISUALS.md) names the walks, widths and visual row owners, and [its models](linemap/line/README.md) who owns each row and which faults each test rejects. A new file enters the models automatically, and `TestRowPageSelection` holds the pages jsdom draws to its features.
 - The Expert page's scenarios are strict TypeScript checks that their tests run in jsdom, and in Chromium only for what needs a layout: [their README](../render/testdata/checks/README.md) says how they run and which test runs each.
 
 ### Replaying a reduction
@@ -166,7 +166,7 @@ LOOPRAIL_BROWSER_REPLAY=trail looprail-dev test unit -n 1 -r '^TestLive(Trail|Co
 
 - The Expert groups are `trail`, `keys`, `flat` and `link`. Each selects its own live script. Trail expands earlier rows and Keys walks episodes independently. Core, Records and State history have no group: they run in jsdom alone.
 - Simple has `updates` and `chips`. Run `TestSimpleComponents` to include the old browser probes, `web/simple/testdata/replay-update.ts` and `replay-header.ts`, on their original Go fixtures.
-- The line map has no group: `TestLineModels` needs no browser, every row check of `rows.ts` runs in jsdom on every fixture, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load in Chromium.
+- The line map has no group. `TestLineModels` needs no browser and holds every row a renderer writes on every input. Every row check of `rows.ts` runs in jsdom on the seven pages of `componentRowPages`, and only what the rows of its set `measured` measure runs in Chromium, on four pages. `TestWalkSelection` holds the files the walks load, in jsdom and in Chromium.
 
 To keep a group in Chromium, enable its name in `browsertest.Replay` independently of the environment. No runner or inventory change is needed.
 
@@ -178,17 +178,17 @@ The initial comparisons used the scripts at `3562b31f` with the component proofs
 
 #### Line map
 
-The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`. `TestLineModels` holds the address round trip and the marks of each set of layers, with no page. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom and only the measures of its set `measured` in Chromium.
+The two walks in `linemap/map_test.go` and the component suite share the control assertions in `testdata/checks/keys.ts`, on the files of the table of walks. `TestLineModels` holds the rest on every input, with no page. The review compared the original Chromium walk at 390 px with both component widths. The visual rows below live in `linemap/testdata/checks/rows.ts`, which runs every row in jsdom on `componentRowPages` and only the measures of its set `measured` in Chromium.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
 | `keys.ts`, arrows, Home and End | `TestLineComponents`, focus and endpoints | Selected walks exercise real focus | Review, `lines.toml`, clamp to index 1. Both failed on Home. |
-| `keys.ts`, stop selection and redraw | `TestLineComponents`, pressed stop and focus | All inputs pick a stop. Selected walks check focus and opacity. | Review, `lines.toml`, disable focus restoration. Both failed on the picked stop. |
+| `keys.ts`, stop selection and redraw | `TestLineComponents`, pressed stop and focus | The walks' files pick a stop, and `TestLineModels` holds the pick's move on every input. Selected walks check focus and opacity. | Review, `lines.toml`, disable focus restoration. Both failed on the picked stop. |
 | `keys.ts`, previous and next, disabled endpoints and focus transfer | `TestLineComponents`, strip | Selected walks check movement and focus on Clear | Review, `lines.toml`, previous targets itself or next stays enabled on outputs. Both failed on each fault. |
 | `keys.ts`, strip and card Clear | `TestLineComponents`, both buttons | Selected walks return focus to the stop | Review, `lines.toml`, remove each button's clear attribute separately. Both failed on each button. |
 | `keys.ts`, taps inside and outside the card | `TestLineComponents`, spotlight | Selected walks check the pick and focus | Review, `lines.toml`, ignore background taps or clear on card taps. Both failed on each fault. |
 | `keys.ts`, plain and Ctrl-click on a step link | `TestLineComponents`, activation and default action | Selected walks check browser handling and focus | Review, `lines.toml`, disable link dispatch or intercept Ctrl-click. Both failed on each fault. |
-| `keys.ts`, dive and Back | `TestLineComponents`, nested paths | All inputs dive, fit and return. Selected walks check focus and scroll. | Review, `nested/root.toml`, ignore Back. Both failed to restore focus to one. |
+| `keys.ts`, dive and Back | `TestLineComponents`, nested paths | The walks' files dive, fit and return, and `TestLineModels` holds every dive and Back. Selected walks check focus and scroll. | Review, `nested/root.toml`, ignore Back. Both failed to restore focus to one. |
 | `any.ts`, viewport, order and Tab. `keys.ts`, motion | Chromium retained | Both sizes, including nested and return paths | Chromium failed on a 4000 px page and on a running animation. In review it rejected an inert child and hidden stops. |
 | `rows.ts`, B3 glance | `TestRowComponents`, B3 | Strip controls and fit | `lines.toml`, change polite to off. Both failed. |
 | `rows.ts`, L6 fork, L7 join and L10 fan | `TestRowComponents`, same ids | Track geometry and fit | `lines.toml`, remove fork dots, join dots or thin tracks. Both failed for each id. |
@@ -201,17 +201,17 @@ The new layer matrix separately caught hiding state marks only when State and Fa
 
 #### Simple
 
-The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.ts`. A row whose Chromium test is gone retains no assertion.
+The browser cases are in `web/simple/page_test.go`. The replacements are in `simple/page.component.ts`, which boots each of its four pages once, and in `simple/model.test.ts`, which holds the page's decisions with no page. A row whose Chromium test is gone retains no assertion. [simple-decisions.md](../../../../docs/contributing/web-baseline/simple-decisions.md#which-tests-catch-which-faults) says which of these, and of the base's suite, reject which fault.
 
 | Original test and assertion (file and case) | Replacement test | Retained Chromium assertion | Parity evidence (fixture and negative control) |
 | --- | --- | --- | --- |
-| `TestAnUpdateSwapsThePartsIn`, now and title | Running page, view stream and partial update; `viewURL` in `simple/model.test.ts`; `TestTheViewStreamDrawsThePinnedStop` in `front/web` | None, removed | Review, running demo, write wrong instead of the update title. Both failed. |
+| `TestAnUpdateSwapsThePartsIn`, now and title | Identical update, then a partial update of now alone and the title, on the same page; `viewURL` and `replacement` in `simple/model.test.ts`; `TestTheViewStreamDrawsThePinnedStop` in `front/web` | None, removed | Review, running demo, write wrong instead of the update title. Both failed. |
 | `TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing`, identical first update | Identical update, mutations and node identity | Served update | `wave_tickets` at q1, bypass the first fragment comparison. Both failed on unwanted replacements. |
 | Same case, changed update replaces only now | Identical update, second message | Served update | Review, `wave_tickets` at q1, discard the changed now part. Both failed on zero replacements. |
-| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock | None, removed | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
+| `TestTheHeaderChipsCopyTheirPaths`, path, announcement and expiry | Copy and defer, fake clock; the path, the flash and its end in `common/live-chips.test.ts`, with the time given | None, removed | `single_ticket` at line 400, copy wrong or leave copied after expiry. Both failed on each fault. |
 | `TestTheHeaderKeepsItsChipsAsItIsDrawnAnew`, hover through redraw | Copy and defer, tip and identity | Served focus and blur | Review, `single_ticket` at line 400, omit chip resynchronisation. Both lost the tip. |
 | Same case, defer redraw until feedback ends | Copy and defer, Second and Third titles | Served copy feedback | `single_ticket` at line 400, bypass the flashing guard. Both failed on premature replacement. |
-| `TestTheEstimateExplainsItselfOnlyInItsTip`, open, hush and forget through redraws | Estimate, aria-expanded and data-hush | None, removed; that the focus shows the tip is `page.css` alone | `single_ticket` at line 400. Not compared against a faulty script; a forced failure showed the case runs to its end. |
+| `TestTheEstimateExplainsItselfOnlyInItsTip`, open, hush and forget through redraws | Estimate, aria-expanded and data-hush, on the chips' page after the chips; every action's outcome in `tipStep` of `simple/model.test.ts` | None, removed; that the focus shows the tip is `page.css` alone | `single_ticket` at line 400. `simple-hush-redraw` of `faults.json`: the base's suite, the merged suite and `model.test.ts` failed. |
 | `TestReleaseOnThePageAsksAndPostsTheSignal`, Release… and its post | Release… on the Steps panel | None, removed | Wait on until.signal, pinned. Not compared against a faulty script; a forced failure showed the case runs to its end. |
 | `TestTheExpertModalsAnswerTheRunOnThePage`, Stop, request, failure, grid, step question, sign-in and Outputs | Expert controls and requests | `web/simple/testdata/modals.ts`, below | `build` failed and asking, pinned. Not compared against a faulty script; a forced failure showed the case runs to its end. |
 
@@ -257,7 +257,7 @@ None of these has a matching component journey with the same fault demonstrated.
 
 Both runners ran the same four generated cases and caught stale record replacement, a wrong clipboard path, replacement of an identical part and loss of a refused draft. Cold runs took 1.298 s with Node and 2.624 s with Jest. Jest removed no clock, response or isolation helper, so the shell supplies only the Node runner and its dependencies.
 
-The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. The walks in Chromium now load the four files of the table of walks in `linemap/VISUALS.md`, eight normal loads and four under reduced motion, and the rows load four pages, eight loads, where every input and page ran before; jsdom runs the rest on every input. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
+The 47-input inventory at `3562b31f` required 188 walk loads. The selection uses 94 normal loads, including 12 full walks, and eight reduced-motion loads. The walks in Chromium now load the four files of the table of walks in `linemap/VISUALS.md`, eight normal loads and four under reduced motion, and the rows load four pages, eight loads, where every input and page ran before. jsdom walks the four files and draws the rows on seven pages. Run `TestWalkSelection` and the two [walks](../linemap/VISUALS.md#representative-keyboard-walks) with `-v` to get the counts for the current tree.
 
 The review used fresh Node processes with `--test-randomize`, seeds 1 through 30. The map and row inputs also used Python `random.Random(i).shuffle` for i from 0 through 29, reversing the width list on odd i. There were no retries or timeouts.
 

@@ -113,7 +113,7 @@ namespace looprail.site.guide {
   }
 
   // rank is the entries that match words, best first, at most 40.
-  export function rank(list: Entry[], words: string[]): Entry[] {
+  export function rank<E extends Pick<Entry, 'lt' | 'lx' | 'rank'>>(list: E[], words: string[]): E[] {
     return list
       .map((e) => ({ e, s: score(e, words) }))
       .filter((r) => r.s > 0)

@@ -625,6 +625,456 @@
     ]
   },
   {
+    "id": "simple-flash-hold",
+    "group": "simple",
+    "says": "A header is drawn anew while a chip flashes \"copied\" (premature replacement)",
+    "file": "ts/simple/model.ts",
+    "find": "if (c.name === 'head' && c.flashing)",
+    "replace": "if (c.name === 'now' && c.flashing)",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a change is drawn anew, held, kept as the server drew it, or ignored",
+        "message": "a header is held while a chip flashes"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: the header was drawn while the chip flashed"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ copy, announce and defer header replacement through feedback ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: Expected \"actual\" to be reference-equal to \"expected\""
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew",
+            "line": "the header was drawn while the chip flashed"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "simple-first-same",
+    "group": "simple",
+    "says": "A first change that draws a part as the server drew it draws it anew (identical snapshot)",
+    "file": "ts/simple/model.ts",
+    "find": "return 'keep';",
+    "replace": "return 'draw';",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a change is drawn anew, held, kept as the server drew it, or ignored",
+        "message": "a first change the server drew the same keeps the part"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: the first change swapped a part"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ identical update preserves every part, a change replaces only now ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$/^TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents/TestAFirstUpdateThatDrawsThePageTheSameSwapsNothing",
+            "line": "the first change swapped"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "simple-hush-redraw",
+    "group": "simple",
+    "says": "The estimate's hush ends as the time part is drawn anew (lost hush)",
+    "file": "ts/simple/model.ts",
+    "find": "return a.tips === 0 ? { open: false, hush: false } : s;",
+    "replace": "return a.tips === 0 ? { open: false, hush: false } : { open: s.open, hush: false };",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the estimate's tip opens, hushes and forgets, through redraws",
+        "message": "the hush holds as the part is drawn anew"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ the estimate opens, hushes and forgets its tip through redraws ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "simple-hush-redrawing",
+    "group": "simple",
+    "says": "The focus a redraw takes ends the estimate's hush",
+    "file": "ts/simple/model.ts",
+    "find": "s.hush && !a.redrawing",
+    "replace": "s.hush",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the estimate's tip opens, hushes and forgets, through redraws",
+        "message": "the hush holds as a redraw takes the focus"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ]
+  },
+  {
+    "id": "simple-release-never",
+    "group": "simple",
+    "says": "A header held while a chip flashed is never drawn (wrong title)",
+    "file": "ts/simple/model.ts",
+    "find": "return !flashing && !titling;",
+    "replace": "return !flashing && !titling && false;",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a held header is drawn once the flash ends and the title is left",
+        "message": "the header is drawn once the flash ended"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: the header was not drawn once the flash ended"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ copy, announce and defer header replacement through feedback ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "'Second' !== 'Third'"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents/TestTheHeaderKeepsItsChipsAsItIsDrawnAnew",
+            "line": "the header was not drawn once the flash ended"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "simple-release-flash",
+    "group": "simple",
+    "says": "A held header is drawn while a chip still flashes",
+    "file": "ts/simple/model.ts",
+    "find": "return !flashing && !titling;",
+    "replace": "return (flashing || !flashing) && !titling;",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a held header is drawn once the flash ends and the title is left",
+        "message": "a header is drawn while a chip flashes"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      },
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$/^TestTheHeaderKeepsItsChipsAsItIsDrawnAnew$"
+      }
+    ]
+  },
+  {
+    "id": "simple-follow-latest",
+    "group": "simple",
+    "says": "Follow live on draws the first change it held, not the latest (rapid updates)",
+    "file": "ts/simple/model.ts",
+    "find": "return { next: { following: false, pending: a.u }, draw: null };",
+    "replace": "return { next: { following: false, pending: s.pending ?? a.u }, draw: null };",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "Follow live off holds the latest change, and draws it once on again",
+        "message": "Follow live on draws the latest change held"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ]
+  },
+  {
+    "id": "simple-pin-place",
+    "group": "simple",
+    "says": "A Steps panel drawn for another pin keeps the last one's scroll",
+    "file": "ts/simple/model.ts",
+    "find": "return name !== 'detail' || drawnFor === pin;",
+    "replace": "return name !== 'detail' || drawnFor === pin || true;",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top",
+        "message": "a panel of another pin starts at its top"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestPressingAStopInThePage$",
+        "fails": [
+          {
+            "test": "TestPressingAStopInThePage",
+            "line": "the panel of another stop opens scrolled to"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "simple-pin-focus",
+    "group": "simple",
+    "says": "Close sends the focus to a panel, not back to the stop",
+    "file": "ts/simple/model.ts",
+    "find": "return unpin ? { loop: before } : { panel: true };",
+    "replace": "return unpin && before === '' ? { loop: before } : { panel: true };",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top",
+        "message": "Close gives the focus back to the stop pinned before"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestPressingAStopInThePage$",
+        "fails": [
+          {
+            "test": "TestPressingAStopInThePage",
+            "line": "the focus did not go back to the stop"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "simple-title-error",
+    "group": "simple",
+    "says": "The title's field hides why the run refused the title",
+    "file": "ts/simple/model.ts",
+    "find": "return r.error ?? 'The run did not take the title.';",
+    "replace": "return 'The run did not take the title.';",
+    "tests": [
+      "simple/model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the title's field closes once the run takes the title, and says why it did not",
+        "message": "the field says why the run refused the title"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ]
+  },
+  {
+    "id": "chips-copy-rel",
+    "group": "simple",
+    "says": "A path chip copies the relative path its tip shows (copied wrong path)",
+    "file": "ts/common/live-chips.ts",
+    "find": "return c.path || '';",
+    "replace": "return c.rel || '';",
+    "tests": [
+      "common/live-chips.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a chip copies its absolute path, and its tip shows the relative one",
+        "message": "a press copies the absolute path"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveHeader$",
+        "fails": [
+          {
+            "test": "TestLiveHeader",
+            "line": "the run chip copied "
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "chips-flash-never",
+    "group": "simple",
+    "says": "A chip's \"copied\" never ends (feedback expiry)",
+    "file": "ts/common/live-chips.ts",
+    "find": "if (!f || now >= f.until)",
+    "replace": "if (!f || now < 0)",
+    "tests": [
+      "common/live-chips.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a press flashes copied, or not copied, with what a screen reader hears, until FLASH later, then the chip reads its name again",
+        "message": "the flash does not end at FLASH"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveHeader$",
+        "fails": [
+          {
+            "test": "TestLiveHeader",
+            "line": "timed out waiting for the run chip to read run again"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "id": "title-refusal-closes",
     "group": "title",
     "says": "A refusal closes the field (refused edit)",

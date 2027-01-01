@@ -1,6 +1,10 @@
 // The pages' telemetry, site/ts/telemetry.ts: what each page posts to the
 // collector, served as looprails.io, and that it posts nothing when it may
-// not. The Telemetry page's list, telemetry.SiteEvents, comes from Go.
+// not. The Telemetry page's list, telemetry.SiteEvents, comes from Go. Each
+// page's visit also holds that it runs cleanly and requests nothing off the
+// site but GitHub's latest release. What each page draws at build time, its
+// nav, brand, GitHub link, label and highlighted code, site_test.go and
+// header_test.go hold from the built markup.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { $, $$, click, fixtures, json, open, type Page, type Win } from './site.ts';
@@ -166,6 +170,14 @@ for (const v of visits) {
       assert.equal(w.localStorage.length, 0, 'the page stored something in localStorage');
       const kept = Object.keys(w.sessionStorage).filter((k) => k !== 'looprail-release');
       assert.deepEqual(kept, [], 'the page stored something in sessionStorage');
+      // The page requests nothing off the site but GitHub's latest
+      // release, and runs with nothing thrown, rejected or logged.
+      const other = p.fetches.filter((f) => new URL(f.url).origin !== 'https://looprails.io' && f.url !== fixtures.latest);
+      assert.deepEqual(
+        other.map((f) => f.url),
+        [],
+        'the page requested another site',
+      );
       assert.deepEqual(p.problems, []);
     } finally {
       p.close();

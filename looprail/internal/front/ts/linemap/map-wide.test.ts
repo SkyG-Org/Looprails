@@ -1,8 +1,8 @@
 // Tests of map-wide.ts: the width of each stage, the gap between lanes,
 // the stops in their boxes, the tracks with their dots, fans and gate bars
 // (L1-L13), and the ledger under the line (S1-S7, F1-F4). The page's theme
-// and its definition block are stood in for by stubs: every kind has a
-// fill, and the block holds the one child file a nested chip counts.
+// is stood in for by a stub: every kind has a fill. The stops are given
+// the document, which holds the one child file a nested chip counts.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { globalsOf, load } from '../load.ts';
@@ -35,9 +35,10 @@ const all = (html: string, re: RegExp): string[] => [...html.matchAll(re)].map((
 const child = file([step('one'), step('two')], { path: 'b.toml', name: 'B' });
 const def: Definition = { version: '1', root: 'a.toml', files: { 'b.toml': child }, hidden: '‹hidden›' };
 Object.assign(globalsOf(lr), {
-  document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: JSON.stringify(def) } : null) },
+  document: { documentElement: {} },
   getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
 });
+const here = { d: def, place: lr.linemap.address.start(def) };
 
 // a forks to b and c, which the gate d joins; e fans out, capped at 4 by
 // its limit.
@@ -77,7 +78,7 @@ test('the lanes are 88 px apart, 168 where a nested chip shares its stage', () =
 
 test('L1, L10, L13: one box per stop in line order, at its stage and lane', () => {
   const C = wide.columns(f);
-  const h = wide.stops(f, ['up'], C, 88, 'up/d', off);
+  const h = wide.stops(here, f, ['up'], C, 88, 'up/d', off);
   assert.deepEqual(all(h, /data-step="([^"]*)"/g), ['inputs', 'a', 'b', 'c', 'd', 'e', 'outputs']);
   assert.deepEqual(all(h, /<div class="sw([^"]*)" style="([^"]*)">/g), [
     ' left:50px;top:-21px',
@@ -91,7 +92,7 @@ test('L1, L10, L13: one box per stop in line order, at its stage and lane', () =
   assert.ok(h.includes('data-key="up/d" data-step="d" aria-pressed="true"'), 'the stop picked is pressed');
   assert.ok(h.includes('<span class="si" style="height:57px">'), 'a fan of 4 is a capsule');
   const nest = file([step('n', { kind: 'looprail', runs: { file: 'b.toml', path: 'flows/b.toml' } })]);
-  const nh = wide.stops(nest, [], wide.columns(nest), 88, null, off);
+  const nh = wide.stops(here, nest, [], wide.columns(nest), 88, null, off);
   assert.match(nh, /<div class="sw nestw" style="left:194px;top:-21px"><button class="st stop k-looprail nst"[^]*<\/button><button class="nest" type="button" data-nest="n"/);
   assert.ok(nh.includes('<span>2 steps</span>'));
 });

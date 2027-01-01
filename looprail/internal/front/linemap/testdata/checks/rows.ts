@@ -3,12 +3,13 @@
 // page's definition document, and answers '' when its row is drawn so,
 // else what is wrong. The body gets the answers as JSON, in data-rows, and
 // data-dived when the page dived into a looprail step. TestRowComponents
-// runs every check in jsdom, on the page of every fixture and folder of
-// testdata/, all but what only a browser measures: layout boxes, computed
-// style, SVG geometry, scrolling and the Theme dialog, which browser
-// guards, and which the helpers big, fits, tallLinks, shown and
-// tokensRight leave to it. TestEachRowIsDrawn runs in Chromium, on a few
-// pages, only the rows of measured, and of them only what a browser
+// runs every check in jsdom, on the pages of componentRowPages, which hold
+// every feature of testdata/, all but what only a browser measures: layout
+// boxes, computed style, SVG geometry, scrolling and the Theme dialog,
+// which browser guards, and which the helpers big, fits, tallLinks, shown
+// and tokensRight leave to it. TestLineModels holds what each row writes
+// on every input, with no page. TestEachRowIsDrawn runs in Chromium, on a
+// few pages, only the rows of measured, and of them only what a browser
 // measures: there is, same and once, the text and markup jsdom held,
 // answer ''.
 addEventListener('load', () => {
@@ -498,14 +499,14 @@ addEventListener('load', () => {
     try {
       for (const s of steps) {
         Object.assign(place, { sel: s.name, card: true, view });
-        looprail.linemap.card.draw(insp(), scrim());
+        looprail.linemap.card.draw(insp(), scrim(), looprail.linemap.app.here(), theRoot());
         const bad = check(s.name, view, s);
         if (bad) return s.name + ': ' + bad;
       }
       return '';
     } finally {
       Object.assign(place, saved);
-      looprail.linemap.card.draw(insp(), scrim());
+      looprail.linemap.card.draw(insp(), scrim(), looprail.linemap.app.here(), theRoot());
     }
   };
 
@@ -1101,7 +1102,7 @@ addEventListener('load', () => {
       looprail.linemap.app.setPage('map');
       for (const id of order()) {
         const card = document.createElement('div');
-        looprail.markup.put(card, looprail.linemap.spotlight.card(root, [], id, !wide()));
+        looprail.markup.put(card, looprail.linemap.spotlight.card(looprail.linemap.app.here(), root, [], id, !wide()));
         const wrong = perStop.P4(id, stopOf(id), $('.spot', card));
         if (wrong) return id + ', drawn on its own: ' + wrong;
       }
