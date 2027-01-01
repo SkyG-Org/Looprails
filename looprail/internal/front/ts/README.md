@@ -190,12 +190,12 @@ The two walks in `linemap/map_test.go` and the component suite share the control
 | `keys.ts`, plain and Ctrl-click on a step link | `TestLineComponents`, activation and default action | Selected walks check browser handling and focus | Review, `lines.toml`, disable link dispatch or intercept Ctrl-click. Both failed on each fault. |
 | `keys.ts`, dive and Back | `TestLineComponents`, nested paths | The walks' files dive, fit and return, and `TestLineModels` holds every dive and Back. Selected walks check focus and scroll. | Review, `nested/root.toml`, ignore Back. Both failed to restore focus to one. |
 | `any.ts`, viewport, order and Tab. `keys.ts`, motion | Chromium retained | Both sizes, including nested and return paths | Chromium failed on a 4000 px page and on a running animation. In review it rejected an inert child and hidden stops. |
-| `rows.ts`, B3 glance | `TestRowComponents`, B3, and `TestLineModels` on every input | Strip controls and fit | `lines.toml`, change polite to off. Both failed. |
-| `rows.ts`, L6 fork, L7 join and L10 fan | `TestRowComponents`, same ids, and `TestLineModels` on every input | Track geometry and fit | `lines.toml`, remove fork dots, join dots or thin tracks. Both failed for each id. |
-| `rows.ts`, G2 kinds, G3 tracks, G4 marks and G5 state | `TestRowComponents`, same ids, and `TestLineModels` on every input | Folded legend | `nested/root.toml`, remove the kind icon and corrupt the slot, fork and output labels. Both failed for all four ids. |
-| `rows.ts`, T3 child heading | `TestRowComponents`, T3, and `TestLineModels` on every input | Dive, visible heading and fit | `nested/root.toml`, replace runs with stops. Both failed. |
-| `rows.ts`, SP4 description and U2 temp folders | `TestRowComponents`, SP4 and U2, and `TestLineModels` on every input | State and Setup navigation and scrolling | `layers.toml`, wrong description and variable annotation. Both failed for each id. |
-| `rows.ts`, V1 step source | `TestRowComponents`, V1 spans and masks, and `TestLineModels` on every input | Each Source button must open visible content | `lines.toml`, advance line numbers by one. Both failed. In review Chromium also failed when Source ignored the click. |
+| `rows.ts`, B3 glance | `TestRowComponents`, B3 | Strip controls and fit | `lines.toml`, change polite to off. Both failed. |
+| `rows.ts`, L6 fork, L7 join and L10 fan | `TestRowComponents`, same ids | Track geometry and fit | `lines.toml`, remove fork dots, join dots or thin tracks. Both failed for each id. |
+| `rows.ts`, G2 kinds, G3 tracks, G4 marks and G5 state | `TestRowComponents`, same ids | Folded legend | `nested/root.toml`, remove the kind icon and corrupt the slot, fork and output labels. Both failed for all four ids. |
+| `rows.ts`, T3 child heading | `TestRowComponents`, T3 | Dive, visible heading and fit | `nested/root.toml`, replace runs with stops. Both failed. |
+| `rows.ts`, SP4 description and U2 temp folders | `TestRowComponents`, SP4 and U2 | State and Setup navigation and scrolling | `layers.toml`, wrong description and variable annotation. Both failed for each id. |
+| `rows.ts`, V1 step source | `TestRowComponents`, V1 spans and masks | Each Source button must open visible content | `lines.toml`, advance line numbers by one. Both failed. In review Chromium also failed when Source ignored the click. |
 
 The new layer matrix separately caught hiding state marks only when State and Facts were on together, on `layers.toml` at both widths.
 
