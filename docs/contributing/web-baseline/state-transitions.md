@@ -41,7 +41,7 @@ A test's outcome is one of these. Each cell of the tables below is one.
 
 A blank cell is a test the fault does not name.
 
-A failure counts as an assertion when the test threw `node:assert`'s `AssertionError`, or a plain `Error` whose message is the assertion the fault names. The check scripts' helpers, such as `want` in `keys.ts`, assert by throwing a plain `Error`. Any other error, a plain `Error` the fault does not name, or none, as a timeout, is no catch. `faults_test.go`'s `asserted` and `web_faults.py`'s `asserted` hold the same rule.
+A failure counts as an assertion when the test threw `node:assert`'s `AssertionError`, or a plain `Error` whose message is the assertion the fault names. The check scripts' helpers, such as `want` in `keys.ts`, assert by throwing a plain `Error`. Any other error, a plain `Error` the fault does not name, or none, as a timeout, is no catch. `render/browsertest/faults.go`'s `asserted`, inside `Caught`, and `web_faults.py`'s `asserted` hold the same rule. The site's fault test, `TestTheSiteTestsRejectTheirFaults`, reads its outcomes by it too.
 
 - `looprail-dev check web` holds the Node tests to all 18 faults. `TestTheNodeTestsRejectTheirFaults`, in `render`, puts each fault in the script its test runs, through `LOOPRAIL_FAULT` and `ts/load.ts`. The test must fail on the assertion the fault names, with no other error, within two minutes.
   - `TestCaughtNeedsTheAssertionTheFaultNames` holds that reading to a pass, another test's assertion, an error the fault does not name, a type or syntax error, a fault that no longer applies and a timeout.

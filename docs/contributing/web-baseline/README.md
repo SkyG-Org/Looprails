@@ -40,7 +40,8 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 - `TestProbeCost`, in the same package, measures the probe's calls one kind at a time. `TestEachRowIsDrawnInOneTab`, in `internal/front/linemap`, loads every page of `TestEachRowIsDrawn` in one tab, history kept. Each runs only when its variable is set, so no check runs it.
 - `TestBrowserFloor`, in the same package, measures the pinned Chromium alone, on real line map pages. It runs only when `LOOPRAIL_BROWSER_FLOOR` names its output file, so no check runs it.
 - `nix/dev/web_ledger.py` writes `ledger.tsv` from the samples, the probe's samples, the one-tab run and the test sources.
-- `nix/dev/web_faults.py` runs each fault of `render/testdata/faults.json` alone against the tests it names, and sums the history check's CPU from a sample's trace, for [state-transitions.md](state-transitions.md). It also splits the check's two-CPU CPU by step, `budget`, and by every process's kind, `split`. Its doc comment lists its commands, and `web_faults_test.py`, which `tooling` runs, holds its outcomes, its putting back of each fault, its budget and its split.
+- `nix/dev/web_faults.py` runs each fault of `render/testdata/faults.json` and `sitegen/sitetest/testdata/faults.json` alone against the tests it names. A site fault changes its file under the repository's root; a fault of a template or a Go source runs its Go tests alone. `LOOPRAIL_FAULT_KINDS`, of `node`, `new` and `old`, narrows the kinds of test a run runs.
+  - It also sums the history check's CPU from a sample's trace, for [state-transitions.md](state-transitions.md). It also splits the check's two-CPU CPU by step, `budget`, and by every process's kind, `split`. Its doc comment lists its commands, and `web_faults_test.py`, which `tooling` runs, holds its outcomes, its putting back of each fault, its budget and its split.
 
 ## Profiles
 

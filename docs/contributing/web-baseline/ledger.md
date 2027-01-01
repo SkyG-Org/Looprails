@@ -17,7 +17,7 @@ The samples ran 366 Go tests, `TestEachRowIsDrawnInOneTab` among them, which ski
 | `go test` | 366 | A top-level Go test the web check ran | The go test events of the pinned warm samples |
 | `component suite` | 26 | A `*.component.ts` file, its static case names in `checks` | `ts/**/*.component.ts` and `internal/cli/testdata/` |
 | `page module unit` | 56 | A `*.test.ts` of `ts/`, which `TestPageModulesInNode` runs | `ts/**/*.test.ts` |
-| `check script` | 85 | A strict TypeScript check a page test loads | The `testdata` folders of `render`, `linemap`, `web/simple`, `cli` and `sitetest` |
+| `check script` | 86 | A strict TypeScript check a page test loads | The `testdata` folders of `render`, `linemap`, `web/simple`, `cli` and `sitetest` |
 | `visual row` | 106 | A row id of the [line map's visuals](../../../looprail/internal/front/linemap/VISUALS.md) | Its tables, and the set `measured` of `rows.ts` |
 | `replay group` | 6 | A name `LOOPRAIL_BROWSER_REPLAY` takes | The [README of the pages' TypeScript](../../../looprail/internal/front/ts/README.md#replaying-a-reduction) |
 
@@ -78,7 +78,7 @@ The script reads each row of the README's tables under [Which test covers a chan
 
 ### The fault per group that is missing
 
-#1985 asked for an observable fault per group. The ledger meets that for the 38 demonstrated rows and partly for `TestLiveComponents`. For the other 599 it is not met: the ledger proposes no fault for them, and says `missing` in `control`.
+#1985 asked for an observable fault per group. The ledger meets that for the 38 demonstrated rows and partly for `TestLiveComponents`. For the other 600 it is not met: the ledger proposes no fault for them, and says `missing` in `control`.
 
 - A fault is a change to the code a group covers, and it is observable once the group was run against it and failed. Writing one needs a person to read that code. The script writes the ledger from the sources and the samples, so it can do neither.
 - The wave that moves or removes a group writes its fault first, runs it and records it in the README's tables. The group's row then reads demonstrated.
@@ -97,7 +97,7 @@ The script reads each group's first failure message from its source, and `fault_
 | Replay group | The first message of the script it replays | The replayed page's data-failure |
 
 - A format verb or a part computed at run time reads `…`. The first message is one the group can give, not the only one.
-- 624 rows quote a message of their own, and 617 of the 645 symptoms differ. Rows of one helper share it, such as the five `TestRender` tests of `internal/cli` whose first message is `exit …, stderr …`.
+- 625 rows quote a message of their own, and 618 of the 646 symptoms differ. Rows of one helper share it, such as the five `TestRender` tests of `internal/cli` whose first message is `exit …, stderr …`.
 - 11 visual rows name their id but not a message, which their check builds as it runs, such as B2 and F1 to F4. The 8 helpers say they assert nothing, and 2 rows keep the owner's generic text, marked `generic:`.
 
 ## Overlaps
