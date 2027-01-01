@@ -3,10 +3,13 @@
 // pages carry them: each choice shows at once on <html> and is saved in the
 // browser under the run pages' keys, Reset forgets them, Escape and a click
 // on the backdrop close the dialog and give the focus back, and a page
-// opened with a saved look has it on <html>.
+// opened with a saved look has it on <html>. The head script runs before
+// the body is read, so it runs here in each page's head alone (head), and
+// Home is opened whole once with a saved look: look_test.go holds that
+// every page's head carries render's script before its style.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { $, $$, click, open } from './site.ts';
+import { $, $$, click, fixtures, head, open } from './site.ts';
 
 const keys = ['looprail-theme', 'looprail-theme-style', 'looprail-color-vision'];
 
@@ -89,23 +92,37 @@ for (const dark of [false, true]) {
 
 test('a saved look is on <html> on every page', async () => {
   const local = { 'looprail-theme': 'dark', 'looprail-theme-style': 'moss', 'looprail-color-vision': 'deuteranopia' };
-  for (const name of ['index.html', 'docs/index.html', 'cheatsheet/index.html', 'guide/index.html']) {
-    const p = await open(name, { local });
+  const look = { theme: 'dark', palette: 'moss', vision: 'deuteranopia' };
+  assert.deepEqual(
+    fixtures.pages.map((f) => f.file),
+    ['index.html', 'docs/index.html', 'cheatsheet/index.html', 'guide/index.html'],
+  );
+  for (const { file } of fixtures.pages) {
+    const p = await head(file, { local });
     try {
-      assert.deepEqual({ ...p.document.documentElement.dataset }, { theme: 'dark', palette: 'moss', vision: 'deuteranopia' }, name);
+      assert.deepEqual({ ...p.document.documentElement.dataset }, look, file);
       assert.deepEqual(p.problems, []);
     } finally {
       p.close();
     }
   }
+  const p = await open('index.html', { local });
+  try {
+    assert.deepEqual({ ...p.document.documentElement.dataset }, look, 'Home opened whole');
+    assert.deepEqual(p.problems, []);
+  } finally {
+    p.close();
+  }
 });
 
 test('the head script ignores a look it does not know, and a page with no storage', async () => {
-  const p = await open('index.html', { local: { 'looprail-theme': 'purple', 'looprail-theme-style': 'Bad Style!', 'looprail-color-vision': 'x' } });
-  try {
-    assert.deepEqual({ ...p.document.documentElement.dataset }, {});
-  } finally {
-    p.close();
+  for (const { file } of fixtures.pages) {
+    const p = await head(file, { local: { 'looprail-theme': 'purple', 'looprail-theme-style': 'Bad Style!', 'looprail-color-vision': 'x' } });
+    try {
+      assert.deepEqual({ ...p.document.documentElement.dataset }, {}, file);
+    } finally {
+      p.close();
+    }
   }
   const disk = await open('index.html', { url: 'file:///home/someone/site/index.html' });
   try {

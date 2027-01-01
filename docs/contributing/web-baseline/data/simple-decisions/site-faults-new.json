@@ -1,0 +1,424 @@
+{
+ "tree": {
+  "revision": "db0f6a5b38f403c1b7c12b0a225708194b54c233",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/sitegen/sitetest/site_test.go",
+   "looprail/sitegen/sitetest/testdata/node/pages.test.ts",
+   "looprail/sitegen/sitetest/testdata/node/scripts.ts",
+   "looprail/sitegen/sitetest/testdata/node/search.test.ts",
+   "looprail/sitegen/sitetest/testdata/node/site.ts",
+   "looprail/sitegen/sitetest/testdata/node/telemetry.test.ts",
+   "nix/dev/web_faults.py",
+   "nix/dev/web_faults_test.py",
+   "docs/contributing/web-baseline/data/simple-decisions/site-faults-new.json",
+   "docs/contributing/web-baseline/data/simple-decisions/site-faults-old.json",
+   "looprail/internal/front/render/browsertest/faults.go",
+   "looprail/sitegen/sitetest/faults_test.go",
+   "looprail/sitegen/sitetest/testdata/faults.json"
+  ],
+  "trees": {
+   "looprail": "68b61d2ab8714f590a34679b35f0dbdb07758bac",
+   "nix/dev": "d61560b48a4eb6e30de34000c8b7c50ae93ddc04"
+  },
+  "time": "2027-01-01T04:07:29-0500",
+  "loadavg": "4.70 5.54 7.40 4/2618 3985572",
+  "node": "v24.22.3",
+  "end": "2027-01-01T04:07:49-0500"
+ },
+ "order": [
+  "theme-vision",
+  "theme-style",
+  "release-host",
+  "release-tag",
+  "search-cap",
+  "search-dash",
+  "search-snippet",
+  "content-where",
+  "nav-current",
+  "cli-failure"
+ ],
+ "control": {
+  "go test -json -count=1 -timeout=570s -run ^TestThePagesInNode$/^theme$ ./sitegen/sitetest/": {
+   "kind": "new",
+   "test": "^TestThePagesInNode$/^theme$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.5,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestThePagesInNode$/^release$ ./sitegen/sitetest/": {
+   "kind": "new",
+   "test": "^TestThePagesInNode$/^release$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.8,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestThePagesInNode$/^search$ ./sitegen/sitetest/": {
+   "kind": "new",
+   "test": "^TestThePagesInNode$/^search$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestEveryPageHasTheLayout$ ./sitegen/sitetest/": {
+   "kind": "new",
+   "test": "^TestEveryPageHasTheLayout$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.9,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "theme-vision",
+   "group": "theme",
+   "says": "A saved deuteranopia is dropped from <html>",
+   "file": "looprail/internal/front/ts/expert/theme/theme-head.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^theme$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/theme: ✖ a saved look is on <html> on every page (; TestThePagesInNode/theme: AssertionError [ERR_ASSERTION]: index.html",
+     "exit": 1,
+     "s": 1.4,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/theme: ✖ a saved look is on <html> on every page (9.386601ms)",
+       "TestThePagesInNode/theme: AssertionError [ERR_ASSERTION]: index.html"
+      ],
+      "failures": [
+       "TestThePagesInNode/theme: AssertionError [ERR_ASSERTION]: index.html",
+       "TestThePagesInNode/theme: ✔ the Theme dialog shows and saves each choice, on a light device (127.560623ms)",
+       "TestThePagesInNode/theme: ✔ the Theme dialog shows and saves each choice, on a dark device (56.702164ms)",
+       "TestThePagesInNode/theme: ✖ a saved look is on <html> on every page (9.386601ms)",
+       "TestThePagesInNode/theme: ✔ the head script ignores a look it does not know, and a page with no storage (69.500904ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/theme/theme-head.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "theme-style",
+   "group": "theme",
+   "says": "A look style that is not a name is kept",
+   "file": "looprail/internal/front/ts/expert/theme/theme-head.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^theme$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/theme: ✖ the head script ignores a look it does not know, and a page with no storage (; TestThePagesInNode/theme: AssertionError [ERR_ASSERTION]: index.html",
+     "exit": 1,
+     "s": 1.4,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/theme: ✖ the head script ignores a look it does not know, and a page with no storage (6.741173ms)",
+       "TestThePagesInNode/theme: AssertionError [ERR_ASSERTION]: index.html"
+      ],
+      "failures": [
+       "TestThePagesInNode/theme: AssertionError [ERR_ASSERTION]: index.html",
+       "TestThePagesInNode/theme: ✔ the Theme dialog shows and saves each choice, on a light device (135.714425ms)",
+       "TestThePagesInNode/theme: ✔ the Theme dialog shows and saves each choice, on a dark device (62.638453ms)",
+       "TestThePagesInNode/theme: ✔ a saved look is on <html> on every page (65.798159ms)",
+       "TestThePagesInNode/theme: ✖ the head script ignores a look it does not know, and a page with no storage (6.741173ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/theme/theme-head.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "release-host",
+   "group": "release",
+   "says": "The release label takes a page off github.com (stale or wrong version)",
+   "file": "site/ts/release.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^release$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: a page off github.com gives a release",
+     "exit": 1,
+     "s": 1.8,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: a page off github.com gives a release"
+      ],
+      "failures": [
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: a page off github.com gives a release",
+       "TestThePagesInNode/release: ✔ the label shows the built version, then what it has when GitHub answers; a second page asks nothing (271.404905ms)",
+       "TestThePagesInNode/release: ✔ the label shows the built version, then what it has when GitHub fails; a second page asks nothing (187.772181ms)",
+       "TestThePagesInNode/release: ✔ the label shows the built version, then what it has when GitHub refuses; a second page asks nothing (163.746186ms)",
+       "TestThePagesInNode/release: ✔ a spoilt kept release is asked for again (49.806871ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/sitegen/build/assets/gen/ts.built",
+    "looprail/sitegen/build/assets/gen/scripts.pack",
+    "looprail/sitegen/build/assets/gen/site/ts/release.js",
+    "looprail/sitegen/build/ts_gen.go"
+   ]
+  },
+  {
+   "id": "release-tag",
+   "group": "release",
+   "says": "The release label keeps looprail- in the version",
+   "file": "site/ts/release.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^release$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: the release is not the tag without looprail- and its page; TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: after the answer",
+     "exit": 1,
+     "s": 1.7,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: the release is not the tag without looprail- and its page",
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: after the answer"
+      ],
+      "failures": [
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: after the answer",
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+       "TestThePagesInNode/release: AssertionError [ERR_ASSERTION]: the release is not the tag without looprail- and its page",
+       "TestThePagesInNode/release: ✖ the label shows the built version, then what it has when GitHub answers; a second page asks nothing (138.921129ms)",
+       "TestThePagesInNode/release: ✔ the label shows the built version, then what it has when GitHub fails; a second page asks nothing (214.939796ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/sitegen/build/assets/gen/ts.built",
+    "looprail/sitegen/build/assets/gen/scripts.pack",
+    "looprail/sitegen/build/assets/gen/site/ts/release.js",
+    "looprail/sitegen/build/ts_gen.go"
+   ]
+  },
+  {
+   "id": "search-cap",
+   "group": "search",
+   "says": "The search lists 50 results, not 40",
+   "file": "site/ts/guide/guide.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^search$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: the results are not cut at 40",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: the results are not cut at 40"
+      ],
+      "failures": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: the results are not cut at 40",
+       "TestThePagesInNode/search: ✔ a query asks for its words, in lower case, and a blank one for none (0.809623ms)",
+       "TestThePagesInNode/search: ✔ an entry scores most for its whole title, then a word it starts, then a part of its title, then its text, and nothing when a word is missing (0.17003ms)",
+       "TestThePagesInNode/search: ✖ the results are the entries that match, a card before its section, best first, at most 40 (1.096433ms)",
+       "TestThePagesInNode/search: ✔ the line under a result starts a little before its first word, and says where it is when its text holds none (0.141125ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/sitegen/build/assets/gen/ts.built",
+    "looprail/sitegen/build/assets/gen/scripts.pack",
+    "looprail/sitegen/build/assets/gen/site/ts/guide/guide.js",
+    "looprail/sitegen/build/ts_gen.go"
+   ]
+  },
+  {
+   "id": "search-dash",
+   "group": "search",
+   "says": "A word the title starts after a dash scores as a part of the title",
+   "file": "site/ts/guide/guide.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^search$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: a word the title starts after a dash scores otherwise",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: a word the title starts after a dash scores otherwise"
+      ],
+      "failures": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: a word the title starts after a dash scores otherwise",
+       "TestThePagesInNode/search: ✔ a query asks for its words, in lower case, and a blank one for none (1.077357ms)",
+       "TestThePagesInNode/search: ✖ an entry scores most for its whole title, then a word it starts, then a part of its title, then its text, and nothing when a word is missing (0.704706ms)",
+       "TestThePagesInNode/search: ✔ the results are the entries that match, a card before its section, best first, at most 40 (0.295416ms)",
+       "TestThePagesInNode/search: ✔ the line under a result starts a little before its first word, and says where it is when its text holds none (0.190438ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/sitegen/build/assets/gen/ts.built",
+    "looprail/sitegen/build/assets/gen/scripts.pack",
+    "looprail/sitegen/build/assets/gen/site/ts/guide/guide.js",
+    "looprail/sitegen/build/ts_gen.go"
+   ]
+  },
+  {
+   "id": "search-snippet",
+   "group": "search",
+   "says": "The line under a result starts at its word, not before it",
+   "file": "site/ts/guide/guide.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^search$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: the line leaves out the word",
+     "exit": 1,
+     "s": 1.1,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: the line leaves out the word"
+      ],
+      "failures": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: the line leaves out the word",
+       "TestThePagesInNode/search: ✔ a query asks for its words, in lower case, and a blank one for none (0.797671ms)",
+       "TestThePagesInNode/search: ✔ an entry scores most for its whole title, then a word it starts, then a part of its title, then its text, and nothing when a word is missing (0.171683ms)",
+       "TestThePagesInNode/search: ✔ the results are the entries that match, a card before its section, best first, at most 40 (0.219964ms)",
+       "TestThePagesInNode/search: ✖ the line under a result starts a little before its first word, and says where it is when its text holds none (0.405102ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/sitegen/build/assets/gen/ts.built",
+    "looprail/sitegen/build/assets/gen/scripts.pack",
+    "looprail/sitegen/build/assets/gen/site/ts/guide/guide.js",
+    "looprail/sitegen/build/ts_gen.go"
+   ]
+  },
+  {
+   "id": "content-where",
+   "group": "content",
+   "says": "A card, heading or row is found under no section (content relationships)",
+   "file": "site/ts/guide/guide.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestThePagesInNode$/^search$",
+     "outcome": "caught",
+     "why": "it failed on TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: a card is not under its section",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: a card is not under its section, with its body as its text"
+      ],
+      "failures": [
+       "TestThePagesInNode/search: AssertionError [ERR_ASSERTION]: a card is not under its section, with its body as its text",
+       "TestThePagesInNode/search: ✔ a query asks for its words, in lower case, and a blank one for none (0.803101ms)",
+       "TestThePagesInNode/search: ✔ an entry scores most for its whole title, then a word it starts, then a part of its title, then its text, and nothing when a word is missing (0.183526ms)",
+       "TestThePagesInNode/search: ✔ the results are the entries that match, a card before its section, best first, at most 40 (0.177815ms)",
+       "TestThePagesInNode/search: ✔ the line under a result starts a little before its first word, and says where it is when its text holds none (0.13297ms)"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": [
+    "looprail/sitegen/build/assets/gen/ts.built",
+    "looprail/sitegen/build/assets/gen/scripts.pack",
+    "looprail/sitegen/build/assets/gen/site/ts/guide/guide.js",
+    "looprail/sitegen/build/ts_gen.go"
+   ]
+  },
+  {
+   "id": "nav-current",
+   "group": "navigation",
+   "says": "The header's nav marks no page current (broken navigation)",
+   "file": "site/templates/layout.html",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "new",
+     "test": "^TestEveryPageHasTheLayout$",
+     "outcome": "caught",
+     "why": "it failed on TestEveryPageHasTheLayout: the header's link Home: aria-current is false",
+     "exit": 1,
+     "s": 0.9,
+     "evidence": {
+      "matched": [
+       "TestEveryPageHasTheLayout/index.html: site_test.go:96: the header's link Home: aria-current is false"
+      ],
+      "failures": [
+       "TestEveryPageHasTheLayout/cheatsheet/index.html: site_test.go:96: the header's link Cheatsheet: aria-current is false",
+       "TestEveryPageHasTheLayout/docs/index.html: site_test.go:96: the header's link Docs: aria-current is false",
+       "TestEveryPageHasTheLayout/guide/index.html: site_test.go:96: the header's link Spec: aria-current is false",
+       "TestEveryPageHasTheLayout/index.html: site_test.go:96: the header's link Home: aria-current is false"
+      ]
+     },
+     "package": "./sitegen/sitetest/"
+    }
+   ],
+   "restored": []
+  },
+  {
+   "id": "cli-failure",
+   "group": "cli",
+   "says": "The status page's failure question has no failure (wrong CLI failure data)",
+   "file": "looprail/internal/front/model/requests.go",
+   "applied": true,
+   "tests": [],
+   "restored": []
+  }
+ ]
+}

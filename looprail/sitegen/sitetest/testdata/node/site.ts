@@ -72,9 +72,34 @@ export interface Fixtures {
 
 export const fixtures = JSON.parse(fs.readFileSync(process.env.LOOPRAIL_FIXTURES || '', 'utf8')) as Fixtures;
 
-// html is the built page at name, as sitetest.Pages names it.
+// Fault is a change to one script of the site, or to the theme-head script
+// every page runs, that its tests must reject: sitetest's
+// TestTheSiteTestsRejectTheirFaults puts it in LOOPRAIL_FAULT as JSON.
+// file is the source under the repository's root, and find and replace the
+// text of its compiled script and what goes in its place. Unset, nothing
+// is changed.
+export interface Fault {
+  file: string;
+  find: string;
+  replace: string;
+}
+export const fault: Fault | null = process.env.LOOPRAIL_FAULT ? (JSON.parse(process.env.LOOPRAIL_FAULT) as Fault) : null;
+
+// faulted is text with the fault's change in it, where it holds the
+// fault's text once, as a page holds the scripts it carries once each. A
+// text that holds it more than once fails, so a change cannot land in the
+// wrong place.
+export function faulted(text: string, what: string): string {
+  if (!fault) return text;
+  const n = text.split(fault.find).length - 1;
+  if (n > 1) throw new Error('LOOPRAIL_FAULT: ' + JSON.stringify(fault.find) + ' is in ' + what + ' ' + n + ' times, not once');
+  return n === 1 ? text.replace(fault.find, () => fault.replace) : text;
+}
+
+// html is the built page at name, as sitetest.Pages names it, with the
+// fault in it when LOOPRAIL_FAULT names one.
 export function html(name: string): string {
-  return fs.readFileSync(path.join(site || '', name), 'utf8');
+  return faulted(fs.readFileSync(path.join(site || '', name), 'utf8'), name);
 }
 
 // Post is a request the page made, with what it sent.
@@ -126,9 +151,33 @@ function stripStyles(page: string): string {
   return page.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
 }
 
+// headOf is the built page at name cut to what runs before its body: its
+// <html> tag, as the page draws it, and the inline scripts of its <head>,
+// in order, with nothing else.
+export function headOf(name: string): string {
+  const page = html(name);
+  const root = /<html\b[^>]*>/i.exec(page);
+  const end = page.search(/<\/head>/i);
+  if (!root || end < 0) throw new Error(name + ' has no <html> or no </head>');
+  const scripts = [...page.slice(0, end).matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[0]);
+  if (scripts.length === 0) throw new Error(name + ' runs no inline script in its head');
+  return '<!doctype html>' + root[0] + '<head>' + scripts.join('') + '</head><body></body></html>';
+}
+
 // open opens the built page at name and runs it until its scripts have
 // started.
-export async function open(name: string, o: Options = {}): Promise<Page> {
+export function open(name: string, o: Options = {}): Promise<Page> {
+  return openMarkup(name, html(name), o);
+}
+
+// head runs the head of the built page at name alone (headOf), as open runs
+// the page, at the page's address: what the page does before it paints,
+// with none of its body to read.
+export function head(name: string, o: Options = {}): Promise<Page> {
+  return openMarkup(name, headOf(name), o);
+}
+
+async function openMarkup(name: string, markup: string, o: Options): Promise<Page> {
   const problems: string[] = [];
   const fetches: Post[] = [];
   const copied: string[] = [];
@@ -139,7 +188,7 @@ export async function open(name: string, o: Options = {}): Promise<Page> {
   }
   let clock: Clock | undefined;
   const width = o.width ?? 1280;
-  const dom = new JSDOM(stripStyles(html(name)), {
+  const dom = new JSDOM(stripStyles(markup), {
     url: o.url ?? 'https://looprails.io/' + name.replace(/index\.html$/, ''),
     referrer: o.referrer,
     runScripts: 'dangerously',

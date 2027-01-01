@@ -16,7 +16,7 @@
 // follow the cases of head.cases.json.
 namespace looprail.chips {
   // FLASH is how long a chip says it copied, in milliseconds.
-  const FLASH = 1200;
+  export const FLASH = 1200;
 
   // runId is the run's id, from its folder dir: the hash a run folder's
   // name ends with, else the whole name.
@@ -42,13 +42,63 @@ namespace looprail.chips {
     return looprail.kit.short(path);
   }
 
+  // ChipData is what a path chip holds, as its data attributes: its name,
+  // its absolute path, its path relative to the folder the run started in,
+  // and what it names.
+  export interface ChipData {
+    chip?: string;
+    path?: string;
+    rel?: string;
+    what?: string;
+  }
+
+  // copyOf is the path a press on the chip c copies: its absolute path,
+  // not the relative one its tip shows (tipOf).
+  export function copyOf(c: ChipData): string {
+    return c.path || '';
+  }
+
+  // tipOf is what the tip under the chip c shows.
+  export function tipOf(c: ChipData): string {
+    return c.rel || '';
+  }
+
   // said is what a screen reader hears once a chip naming what, with path,
   // copied it, or did not.
   export function said(what: string, path: string, ok: boolean): string {
     return ok ? 'Copied the absolute path of ' + what + '.' : 'Could not copy the path of ' + what + ': ' + path;
   }
 
+  // Flash is what a press on a chip left it saying: whether the copy took,
+  // and until when, in the page's clock.
+  export interface Flash {
+    ok: boolean;
+    until: number;
+  }
+
+  // flashOf is the flash of a press at now that copied, ok, or did not.
+  export function flashOf(ok: boolean, now: number): Flash {
+    return { ok, until: now + FLASH };
+  }
+
+  // Face is what a chip shows: its words, whether it says copied or not
+  // copied, and what a screen reader hears.
+  export interface Face {
+    text: string;
+    copied: boolean;
+    uncopied: boolean;
+    said: string;
+  }
+
+  // faceOf is what the chip c shows at now with its flash f, null for
+  // none: what the flash says until it ends, then its name and silence.
+  export function faceOf(c: ChipData, f: Flash | null, now: number): Face {
+    if (!f || now >= f.until) return { text: c.chip || '', copied: false, uncopied: false, said: '' };
+    return { text: f.ok ? 'copied' : 'not copied', copied: f.ok, uncopied: !f.ok, said: said(c.what || '', c.path || '', f.ok) };
+  }
+
   const timers = new WeakMap<HTMLElement, number>();
+  const flashes = new WeakMap<HTMLElement, Flash>();
 
   // over is the chip the pointer is on, null when it is on none.
   let over: HTMLElement | null = null;
@@ -72,7 +122,7 @@ namespace looprail.chips {
     if (!box || !tip) return;
     const f = focused === undefined ? document.activeElement : focused;
     const c = over && box.contains(over) ? over : f instanceof HTMLElement && box.contains(f) && f.matches('.pathchip') ? f : null;
-    tip.textContent = c ? c.dataset.rel || '' : '';
+    tip.textContent = c ? tipOf(c.dataset) : '';
     tip.hidden = !tip.textContent;
     if (c && !tip.hidden) place(tip, c);
   }
@@ -89,22 +139,32 @@ namespace looprail.chips {
     tip.style.top = Math.round(cb.bottom - hb.top + 6) + 'px';
   }
 
-  function flash(c: HTMLElement, ok: boolean): void {
-    clearTimeout(timers.get(c));
-    if (!c.style.minWidth) c.style.minWidth = c.offsetWidth + 'px';
-    c.textContent = ok ? 'copied' : 'not copied';
-    c.classList.toggle('copied', ok);
-    c.classList.toggle('uncopied', !ok);
+  // paint shows on the chip c what faceOf says of it at now. A chip keeps
+  // its width while it flashes, so the header does not move.
+  function paint(c: HTMLElement, now: number): void {
+    const face = faceOf(c.dataset, flashes.get(c) ?? null, now);
+    const flashing = face.copied || face.uncopied;
+    if (flashing && !c.style.minWidth) c.style.minWidth = c.offsetWidth + 'px';
+    if (!flashing) c.style.minWidth = '';
+    c.textContent = face.text;
+    c.classList.toggle('copied', face.copied);
+    c.classList.toggle('uncopied', face.uncopied);
     const box = boxOf(c);
     const sr = box && box.querySelector('.chipsaid');
-    if (sr) sr.textContent = said(c.dataset.what || '', c.dataset.path || '', ok);
+    if (sr) sr.textContent = face.said;
+  }
+
+  // flash shows on the chip c that it copied, ok, or did not, from now
+  // until the flash ends, when the timer shows the chip at that end.
+  function flash(c: HTMLElement, ok: boolean): void {
+    clearTimeout(timers.get(c));
+    const f = flashOf(ok, Date.now());
+    flashes.set(c, f);
+    paint(c, Date.now());
     timers.set(
       c,
       setTimeout(() => {
-        c.textContent = c.dataset.chip ?? null;
-        c.classList.remove('copied', 'uncopied');
-        c.style.minWidth = '';
-        if (sr) sr.textContent = '';
+        paint(c, f.until);
         if (settled) settled();
       }, FLASH),
     );
@@ -129,7 +189,7 @@ namespace looprail.chips {
   }
 
   function copy(c: HTMLElement): void {
-    const path = c.dataset.path || '';
+    const path = copyOf(c.dataset);
     if (path)
       void looprail.kit.copy(path).then((ok) => {
         flash(c, ok);
