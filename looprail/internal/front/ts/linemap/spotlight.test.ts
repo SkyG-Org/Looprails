@@ -1,8 +1,8 @@
 // Tests of spotlight.ts: the stop a key names, its neighbours and state
 // keys, the strip over the map (B3-B5) and the spotlight card (P1-P8). The
-// page's theme, its definition block and the app's addresses are stood in
-// for by stubs: every kind has a fill, the block holds only hidden, and a
-// step link's address is its key.
+// page's theme is stood in for by a stub: every kind has a fill. The card
+// is given the document, which holds only hidden, and the place its links
+// are written from.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { globalsOf, load } from '../load.ts';
@@ -16,10 +16,10 @@ type Definition = looprail.linemap.data.Definition;
 
 const def: Definition = { version: '1', root: 'a.toml', files: {}, hidden: '‹hidden›' };
 Object.assign(globalsOf(lr), {
-  document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: JSON.stringify(def) } : null) },
+  document: { documentElement: {} },
   getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
 });
-Object.assign(lr.linemap, { app: { addressOf: (k: string) => '#sel=' + k } });
+const here = { d: def, place: lr.linemap.address.start(def) };
 
 let n = 0;
 const step = (name: string, extra?: Partial<StepDef>): StepDef => ({
@@ -117,7 +117,7 @@ test('B5: with a state key marked and no stop picked the strip is "Marked"', () 
 });
 
 test('P1, P3, P8: the card is a group of its stop, with ✕, Full card and TOML', () => {
-  const c = spotlight.card(f, ['up'], 'd', false);
+  const c = spotlight.card(here, f, ['up'], 'd', false);
   assert.ok(c.startsWith('<div class="spot" data-spot="up/d" role="group" aria-label="d, in the spotlight">'));
   assert.ok(c.includes('<button class="lmap-btn sp-x" type="button" data-clear aria-label="End the spotlight" title="End the spotlight (Esc)">✕</button>'));
   assert.ok(
@@ -126,30 +126,30 @@ test('P1, P3, P8: the card is a group of its stop, with ✕, Full card and TOML'
 });
 
 test('P2: only the named card has the head row of shape, name and pill', () => {
-  const named = spotlight.card(f, [], 'a', true);
+  const named = spotlight.card(here, f, [], 'a', true);
   assert.match(named, /<p class="sp-h k-shell"><span class="pk-i"><svg class="mini k-shell" width="22"[^]*<\/span><b class="nm">a<\/b><span class="pill k-shell">/);
-  assert.ok(!spotlight.card(f, [], 'a', false).includes('sp-h'));
+  assert.ok(!spotlight.card(here, f, [], 'a', false).includes('sp-h'));
 });
 
 test('P4: the description, or what a terminus is', () => {
-  assert.ok(spotlight.card(f, [], 'a', false).includes('<p class="sp-d">Builds it.</p>'));
-  assert.ok(spotlight.card(f, [], 'inputs', false).includes('<p class="sp-d">What A takes in.</p>'));
-  assert.ok(spotlight.card(f, [], 'outputs', false).includes('<p class="sp-d">What a run gives back.</p>'));
+  assert.ok(spotlight.card(here, f, [], 'a', false).includes('<p class="sp-d">Builds it.</p>'));
+  assert.ok(spotlight.card(here, f, [], 'inputs', false).includes('<p class="sp-d">What A takes in.</p>'));
+  assert.ok(spotlight.card(here, f, [], 'outputs', false).includes('<p class="sp-d">What a run gives back.</p>'));
 });
 
 test('P5, P6: needs, unlocks, at once with, then the remarks; none on a terminus', () => {
-  const rows = (id: string): string[] => [...spotlight.card(f, [], id, false).matchAll(/<dt>([^<]*)<\/dt><dd>(.*?)<\/dd>/g)].map((m) => m[1] + ': ' + text(m[2]));
+  const rows = (id: string): string[] => [...spotlight.card(here, f, [], id, false).matchAll(/<dt>([^<]*)<\/dt><dd>(.*?)<\/dd>/g)].map((m) => m[1] + ': ' + text(m[2]));
   assert.deepEqual(rows('a'), ['needs: nothing', 'unlocks: b, c']);
   assert.deepEqual(rows('b'), ['needs: a', 'unlocks: d', 'at once with: c']);
   assert.deepEqual(rows('d'), ['needs: b, c', 'unlocks: nothing', 'on_fail: a · max_loops 2']);
   assert.deepEqual(rows('inputs'), []);
-  assert.ok(!spotlight.card(f, [], 'outputs', false).includes('<dl'));
-  assert.ok(spotlight.card(f, ['up'], 'b', false).includes('<a class="sl" href="#sel=up/a" data-key="up/a"><code>a</code></a>'), 'each step is a link that moves the spotlight');
+  assert.ok(!spotlight.card(here, f, [], 'outputs', false).includes('<dl'));
+  assert.ok(spotlight.card(here, f, ['up'], 'b', false).includes('<a class="sl" href="#map&amp;sel=up/a" data-key="up/a"><code>a</code></a>'), 'each step is a link that moves the spotlight');
 });
 
 test('P7: the state chips are buttons, the whole state file a dashed span', () => {
-  assert.ok(spotlight.card(f, [], 'a', false).includes('<p class="chips"><button type="button" class="sc" data-state="notes" title="state_update sets state.notes"><i>=</i>notes</button></p>'));
-  assert.match(spotlight.card(f, [], 'd', false), /<p class="chips"><button type="button" class="sc" data-state="notes" title="A template of this step reads state\.notes">/);
-  assert.match(spotlight.card(f, [], 'c', false), /<p class="chips"><span class="sc imp" title="Its command reads the whole state file, \$LOOPRAIL_STATE">/);
-  assert.ok(!spotlight.card(f, [], 'b', false).includes('class="chips"'));
+  assert.ok(spotlight.card(here, f, [], 'a', false).includes('<p class="chips"><button type="button" class="sc" data-state="notes" title="state_update sets state.notes"><i>=</i>notes</button></p>'));
+  assert.match(spotlight.card(here, f, [], 'd', false), /<p class="chips"><button type="button" class="sc" data-state="notes" title="A template of this step reads state\.notes">/);
+  assert.match(spotlight.card(here, f, [], 'c', false), /<p class="chips"><span class="sc imp" title="Its command reads the whole state file, \$LOOPRAIL_STATE">/);
+  assert.ok(!spotlight.card(here, f, [], 'b', false).includes('class="chips"'));
 });

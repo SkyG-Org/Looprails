@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -293,14 +294,108 @@ func TestEveryRowHasASubTest(t *testing.T) {
 	}
 }
 
-// Each row of VISUALS.md is drawn as the definition says, on the page of
-// every fixture and folder of testdata/, at both widths, in jsdom: every
-// check of rows.ts runs, all but what a browser alone measures (layout,
-// computed style, scrolling and real focus). The pages are drawn in
-// batches, each a Node process of its own, and at each width every page
-// is drawn once and some page dives into a looprail step.
+// pageOnly are the rows of VISUALS.md no model holds, and why: a page
+// alone draws them. rows.ts holds them in jsdom on componentRowPages, and
+// in Chromium what only a browser measures.
+var pageOnly = map[string]string{
+	"H1":  "the header and its picker, which app.ts writes into the page",
+	"H2":  "the header, which app.ts writes into the page",
+	"H3":  "the menu of the template, which app.ts marks",
+	"H4":  "the Theme button and the shared dialog",
+	"H5":  "the header and the tab's title, which app.ts writes",
+	"Z1":  "the footer, which app.ts writes",
+	"B1":  "the sticky bar, which app.ts sets from the header's box",
+	"B2":  "the Show chips, which app.ts draws and their clicks toggle",
+	"C2":  "the zone of a fan, whose captions the wide map sets by measuring",
+	"C4":  "the skip track, which the maps draw through measured points",
+	"S7":  "the ledger's lines, ticks and guides, drawn by measuring",
+	"F5":  "the narrow map's rails and key, drawn through measured points",
+	"L5":  "the pass-through lanes, where a track sits on the page",
+	"L14": "hover, focus and the spotlight's dimming, which CSS draws",
+	"K1":  "the panel or the sheet, which the width and the scrim decide",
+}
+
+// modelRows are the ids of the rows TestLineModels holds on every input:
+// the keys of the tables rows and cardRows of pages.component.ts and the
+// list owns of line.component.ts.
+func modelRows(t *testing.T) []string {
+	t.Helper()
+	var ids []string
+	pages := read(t, filepath.Join(pkgDir, "..", "ts", "linemap", "line", "pages.component.ts"))
+	for _, table := range []string{"const rows: Record<string, RouteCheck> = {\n", "const cardRows: Record<string, CardCheck> = {\n"} {
+		_, body, ok := strings.Cut(pages, table)
+		if !ok {
+			t.Fatalf("pages.component.ts has no table %q", table)
+		}
+		body, _, _ = strings.Cut(body, "\n};")
+		for _, m := range regexp.MustCompile(`(?m)^  ([A-Z]+[0-9]+): `).FindAllStringSubmatch(body, -1) {
+			ids = append(ids, m[1])
+		}
+	}
+	line := read(t, filepath.Join(pkgDir, "..", "ts", "linemap", "line", "line.component.ts"))
+	_, owns, ok := strings.Cut(line, "const owns = [")
+	if !ok {
+		t.Fatal("line.component.ts has no list owns")
+	}
+	owns, _, _ = strings.Cut(owns, "];")
+	for _, m := range measuredRow.FindAllStringSubmatch(owns, -1) {
+		ids = append(ids, m[1])
+	}
+	return ids
+}
+
+// Every row of VISUALS.md but those untested has an owner: a model, which
+// holds it on every file of every input at every route with no page, or,
+// for those of pageOnly, the page alone. rows.ts holds every row on the
+// pages of componentRowPages too.
+func TestEveryRowHasAnOwner(t *testing.T) {
+	rows := visualRows(t)
+	models := modelRows(t)
+	if len(models) == 0 {
+		t.Fatal("no model holds a row")
+	}
+	for _, id := range rows {
+		_, skip := untested[id]
+		_, page := pageOnly[id]
+		model := slices.Contains(models, id)
+		switch {
+		case skip:
+		case model && page:
+			t.Errorf("%s is held by a model and listed as drawn by a page alone", id)
+		case !model && !page:
+			t.Errorf("no model holds %s, and it is not listed as drawn by a page alone", id)
+		}
+	}
+	for _, id := range append(slices.Clone(models), slices.Collect(maps.Keys(pageOnly))...) {
+		if !slices.Contains(rows, id) {
+			t.Errorf("%s is no row of VISUALS.md", id)
+		}
+	}
+}
+
+// componentRowPages are the pages TestRowComponents draws in jsdom: between
+// them they hold every feature any page of testdata/ holds, as
+// TestRowPageSelection holds, a dive two levels deep, a folder with a
+// picker and a stop of every kind.
+var componentRowPages = []string{"layers/layers.toml", "lines/lines.toml", "env/env.toml", "nested/", "shape/a.toml", "kinds/kinds.toml", "shell/long.toml"}
+
+// Each row of VISUALS.md is drawn as the definition says, and the page's
+// own bindings move it, on the pages of componentRowPages, at both widths,
+// in jsdom: every check of rows.ts runs, all but what a browser alone
+// measures (layout, computed style, scrolling and real focus). The pages
+// are drawn in batches, each a Node process of its own, and at each width
+// every page is drawn once and some page dives into a looprail step.
+// TestLineModels holds what each row writes on every input, with no page.
 func TestRowComponents(t *testing.T) {
-	all := pages(t)
+	var all []drawn
+	for _, p := range pages(t) {
+		if slices.Contains(componentRowPages, p.name) {
+			all = append(all, p)
+		}
+	}
+	if len(all) != len(componentRowPages) {
+		t.Fatalf("of the row pages %v, testdata/ draws %d", componentRowPages, len(all))
+	}
 	if len(all) == 0 {
 		t.Fatal("no row fixtures")
 	}
@@ -545,5 +640,130 @@ func TestLooprailPicker(t *testing.T) {
 			t.Parallel()
 			browse(t, size, checked(t, page, "picker.ts", nil, "#map&file=noinput.toml&sel=make&card=1"))
 		})
+	}
+}
+
+// rowFeatures are what a page's definition document holds of what the
+// rows of VISUALS.md draw: each a reason a row's check has something to
+// hold on it, the file a page starts from and every file it dives into.
+func rowFeatures(d *Definition) map[string]bool {
+	out := map[string]bool{}
+	has := func(name string, ok bool) {
+		if ok {
+			out[name] = true
+		}
+	}
+	has("folder", d.Folder != nil)
+	var depth func(key string, seen map[string]bool) int
+	depth = func(key string, seen map[string]bool) int {
+		f := d.Files[key]
+		if f == nil || seen[key] {
+			return 0
+		}
+		seen[key] = true
+		defer delete(seen, key)
+		most := 0
+		for _, s := range f.Steps {
+			if s.Runs != nil && d.Files[s.Runs.File] != nil {
+				most = max(most, 1+depth(s.Runs.File, seen))
+			}
+		}
+		return most
+	}
+	for key, f := range d.Files {
+		n := depth(key, map[string]bool{})
+		has("nested", n >= 1)
+		has("nested twice", n >= 2)
+		has("json", f.Format == "json")
+		has("masked", d.Hidden != "" && strings.Contains(f.Source, d.Hidden))
+		has("no input", len(f.Inputs) == 0)
+		has("no output", len(f.Outputs) == 0)
+		has("tmpdirs", len(f.Tmpdirs) > 0)
+		has("config", len(f.Config) > 0)
+		has("limits", len(f.Limits) > 0)
+		has("operator", f.Operator != nil)
+		has("other tables", slices.ContainsFunc(f.Tables, func(t TableDef) bool { return t.Name != "metadata" && t.Name != "config" }))
+		has("env below", len(f.EnvBelow) > 0)
+		for _, e := range f.Env {
+			has("env "+e.Group, true)
+		}
+		for _, a := range f.Agents {
+			has("agent "+map[bool]string{true: "run", false: "step"}[a.Lifetime == "run"], true)
+			has("operator agent", a.Operator)
+		}
+		for _, k := range f.State {
+			has("state set", len(k.SetBy) > 0)
+			has("state append", len(k.AppendedBy) > 0)
+			has("state read", len(k.ReadBy) > 0)
+			has("state file", len(k.FileReadBy) > 0)
+			has("state output", len(k.Outputs) > 0)
+		}
+		users := map[string]int{}
+		for _, s := range f.Steps {
+			for _, n := range s.Needs {
+				users[n]++
+			}
+		}
+		for _, s := range f.Steps {
+			has("fork", users[s.Name] > 1)
+			has("join", len(s.Needs) > 1)
+			has("gate", s.Gate)
+			has("when", s.When != "")
+			has("one of", len(s.OneOf) > 0)
+			has("fan", s.ForEach != nil && s.Runs == nil && s.Kind != "looprail")
+			has("stacked ring", s.ForEach != nil && (s.Runs != nil || s.Kind == "looprail"))
+			has("way back", s.OnFail != nil && !s.OnFail.Ahead)
+			has("way on", s.OnFail != nil && s.OnFail.Ahead)
+			has("brief", s.Brief != nil)
+			has("until", s.Until != nil)
+			has("human", s.Kind == "human")
+			has("long name", len(s.Name) > 40)
+			has("state file", s.ReadsStateFile)
+			has("kind "+s.Kind, true)
+		}
+	}
+	return out
+}
+
+// TestRowComponents loads the pages of componentRowPages alone: between
+// them they hold every feature that any page of testdata/ holds, so a
+// fixture with a feature none of them has fails here until one of them
+// has it, or it takes one of their places. TestEachRowIsDrawn loads the
+// pages of rowPages, which are among them.
+func TestRowPageSelection(t *testing.T) {
+	all := pages(t)
+	chosen := map[string]bool{}
+	for _, name := range rowPages {
+		if !slices.Contains(componentRowPages, name) {
+			t.Errorf("Chromium loads %s, which jsdom does not", name)
+		}
+	}
+	for _, name := range componentRowPages {
+		chosen[name] = true
+	}
+	covered := map[string]bool{}
+	for _, p := range all {
+		if chosen[p.name] {
+			for f := range rowFeatures(pageDocument(t, p.page)) {
+				covered[f] = true
+			}
+		}
+	}
+	found := 0
+	for _, p := range all {
+		found += len(rowFeatures(pageDocument(t, p.page)))
+		for f := range rowFeatures(pageDocument(t, p.page)) {
+			if !covered[f] {
+				t.Errorf("%s holds %s, which no page of rowPages holds", p.name, f)
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no page holds a feature")
+	}
+	for _, name := range componentRowPages {
+		if !slices.ContainsFunc(all, func(p drawn) bool { return p.name == name }) {
+			t.Errorf("the row page %s is no page of testdata/", name)
+		}
 	}
 }

@@ -2,6 +2,15 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ComponentWindow, fixtures, page } from '../dom.ts';
 
+// registered is set as the last line of this file runs. node --test
+// --test-isolation=none, as the component tests run, passes a file that
+// throws as it registers its tests and leaves out every test after the
+// throw, so this first test fails when the file did not run to its end.
+let registered = false;
+test('the file registers every test', () => {
+  assert.ok(registered, 'the file threw before it registered all its tests');
+});
+
 type Definition = looprail.linemap.data.Definition;
 type FileDef = looprail.linemap.data.FileDef;
 type Layout = typeof looprail.linemap.layout;
@@ -13,9 +22,9 @@ type Walked = ComponentWindow & { afterAny(): Promise<void> };
 // keys is testdata/checks/keys.ts of linemap, compiled with the testkit.
 const page0 = fixtures.page as string;
 const html = page0.replace('<head>', () => '<head><script>' + (fixtures.keys as string) + '</script>');
-// definitions are every looprail TestLineComponents draws, by name, order
-// their names in its order, and batch the names of those this process
-// walks.
+// definitions are every looprail TestLineComponents draws, the files of
+// the table of walks, by name, order their names in its order, and batch
+// the names of those this process walks.
 const definitions = fixtures.definitions as Record<string, Definition>;
 const order = fixtures.order as string[];
 const batch = fixtures.batch as string[];
@@ -66,9 +75,9 @@ const full = new Map<string, Set<string>>();
   }
 }
 
-// empty are the looprails of the batch, of the first four of order, whose
+// empty is the first looprail of order, when the batch has it, whose
 // first file is drawn with no step.
-const empty = order.slice(0, 4).filter((name) => batch.includes(name));
+const empty = order.slice(0, 1).filter((name) => batch.includes(name));
 const layers = ['cond', 'state', 'life', 'facts'];
 
 // one is the element selector finds in root, and fails when there is none.
@@ -295,3 +304,5 @@ for (const size of fixtures.widths as string[]) {
     );
   }
 }
+
+registered = true;

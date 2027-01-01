@@ -4,6 +4,7 @@
 // sits in, then its name, joined by /.
 namespace looprail.linemap.spotlight {
   type FileDef = looprail.linemap.data.FileDef;
+  type Here = looprail.linemap.address.Here;
   const esc = looprail.escape.esc;
   const data = looprail.linemap.data;
   const layout = looprail.linemap.layout;
@@ -163,28 +164,29 @@ namespace looprail.linemap.spotlight {
     if (!el.contains(document.activeElement)) el.querySelector<HTMLElement>('[data-role="clear"]')?.focus({ preventScroll: true });
   }
 
-  // links are the steps of names as links that put each in the spotlight,
-  // or "nothing".
-  function links(f: FileDef, at: string[], names: string[]): string {
+  // links are the steps of names as links that put each in the spotlight
+  // on the Line map of h, or "nothing".
+  function links(h: Here, f: FileDef, at: string[], names: string[]): string {
     if (!names.length) return 'nothing';
     return names
-      .map((n) => (data.step(f, n) ? marks.stepLink(at, n) : '<code>' + esc(n) + '</code>'))
+      .map((n) => (data.step(f, n) ? marks.stepLink(h, at, n) : '<code>' + esc(n) + '</code>'))
       .join(', ');
   }
 
   // P1, P3-P8: card is the spotlight card of the stop id: ✕, the head row
   // when named, the description, what it needs, unlocks and starts with,
   // the remarks of card.ts, its state keys as buttons, and Full card and
-  // TOML.
-  export function card(f: FileDef, at: string[], id: string, named: boolean): string {
+  // TOML. Its links are those of h, whose document says what a masked
+  // value reads as.
+  export function card(h: Here, f: FileDef, at: string[], id: string, named: boolean): string {
     const s = data.step(f, id);
     const key = marks.key(at, id);
     const rows: [string, string][] = [];
     if (s) {
-      rows.push(['needs', links(f, at, s.needs)], ['unlocks', links(f, at, layout.dependents(f, id))]);
+      rows.push(['needs', links(h, f, at, s.needs)], ['unlocks', links(h, f, at, layout.dependents(f, id))]);
       const peers = layout.atOnce(f, id);
-      if (peers.length) rows.push(['at once with', links(f, at, peers)]);
-      rows.push(...looprail.linemap.card.remarks(s, data.doc().hidden));
+      if (peers.length) rows.push(['at once with', links(h, f, at, peers)]);
+      rows.push(...looprail.linemap.card.remarks(s, h.d.hidden));
     }
     const kind = marks.kindOf(f, id);
     const chips = s ? marks.stateChips(s, 'button') : '';
@@ -221,8 +223,8 @@ namespace looprail.linemap.spotlight {
   // the whole line, below, so it covers no stop and no name: centred on
   // the stop's x, clamped 4 px inside the map's width W, with its tab at
   // the stop, and a dotted lead from the stop's bottom down to it.
-  export function place(lay: HTMLElement, f: FileDef, at: string[], id: string, x: number, stopBottom: number, below: number, W: number): Placed {
-    looprail.markup.add(lay, 'beforeend', card(f, at, id, true));
+  export function place(lay: HTMLElement, h: Here, f: FileDef, at: string[], id: string, x: number, stopBottom: number, below: number, W: number): Placed {
+    looprail.markup.add(lay, 'beforeend', card(h, f, at, id, true));
     const sp = lay.querySelector<HTMLElement>(':scope > .spot')!;
     const w = sp.offsetWidth;
     const left = Math.max(4, Math.min(W - w - 4, x - w / 2));
