@@ -45,6 +45,17 @@ The samples ran 366 Go tests, `TestEachRowIsDrawnInOneTab` among them, which ski
 - It adds 18 faults, of the title, outputs, core, badge and rows groups, so some rows' `control` would read demonstrated after a rebuild.
 - [Shell transitions](shell-transitions.md#which-tests-catch-which-faults) says which tests catch each fault.
 
+#1997 moved the trail's, the keys', the flat view's, the links' and the notes' decisions out of their pages after these samples, and `ledger.tsv` is not yet rebuilt for it:
+
+| Row of `ledger.tsv` | Its scope now |
+| --- | --- |
+| `ts/expert/core/live.component.ts`, `ts/expert/trail/live-trail.component.ts` | Each group boots once, at the one width [the scenarios' README](../../../looprail/internal/front/render/testdata/checks/README.md) names, so their `widths`, `1440 390`, are stale. A replay boots both again |
+| None yet | `ts/expert/trail/live-trail-walk.test.ts` and `live-link-model.test.ts`: 60 page-module units, the 56, #1998's two and these two |
+
+- It adds 17 faults, of the keys, trail, flat, link and notes groups, in `render/testdata/faults.json` and the tables of [the pages' TypeScript README](../../../looprail/internal/front/ts/README.md#expert).
+- After a rebuild, `TestLiveComponents`' `partly:` control, whose cause was that `live-link.ts`'s was not compared, Link's row of the 19 README-missing rows and the `link` replay group would read demonstrated.
+- [Trail decisions](trail-decisions.md#which-tests-reject-which-faults) says which tests reject each fault.
+
 ## Its rows
 
 | Layer | Rows | Each is | Counted from |
