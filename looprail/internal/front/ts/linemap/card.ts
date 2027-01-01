@@ -11,7 +11,7 @@
 namespace looprail.linemap.card {
   type StepDef = looprail.linemap.data.StepDef;
   type FileDef = looprail.linemap.data.FileDef;
-  type Definition = looprail.linemap.data.Definition;
+  type Here = looprail.linemap.address.Here;
   const esc = looprail.escape.esc;
   const syntax = looprail.linemap.syntax;
   const data = looprail.linemap.data;
@@ -107,10 +107,15 @@ namespace looprail.linemap.card {
     return w ? ' <span class="type">' + syntax.words(w) + '</span>' : '';
   }
 
-  // link and links are step links as marks.ts draws them, which the sheet
-  // follows by their role, go.
-  const link = (at: string[], id: string): string => marks.stepLink(at, id, id, 'go');
-  const links = (f: FileDef, at: string[], names: string[]): string => marks.stepLinks(f, at, names, 'go');
+  // link and links are step links of h as marks.ts draws them, which the
+  // sheet follows by their role, go.
+  const link = (h: Here, at: string[], id: string): string => marks.stepLink(h, at, id, id, 'go');
+  const links = (h: Here, f: FileDef, at: string[], names: string[]): string => marks.stepLinks(h, f, at, names, 'go');
+
+  // ref is a reference a template reads as a link to the stop of key,
+  // which the sheet follows as a step link.
+  const ref = (h: Here, key: string, name: string): string =>
+    '<a class="ref sl" href="' + esc(looprail.linemap.address.link(h, key)) + '" data-key="' + esc(key) + '" data-role="go">' + name + '</a>';
 
   // skey is a state key as a button that opens the State page at it.
   const skey = (k: string): string =>
@@ -119,10 +124,11 @@ namespace looprail.linemap.card {
   // K1: close is the sheet's sticky Close bar, which the panel hides.
   const close = '<button class="lmap-btn sheet-x" type="button" data-close aria-label="Close"><span aria-hidden="true">Close</span><span aria-hidden="true">✕</span></button>';
 
-  // K2: crumbs are the looprails the stop sits in: the root's name, each
-  // step dived through, then the stop, which is the current place.
-  function crumbs(d: Definition, at: string[], id: string | null): string {
-    const root = d.files[app().current().file];
+  // K2: crumbs are the looprails the stop sits in: the name of the file
+  // the page of h starts from, each step dived through, then the stop,
+  // which is the current place.
+  function crumbs(h: Here, at: string[], id: string | null): string {
+    const root = h.d.files[h.place.file];
     if (!root || (!at.length && !id)) return '';
     const parts = [esc(root.name), ...at.map((s) => esc(s))];
     if (id) parts.push('<span aria-current="location">' + esc(id) + '</span>');
@@ -149,7 +155,7 @@ namespace looprail.linemap.card {
   // K4: order is where the step sits and what it waits for, what waits
   // for it, what starts with it, how it fans out and the limits it counts
   // against.
-  function order(f: FileDef, at: string[], s: StepDef): string {
+  function order(h: Here, f: FileDef, at: string[], s: StepDef): string {
     const deps = layout.dependents(f, s.name);
     const peers = layout.atOnce(f, s.name);
     const stage = layout.stages(f).get(s.name) || 0;
@@ -165,9 +171,9 @@ namespace looprail.linemap.card {
     }
     return dl([
       ['step', s.number + ' of ' + f.steps.length + ', stage ' + stage + ' of ' + layout.of(f).stages],
-      ['needs', s.needs.length ? links(f, at, s.needs) + (s.needs.length > 1 ? note('all of them come first') : '') : note('nothing: it starts the looprail')],
-      ['unlocks', deps.length ? links(f, at, deps) + (deps.length > 1 ? note(many(deps.length, 'step', 'steps')) : '') : note('nothing: a last step')],
-      peers.length > 0 && ['at once with', links(f, at, peers)],
+      ['needs', s.needs.length ? links(h, f, at, s.needs) + (s.needs.length > 1 ? note('all of them come first') : '') : note('nothing: it starts the looprail')],
+      ['unlocks', deps.length ? links(h, f, at, deps) + (deps.length > 1 ? note(many(deps.length, 'step', 'steps')) : '') : note('nothing: a last step')],
+      peers.length > 0 && ['at once with', links(h, f, at, peers)],
       !!fan && ['fan-out', fan],
       ['limit', caps.length ? caps.map((l) => '<code>limits.' + esc(l.key) + '</code>' + note('max_parallel ' + l.max_parallel)).join(', ') : note('takes no limit slot')],
     ]);
@@ -275,7 +281,7 @@ namespace looprail.linemap.card {
   // K6: reads are what the step's templates reference, each with its
   // schema in words, the keys it is read in and its description; then the
   // whole state file, when its command reads it.
-  function reads(f: FileDef, at: string[], s: StepDef): string {
+  function reads(h: Here, f: FileDef, at: string[], s: StepDef): string {
     const where = (r: StepDef['reads'][number]): string => (r.in.length ? note('in ' + r.in.map(esc).join(', ')) : '');
     const desc = (t?: string): string => (t ? '<p class="idesc">' + esc(t) + '</p>' : '');
     const out: string[] = [];
@@ -284,13 +290,12 @@ namespace looprail.linemap.card {
       if (r.scope === 'inputs') {
         const i = f.inputs?.find((x) => x.name === r.name);
         const what = i?.group === 'derived' && i.value !== undefined ? ' <span class="type">derived from ' + code(syntax.text(i.value)) + '</span>' : typeOf(i?.schema);
-        out.push('<li><a class="ref sl" href="' + esc(app().addressOf(marks.key(at, 'inputs'))) + '" data-key="' + esc(marks.key(at, 'inputs')) + '" data-role="go">' + name + '</a>' + what + where(r) + desc(i?.description) + '</li>');
+        out.push('<li>' + ref(h, marks.key(at, 'inputs'), name) + what + where(r) + desc(i?.description) + '</li>');
       } else if (r.scope === 'steps' && r.step) {
         const from = data.step(f, r.step);
         const o = (r.field || 'outputs') === 'outputs' ? from?.outputs.find((x) => x.name === r.name) : undefined;
-        const key = marks.key(at, r.step);
-        const ref = from ? '<a class="ref sl" href="' + esc(app().addressOf(key)) + '" data-key="' + esc(key) + '" data-role="go">' + name + '</a>' : '<span class="ref">' + name + '</span>';
-        out.push('<li>' + ref + typeOf(o?.schema) + where(r) + desc(o?.description) + '</li>');
+        const to = from ? ref(h, marks.key(at, r.step), name) : '<span class="ref">' + name + '</span>';
+        out.push('<li>' + to + typeOf(o?.schema) + where(r) + desc(o?.description) + '</li>');
       } else if (r.scope === 'state') {
         const k = f.state?.find((x) => x.name === r.name);
         out.push('<li>' + skey(r.name) + typeOf(k?.schema) + where(r) + desc(k?.description) + '</li>');
@@ -304,7 +309,7 @@ namespace looprail.linemap.card {
 
   // K7: writes are the step's outputs, each with its schema in words,
   // those its kind or its looprail gives marked so, and what uses it.
-  function writes(f: FileDef, at: string[], s: StepDef): string {
+  function writes(h: Here, f: FileDef, at: string[], s: StepDef): string {
     if (!s.outputs.length) return '<p class="empty">Has no outputs.</p>';
     const given = s.runs || s.kind === 'looprail' ? 'given by its looprail' : 'given by its kind';
     return (
@@ -312,7 +317,7 @@ namespace looprail.linemap.card {
       s.outputs
         .map((o) => {
           const taken = (f.outputs || []).filter((x) => x.from.includes('steps.' + s.name + '.outputs.' + o.name)).map((x) => '<code>outputs.' + esc(x.name) + '</code>');
-          const used = [...(o.read_by.length ? [links(f, at, o.read_by)] : []), ...taken];
+          const used = [...(o.read_by.length ? [links(h, f, at, o.read_by)] : []), ...taken];
           return (
             '<li><code class="ref">' +
             esc(o.name) +
@@ -346,14 +351,14 @@ namespace looprail.linemap.card {
 
   // K9: runs is the looprail a looprail step runs: its name, path, step
   // count and description, how often, its inputs and its steps, each a
-  // link that dives into it.
-  function runs(d: Definition, at: string[], s: StepDef): string {
+  // link that dives into it, from the place of h.
+  function runs(h: Here, at: string[], s: StepDef): string {
     if (!s.runs) return '';
-    const c = d.files[s.runs.file];
+    const c = h.d.files[s.runs.file];
     if (!c) return '<p class="empty">' + syntax.path(s.runs.path) + ' is not among the files drawn here.</p>';
     const inner = [...at, s.name];
     const go = (id: string): string => {
-      const href = looprail.linemap.address.write({ ...app().current(), page: 'map', at: inner, sel: marks.key(inner, id), touch: null, card: false, view: 'card' }, d);
+      const href = looprail.linemap.address.write({ ...h.place, page: 'map', at: inner, sel: marks.key(inner, id), touch: null, card: false, view: 'card' }, h.d);
       return '<a class="sl" href="' + esc(href) + '"><code>' + esc(id) + '</code></a>';
     };
     const ins = c.inputs || [];
@@ -389,7 +394,7 @@ namespace looprail.linemap.card {
   }
 
   // step is the full card of the step s.
-  function step(d: Definition, f: FileDef, at: string[], s: StepDef, view: string): string {
+  function step(h: Here, f: FileDef, at: string[], s: StepDef, view: string): string {
     const top =
       '<article class="card k-' +
       esc(s.kind) +
@@ -397,19 +402,19 @@ namespace looprail.linemap.card {
       marks.tint(f, s.name) +
       '>' +
       close +
-      crumbs(d, at, s.name) +
+      crumbs(h, at, s.name) +
       head(f, s.name, s.kind, view, s.for_each?.text) +
       (s.description ? '<p class="desc">' + esc(s.description) + '</p>' : '');
     if (view === 'toml') return top + source.block(f, [s.source_span], 'The step') + brief(s) + '</article>';
     return (
       top +
       '<div class="secs">' +
-      sec('Order', order(f, at, s)) +
-      sec('Configuration', configuration(f, s, d.hidden)) +
-      sec('Reads', reads(f, at, s)) +
-      sec('Writes', writes(f, at, s)) +
+      sec('Order', order(h, f, at, s)) +
+      sec('Configuration', configuration(f, s, h.d.hidden)) +
+      sec('Reads', reads(h, f, at, s)) +
+      sec('Writes', writes(h, f, at, s)) +
       sec('State', state(s)) +
-      sec('Runs a looprail', runs(d, at, s), 'run') +
+      sec('Runs a looprail', runs(h, at, s), 'run') +
       '</div>' +
       brief(s) +
       '</article>'
@@ -420,14 +425,14 @@ namespace looprail.linemap.card {
   // or what it is derived from, its default, its description and the
   // steps that read it, then [config]; or of outputs, each with where it
   // is taken from and its description.
-  export function terminus(d: Definition, f: FileDef, at: string[], id: string, view: string): string {
+  export function terminus(h: Here, f: FileDef, at: string[], id: string, view: string): string {
     const ins = id === 'inputs';
     const top =
       '<article class="card k-' +
       id +
       '">' +
       close +
-      crumbs(d, at, id) +
+      crumbs(h, at, id) +
       head(f, id, id, view) +
       '<p class="desc">' +
       (ins ? 'What ' + esc(f.name) + ' takes in.' : 'What a run gives back.') +
@@ -440,7 +445,7 @@ namespace looprail.linemap.card {
     if (ins) {
       const list = (f.inputs || []).map((i) => {
         const what = i.group === 'derived' ? (i.value !== undefined ? ' <span class="type">derived from ' + code(syntax.text(i.value)) + '</span>' : '') : typeOf(i.schema);
-        const by = i.read_by.length ? 'Read by ' + links(f, at, i.read_by) : "Read by no step's template.";
+        const by = i.read_by.length ? 'Read by ' + links(h, f, at, i.read_by) : "Read by no step's template.";
         return (
           '<li><code class="ref">inputs.' +
           esc(i.name) +
@@ -476,10 +481,10 @@ namespace looprail.linemap.card {
   // description, path and spec_version, a pill per kind with its count,
   // its steps in order, and how to read the page. Its TOML view is
   // [metadata] and [config].
-  export function overview(d: Definition, f: FileDef, at: string[], view: string): string {
+  export function overview(h: Here, f: FileDef, at: string[], view: string): string {
     const kinds = new Map<string, number>();
     for (const s of f.steps) kinds.set(s.kind, (kinds.get(s.kind) || 0) + 1);
-    const top = '<article class="card k-overview">' + crumbs(d, at, null) + '<div class="chead"><h2 class="name">' + esc(f.name) + '</h2>' + views(f, view) + '</div>';
+    const top = '<article class="card k-overview">' + crumbs(h, at, null) + '<div class="chead"><h2 class="name">' + esc(f.name) + '</h2>' + views(f, view) + '</div>';
     if (view === 'toml') {
       const spans = (f.tables || []).filter((t) => t.name === 'metadata' || t.name === 'config').map((t) => t.source_span);
       return top + source.block(f, spans, 'The looprail') + '</article>';
@@ -501,7 +506,7 @@ namespace looprail.linemap.card {
       sec(
         'In order',
         f.steps.length
-          ? '<ul class="substeps">' + f.steps.map((s) => '<li>' + looprail.kit.mini(s.kind, 20) + link(at, s.name) + '<span class="note">stage ' + (stage.get(s.name) || 0) + '</span></li>').join('') + '</ul>'
+          ? '<ul class="substeps">' + f.steps.map((s) => '<li>' + looprail.kit.mini(s.kind, 20) + link(h, at, s.name) + '<span class="note">stage ' + (stage.get(s.name) || 0) + '</span></li>').join('') + '</ul>'
           : '<p class="empty">The looprail has no steps.</p>',
       ) +
       sec(
@@ -514,28 +519,32 @@ namespace looprail.linemap.card {
     );
   }
 
-  // K1: draw writes the full card into host, the panel under the map or,
-  // under the breakpoint, the sheet over scrim: the card of the stop in
-  // the spotlight, or the overview on a wide window with nothing picked.
-  // The sheet is open only while card=1; closing it leaves the spotlight.
-  export function draw(host: HTMLElement, scrim: HTMLElement): void {
+  // of is the full card of f, the looprail of h at the end of its
+  // place's dive, in the place's view: the card of the stop id, or the
+  // overview for null.
+  export function of(h: Here, f: FileDef, id: string | null): string {
+    const { at, view } = h.place;
+    const s = id ? data.step(f, id) : undefined;
+    return s ? step(h, f, at, s, view) : id ? terminus(h, f, at, id, view) : overview(h, f, at, view);
+  }
+
+  // K1: draw writes the full card of f, the looprail h shows, into host,
+  // the panel under the map or, under the breakpoint, the sheet over
+  // scrim: the card of the stop in the spotlight, or the overview on a
+  // wide window with nothing picked. The sheet is open only while card=1;
+  // closing it leaves the spotlight.
+  export function draw(host: HTMLElement, scrim: HTMLElement, h: Here, f: FileDef): void {
     listen();
-    const d = data.doc();
-    const place = app().current();
-    const f = app().shown();
+    const place = h.place;
     const narrow = matchMedia(app().narrow).matches;
-    const id = f ? looprail.linemap.spotlight.idOf(f, place.at, place.sel) : null;
-    const open = !!f && (narrow ? !!id && place.card : true);
+    const id = looprail.linemap.spotlight.idOf(f, place.at, place.sel);
+    const open = narrow ? !!id && place.card : true;
     host.hidden = !open;
     scrim.hidden = !(open && narrow);
     host.classList.toggle('sheet', narrow);
     if (narrow) host.setAttribute('aria-label', 'The full card of ' + (id || ''));
     else host.setAttribute('aria-label', id ? 'The full card of ' + id : 'The looprail at a glance');
-    let html = '';
-    if (open && f) {
-      const s = id ? data.step(f, id) : undefined;
-      html = s ? step(d, f, place.at, s, place.view) : id ? terminus(d, f, place.at, id, place.view) : overview(d, f, place.at, place.view);
-    }
+    const html = open ? of(h, f, id) : '';
     if (!html && !host.firstChild) return;
     looprail.markup.put(host, html);
   }

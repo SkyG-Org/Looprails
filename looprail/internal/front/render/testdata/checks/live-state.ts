@@ -367,8 +367,8 @@
     check(at && at.key === 'ticket@1[1]/checks@2/' && at.entry === 'failures', 'the address opens ' + JSON.stringify(at));
     box.remove();
 
-    // A reconnect's snapshot replaces what was held.
-    heard.length = 0;
+    // A reconnect's snapshot replaces what was held. That it tells no
+    // listener of a view it held already is live.test.ts's, on the Store.
     await send({
       type: 'snapshot',
       run: { state: 'running', loop: 'ship-tickets' },
@@ -385,7 +385,6 @@
           .map((s) => s.key)
           .join(),
     );
-    check(heard.length === 0, 'a snapshot of the views held told ' + heard.join());
     check(
       S.tree()[0]
         .children.map((n) => n.name)

@@ -62,6 +62,15 @@ namespace looprail.linemap.address {
   type Definition = looprail.linemap.data.Definition;
   const data = looprail.linemap.data;
 
+  // Here is what a renderer draws from, given to it, never read from the
+  // page: the definition document and the place shown. Its place.file is
+  // the file the page starts from, the root of the trail and of every
+  // crumb, and its links are written from its place.
+  export interface Here {
+    d: Definition;
+    place: Place;
+  }
+
   const isPage = (s: string): s is Page => s === 'map' || s === 'state' || s === 'setup';
 
   const decode = (s: string): string | null => {
@@ -158,5 +167,11 @@ namespace looprail.linemap.address {
     if (viewed(p) && p.view === 'toml') parts.push('view=toml');
     if (p.page === 'setup' && p.block) parts.push('block=' + encodeURIComponent(p.block));
     return '#' + parts.join('&');
+  }
+
+  // link is the address of the Line map of h with the stop of key in the
+  // spotlight: a step link's href.
+  export function link(h: Here, key: string): string {
+    return write({ ...h.place, page: 'map', sel: key, touch: null, card: false }, h.d);
   }
 }

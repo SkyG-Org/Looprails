@@ -546,6 +546,6 @@ namespace looprail.io {
     };
     L.onPaint(paint);
     document.addEventListener('looprail-line-drawn', paint);
-    document.addEventListener('looprail-rows', paint);
+    L.onRows(paint);
   });
 }

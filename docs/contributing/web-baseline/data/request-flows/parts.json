@@ -1,0 +1,245 @@
+{
+ "about": "The steps #1996 changes, each alone in render's test binary on CPUs 2 and 3 with GOMAXPROCS=2 and CI=true, base 989479d0 against the change, alternating, each side's pages generated and its binary built outside the checkout with go test -c: A TestPageModulesInNode, B TestTheNodeTestsRejectTheirFaults, C TestLiveComponents/requests and /confirm. cpu_s is the test binary's and its children's user and system CPU; node is the Node processes started, counted by a --require in NODE_OPTIONS; load is the one-minute load at the step's end. Rounds 0 and 1 ran at a load of 4.4 to 7.2; rounds 2 and 3 at 8 to 48, when other sessions ran, and are contended.",
+ "steps": [
+  {
+   "round": 0,
+   "side": "base",
+   "step": "A",
+   "ok": true,
+   "wall_s": 3.69,
+   "cpu_s": 1.36,
+   "node": 2,
+   "load": "4.48"
+  },
+  {
+   "round": 0,
+   "side": "base",
+   "step": "B",
+   "ok": true,
+   "wall_s": 1.8,
+   "cpu_s": 3.41,
+   "node": 18,
+   "load": "4.48"
+  },
+  {
+   "round": 0,
+   "side": "base",
+   "step": "C",
+   "ok": true,
+   "wall_s": 5.53,
+   "cpu_s": 7.9,
+   "node": 2,
+   "load": "4.40"
+  },
+  {
+   "round": 0,
+   "side": "cand",
+   "step": "A",
+   "ok": true,
+   "wall_s": 3.68,
+   "cpu_s": 1.37,
+   "node": 2,
+   "load": "4.40"
+  },
+  {
+   "round": 0,
+   "side": "cand",
+   "step": "B",
+   "ok": true,
+   "wall_s": 3.01,
+   "cpu_s": 5.45,
+   "node": 36,
+   "load": "4.61"
+  },
+  {
+   "round": 0,
+   "side": "cand",
+   "step": "C",
+   "ok": true,
+   "wall_s": 5.48,
+   "cpu_s": 7.7,
+   "node": 2,
+   "load": "4.88"
+  },
+  {
+   "round": 1,
+   "side": "cand",
+   "step": "A",
+   "ok": true,
+   "wall_s": 3.68,
+   "cpu_s": 1.38,
+   "node": 2,
+   "load": "4.73"
+  },
+  {
+   "round": 1,
+   "side": "cand",
+   "step": "B",
+   "ok": true,
+   "wall_s": 3.07,
+   "cpu_s": 5.62,
+   "node": 36,
+   "load": "5.23"
+  },
+  {
+   "round": 1,
+   "side": "cand",
+   "step": "C",
+   "ok": true,
+   "wall_s": 7.25,
+   "cpu_s": 7.77,
+   "node": 2,
+   "load": "5.14"
+  },
+  {
+   "round": 1,
+   "side": "base",
+   "step": "A",
+   "ok": true,
+   "wall_s": 4.34,
+   "cpu_s": 1.48,
+   "node": 2,
+   "load": "5.12"
+  },
+  {
+   "round": 1,
+   "side": "base",
+   "step": "B",
+   "ok": true,
+   "wall_s": 4.3,
+   "cpu_s": 3.84,
+   "node": 18,
+   "load": "5.75"
+  },
+  {
+   "round": 1,
+   "side": "base",
+   "step": "C",
+   "ok": true,
+   "wall_s": 11.64,
+   "cpu_s": 9.66,
+   "node": 2,
+   "load": "7.17"
+  },
+  {
+   "round": 2,
+   "side": "base",
+   "step": "A",
+   "ok": true,
+   "wall_s": 4.32,
+   "cpu_s": 1.49,
+   "node": 2,
+   "load": "7.99"
+  },
+  {
+   "round": 2,
+   "side": "base",
+   "step": "B",
+   "ok": true,
+   "wall_s": 3.34,
+   "cpu_s": 3.64,
+   "node": 18,
+   "load": "8.07"
+  },
+  {
+   "round": 2,
+   "side": "base",
+   "step": "C",
+   "ok": true,
+   "wall_s": 10.61,
+   "cpu_s": 8.62,
+   "node": 2,
+   "load": "8.67"
+  },
+  {
+   "round": 2,
+   "side": "cand",
+   "step": "A",
+   "ok": true,
+   "wall_s": 4.74,
+   "cpu_s": 1.57,
+   "node": 2,
+   "load": "9.34"
+  },
+  {
+   "round": 2,
+   "side": "cand",
+   "step": "B",
+   "ok": true,
+   "wall_s": 8.08,
+   "cpu_s": 7.0,
+   "node": 36,
+   "load": "14.41"
+  },
+  {
+   "round": 2,
+   "side": "cand",
+   "step": "C",
+   "ok": true,
+   "wall_s": 39.96,
+   "cpu_s": 18.11,
+   "node": 2,
+   "load": "47.10"
+  },
+  {
+   "round": 3,
+   "side": "cand",
+   "step": "A",
+   "ok": true,
+   "wall_s": 4.7,
+   "cpu_s": 1.83,
+   "node": 2,
+   "load": "47.49"
+  },
+  {
+   "round": 3,
+   "side": "cand",
+   "step": "B",
+   "ok": true,
+   "wall_s": 10.65,
+   "cpu_s": 7.75,
+   "node": 36,
+   "load": "43.83"
+  },
+  {
+   "round": 3,
+   "side": "cand",
+   "step": "C",
+   "ok": true,
+   "wall_s": 20.66,
+   "cpu_s": 12.57,
+   "node": 2,
+   "load": "37.79"
+  },
+  {
+   "round": 3,
+   "side": "base",
+   "step": "A",
+   "ok": true,
+   "wall_s": 6.05,
+   "cpu_s": 2.06,
+   "node": 2,
+   "load": "36.05"
+  },
+  {
+   "round": 3,
+   "side": "base",
+   "step": "B",
+   "ok": true,
+   "wall_s": 25.38,
+   "cpu_s": 5.82,
+   "node": 18,
+   "load": "40.02"
+  },
+  {
+   "round": 3,
+   "side": "base",
+   "step": "C",
+   "ok": true,
+   "wall_s": 33.79,
+   "cpu_s": 16.9,
+   "node": 2,
+   "load": "47.55"
+  }
+ ]
+}

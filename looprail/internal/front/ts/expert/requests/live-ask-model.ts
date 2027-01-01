@@ -35,6 +35,17 @@
 //   shape(r)              What the parts of r draw, so taking the question
 //                         again with the same shape keeps them.
 //   sending(n)            What the foot says while n files are sent.
+//   kept(), keep(k, a)    What a question keeps across a close, a reopen
+//                         and a redraw, its Kept, and the Kept after one
+//                         Keep: what was entered, the message or the
+//                         errors that show, or the run taking the answer,
+//                         which forgets it all. Starting to send clears
+//                         the message alone.
+//   taking(before, after) What the question taken again draws anew: all of
+//                         it, keeping what was entered, when its shape
+//                         changed; only the operator's proposal when that
+//                         alone changed, as one that comes while a person
+//                         answers; else nothing.
 namespace looprail.askModel {
   // FormValue is a form field's value as the answer gives it: a grid's
   // list, true or false, or the text typed, which the server reads by the
@@ -191,5 +202,43 @@ namespace looprail.askModel {
 
   export function sending(n: number): string {
     return 'Sending ' + n + (n === 1 ? ' file…' : ' files…');
+  }
+
+  // Kept is what a question keeps, by request: what was entered, E, as
+  // live-ask.js reads it from its controls, and the errors and the message
+  // that show.
+  export interface Kept<E> {
+    entered: E | null;
+    errors: LooprailFieldError[] | null;
+    msg: string;
+  }
+
+  export type Keep<E> =
+    | { type: 'entered'; entered: E | null }
+    | { type: 'said'; msg: string }
+    | { type: 'errors'; errors: LooprailFieldError[] | null }
+    | { type: 'taken' };
+
+  export function kept<E>(): Kept<E> {
+    return { entered: null, errors: null, msg: '' };
+  }
+
+  export function keep<E>(k: Kept<E>, a: Keep<E>): Kept<E> {
+    switch (a.type) {
+      case 'entered':
+        return { ...k, entered: a.entered };
+      case 'said':
+        return { ...k, msg: a.msg };
+      case 'errors':
+        return { ...k, errors: a.errors && a.errors.length ? a.errors.slice() : null };
+      case 'taken':
+        return kept();
+    }
+  }
+
+  export function taking(before: LooprailRequestView, after: LooprailRequestView): 'fill' | 'proposal' | null {
+    if (shape(before) !== shape(after)) return 'fill';
+    if (JSON.stringify(before.proposal || null) !== JSON.stringify(after.proposal || null)) return 'proposal';
+    return null;
   }
 }

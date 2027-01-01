@@ -8,6 +8,8 @@
 namespace looprail.linemap.marks {
   type FileDef = looprail.linemap.data.FileDef;
   type StepDef = looprail.linemap.data.StepDef;
+  type Definition = looprail.linemap.data.Definition;
+  type Here = looprail.linemap.address.Here;
   const esc = looprail.escape.esc;
   const kit = looprail.kit;
   const data = looprail.linemap.data;
@@ -31,13 +33,13 @@ namespace looprail.linemap.marks {
   export const note = (html: string): string => ' <span class="note">' + html + '</span>';
 
   // stepLink is the stop id of the looprail at the end of at, as a link
-  // that puts it in the spotlight on the Line map; text is what it reads,
-  // and role, when given, its data-role.
-  export function stepLink(at: string[], id: string, text = id, role = ''): string {
+  // that puts it in the spotlight on the Line map of h; text is what it
+  // reads, and role, when given, its data-role.
+  export function stepLink(h: Here, at: string[], id: string, text = id, role = ''): string {
     const k = key(at, id);
     return (
       '<a class="sl" href="' +
-      esc(looprail.linemap.app.addressOf(k)) +
+      esc(looprail.linemap.address.link(h, k)) +
       '" data-key="' +
       esc(k) +
       '"' +
@@ -50,8 +52,8 @@ namespace looprail.linemap.marks {
 
   // stepLinks are the names that f has as stops as links, and the rest as
   // code, joined by commas.
-  export const stepLinks = (f: FileDef, at: string[], names: string[], role = ''): string =>
-    names.map((n) => (data.isStop(f, n) ? stepLink(at, n, n, role) : '<code>' + esc(n) + '</code>')).join(', ');
+  export const stepLinks = (h: Here, f: FileDef, at: string[], names: string[], role = ''): string =>
+    names.map((n) => (data.isStop(f, n) ? stepLink(h, at, n, n, role) : '<code>' + esc(n) + '</code>')).join(', ');
 
   // followStep follows a plain click on a step link inside t: the Line map
   // with that step in the spotlight. It says whether it did.
@@ -198,15 +200,15 @@ namespace looprail.linemap.marks {
   const chev = '<svg class="ic chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
 
   // L13: nestChip is the chip under the stop of s, a looprail step of the
-  // looprail at the end of at: the looprail icon, the base name of the
+  // looprail of d at the end of at: the looprail icon, the base name of the
   // file it runs, its step count, "for each item" for a for_each, and
   // "Dive in", which dives into it. A file the document does not hold,
   // which spec never lets through, draws the same words with "file not
   // found", as no button.
-  export function nestChip(at: string[], s: StepDef): string {
+  export function nestChip(d: Definition, at: string[], s: StepDef): string {
     const words = looprail.linemap.words;
     const path = s.runs?.path || '';
-    const c = s.runs ? data.doc().files[s.runs.file] : undefined;
+    const c = s.runs ? d.files[s.runs.file] : undefined;
     const size = c ? words.many(c.steps.length, 'step', 'steps') : 'file not found';
     const what = '<span class="nf"><code>' + esc(words.base(path)) + '</code><span>' + size + (s.for_each ? ' · for each item' : '') + '</span></span>';
     if (!c) return '<span class="nest static" title="' + esc(path) + '">' + kit.icon('looprail') + what + '</span>';

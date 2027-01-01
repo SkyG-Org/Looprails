@@ -34,6 +34,14 @@
 //                      when the grid cannot show it.
 //   pasted(text)       The rows of cells a pasted block holds.
 //   placed(path)       The item and the key a server's error names.
+//   edit(spec, sheet, action)
+//                      The Sheet, the grid's columns and rows of cells,
+//                      after one Edit a person makes, with the cell or the
+//                      key the focus goes to and what the grid's note says:
+//                      a cell typed or picked, an item added after a row
+//                      or removed, a column added or removed, a block
+//                      pasted at a cell, or the values ticked in Add from
+//                      list. It changes no sheet it is given.
 namespace looprail.grid {
   // Value is what a value of a column, or of an item, may be: its type,
   // the values of its enum and its bounds, as the schema says. A column the
@@ -627,5 +635,93 @@ namespace looprail.grid {
   export function placed(msg: string): { item: number; prop: string; msg: string } | null {
     const m = /^\[(\d+)\](?:\.([^:\s]+))?: (.*)$/s.exec(msg);
     return m ? { item: Number(m[1]), prop: m[2] || '', msg: m[3] } : null;
+  }
+
+  // Sheet is what the grid shows: its columns and its rows of cells, each
+  // row a cell a column.
+  export interface Sheet {
+    cols: Column[];
+    rows: string[][];
+  }
+
+  export type Edit =
+    | { type: 'cell'; row: number; col: number; text: string }
+    | { type: 'addRow'; after: number; col: number }
+    | { type: 'removeRow'; row: number; col: number }
+    | { type: 'addColumn' }
+    | { type: 'removeColumn'; col: number }
+    | { type: 'paste'; row: number; col: number; text: string }
+    | { type: 'pick'; values: readonly string[] };
+
+  // Edited is the sheet after an edit, where the focus goes, a cell, or a
+  // column's key when row is -1, or null to leave it, and the note, or null
+  // to leave it.
+  export interface Edited {
+    sheet: Sheet;
+    focus: { row: number; col: number } | null;
+    note: string | null;
+  }
+
+  function copy(sh: Sheet): Sheet {
+    return { cols: sh.cols.slice(), rows: sh.rows.map((r) => r.slice()) };
+  }
+
+  export function edit(spec: Spec, sheet: Sheet, a: Edit): Edited {
+    const sh = copy(sheet);
+    const blank = (): string[] => sh.cols.map(() => '');
+    switch (a.type) {
+      case 'cell':
+        if (sh.rows[a.row] && a.col < sh.cols.length) sh.rows[a.row][a.col] = a.text;
+        return { sheet: sh, focus: null, note: null };
+      case 'addRow':
+        sh.rows.splice(a.after + 1, 0, blank());
+        return { sheet: sh, focus: { row: a.after + 1, col: a.col }, note: null };
+      case 'removeRow':
+        // The only row is emptied, never removed: the grid keeps a row to
+        // type in.
+        if (sh.rows.length <= 1) {
+          sh.rows = [blank()];
+          return { sheet: sh, focus: { row: 0, col: a.col }, note: null };
+        }
+        sh.rows.splice(a.row, 1);
+        return { sheet: sh, focus: { row: Math.min(a.row, sh.rows.length - 1), col: a.col }, note: null };
+      case 'addColumn':
+        sh.cols.push(freeColumn(spec, ''));
+        for (const r of sh.rows) r.push('');
+        return { sheet: sh, focus: { row: -1, col: sh.cols.length - 1 }, note: 'Added column ' + sh.cols.length + ': name its key.' };
+      case 'removeColumn': {
+        const name = sh.cols[a.col] ? sh.cols[a.col].name : '';
+        sh.cols.splice(a.col, 1);
+        for (const r of sh.rows) r.splice(a.col, 1);
+        if (!sh.cols.length) {
+          sh.cols.push(freeColumn(spec, ''));
+          sh.rows = sh.rows.map(() => ['']);
+        }
+        return { sheet: sh, focus: { row: -1, col: Math.min(a.col, sh.cols.length - 1) }, note: 'Removed column ' + (a.col + 1) + (name ? ' (' + name + ').' : '.') };
+      }
+      case 'paste': {
+        let block = pasted(a.text);
+        if (spec.type !== 'object') block = block.flatMap((row) => row.map((x) => [x]));
+        block.forEach((cells, i) => {
+          const at = a.row + i;
+          while (sh.rows.length <= at) sh.rows.push(blank());
+          cells.forEach((x, j) => {
+            if (a.col + j < sh.cols.length) sh.rows[at][a.col + j] = x.trim();
+          });
+        });
+        return {
+          sheet: sh,
+          focus: { row: Math.min(a.row + block.length - 1, sh.rows.length - 1), col: a.col },
+          note: 'Pasted ' + block.length + (block.length === 1 ? ' row.' : ' rows.'),
+        };
+      }
+      case 'pick':
+        sh.rows = sh.rows.filter((row) => !blankRow(row)).concat(a.values.map((v) => [v]));
+        return {
+          sheet: sh,
+          focus: { row: sh.rows.length - 1, col: 0 },
+          note: a.values.length ? 'Added ' + a.values.length + (a.values.length === 1 ? ' item.' : ' items.') : 'Added nothing.',
+        };
+    }
   }
 }

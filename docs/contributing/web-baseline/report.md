@@ -2,6 +2,8 @@
 
 This page gives what [the procedure](README.md) measured on main at `8ff632fa`, on 29 December 2026. The tree measured adds only the trace and `TestBrowserFloor` of `internal/front/render/browsertest`, which the web check does not run, and the two scripts of `nix/dev/`. Every sample passed on its first attempt, with no retry, timeout or failed load. Their files do not record the revision or the tree's changes; only this page does. Those of the probe, the one-tab run and the probe's cost do, as [What measuring costs](#what-measuring-costs) says.
 
+It stays wave 1's baseline, which later waves compare against, so it describes that revision, not the check now. #1995 cut runs 2 and 3, the line map's, as [the line map's models](../../../looprail/internal/front/ts/linemap/line/README.md#what-the-suites-cost) say.
+
 ## The machine
 
 | | Value |

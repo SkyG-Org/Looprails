@@ -211,7 +211,7 @@ namespace looprail.runs {
 
     L.onPaint(paint);
     document.addEventListener('looprail-line-drawn', paint);
-    document.addEventListener('looprail-rows', paint);
+    L.onRows(paint);
     document.addEventListener(
       'click',
       (e) => {
@@ -225,7 +225,7 @@ namespace looprail.runs {
         const name = x[0].name ?? '';
         if (b.dataset.run === '') M.sel.delete(name);
         else M.sel.set(name, Number(b.dataset.run));
-        document.dispatchEvent(new Event('looprail-rows'));
+        L.rowsChanged();
       },
       true,
     );

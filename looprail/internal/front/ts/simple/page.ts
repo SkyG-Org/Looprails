@@ -38,7 +38,9 @@
 // the Expert page at those views.
 //
 // It adds to looprail.simple, beside model.ts, which decides what needs no
-// page under it, and starts the page as it loads.
+// page under it, and what the page does as a change comes or a person acts,
+// and starts the page as it loads. This script reads the page, hands
+// model.ts the action, and carries out what it gives back.
 namespace looprail.simple {
   const shown: Partial<Record<PartName, string>> = {};
   const held: Partial<Record<PartName, string>> = {};
@@ -58,7 +60,7 @@ namespace looprail.simple {
   // goes once the next change is drawn: the Steps panel's heading, or the
   // stop of a loop path.
   let stream: EventSource | null = null;
-  let focusTo: { panel: true } | { loop: string } | null = null;
+  let focusTo: FocusTo = null;
   // drawnFor is the pin the Steps panel's part was drawn for: a panel drawn
   // for another pin starts at its top, not where a person left the last.
   let drawnFor = pinned();
@@ -66,11 +68,8 @@ namespace looprail.simple {
   // or as null when there is none, so a redrawn panel shows it again.
   const logs = new Map<string, string | null>();
 
-  // tipOpen says a click or a tap opened the estimate's tip, and tipHush that
-  // Escape hid it while the pointer or the focus stays on the estimate. Both
-  // outlive a redraw of the time part, and end when it is drawn with no tip.
-  let tipOpen = false;
-  let tipHush = false;
+  // tip is the estimate's tip, as model.ts's tipStep keeps it.
+  let tip: Tip = { open: false, hush: false };
 
   // redrawing says a part is being drawn again, so the focus it loses with
   // its old nodes is no person's leaving the estimate.
@@ -85,38 +84,33 @@ namespace looprail.simple {
     });
     if (el.dataset.part !== 'time') return;
     const tips = el.querySelectorAll<HTMLElement>('[data-eta-tip]');
-    if (tips.length === 0) tipOpen = tipHush = false;
+    tip = tipStep(tip, { type: 'drawn', tips: tips.length });
     tips.forEach(drawTip);
   }
 
   // drawTip puts the tip's open and hush state on the estimate b.
   function drawTip(b: HTMLElement): void {
-    b.setAttribute('aria-expanded', String(tipOpen));
+    b.setAttribute('aria-expanded', String(tip.open));
     const wrap = b.closest<HTMLElement>('.etawrap');
-    if (wrap && tipHush) wrap.dataset.hush = '';
+    if (wrap && tip.hush) wrap.dataset.hush = '';
     else if (wrap) delete wrap.dataset.hush;
   }
 
-  // showTip opens or closes the estimate's tip. Escape, hush, hides it even
-  // while the pointer is on the estimate or it has the focus, until either
-  // leaves it.
-  function showTip(open: boolean, hush = false): void {
-    tipOpen = open;
-    tipHush = hush;
+  // showTip gives the tip the action a, and draws it on every estimate.
+  // Escape, hush, hides it even while the pointer is on the estimate or it
+  // has the focus, until either leaves it.
+  function showTip(a: TipAction): void {
+    tip = tipStep(tip, a);
     document.querySelectorAll<HTMLElement>('[data-eta-tip]').forEach(drawTip);
   }
 
   // unhush lets the tip show again once the pointer or the focus left the
   // estimate that Escape hid it on.
   function unhush(e: Event): void {
-    if (!tipHush || redrawing) return;
+    if (!tip.hush) return;
     const t = e.target instanceof Node ? e.target : null;
-    document.querySelectorAll<HTMLElement>('.etawrap[data-hush]').forEach((w) => {
-      if (e.type === 'focusout' || !t || !w.contains(t)) {
-        delete w.dataset.hush;
-        tipHush = false;
-      }
-    });
+    const left = Array.from(document.querySelectorAll<HTMLElement>('.etawrap[data-hush]')).some((w) => e.type === 'focusout' || !t || !w.contains(t));
+    if (left) showTip({ type: 'leave', redrawing });
   }
 
   // toggled notes what a person opened or closed. A toggle event does not
@@ -218,30 +212,34 @@ namespace looprail.simple {
 
   function swap(name: PartName, html: string): void {
     const el = part(name);
-    // A page drawn before the run had an operator has no place for it.
-    if (!el) {
-      if (html) location.reload();
-      return;
-    }
-    if (shown[name] === html) return;
-    // A chip that flashes "copied" keeps it, and what a screen reader hears,
-    // until the flash ends: the header is drawn then.
-    if (name === 'head' && looprail.chips.flashing(el)) {
-      held[name] = html;
-      return;
-    }
+    const first = drawn[name];
+    // A page drawn before the run had an operator has no place for it. A
+    // chip that flashes "copied" keeps it, and what a screen reader hears,
+    // until the flash ends, and the title's field until a person leaves
+    // it: the header is drawn then. The first change of a part the server
+    // drew the same leaves it as it is, and where a person was in it.
+    const does = replacement({
+      name,
+      html,
+      placed: el !== null,
+      shown: shown[name],
+      flashing: el !== null && name === 'head' && looprail.chips.flashing(el),
+      titling,
+      first,
+      canon: first === undefined ? undefined : canon(html),
+    });
+    if (does === 'reload') location.reload();
+    if (does === 'hold') held[name] = html;
+    if (!el || does === 'reload' || does === 'ignore' || does === 'hold') return;
     delete held[name];
     shown[name] = html;
-    // The first change of a part the server drew the same leaves it as it
-    // is, and where a person was in it.
-    const first = drawn[name];
     delete drawn[name];
-    if (first !== undefined && first === canon(html)) return;
+    if (does === 'keep') return;
     // The focus and the scroll stay where a person left them as the part is
     // drawn again.
     const kept = keepPlace(el);
     // The Steps panel of another pin keeps nothing of the last one's place.
-    const samePanel = name !== 'detail' || drawnFor === pinned();
+    const samePanel = keepsPlace(name, drawnFor, pinned());
     if (name === 'detail') drawnFor = pinned();
     const tree = looprail.json.held(el);
     redrawing = true;
@@ -270,21 +268,22 @@ namespace looprail.simple {
     tick();
   }
 
-  // following says the page follows the run live, as Follow live says, and
-  // pending is the latest change it holds back while it does not.
-  let following = true;
-  let pending: Update | null = null;
+  // streaming is whether the page follows the run live, as Follow live
+  // says, and the latest change it holds back while it does not.
+  let streaming: Stream = { following: true, pending: null };
+
+  // streamed gives the stream the action a, and draws the change it gives.
+  function streamed(a: StreamAction): void {
+    const r = streamStep(streaming, a);
+    streaming = r.next;
+    if (r.draw) apply(r.draw);
+  }
 
   function apply(u: Update): void {
-    if (!following) {
-      pending = u;
-      return;
-    }
-    pending = null;
-    // The title a person is writing keeps its field until they leave it.
-    if (titling && u.parts.head !== undefined) held.head = u.parts.head;
+    // The title a person is writing keeps its field until they leave it:
+    // swap holds the header.
     (Object.keys(u.parts) as PartName[]).forEach((name) => {
-      if (name !== 'head' || !titling) swap(name, u.parts[name] ?? '');
+      swap(name, u.parts[name] ?? '');
     });
     connection(u.end ? 'Run ended' : 'Connected', true);
     document.title = u.title;
@@ -345,7 +344,7 @@ namespace looprail.simple {
     } catch {
       return false;
     }
-    focusTo = a.dataset.unpin !== undefined ? { loop: before } : { panel: true };
+    focusTo = pinFocus(a.dataset.unpin !== undefined, before);
     showOperator(false);
     follow();
     return true;
@@ -401,7 +400,7 @@ namespace looprail.simple {
   // releaseHeld swaps in the header held back while a chip of it flashed.
   function releaseHeld(): void {
     const head = part('head');
-    if (held.head !== undefined && head && !looprail.chips.flashing(head) && !titling) swap('head', held.head);
+    if (head && held.head !== undefined && released(looprail.chips.flashing(head), titling)) swap('head', held.head);
   }
 
   // tick counts each running clock on: its base, at the time it counts from,
@@ -469,7 +468,7 @@ namespace looprail.simple {
     stream?.close();
     const src = new EventSource(viewURL(location.search));
     stream = src;
-    src.onmessage = (e: MessageEvent<string>) => apply(JSON.parse(e.data) as Update);
+    src.onmessage = (e: MessageEvent<string>) => streamed({ type: 'update', u: JSON.parse(e.data) as Update });
     src.onerror = () => {
       if (document.body.dataset.end) connection('Run ended · looprail stopped', false);
       else connection('Disconnected · reconnecting', false);
@@ -528,11 +527,12 @@ namespace looprail.simple {
     field.disabled = true;
     const r = await post({ reply: 'title', title: field.value.trim() });
     field.disabled = false;
-    if (r.ok) {
+    const said = titleNote(r);
+    if (said === null) {
       closeTitle();
       return;
     }
-    note.textContent = r.error ?? 'The run did not take the title.';
+    note.textContent = said;
     note.hidden = false;
     if (form.isConnected) field.focus();
   }
@@ -650,14 +650,14 @@ namespace looprail.simple {
       // A click or a tap on the estimate opens or closes its tip, and one
       // outside the tip closes it.
       const eta = t?.closest<HTMLElement>('[data-eta-tip]');
-      if (eta) showTip(eta.getAttribute('aria-expanded') !== 'true');
-      else if (tipOpen && !t?.closest('.etatip')) showTip(false);
+      if (eta) showTip({ type: 'press' });
+      else showTip({ type: 'outside', inTip: Boolean(t?.closest('.etatip')) });
     });
     document.addEventListener('mouseover', unhush);
     document.addEventListener('focusout', unhush);
     document.addEventListener('keydown', (e: KeyboardEvent) => {
       const t = e.target instanceof HTMLElement ? e.target : null;
-      if (e.key === 'Escape' && (tipOpen || document.querySelector('.etawrap:hover, .etatrig:focus-visible'))) showTip(false, true);
+      if (e.key === 'Escape') showTip({ type: 'escape', shown: document.querySelector('.etawrap:hover, .etatrig:focus-visible') !== null });
       if (t?.matches('.runtitle[data-retitle]') && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
         retitle();
@@ -665,8 +665,7 @@ namespace looprail.simple {
     });
     // Follow live off holds the run's changes, until it is on again.
     document.querySelector<HTMLInputElement>('[data-follow]')?.addEventListener('change', (e) => {
-      following = (e.target as HTMLInputElement).checked;
-      if (following && pending) apply(pending);
+      streamed({ type: 'follow', on: (e.target as HTMLInputElement).checked });
     });
     window.addEventListener('popstate', () => follow());
     window.addEventListener('hashchange', () => showOperator(location.hash === '#operator'));

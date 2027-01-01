@@ -159,3 +159,33 @@ test('the errors that name no field say their field, one a line', () => {
     'the run refused it\nodd: is unknown',
   );
 });
+
+test('the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them', () => {
+  let k = C.kept();
+  const edit = (name: string, text: string) => {
+    k = C.keep(k, { type: 'edit', name, text, was: start[name] });
+  };
+  edit('note', 'hi');
+  edit('models.coder', '1');
+  edit('limits.agent', '0');
+  // An edit back to the run's text is no edit.
+  edit('ticket', '43');
+  edit('ticket', '42');
+  assert.deepEqual(k.values, { note: 'hi', 'models.coder': '1', 'limits.agent': '0' });
+  const problems = C.problems(review, ins, C.draft(start, k, true));
+  assert.deepEqual(Object.keys(problems), ['limits.agent'], 'a wrong limit keeps Start from sending');
+  edit('limits.agent', '4');
+  // The run refuses Start: its errors stay with the edits.
+  const refused = [{ field: 'note', msg: 'too short' }, { field: '', msg: 'the file changed' }];
+  k = C.keep(k, { type: 'errors', errors: refused });
+  // Closed, reopened and drawn again, the review holds the same text.
+  const again = C.draft(start, k, true);
+  assert.deepEqual(again, { ...start, note: 'hi', 'models.coder': '1', 'limits.agent': '4' });
+  assert.deepEqual(k.errors, refused);
+  assert.deepEqual(C.start(review, ins, again), {
+    confirm: { start: true, inputs: { ticket: '42', note: 'hi' }, models: { coder: 1, pinned: 2 }, limits: { agent: '4', shell: '' }, kinds: { agent: '8' } },
+  });
+  assert.deepEqual(C.draft(start, k, false), start, 'a review answered elsewhere shows the run’s text');
+  k = C.keep(k, { type: 'taken' });
+  assert.deepEqual([C.draft(start, k, true), k.errors], [start, null]);
+});

@@ -22,7 +22,9 @@
 // green one of the shell looprail.modal, made at ready time with the
 // data-el run-outputs: the shell gives the overlay, the dialog, the focus
 // trap, Esc and the scrim's click, and this script draws inside its head,
-// body and foot.
+// body and foot. Which outputs show, when they draw again, when the modal
+// queues and which render as Markdown are looprail.outputsModel's
+// (live-outputs-model.ts).
 namespace looprail.outputs {
   const live = looprail.live;
   const KEY = 'run-outputs';
@@ -34,15 +36,9 @@ namespace looprail.outputs {
     modal: LooprailModalPart;
   }
 
-  // A step view and its earlier attempts each hold an output, outputs and
-  // items; an item holds the first two.
-  type Gave = LooprailStepView | LooprailAttemptView | LooprailItemView;
-
+  const M = looprail.outputsModel;
   let ui: Parts | null = null;
-  let outputs: Record<string, unknown> = {};
-  let names: string[] = [];
-  let shown = '';
-  let queued = false;
+  let state = M.start();
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
@@ -70,14 +66,14 @@ namespace looprail.outputs {
   // copyOf is the output name as Copy copies it: masked, a secret's whole
   // and each secret at any depth.
   function copyOf(name: string): unknown {
-    return looprail.json.copiedAs('out:' + name, outputs[name], name);
+    return looprail.json.copiedAs('out:' + name, state.outputs[name], name);
   }
 
   // all is every output as one pretty JSON object keyed by name, each
   // masked as copyOf says.
   function all(): string {
     const o: Record<string, unknown> = {};
-    names.forEach((n) => {
+    state.names.forEach((n) => {
       o[n] = copyOf(n);
     });
     try {
@@ -101,69 +97,13 @@ namespace looprail.outputs {
     return b;
   }
 
-  // agentTexts are the prose texts the agent steps of the run gave, each
-  // once and the longest first: the output and the outputs of a step, of
-  // each of its earlier attempts and of each of their items.
-  function agentTexts(): string[] {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    const prose = looprail.markdown.prose;
-    function add(s: unknown): void {
-      if (typeof s !== 'string' || !prose(s)) return;
-      const t = s.trim();
-      if (!seen.has(t)) {
-        seen.add(t);
-        out.push(t);
-      }
-    }
-    function gave(src: Gave | undefined): void {
-      if (!src) return;
-      add(src.output);
-      const o = src.outputs || {};
-      Object.keys(o).forEach((k) => {
-        add(o[k]);
-      });
-    }
-    live.all().forEach((v) => {
-      if (!/^agent/.test(v.kind || '')) return;
-      const runs: (LooprailStepView | LooprailAttemptView)[] = [v, ...(v.attempts || [])];
-      runs.forEach((a) => {
-        gave(a);
-        (a.items || []).forEach((it) => {
-          gave(it);
-        });
-      });
-    });
-    return out.sort((a, b) => b.length - a.length);
-  }
-
-  // agentSaid says whether value is prose that agent steps of the run gave:
-  // at least half of it is their texts, so an output a template makes of
-  // one or more of them, with a few words around, renders too. An output
-  // carries no step, so a log or a shell step's words, which Markdown
-  // would mangle, show as they are, also when they quote an agent's line.
-  // texts are agentTexts(), made once for every output of a draw.
-  function agentSaid(value: unknown, texts: string[]): boolean {
-    if (typeof value !== 'string' || !looprail.markdown.prose(value)) return false;
-    let rest = value.trim();
-    const whole = rest.length;
-    let said = 0;
-    texts.forEach((t) => {
-      const at = rest.indexOf(t);
-      if (at < 0) return;
-      said += t.length;
-      rest = rest.slice(0, at) + rest.slice(at + t.length);
-    });
-    return said * 2 >= whole;
-  }
-
   // value is the element that shows the output name: an agent's prose as
   // Markdown, and anything else as looprail.json.value draws it, its line
   // or a chip that opens it whole in the viewer, a secret's masked. The
   // row's Copy copies it as copyOf says.
   function value(name: string, texts: string[]): HTMLElement {
-    const v = outputs[name];
-    if (!looprail.values.secret(name) && typeof v === 'string' && agentSaid(v, texts)) return looprail.markdown.container(v, { cls: 'rout-value' });
+    const v = state.outputs[name];
+    if (!looprail.values.secret(name) && typeof v === 'string' && M.agentSaid(v, texts, looprail.markdown.prose)) return looprail.markdown.container(v, { cls: 'rout-value' });
     const box = el('div', 'rout-json');
     box.append(looprail.json.valueEl(v, { name }));
     return box;
@@ -183,45 +123,37 @@ namespace looprail.outputs {
   }
 
   function draw(modal: LooprailModalPart): void {
-    const n = names.length;
-    const end = live.end();
-    const how = end === 'failed' ? 'failed' : end === 'cancelled' || end === 'interrupted' ? 'was ' + end : '';
-    const sub = (n === 1 ? '1 output' : n + ' outputs') + (how ? ', set by the steps that passed before the run ' + how : ' of the run');
+    const names = state.names;
     const title = el('h2', 'rout-title', 'Outputs');
     title.id = 'rout-title';
-    modal.head.replaceChildren(title, el('p', 'rout-sub', sub));
-    const texts = names.length ? agentTexts() : [];
+    modal.head.replaceChildren(title, el('p', 'rout-sub', M.sub(names.length, live.end())));
+    const texts = names.length ? M.agentTexts(live.all(), looprail.markdown.prose) : [];
     modal.body.replaceChildren(...names.map((name) => row(name, texts)));
   }
 
+  // paint carries out what the model makes of the run now: the button and
+  // the modal drawn again when the outputs changed, the modal closed when
+  // they went, and queued to open by itself once the page saw the run end
+  // with outputs. The store latches that it saw the run go as each
+  // message arrives, so a run that starts and ends within one frame, or in
+  // a background tab that paints no frame while it goes, still queues it.
   function paint(): void {
     if (!ui) return;
     const { open, modal } = ui;
-    const run = live.run();
-    const over = live.over();
-    const o = over && run.outputs && typeof run.outputs === 'object' ? run.outputs : {};
-    const ns = Object.keys(o).sort();
-    const key = JSON.stringify([run.exit, live.end(), ns.map((n) => [n, o[n]])]);
-    if (key !== shown) {
-      shown = key;
-      outputs = o;
-      names = ns;
-      open.hidden = !names.length;
-      open.textContent = 'Outputs (' + names.length + ')';
+    const { state: next, effects } = M.step(state, { run: live.run(), over: live.over(), end: live.end(), watched: live.watched() });
+    state = next;
+    if (effects.draw) {
+      open.hidden = !state.names.length;
+      open.textContent = 'Outputs (' + state.names.length + ')';
       draw(modal);
-      if (!names.length) {
-        looprail.modal.queue.remove(KEY);
-        modal.close(true);
-      }
     }
-    // The page saw the run end with outputs: the modal opens by itself, once.
-    // The store latches that it saw the run go as each message arrives, so a
-    // run that starts and ends within one frame, or in a background tab
-    // that paints no frame while it goes, still queues the modal.
-    if (names.length && live.watched() && !queued) {
-      queued = true;
+    if (effects.close) {
+      looprail.modal.queue.remove(KEY);
+      modal.close(true);
+    }
+    if (effects.queue) {
       looprail.modal.queue.add(KEY, () => {
-        if (names.length) modal.open(null);
+        if (state.names.length) modal.open(null);
       });
     }
   }

@@ -1,8 +1,8 @@
 // Tests of setup-page.ts: the blocks of the Setup page (U1-U17), each
 // left out when the file has none of it, in their order; the rows of
 // "Environment and secrets"; and the slots of a limit the file can take
-// at once. The page's theme and the app's addresses are stood in for by
-// stubs: every kind has a fill, and a step link's address is its key.
+// at once. The page's theme is stood in for by a stub: every kind has a
+// fill. What the page draws from, the document and the place, is given.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { globalsOf, load } from '../load.ts';
@@ -16,7 +16,6 @@ type Definition = looprail.linemap.data.Definition;
 type EnvDef = looprail.linemap.data.EnvDef;
 
 Object.assign(globalsOf(lr), { getComputedStyle: () => ({ getPropertyValue: () => '#123456' }) });
-Object.assign(lr.linemap, { app: { addressOf: (k: string) => '#sel=' + k } });
 
 let n = 0;
 const step = (name: string, extra?: Partial<StepDef>): StepDef => ({
@@ -74,10 +73,11 @@ const f = file(
 );
 const d: Definition = { version: '1', root: 'a.toml', files: { 'a.toml': f, 'b.toml': child }, hidden: '‹hidden›' };
 const place = { ...address.start(d), page: 'setup' as const };
+const here = { d, place };
 const env = (name: string): EnvDef => f.env!.find((e) => e.name === name)!;
 
 test('U1: the heading, then the blocks in their order', () => {
-  const html = setupPage.page(d, place, f);
+  const html = setupPage.page(here, f);
   assert.ok(html.startsWith('<div class="lmap-pg lmap-setup"><div class="lmap-phead" data-head="setup"><h2>Setup</h2><p>What <b>A</b>, <code>a.toml</code>, sets up around its steps.</p></div><div class="groups">'));
   assert.deepEqual(blocks(html), [
     'config.tmpdirs: Temp folders · [config.tmpdirs]',
@@ -89,24 +89,24 @@ test('U1: the heading, then the blocks in their order', () => {
     'agents: Named agents · [agents.*]',
     'outputs: Outputs · [outputs.*]',
   ]);
-  assert.equal(setupPage.page(d, place, null), '<div class="lmap-pg lmap-setup"></div>', 'a folder with no file that loads');
+  assert.equal(setupPage.page(here, null), '<div class="lmap-pg lmap-setup"></div>', 'a folder with no file that loads');
 });
 
 test('U1, U11: a file with nothing set up has only "Environment and secrets", which says so', () => {
   const bare = file('c.toml', [step('x')], { name: 'C' });
-  const html = setupPage.page(d, place, bare);
+  const html = setupPage.page(here, bare);
   assert.deepEqual(blocks(html), ['env: Environment and secrets']);
   assert.ok(text(html).includes('C sets no environment variable, sends no request header and reads none from the environment.'));
   for (const fn of [setupPage.tmpdirs, setupPage.config, setupPage.outputs, setupPage.otherTables, setupPage.operator]) assert.equal(fn(bare), '');
-  assert.equal(setupPage.inputs(bare, []), '');
-  assert.equal(setupPage.travel(bare, []), '');
-  assert.equal(setupPage.limits(bare, []), '');
-  assert.equal(setupPage.agents(d, bare, []), '');
+  assert.equal(setupPage.inputs(here, bare, []), '');
+  assert.equal(setupPage.travel(here, bare, []), '');
+  assert.equal(setupPage.limits(here, bare, []), '');
+  assert.equal(setupPage.agents(here, bare, []), '');
 });
 
 test('U1: on a folder the chooser comes first, the shown file current, a file that does not load with its errors', () => {
   const folder: Definition = { ...d, root: '', folder: { path: 'dir', entries: [{ key: 'a.toml', path: 'dir/a.toml' }, { path: 'dir/bad.toml', errors: 'line 1: <bad>' }] } };
-  const html = setupPage.page(folder, { ...address.start(folder), page: 'setup' }, f);
+  const html = setupPage.page({ d: folder, place: { ...address.start(folder), page: 'setup' } }, f);
   assert.ok(html.startsWith('<div class="lmap-pg lmap-setup"><div class="group wide chooser"><h3>The looprails of <code>dir</code></h3>'));
   assert.ok(html.includes('<a class="fl" href="#setup" data-file="a.toml" aria-current="page"><code>dir/a.toml</code><span>A</span></a>'));
   assert.ok(html.includes('<code class="inname">dir/bad.toml</code><span class="type">does not load</span></div><pre class="cb">line 1: &lt;bad&gt;</pre>'));
@@ -118,21 +118,21 @@ test('U2, U3: each temp folder by name, and each config key with its value', () 
 });
 
 test('U4: each input with its schema or what it is derived from, its default, description and readers', () => {
-  const items = [...setupPage.inputs(f, []).matchAll(/<li class="sitem" data-input="([^"]*)">(.*?)<\/li>/g)].map((m) => m[1] + ': ' + text(m[2]));
+  const items = [...setupPage.inputs(here, f, []).matchAll(/<li class="sitem" data-input="([^"]*)">(.*?)<\/li>/g)].map((m) => m[1] + ': ' + text(m[2]));
   assert.deepEqual(items, ['issue: issue integer default 3The issue.Read by plan', "slug: slug derived from {{ inputs.issue }}-xRead by no step's template."]);
-  assert.ok(setupPage.inputs(f, ['up']).includes('<a class="sl" href="#sel=up/plan" data-key="up/plan"><code>plan</code></a>'));
+  assert.ok(setupPage.inputs(here, f, ['up']).includes('<a class="sl" href="#map&amp;sel=up/plan" data-key="up/plan"><code>plan</code></a>'));
 });
 
 test('U5: an output read at two or more later stages travels: who makes it and who reads it, in which keys', () => {
-  const html = setupPage.travel(f, []);
+  const html = setupPage.travel(here, f, []);
   assert.ok(html.includes('<li data-life="plan.spec"><b><code>steps.plan.outputs.spec</code></b>'));
   assert.ok(text(html).includes('plan makes it; build reads it in run; test reads it in run. The plan.'));
   const once = file('d.toml', [step('a', { outputs: [{ name: 'o', own: true, read_by: ['b'] }] }), step('b', { needs: ['a'], reads: reads('a', 'o') })]);
-  assert.equal(setupPage.travel(once, []), '', 'read at one later stage only');
+  assert.equal(setupPage.travel(here, once, []), '', 'read at one later stage only');
 });
 
 test('U6: a limit is a row of slots, at most 16, the slots the file can take filled', () => {
-  const html = setupPage.limits(f, []);
+  const html = setupPage.limits(here, f, []);
   const shell = html.match(/<tr data-limit="shell">(.*?)<\/tr>/)![1];
   assert.ok(shell.includes('<span class="slots" aria-hidden="true" style="--kf: var(--f-shell, var(--edge))">'));
   assert.equal((shell.match(/<i[ >]/g) || []).length, 16);
@@ -151,29 +151,29 @@ test('U6: a for_each step fills as many slots as it runs at once, any other step
 });
 
 test('U7, U9: each named agent with its lifetime, llm rows, users and operator; each output with where it is from', () => {
-  const agents = text(setupPage.agents(d, f, []));
+  const agents = text(setupPage.agents(here, f, []));
   assert.equal(agents, `Named agents · [agents.*]coderlifetime runllm 0provider"claude"The run's operator, by [operator]. Used by build`);
   assert.equal(text(setupPage.outputs(f)), 'Outputs · [outputs.*]resultfrom {{ steps.test.outputs.ok }}Done.');
 });
 
 test('U11: "Environment and secrets" holds its groups in the page order', () => {
-  const html = setupPage.environment(d, f, place);
+  const html = setupPage.environment(here, f);
   assert.deepEqual([...html.matchAll(/<div class="eg" data-group="([^"]*)"><h4>([^<]*)/g)].map((m) => m[1] + ': ' + text(m[2])), setupPage.envGroups.map(([g, t]) => g + ': ' + t));
   assert.ok(html.startsWith('<div class="group wide" data-block="env"><h3 tabindex="-1">Environment and secrets</h3><p class="from">The variables and request secrets <code>a.toml</code> sets'));
 });
 
 test('U12, U13: a set or a request row shows its value: the placeholder with what it takes, or a template as written', () => {
-  const set = setupPage.envRow(d, f, place, env('TOKEN'));
+  const set = setupPage.envRow(here, f, env('TOKEN'));
   assert.ok(set.startsWith('<li class="sitem env" data-group="set" data-name="TOKEN"><div class="inhead"><code class="inname">TOKEN</code><span class="type">set for the step\'s process</span></div>'));
   assert.match(set, /<div data-row="value"><dt>value<\/dt><dd><span class="t-hid"[^>]*>‹hidden›<\/span> · takes <code>env\.GH<\/code><\/dd><\/div>/);
   assert.deepEqual([...set.matchAll(/data-row="([^"]*)"/g)].map((m) => m[1]), ['value', 'where', 'used by']);
-  const req = setupPage.envRow(d, f, place, env('Authorization'));
+  const req = setupPage.envRow(here, f, env('Authorization'));
   assert.equal(text(req.match(/data-row="value">(.*?)<\/div>/)![1]), 'value{{ env.GH }}');
   assert.ok(text(req).includes('[mcp-servers.gh] headers'), 'a table no block shows is code');
 });
 
 test('U14-U16: the other rows have no value; a row found in a command is dashed', () => {
-  const rows = ['GH', 'WORK', 'HOME'].map((k) => setupPage.envRow(d, f, place, env(k)));
+  const rows = ['GH', 'WORK', 'HOME'].map((k) => setupPage.envRow(here, f, env(k)));
   for (const r of rows) assert.ok(!r.includes('data-row="value"'));
   assert.match(rows[0], /^<li class="sitem env" data-group="environment"[^]*<span class="type">set outside the file<\/span>/);
   assert.ok(rows[1].includes('<a class="bl" href="#setup&amp;block=config.tmpdirs" data-block="config.tmpdirs" data-to=""><code>Temp folders</code></a>'), 'a temp folder links to its block');
@@ -184,10 +184,10 @@ test('U14-U16: the other rows have no value; a row found in a command is dashed'
 });
 
 test('U17: a looprail step whose looprail has rows dives into its Setup page at this block', () => {
-  const html = setupPage.environment(d, f, place);
+  const html = setupPage.environment(here, f);
   assert.ok(html.endsWith('<p class="below"><a class="dive" href="#setup&amp;at=nest&amp;block=env" data-below="nest"><code>nest</code> runs <code>b.toml</code>: 2 names</a></p></div>'));
   const none = { ...f, env_below: [{ step: 'nest', file: 'b.toml', names: 0 }] };
-  assert.ok(!setupPage.environment(d, none, place).includes('class="below"'));
+  assert.ok(!setupPage.environment(here, none).includes('class="below"'));
 });
 
 test('U8, U10: the operator and every other table are their own lines of the file', () => {

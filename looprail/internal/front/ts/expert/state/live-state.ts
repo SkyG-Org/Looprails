@@ -191,6 +191,10 @@ namespace looprail.state {
     elapsed(from: string | number | null | undefined, to?: string | null): string;
     onState(fn: (view: LooprailStateView, fresh: boolean) => void): void;
     onPaint(fn: () => void): void;
+    // onRows and onRowsDrawn are the Line's rows changing and drawn anew,
+    // on a page that draws them.
+    onRows?(fn: () => void): void;
+    onRowsDrawn?(fn: () => void): void;
   }
 
   // Saw is what saw resolves to.

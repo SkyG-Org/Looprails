@@ -414,8 +414,8 @@ namespace looprail.stateLine {
     });
     document.addEventListener('looprail-state-trace', onTrace);
     document.addEventListener('looprail-line-drawn', paint);
-    document.addEventListener('looprail-rows', paint);
-    document.addEventListener('looprail-rows-drawn', paint);
+    if (L.onRows) L.onRows(paint);
+    if (L.onRowsDrawn) L.onRowsDrawn(paint);
     L.onPaint(paint);
     S.onChange(paint);
     paint();

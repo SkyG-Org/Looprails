@@ -1,0 +1,1218 @@
+{
+ "tree": {
+  "revision": "ea5ac2d8288f697bf2fae91459e8a5f993a8dfbd",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/testdata/checks/live-records.ts",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/expert/op/opctl.component.ts",
+   "looprail/internal/front/ts/expert/shell/live-retitle.ts",
+   "looprail/internal/front/ts/expert/shell/outputs.component.ts",
+   "looprail/internal/front/ts/expert/shell/retitle.component.ts"
+  ],
+  "trees": {
+   "looprail": "a2a19cd442b4940a8c48bd035863e070ba6fca2e",
+   "nix/dev": "fae219359ed5b646dadb77d57126a0b27844a6f4"
+  },
+  "time": "2027-01-01T10:00:01-0500",
+  "loadavg": "16.29 13.55 15.00 42/3515 1253082",
+  "node": "v24.22.3",
+  "end": "2027-01-01T10:01:49-0500"
+ },
+ "order": [
+  "title-refusal-closes",
+  "title-same-posts",
+  "title-busy-guard",
+  "title-stale-reply",
+  "outputs-while-going",
+  "outputs-redraw",
+  "outputs-queue-twice",
+  "outputs-unwatched",
+  "core-record-twice",
+  "core-record-cap",
+  "core-reconnect-gap",
+  "core-record-wiring",
+  "core-watched",
+  "core-state-noop",
+  "badge-seen-counts",
+  "badge-backlog",
+  "rows-change-wiring",
+  "rows-drawn-wiring"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/shell/live-retitle-model.test.ts": {
+   "kind": "node",
+   "test": "expert/shell/live-retitle-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^shell$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^shell$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 6.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/shell/live-outputs-model.test.ts": {
+   "kind": "node",
+   "test": "expert/shell/live-outputs-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveOutputs$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveOutputs$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.3,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/core/live.test.ts": {
+   "kind": "node",
+   "test": "expert/core/live.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveRecords$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveRecords$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.8,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveCore$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveCore$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveState$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveState$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.3,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveStateView$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveStateView$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/common/live-opctl.test.ts": {
+   "kind": "node",
+   "test": "common/live-opctl.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^op$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^op$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 8.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveRows$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveRows$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveLoops$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveLoops$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveStateOnTheLine$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveStateOnTheLine$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveStateOnTheLineInTheBrowser$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveStateOnTheLineInTheBrowser$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "title-refusal-closes",
+   "group": "title",
+   "says": "A refusal closes the field (refused edit)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter: AssertionError: a refusal closed the field"
+      ],
+      "failures": [
+       "a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter: AssertionError: a refusal closed the field"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "title-same-posts",
+   "group": "title",
+   "says": "The title shown now posts again (no-op update)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the title it shows now posts nothing and closes the field, and an empty one posts as empty",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the title it shows now posts nothing and closes the field, and an empty one posts as empty: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "the title it shows now posts nothing and closes the field, and an empty one posts as empty: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "title-busy-guard",
+   "group": "title",
+   "says": "Enter while a title is sent posts it again (missing busy guard)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Enter posts the title trimmed, once, and the field closes when it is taken",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Enter posts the title trimmed, once, and the field closes when it is taken: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Enter posts the title trimmed, once, and the field closes when it is taken: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "title-stale-reply",
+   "group": "title",
+   "says": "A reply to another title is taken (stale reply)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field: AssertionError: a reply to another title was taken"
+      ],
+      "failures": [
+       "a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field: AssertionError: a reply to another title was taken"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-while-going",
+   "group": "outputs",
+   "says": "The outputs show while the run goes",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+     "exit": 1,
+     "s": 0.2,
+     "evidence": {
+      "matched": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued while the run goes"
+      ],
+      "failures": [
+       "the outputs show, sorted by name, only once the run is over: AssertionError: Expected values to be strictly deep-equal:",
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued while the run goes"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-redraw",
+   "group": "outputs",
+   "says": "A paint that sees the same outputs draws them again (no-op update)",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a paint that sees the same outputs, exit and end draws nothing again, and a change draws once",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a paint that sees the same outputs, exit and end draws nothing again, and a change draws once: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a paint that sees the same outputs, exit and end draws nothing again, and a change draws once: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-queue-twice",
+   "group": "outputs",
+   "says": "The modal queues to open by itself again once its outputs change",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued again"
+      ],
+      "failures": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued again"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-unwatched",
+   "group": "outputs",
+   "says": "A page opened on a run already over opens the modal by itself",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: a page opened on a run already over queued the modal"
+      ],
+      "failures": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: a page opened on a run already over queued the modal"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-record-twice",
+   "group": "core",
+   "says": "A record heard again is handed on again (stale records)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: a record heard twice was handed on twice"
+      ],
+      "failures": [
+       "a snapshot replaces the views and hands on only the records it had not: AssertionError: Expected values to be strictly deep-equal:",
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: a record heard twice was handed on twice",
+       "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-record-cap",
+   "group": "core",
+   "says": "The page holds twice RECORDS records",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: the page holds more records, or fewer, than RECORDS"
+      ],
+      "failures": [
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: the page holds more records, or fewer, than RECORDS"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-reconnect-gap",
+   "group": "core",
+   "says": "A reconnect that shares records with the page begins its records again (disconnection)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: a reconnect with no gap moved since"
+      ],
+      "failures": [
+       "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: a reconnect with no gap moved since"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-record-wiring",
+   "group": "core",
+   "says": "A record event is not handed on (broken stream wiring)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a view moved under its loop path leaves its page path",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a view moved under its loop path leaves its page path: AssertionError: the record was not moved with its view"
+      ],
+      "failures": [
+       "a view moved under its loop path leaves its page path: AssertionError: the record was not moved with its view",
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: a record heard twice was handed on twice"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveRecords: the records were handed on as",
+     "exit": 1,
+     "s": 2.9,
+     "evidence": {
+      "matched": [
+       "TestLiveRecords: Error: the records were handed on as r1,r2,r3"
+      ],
+      "failures": [
+       "TestLiveRecords: Error: the records were handed on as r1,r2,r3",
+       "TestLiveRecords: ✖ the scenario at 1440 (185.642919ms)",
+       "TestLiveRecords: ℹ tests 1",
+       "TestLiveRecords: ℹ suites 0",
+       "TestLiveRecords: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-watched",
+   "group": "core",
+   "says": "A run that starts and ends before a step came is not watched (run completion)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the page sees the run end only once a message said it was not done, in the same batch too",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the page sees the run end only once a message said it was not done, in the same batch too: AssertionError: a run with no steps that started and ended at once was not watched"
+      ],
+      "failures": [
+       "the end of the run closes its requests and names how it ended: AssertionError: Expected values to be strictly equal:",
+       "the page sees the run end only once a message said it was not done, in the same batch too: AssertionError: a run with no steps that started and ended at once was not watched"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-state-noop",
+   "group": "core",
+   "says": "A state view the page held is handed on again (no-op update)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a state view the page already held, again or in a snapshot, is no change",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a state view the page already held, again or in a snapshot, is no change: AssertionError: a state view the page held was handed on again"
+      ],
+      "failures": [
+       "a state view the page already held, again or in a snapshot, is no change: AssertionError: a state view the page held was handed on again"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveState$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateView$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "badge-seen-counts",
+   "group": "badge",
+   "says": "The update the browser saw counts as new (incorrect badge count)",
+   "file": "ts/common/live-opctl.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "common/live-opctl.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a browser that showed the operator's view counts what came since",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a browser that showed the operator's view counts what came since: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "a browser that never showed the operator's view counts the backlog as one new update: AssertionError: Expected values to be strictly equal:",
+       "updates that came after the page loaded count each: AssertionError: Expected values to be strictly equal:",
+       "a browser that showed the operator's view counts what came since: AssertionError: Expected values to be strictly equal:",
+       "a new server that keeps the same updates counts what came since the browser saw: AssertionError: Expected values to be strictly equal:",
+       "two updates that say the same count as two: AssertionError: Expected values to be strictly equal:",
+       "an update the server keeps no more counts only the updates after it: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^op$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-opctl.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "badge-backlog",
+   "group": "badge",
+   "says": "A browser that never opened the operator counts no new update in the backlog",
+   "file": "ts/common/live-opctl.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "common/live-opctl.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a browser that never showed the operator's view counts the backlog as one new update",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a browser that never showed the operator's view counts the backlog as one new update: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "a browser that never showed the operator's view counts the backlog as one new update: AssertionError: Expected values to be strictly equal:",
+       "updates that came after the page loaded count each: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^op$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-opctl.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "rows-change-wiring",
+   "group": "rows",
+   "says": "A change of the rows reaches no script that draws on them (broken subscription)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the rows' changes and draws reach their listeners in the order they registered, with no document event",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the rows' changes and draws reach their listeners in the order they registered, with no document event: AssertionError: a change reached the wrong listeners, or out of order"
+      ],
+      "failures": [
+       "the rows' changes and draws reach their listeners in the order they registered, with no document event: AssertionError: a change reached the wrong listeners, or out of order"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRows$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveRows: timed out waiting for the earlier run",
+     "exit": 1,
+     "s": 3.3,
+     "evidence": {
+      "matched": [
+       "TestLiveRows: Error: timed out waiting for the earlier run"
+      ],
+      "failures": [
+       "TestLiveRows: Error: timed out waiting for the earlier run",
+       "TestLiveRows: ✖ the scenario at 1440 (748.786517ms)",
+       "TestLiveRows: ℹ tests 1",
+       "TestLiveRows: ℹ suites 0",
+       "TestLiveRows: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveLoops$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveLoops/rows: timed out waiting for loop 1 open",
+     "exit": 1,
+     "s": 3.4,
+     "evidence": {
+      "matched": [
+       "TestLiveLoops/rows: Error: timed out waiting for loop 1 open"
+      ],
+      "failures": [
+       "TestLiveLoops/rows: Error: timed out waiting for loop 1 open",
+       "TestLiveLoops/rows: ✖ the scenario at 1440 (802.365128ms)",
+       "TestLiveLoops/rows: ℹ tests 1",
+       "TestLiveLoops/rows: ℹ suites 0",
+       "TestLiveLoops/rows: ℹ pass 0",
+       "TestLiveLoops/ship: Error: timed out waiting for loop 1 open",
+       "TestLiveLoops/ship: ✖ the scenario at 1440 (635.975767ms)",
+       "TestLiveLoops/ship: ℹ tests 1",
+       "TestLiveLoops/ship: ℹ suites 0",
+       "TestLiveLoops/ship: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateOnTheLine$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "rows-drawn-wiring",
+   "group": "rows",
+   "says": "Rows drawn anew reach no script that adds to them (broken subscription)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the rows' changes and draws reach their listeners in the order they registered, with no document event",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the rows' changes and draws reach their listeners in the order they registered, with no document event: AssertionError: a draw reached the wrong listeners"
+      ],
+      "failures": [
+       "the rows' changes and draws reach their listeners in the order they registered, with no document event: AssertionError: a draw reached the wrong listeners"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateOnTheLine$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateOnTheLineInTheBrowser$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}

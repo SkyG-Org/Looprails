@@ -16,6 +16,7 @@ namespace looprail.linemap.setupPage {
   type FileDef = looprail.linemap.data.FileDef;
   type EnvDef = looprail.linemap.data.EnvDef;
   type Place = looprail.linemap.address.Place;
+  type Here = looprail.linemap.address.Here;
   const esc = looprail.escape.esc;
   const data = looprail.linemap.data;
   const marks = looprail.linemap.marks;
@@ -110,8 +111,8 @@ namespace looprail.linemap.setupPage {
 
   // U4: inputs are the file's inputs: each name, its schema in words, or
   // what a derived input is derived from, its default, its description
-  // and the steps whose templates read it.
-  export function inputs(f: FileDef, at: string[]): string {
+  // and the steps whose templates read it, as links of h.
+  export function inputs(h: Here, f: FileDef, at: string[]): string {
     if (!f.inputs?.length) return '';
     const items = f.inputs.map((i) => {
       const what = i.group === 'derived' ? (i.value !== undefined ? ' <span class="type">derived from ' + code(syntax.text(i.value)) + '</span>' : '') : card.typeOf(i.schema);
@@ -126,7 +127,7 @@ namespace looprail.linemap.setupPage {
         '</div>' +
         (i.description ? '<p class="idesc">' + esc(i.description) + '</p>' : '') +
         '<p class="used">' +
-        (i.read_by.length ? 'Read by ' + links(f, at, i.read_by) : "Read by no step's template.") +
+        (i.read_by.length ? 'Read by ' + links(h, f, at, i.read_by) : "Read by no step's template.") +
         '</p></li>'
       );
     });
@@ -135,13 +136,13 @@ namespace looprail.linemap.setupPage {
 
   // U5: travel is each output that steps of two or more later stages
   // read: the step that makes it, and each step that reads it, with the
-  // keys it is read in.
-  export function travel(f: FileDef, at: string[]): string {
+  // keys it is read in, as links of h.
+  export function travel(h: Here, f: FileDef, at: string[]): string {
     const lives = layout.lives(f).filter((l) => l.what === 'output');
     if (!lives.length) return '';
     const items = lives.map((l) => {
       const o = data.step(f, l.step)?.outputs.find((x) => x.name === l.output);
-      const parts = [link(at, l.step) + ' makes it', ...l.readers.map((r) => link(at, r.step) + ' reads it' + (r.in.length ? ' in ' + r.in.map((k) => '<code>' + esc(k) + '</code>').join(', ') : ''))];
+      const parts = [link(h, at, l.step) + ' makes it', ...l.readers.map((r) => link(h, at, r.step) + ' reads it' + (r.in.length ? ' in ' + r.in.map((k) => '<code>' + esc(k) + '</code>').join(', ') : ''))];
       return (
         '<li data-life="' +
         esc(l.step + '.' + l.output) +
@@ -181,8 +182,9 @@ namespace looprail.linemap.setupPage {
   // U6: limits are the file's limits: each key, its max_parallel as a row
   // of slots, at most 16 drawn, the number beside them, the slots this
   // file can take at once filled, and the steps that count against it.
-  // The row takes the fill of the kind of its first step.
-  export function limits(f: FileDef, at: string[]): string {
+  // The row takes the fill of the kind of its first step. Steps are links
+  // of h.
+  export function limits(h: Here, f: FileDef, at: string[]): string {
     if (!f.limits?.length) return '';
     const rows = f.limits.map((l) => {
       const kind = data.step(f, l.steps[0] || '')?.kind || '';
@@ -198,7 +200,7 @@ namespace looprail.linemap.setupPage {
             l.max_parallel +
             '</span>'
           : note('nothing caps it');
-      return '<tr data-limit="' + esc(l.key) + '"><td><code>' + esc(l.key) + '</code></td><td class="lmax">' + cell + '</td><td>' + (l.steps.length ? links(f, at, l.steps) : note('none')) + '</td></tr>';
+      return '<tr data-limit="' + esc(l.key) + '"><td><code>' + esc(l.key) + '</code></td><td class="lmax">' + cell + '</td><td>' + (l.steps.length ? links(h, f, at, l.steps) : note('none')) + '</td></tr>';
     });
     return group(
       titled('Limits', '[limits.*]'),
@@ -213,8 +215,9 @@ namespace looprail.linemap.setupPage {
   // U7: agents are the named agents the file's steps can use: each name
   // and lifetime, the file it is defined in when another, each llm row's
   // keys as written, the steps that use it and whether it is the run's
-  // operator.
-  export function agents(d: Definition, f: FileDef, at: string[]): string {
+  // operator. Steps are links of h, and d its document.
+  export function agents(h: Here, f: FileDef, at: string[]): string {
+    const d = h.d;
     if (!f.agents?.length) return '';
     const items = f.agents.map((a) => {
       const llm = a.llm.map((l, i) => '<li><h4>llm ' + i + '</h4>' + dl(Object.entries(l).map(([k, v]) => [k, card.valueOf(f, v)])) + '</li>').join('');
@@ -232,7 +235,7 @@ namespace looprail.linemap.setupPage {
         (llm ? '<ol class="llm">' + llm + '</ol>' : '') +
         '<p class="used">' +
         (a.operator ? "The run's operator, by <code>[operator]</code>. " : '') +
-        (a.steps.length ? 'Used by ' + links(f, at, a.steps) : 'Used by no step.') +
+        (a.steps.length ? 'Used by ' + links(h, f, at, a.steps) : 'Used by no step.') +
         '</p></li>'
       );
     });
@@ -335,8 +338,10 @@ namespace looprail.linemap.setupPage {
   // what its group says of it, its value for a set or a request row (the
   // placeholder with what it takes, or the template when it is only
   // placeholders), where it is set or named, and the steps that use it.
-  // A row found in a command's text has a dashed outline.
-  export function envRow(d: Definition, f: FileDef, place: Place, e: EnvDef): string {
+  // A row found in a command's text has a dashed outline. Its links are
+  // those of h.
+  export function envRow(h: Here, f: FileDef, e: EnvDef): string {
+    const { d, place } = h;
     const rows: [string, string][] = [];
     if (e.group === 'set' || e.group === 'request') {
       const v = e.value ?? '';
@@ -344,14 +349,14 @@ namespace looprail.linemap.setupPage {
       rows.push(['value', hidden ? syntax.hidden(d.hidden) + (e.takes?.length ? ' · takes ' + e.takes.map((n) => '<code>' + esc(n) + '</code>').join(', ') : '') : code(syntax.text(v))]);
     }
     const where = e.at.map((a) => {
-      if (a.step) return (data.isStop(f, a.step) ? link(place.at, a.step) : '<code>' + esc(a.step) + '</code>') + note(esc(a.key));
+      if (a.step) return (data.isStop(f, a.step) ? link(h, place.at, a.step) : '<code>' + esc(a.step) + '</code>') + note(esc(a.key));
       const at = a.file ? above(d, place, a.file) : place.at;
       const t = a.table || '';
       const tl = at ? tableLink(d, place, at, t) : '<code>[' + esc(t) + ']</code>' + note('of ' + esc(d.files[a.file || '']?.path || a.file || ''));
       return tl + (t === 'config.tmpdirs' ? '' : note(esc(a.key)));
     });
     rows.push(['where', where.join(', ')]);
-    if (e.used_by.length) rows.push(['used by', links(f, place.at, e.used_by)]);
+    if (e.used_by.length) rows.push(['used by', links(h, f, place.at, e.used_by)]);
     return (
       '<li class="sitem env' +
       (found(e) ? ' found' : '') +
@@ -373,8 +378,9 @@ namespace looprail.linemap.setupPage {
   // drawn: one sentence, the rows of each group in order, then one line
   // for each looprail step whose looprail has rows, which dives in and
   // opens its Setup page at this block. With no row it says the looprail
-  // sets and reads none.
-  export function environment(d: Definition, f: FileDef, place: Place): string {
+  // sets and reads none. Its links are those of h.
+  export function environment(h: Here, f: FileDef): string {
+    const { d, place } = h;
     const rows = f.env || [];
     const intro = rows.length
       ? 'The variables and request secrets <code>' +
@@ -384,7 +390,7 @@ namespace looprail.linemap.setupPage {
     const groups = envGroups
       .map(([g, title]) => {
         const list = rows.filter((e) => e.group === g);
-        return list.length ? '<div class="eg" data-group="' + g + '"><h4>' + esc(title) + '</h4><ul class="list">' + list.map((e) => envRow(d, f, place, e)).join('') + '</ul></div>' : '';
+        return list.length ? '<div class="eg" data-group="' + g + '"><h4>' + esc(title) + '</h4><ul class="list">' + list.map((e) => envRow(h, f, e)).join('') + '</ul></div>' : '';
       })
       .join('');
     const below = (f.env_below || [])
@@ -411,19 +417,20 @@ namespace looprail.linemap.setupPage {
     return group('Environment and secrets', '<p class="from">' + intro + '</p>' + groups + below, 'env', true);
   }
 
-  // U1: page is the Setup page of f, the looprail of d at place: the
-  // folder's chooser, the heading, and the blocks.
-  export function page(d: Definition, place: Place, f: FileDef | null): string {
+  // U1: page is the Setup page of f, the looprail of h at the end of its
+  // place's dive: the folder's chooser, the heading, and the blocks.
+  export function page(h: Here, f: FileDef | null): string {
+    const { d, place } = h;
     const body = f
       ? head(f) +
         '<div class="groups">' +
         tmpdirs(f) +
         config(f) +
-        environment(d, f, place) +
-        inputs(f, place.at) +
-        travel(f, place.at) +
-        limits(f, place.at) +
-        agents(d, f, place.at) +
+        environment(h, f) +
+        inputs(h, f, place.at) +
+        travel(h, f, place.at) +
+        limits(h, f, place.at) +
+        agents(h, f, place.at) +
         operator(f) +
         outputs(f) +
         otherTables(f) +
@@ -435,7 +442,7 @@ namespace looprail.linemap.setupPage {
   // draw writes the Setup page of the looprail shown into host.
   export function draw(host: HTMLElement): void {
     listen();
-    looprail.markup.put(host, page(data.doc(), app().current(), app().shown()));
+    looprail.markup.put(host, page(app().here(), app().shown()));
   }
 
   let listening = false;

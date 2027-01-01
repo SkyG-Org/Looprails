@@ -59,24 +59,25 @@ namespace looprail.linemap.map {
     }
     if (!byId(host, 'lmap-mhost')) looprail.markup.put(host, shell);
     listen();
-    const place = app().current();
+    const here = app().here();
+    const place = here.place;
     const head = byId(host, 'lmap-mhead')!;
     head.hidden = !place.at.length;
-    if (place.at.length || head.firstChild) looprail.markup.put(head, looprail.linemap.trail.childHead(looprail.linemap.data.doc(), place.file, place.at));
+    if (place.at.length || head.firstChild) looprail.markup.put(head, looprail.linemap.trail.childHead(here.d, place.file, place.at));
     const box = byId(host, 'lmap-mhost')!;
     const map = box.querySelector<HTMLElement>('.lmap-map')!;
     app().drawLayers(byId(host, 'lmap-layers')!);
     const shown = marks.shownOf(place.layers);
     const avail = box.clientWidth;
     const W = looprail.linemap.wide.width(f, shown);
-    if (avail >= fit * W || avail >= roomy) looprail.linemap.wide.draw(map, f, place.at, Math.max(fit, Math.min(most, avail / W)), place.sel, shown);
-    else looprail.linemap.narrow.draw(map, f, place.at, place.sel, shown);
+    if (avail >= fit * W || avail >= roomy) looprail.linemap.wide.draw(map, here, f, place.at, Math.max(fit, Math.min(most, avail / W)), place.sel, shown);
+    else looprail.linemap.narrow.draw(map, here, f, place.at, place.sel, shown);
     box.dataset.map = map.classList.contains('hmap') ? 'wide' : 'narrow';
     const picked = spotlight.idOf(f, place.at, place.sel);
     spotlight.drawStrip(byId(host, 'lmap-strip')!, f, place.at, picked, place.touch);
     spotlight.mark(map, f, picked, place.touch);
     looprail.linemap.legend.draw(byId(host, 'lmap-legend')!, f);
-    looprail.linemap.card.draw(byId(host, 'lmap-insp')!, byId(host, 'lmap-scrim')!);
+    looprail.linemap.card.draw(byId(host, 'lmap-insp')!, byId(host, 'lmap-scrim')!, here, f);
   }
 
   // opened brings the full card the spotlight card just opened to the

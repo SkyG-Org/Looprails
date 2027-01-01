@@ -16,9 +16,11 @@
 // later shuts the dialog and leaves a card in #requests that opens it
 // again. A run that ends at the offer, with no design, leaves a note there
 // that says why, from the run's view on a page opened after it ended. Every
-// answer goes through looprail.answer.post. What it decides with no page
-// under it, its words, the lines of a diff, which diffs are open and what
-// the note of the end says, is live-migrate-model.js's, which loads before
+// answer posts through looprail.live.answer. What it decides with no page
+// under it, its words, the lines of a diff, which diffs are open, what the
+// note of the end says, and the desk, the offer seen, the dialog shut, the
+// answer on its way and what it chose, which it takes from one typed
+// action to the next, is live-migrate-model.js's, which loads before
 // it. It builds its elements with looprail.dom, through looprail.answer.el.
 // It is looprail.migrate:
 //
@@ -42,17 +44,14 @@ namespace looprail.migrate {
   const page: { live?: typeof looprail.live } = looprail;
   const live = page.live;
   let parts: Parts | null = null;
-  // r is the offer drawn, seen its id once drawn, shut whether a person
-  // shut the dialog on it, busy whether an answer is on its way, opened the
-  // paths whose diff is open, chose what the last answer taken chose, and
-  // filled the id of the offer the dialog holds.
+  // r is the offer drawn, offered the last one drawn, and filled the id of
+  // the offer the dialog holds. desk is what live-migrate-model.js keeps
+  // between events: the offer seen, whether a person shut the dialog on
+  // it, whether an answer is on its way, the paths whose diff is open, and
+  // what the last answer chose.
   let r: Offer | null = null;
-  let seen = '';
   let filled = '';
-  let shut = false;
-  let busy = false;
-  let opened = new Set<string>();
-  let chose: boolean | null = null;
+  let desk = M.desk();
   let offered: Offer | null = null;
   let seq = 0;
 
@@ -68,7 +67,7 @@ namespace looprail.migrate {
     pre.tabIndex = 0;
     pre.setAttribute('aria-label', 'The diff of ' + f.path);
     pre.append(...M.diffLines(f.diff).map((l) => el('span', l.cls, l.text)));
-    pre.hidden = !opened.has(f.path);
+    pre.hidden = !desk.opened.includes(f.path);
     return pre;
   }
 
@@ -112,7 +111,7 @@ namespace looprail.migrate {
     }
     if (f.diff) {
       const id = 'lrm-diff-' + ++seq;
-      const open = opened.has(f.path);
+      const open = desk.opened.includes(f.path);
       const t = button(open ? 'Hide the diff' : 'Show the diff', 'lrq-mini lrm-toggle', 'diff', f.path);
       t.setAttribute('aria-expanded', String(open));
       t.setAttribute('aria-controls', id);
@@ -133,7 +132,7 @@ namespace looprail.migrate {
   // where the files are scrolled to.
   function fill(p: Parts, o: Offer): void {
     const m = o.migrate;
-    const was = filled === o.id && !busy ? p.dialog : null;
+    const was = filled === o.id && !desk.busy ? p.dialog : null;
     const kept = was?.querySelector('.lrq-msg')?.textContent || '';
     const top = was?.querySelector('.lrm-main')?.scrollTop || 0;
     const head = el('header', 'lrm-head');
@@ -173,13 +172,13 @@ namespace looprail.migrate {
     lead.append(ub);
     side.append(cb);
     acts.append(lead, side);
-    const msg = el('p', 'lrq-msg', busy ? 'Sending your answer.' : kept);
+    const msg = el('p', 'lrq-msg', desk.busy ? 'Sending your answer.' : kept);
     msg.setAttribute('role', 'alert');
     foot.append(acts, msg);
     p.dialog.replaceChildren(head, main, foot);
     main.scrollTop = top;
     filled = o.id;
-    for (const b of p.dialog.querySelectorAll<HTMLButtonElement>('button[data-lrm="update"], button[data-lrm="cancel"]')) b.disabled = busy;
+    for (const b of p.dialog.querySelectorAll<HTMLButtonElement>('button[data-lrm="update"], button[data-lrm="cancel"]')) b.disabled = desk.busy;
   }
 
   // fillCard draws the card the offer leaves in #requests while the dialog
@@ -191,7 +190,7 @@ namespace looprail.migrate {
     from.append(el('code', '', f.file), f.versions);
     const acts = el('div', 'lrq-acts');
     acts.append(button('Review the update', 'btn primary', 'review'));
-    p.card.replaceChildren(from, el('p', 'lrq-text', busy ? 'Your answer is on its way.' : 'Nothing runs until you answer.'), acts);
+    p.card.replaceChildren(from, el('p', 'lrq-text', desk.busy ? 'Your answer is on its way.' : 'Nothing runs until you answer.'), acts);
   }
 
   function say(p: Parts, words: string): void {
@@ -238,7 +237,7 @@ namespace looprail.migrate {
     const d = el('div', 'lrm-end');
     d.setAttribute('role', 'status');
     const m: looprail.migrateModel.Ended = offered?.migrate || end || {};
-    const said = M.ending(chose, end, m);
+    const said = M.ending(desk.chose, end, m);
     d.append(el('p', 'lrq-from', 'The run ended before it started'), el('p', 'lrq-text', said.why));
     if (said.places) {
       const ul = el('ul', 'lrm-places');
@@ -259,15 +258,9 @@ namespace looprail.migrate {
     if (!p) return;
     const now = M.offerOf(p.live.requests());
     if (now) {
-      const fresh = now.id !== seen;
-      if (fresh) {
-        seen = now.id;
-        shut = false;
-        busy = false;
-        opened = new Set();
-        chose = null;
-        filled = '';
-      }
+      const took = M.step(desk, { type: 'offer', now });
+      desk = took.state;
+      if (took.effects.draw === 'fresh') filled = '';
       // The same offer sent again, as in a snapshot, keeps the dialog as
       // it is drawn: its message, where it is scrolled and the focus.
       if (!r || now.id !== r.id || JSON.stringify(now.migrate) !== JSON.stringify(r.migrate)) {
@@ -288,14 +281,13 @@ namespace looprail.migrate {
       p.note.hidden = true;
       place(p, true);
       p.box.hidden = false;
-      if (!shut && !p.dialog.open && !otherModal(p)) openDialog(p);
+      if (took.effects.dialog === 'open' && !p.dialog.open && !otherModal(p)) openDialog(p);
       return;
     }
     if (r) {
       r = null;
-      seen = '';
       filled = '';
-      busy = false;
+      desk = M.step(desk, { type: 'offer', now: null }).state;
       shutDialog(p);
       p.card.hidden = true;
     }
@@ -311,39 +303,40 @@ namespace looprail.migrate {
   }
 
   // answer posts update or not. The buttons stay disabled until the offer
-  // closes, or until the run refuses the answer, whose error shows.
-  function answer(p: Parts, update: boolean, from: string): void {
+  // closes, or until the run refuses the answer, whose error shows. The run
+  // can end before the post answers, so the choice holds from now, and
+  // goes again if the run refuses it.
+  function answer(p: Parts, update: boolean): void {
     const o = r;
-    if (!o || busy) return;
-    const id = o.id;
-    busy = true;
-    // The run can end before the post answers, so the choice holds from
-    // now, and goes again if the run refuses it.
-    chose = update;
+    if (!o) return;
+    const took = M.step(desk, { type: 'answer', update });
+    desk = took.state;
+    const post = took.effects.post;
+    if (!post) return;
     fill(p, o);
     fillCard(p, o);
     focusFirst(p);
-    req.post(id, M.post(update), {
-      alive: () => seen === id,
-      refused: (_res, words) => {
-        chose = null;
-        busy = false;
-        // seen is still id, so r is the offer it names, maybe taken again.
-        const again = r || o;
-        fill(p, again);
-        fillCard(p, again);
-        say(p, words);
-        const back = p.dialog.querySelector<HTMLElement>('[data-lrm="' + from + '"]');
-        if (p.dialog.open && back) back.focus({ preventScroll: true });
-      },
+    void p.live.answer(post.id, post.body).then((res) => {
+      const back = M.step(desk, { type: 'reply', id: post.id, token: post.token, status: res.status, error: res.body && res.body.error });
+      desk = back.state;
+      const e = back.effects;
+      if (e.say === null) return;
+      // desk.seen is still the offer's, so r is the offer it names, maybe
+      // taken again.
+      const again = r || o;
+      fill(p, again);
+      fillCard(p, again);
+      say(p, e.say);
+      const to = p.dialog.querySelector<HTMLElement>('[data-lrm="' + e.focus + '"]');
+      if (p.dialog.open && to) to.focus({ preventScroll: true });
     });
   }
 
   // toggle opens or closes the diff of path, or every diff with no path.
   function toggle(p: Parts, path: string): void {
-    opened = M.toggled(opened, r ? r.migrate.files || [] : [], path);
+    desk = M.step(desk, { type: 'toggle', path, files: r ? r.migrate.files || [] : [] }).state;
     for (const t of p.dialog.querySelectorAll<HTMLButtonElement>('[data-lrm="diff"]')) {
-      const on = opened.has(t.dataset.value ?? '');
+      const on = desk.opened.includes(t.dataset.value ?? '');
       const pre = document.getElementById(t.getAttribute('aria-controls') ?? '');
       t.setAttribute('aria-expanded', String(on));
       t.textContent = on ? 'Hide the diff' : 'Show the diff';
@@ -354,7 +347,7 @@ namespace looprail.migrate {
   // later shuts the dialog and gives the keys to the card that opens it
   // again; Esc does the same through the dialog's close event.
   function later(p: Parts): void {
-    shut = true;
+    desk = M.step(desk, { type: 'later' }).state;
     shutDialog(p);
     toCard(p);
   }
@@ -372,10 +365,10 @@ namespace looprail.migrate {
     e.preventDefault();
     switch (b.dataset.lrm) {
       case 'update':
-        answer(p, true, 'update');
+        answer(p, true);
         return;
       case 'cancel':
-        answer(p, false, 'cancel');
+        answer(p, false);
         return;
       case 'diff':
         toggle(p, b.dataset.value ?? '');
@@ -384,7 +377,7 @@ namespace looprail.migrate {
         later(p);
         return;
       case 'review':
-        shut = false;
+        desk = M.step(desk, { type: 'review' }).state;
         openDialog(p);
         return;
     }
@@ -426,10 +419,10 @@ namespace looprail.migrate {
     dialog.addEventListener('keydown', (e) => keyInDialog(p, e));
     // Esc shuts the dialog as Answer later does; the run keeps waiting.
     dialog.addEventListener('cancel', () => {
-      shut = true;
+      desk = M.step(desk, { type: 'later' }).state;
     });
     dialog.addEventListener('close', () => {
-      if (shut) toCard(p);
+      if (desk.shut) toCard(p);
     });
     holder.append(card, dialog, note);
     parts = p;

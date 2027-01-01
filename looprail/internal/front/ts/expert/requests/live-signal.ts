@@ -11,8 +11,9 @@
 // refused with the run's reason, which changed nothing. Focus goes back
 // to the button pressed. This script may load before live-modal.js, so it
 // makes the modal at ready time, never as it loads. What the modal asks
-// and says, and the message a signal carries, are live-signal-model.js's,
-// which loads before it.
+// and says, the message a signal carries, which press sends it, once, and
+// which reply the modal takes, are live-signal-model.js's, which loads
+// before it: this script carries out the effects of its steps.
 namespace looprail.signal {
   // Parts are the modal's own parts, made at ready time.
   interface Parts {
@@ -26,11 +27,11 @@ namespace looprail.signal {
   }
 
   const live = looprail.live;
+  const M = looprail.signalModel;
   let modal: LooprailModalPart | null = null;
   let ui: Parts | null = null;
-  // place and fail are the signal the open modal asks about.
-  let place = '';
-  let fail = false;
+  // state is the signal the modal asks about, and what became of it.
+  let state = M.start();
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
     const e = looprail.dom.el(tag, null, words);
@@ -53,39 +54,40 @@ namespace looprail.signal {
     return p;
   }
 
-  // ask fills the modal in for the signal of the button b, before it opens.
-  function ask(p: Parts, b: HTMLElement): void {
-    place = b.dataset.signal || '';
-    fail = b.dataset.fail !== undefined;
-    const asked = looprail.signalModel.ask(place, fail);
-    p.title.textContent = asked.title;
-    p.words.textContent = asked.words;
-    p.field.hidden = !fail;
-    p.input.value = '';
-    p.said.hidden = true;
-    p.said.textContent = '';
-    p.said.classList.remove('refused');
-    p.no.textContent = 'Keep waiting';
-    p.yes.hidden = false;
-    p.yes.textContent = asked.yes;
-    p.yes.classList.toggle('signalfail', fail);
+  // paint draws the modal from the state, as live-signal-model.js views it.
+  function paint(p: Parts): void {
+    const v = M.view(state);
+    p.title.textContent = v.title;
+    p.words.textContent = v.words;
+    p.field.hidden = !v.field;
+    p.said.hidden = !v.said;
+    p.said.textContent = v.said ? v.said.words : '';
+    p.said.classList.toggle('refused', !!v.said && v.said.refused);
+    p.no.textContent = v.no;
+    p.yes.hidden = !v.send;
+    p.yes.textContent = v.yes;
+    p.yes.classList.toggle('signalfail', state.fail);
   }
 
-  // send posts the signal, and says in the modal what became of it.
-  function send(m: LooprailModalPart, p: Parts): void {
-    const message = looprail.signalModel.message(fail, p.input.value);
-    m.busy(true);
-    void live.signal(place, fail, message).then((r) => {
-      m.busy(false);
-      const said = looprail.signalModel.said(r.status, r.body);
-      p.said.textContent = said.words;
-      p.said.classList.toggle('refused', said.refused);
-      p.said.hidden = false;
-      p.yes.hidden = true;
-      p.field.hidden = true;
-      p.no.textContent = 'Close';
-      p.no.focus();
-    });
+  // act takes a to the next state and carries out its effects: the modal,
+  // opened from from, the paint, the busy mark, the focus, then the post,
+  // whose reply is the next action.
+  function act(a: looprail.signalModel.Action, from?: Element | null): void {
+    const p = ui;
+    const m = modal;
+    if (!p || !m) return;
+    const { state: next, effects } = M.step(state, a);
+    state = next;
+    if (effects.modal === 'open') {
+      p.input.value = '';
+      paint(p);
+      if (!m.open(from)) return act({ type: 'close' });
+    } else if (effects.modal === 'close' && m.isOpen()) m.close();
+    if (effects.busy !== null) m.busy(effects.busy);
+    if (effects.modal !== 'close') paint(p);
+    if (effects.focus === 'no' && m.isOpen()) p.no.focus();
+    const post = effects.post;
+    if (post) void live.signal(post.place, post.fail, post.message).then((r) => act({ type: 'reply', token: post.token, status: r.status, body: r.body }));
   }
 
   function make(): void {
@@ -94,7 +96,9 @@ namespace looprail.signal {
       label: 'signal-title',
       describe: 'signal-words',
       cls: { sheet: 'signalsheet', head: 'signalhead', body: 'signalbody', foot: 'signalfoot' },
-      first: () => (ui && fail && !ui.field.hidden ? ui.input : ui && ui.no),
+      first: () => (ui && state.fail && !ui.field.hidden ? ui.input : ui && ui.no),
+      // Esc and the scrim close it themselves.
+      onClose: () => act({ type: 'close' }),
     });
     if (!m) return;
     modal = m;
@@ -118,17 +122,12 @@ namespace looprail.signal {
     m.body.append(words, field, said);
     m.foot.append(no, yes);
     ui = { title, words, field, input, said, no, yes };
-    const parts = ui;
-    no.addEventListener('click', () => {
-      m.close();
-    });
-    yes.addEventListener('click', () => {
-      send(m, parts);
-    });
+    no.addEventListener('click', () => act({ type: 'close' }));
+    yes.addEventListener('click', () => act({ type: 'send', text: input.value }));
     input.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || parts.yes.hidden) return;
+      if (e.key !== 'Enter' || !M.view(state).send) return;
       e.preventDefault();
-      send(m, parts);
+      act({ type: 'send', text: input.value });
     });
   }
 
@@ -139,8 +138,7 @@ namespace looprail.signal {
       const b = looprail.dom.closest(e.target, 'button[data-signal]');
       if (!b || !modal || !ui) return;
       e.preventDefault();
-      ask(ui, b);
-      modal.open(b);
+      act({ type: 'ask', place: b.dataset.signal || '', fail: b.dataset.fail !== undefined }, b);
     });
   });
 }

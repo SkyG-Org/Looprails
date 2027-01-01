@@ -1,0 +1,595 @@
+{
+ "tree": {
+  "revision": "2db0bae2c07644170b0dcc1f219f8866c9f8e536",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/common/live-chips.test.ts",
+   "looprail/internal/front/ts/common/live-chips.ts",
+   "looprail/sitegen/sitetest/site_test.go",
+   "looprail/sitegen/sitetest/sitetest.go",
+   "looprail/sitegen/sitetest/testdata/node/release.test.ts",
+   "nix/dev/web_faults.py",
+   "nix/dev/web_faults_test.py",
+   "site/ts/guide/guide.ts",
+   "docs/contributing/web-baseline/data/simple-decisions/faults-new.json",
+   "docs/contributing/web-baseline/data/simple-decisions/faults-old.json",
+   "looprail/sitegen/sitetest/testdata/node/scripts.ts",
+   "looprail/sitegen/sitetest/testdata/node/search.test.ts"
+  ],
+  "trees": {
+   "looprail": "2fa34880d687f692f2e63533fcb14c0706fcd89e",
+   "nix/dev": "c036b52af855e27994a7db19a073d97fee63d2da"
+  },
+  "time": "2027-01-01T03:27:02-0500",
+  "loadavg": "4.83 6.67 12.29 4/2508 3770785",
+  "node": "v24.22.3",
+  "end": "2027-01-01T03:27:18-0500"
+ },
+ "order": [
+  "simple-flash-hold",
+  "simple-first-same",
+  "simple-hush-redraw",
+  "simple-hush-redrawing",
+  "simple-release-never",
+  "simple-release-flash",
+  "simple-follow-latest",
+  "simple-pin-place",
+  "simple-pin-focus",
+  "simple-title-error",
+  "chips-copy-rel",
+  "chips-flash-never"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/simple/model.test.ts": {
+   "kind": "node",
+   "test": "simple/model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestSimpleComponents$ ./internal/front/web/simple/": {
+   "kind": "new",
+   "test": "^TestSimpleComponents$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/common/live-chips.test.ts": {
+   "kind": "node",
+   "test": "common/live-chips.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "simple-flash-hold",
+   "group": "simple",
+   "says": "A header is drawn anew while a chip flashes \"copied\" (premature replacement)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a change is drawn anew, held, kept as the server drew it, or ignored",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a change is drawn anew, held, kept as the server drew it, or ignored: AssertionError: a header is held while a chip flashes"
+      ],
+      "failures": [
+       "a change is drawn anew, held, kept as the server drew it, or ignored: AssertionError: a header is held while a chip flashes"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: AssertionError [ERR_ASSERTION]: the header was drawn while the chip flashed",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the header was drawn while the chip flashed"
+      ],
+      "failures": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the header was drawn while the chip flashed",
+       "TestSimpleComponents: ✔ an identical update preserves every part, and a partial one replaces only now and the title (136.531697ms)",
+       "TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback, and keep the estimate's tip through redraws (96.552228ms)",
+       "TestSimpleComponents: ✔ the Expert page's controls and requests answer the run on the Simple page (203.868371ms)",
+       "TestSimpleComponents: ✔ Release… on the Steps panel asks in the Expert page's modal and posts the signal (36.841013ms)"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-first-same",
+   "group": "simple",
+   "says": "A first change that draws a part as the server drew it draws it anew (identical snapshot)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a change is drawn anew, held, kept as the server drew it, or ignored",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a change is drawn anew, held, kept as the server drew it, or ignored: AssertionError: a first change the server drew the same keeps the part"
+      ],
+      "failures": [
+       "a change is drawn anew, held, kept as the server drew it, or ignored: AssertionError: a first change the server drew the same keeps the part"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: AssertionError [ERR_ASSERTION]: the first change swapped a part",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the first change swapped a part"
+      ],
+      "failures": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the first change swapped a part",
+       "TestSimpleComponents: ✖ an identical update preserves every part, and a partial one replaces only now and the title (137.34622ms)",
+       "TestSimpleComponents: ✔ copy, announce and defer header replacement through feedback, and keep the estimate's tip through redraws (113.629375ms)",
+       "TestSimpleComponents: ✔ the Expert page's controls and requests answer the run on the Simple page (178.31451ms)",
+       "TestSimpleComponents: ✔ Release… on the Steps panel asks in the Expert page's modal and posts the signal (36.819282ms)"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-hush-redraw",
+   "group": "simple",
+   "says": "The estimate's hush ends as the time part is drawn anew (lost hush)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the estimate's tip opens, hushes and forgets, through redraws",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the estimate's tip opens, hushes and forgets, through redraws: AssertionError: the hush holds as the part is drawn anew"
+      ],
+      "failures": [
+       "the estimate's tip opens, hushes and forgets, through redraws: AssertionError: the hush holds as the part is drawn anew"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew"
+      ],
+      "failures": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew",
+       "TestSimpleComponents: ✔ an identical update preserves every part, and a partial one replaces only now and the title (124.02551ms)",
+       "TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback, and keep the estimate's tip through redraws (92.963243ms)",
+       "TestSimpleComponents: ✔ the Expert page's controls and requests answer the run on the Simple page (190.236366ms)",
+       "TestSimpleComponents: ✔ Release… on the Steps panel asks in the Expert page's modal and posts the signal (34.515537ms)"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-hush-redrawing",
+   "group": "simple",
+   "says": "The focus a redraw takes ends the estimate's hush",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the estimate's tip opens, hushes and forgets, through redraws",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the estimate's tip opens, hushes and forgets, through redraws: AssertionError: the hush holds as a redraw takes the focus"
+      ],
+      "failures": [
+       "the estimate's tip opens, hushes and forgets, through redraws: AssertionError: the hush holds as a redraw takes the focus"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-release-never",
+   "group": "simple",
+   "says": "A header held while a chip flashed is never drawn (wrong title)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a held header is drawn once the flash ends and the title is left",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a held header is drawn once the flash ends and the title is left: AssertionError: the header is drawn once the flash ended"
+      ],
+      "failures": [
+       "a held header is drawn once the flash ends and the title is left: AssertionError: the header is drawn once the flash ended"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "caught",
+     "why": "it failed on TestSimpleComponents: AssertionError [ERR_ASSERTION]: the header was not drawn once the flash ended",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the header was not drawn once the flash ended"
+      ],
+      "failures": [
+       "TestSimpleComponents: AssertionError [ERR_ASSERTION]: the header was not drawn once the flash ended",
+       "TestSimpleComponents: ✔ an identical update preserves every part, and a partial one replaces only now and the title (123.6588ms)",
+       "TestSimpleComponents: ✖ copy, announce and defer header replacement through feedback, and keep the estimate's tip through redraws (78.776474ms)",
+       "TestSimpleComponents: ✔ the Expert page's controls and requests answer the run on the Simple page (196.24292ms)",
+       "TestSimpleComponents: ✔ Release… on the Steps panel asks in the Expert page's modal and posts the signal (35.721436ms)"
+      ]
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-release-flash",
+   "group": "simple",
+   "says": "A held header is drawn while a chip still flashes",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a held header is drawn once the flash ends and the title is left",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a held header is drawn once the flash ends and the title is left: AssertionError: a header is drawn while a chip flashes"
+      ],
+      "failures": [
+       "a held header is drawn once the flash ends and the title is left: AssertionError: a header is drawn while a chip flashes"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-follow-latest",
+   "group": "simple",
+   "says": "Follow live on draws the first change it held, not the latest (rapid updates)",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Follow live off holds the latest change, and draws it once on again",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Follow live off holds the latest change, and draws it once on again: AssertionError: Follow live on draws the latest change held"
+      ],
+      "failures": [
+       "Follow live off holds the latest change, and draws it once on again: AssertionError: Follow live on draws the latest change held"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-pin-place",
+   "group": "simple",
+   "says": "A Steps panel drawn for another pin keeps the last one's scroll",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top: AssertionError: a panel of another pin starts at its top"
+      ],
+      "failures": [
+       "a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top: AssertionError: a panel of another pin starts at its top"
+      ]
+     }
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-pin-focus",
+   "group": "simple",
+   "says": "Close sends the focus to a panel, not back to the stop",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top: AssertionError: Close gives the focus back to the stop pinned before"
+      ],
+      "failures": [
+       "a press on a stop sends the focus to the panel, Close back to the stop, and another pin starts at the top: AssertionError: Close gives the focus back to the stop pinned before"
+      ]
+     }
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "simple-title-error",
+   "group": "simple",
+   "says": "The title's field hides why the run refused the title",
+   "file": "ts/simple/model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "simple/model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the title's field closes once the run takes the title, and says why it did not",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the title's field closes once the run takes the title, and says why it did not: AssertionError: the field says why the run refused the title"
+      ],
+      "failures": [
+       "the title's field closes once the run takes the title, and says why it did not: AssertionError: the field says why the run refused the title"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestSimpleComponents$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/web/simple/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/web/simple/assets/gen/simple.built",
+    "looprail/internal/front/web/simple/assets/gen/scripts.pack",
+    "looprail/internal/front/web/simple/assets/gen/simple/model.js",
+    "looprail/internal/front/web/simple/ts_gen.go"
+   ]
+  },
+  {
+   "id": "chips-copy-rel",
+   "group": "simple",
+   "says": "A path chip copies the relative path its tip shows (copied wrong path)",
+   "file": "ts/common/live-chips.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "common/live-chips.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a chip copies its absolute path, and its tip shows the relative one",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a chip copies its absolute path, and its tip shows the relative one: AssertionError: a press copies the absolute path"
+      ],
+      "failures": [
+       "a chip copies its absolute path, and its tip shows the relative one: AssertionError: a press copies the absolute path"
+      ]
+     }
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-chips.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "chips-flash-never",
+   "group": "simple",
+   "says": "A chip's \"copied\" never ends (feedback expiry)",
+   "file": "ts/common/live-chips.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "common/live-chips.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a press flashes copied, or not copied, with what a screen reader hears, until FLASH later, then the chip reads its name again",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a press flashes copied, or not copied, with what a screen reader hears, until FLASH later, then the chip reads its name again: AssertionError: the flash does not end at FLASH"
+      ],
+      "failures": [
+       "a press flashes copied, or not copied, with what a screen reader hears, until FLASH later, then the chip reads its name again: AssertionError: the flash does not end at FLASH"
+      ]
+     }
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-chips.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}
