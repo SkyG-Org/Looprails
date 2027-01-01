@@ -12,7 +12,7 @@
 // only that box's text is sent. R, S, F, B and A press Retry, Skip, Run
 // fix, Feedback and Ask when no text box has focus, and Esc closes the box
 // or the modal. A failure answered elsewhere, as status --web shows one,
-// shows with no decision bar. Every answer goes through looprail.answer.post;
+// shows with no decision bar. Every answer posts through looprail.live.answer;
 // while it is in flight the modal is busy, its choices disabled and focus
 // on its close button, so Esc still closes it; once sent the shell's toast
 // says what was sent, and looprail.requests moves on to the next open
@@ -40,7 +40,9 @@
 //
 // What it decides with no page under it, the choices, their words and
 // keys, the tabs of What went wrong, the output's marked lines, the next
-// failure and what each answer posts, is live-failure-model.js's, which
+// failure and what each answer posts, and the desk, the box's text, the
+// box open, the fix as edited and the answers on their way, which it takes
+// from one typed action to the next, is live-failure-model.js's, which
 // loads before it. It builds its elements with looprail.dom, through
 // looprail.answer.el.
 namespace looprail.failure {
@@ -56,21 +58,19 @@ namespace looprail.failure {
     foot: HTMLElement;
   }
 
-  type Answer = looprail.failureModel.Answer;
   const M = looprail.failureModel;
   const { responseOf, recommended, errorOf, words } = M;
 
   const live = looprail.live;
   let parts: Parts | null = null;
-  // shown is the failure the modal shows; sent holds each failure whose
-  // answer was sent while its request is open.
+  // shown is the failure the modal shows. desk is what
+  // live-failure-model.js keeps between events, by failure: the box's text,
+  // the box open, the fix as edited, and each failure whose answer was sent
+  // while its request is open.
   let shown: string | null = null;
   const changed: (() => void)[] = [];
-  const sent = new Set<string>();
-  const drafts: Record<string, string> = {};
-  const composer: Record<string, string> = {};
+  let desk = M.desk();
   const tabs: Record<string, string> = {};
-  const fixes: Record<string, { orig: string; value: string }> = {};
   const had: Record<string, boolean> = {};
   let sig = { head: '', ev: '', foot: '' };
 
@@ -111,7 +111,7 @@ namespace looprail.failure {
         const b = button('', 'lrq-tab' + (f.id === r.id ? ' is-on' : ''), 'tab', f.id);
         b.setAttribute('role', 'tab');
         b.setAttribute('aria-selected', String(f.id === r.id));
-        const dot = el('span', 'lrq-dot is-' + (sent.has(f.id) ? 'sent' : stateOf(f)));
+        const dot = el('span', 'lrq-dot is-' + (M.sending(desk, f.id) ? 'sent' : stateOf(f)));
         dot.setAttribute('aria-hidden', 'true');
         b.append(dot, el('code', '', nameOf(f)));
         tl.append(b);
@@ -197,8 +197,8 @@ namespace looprail.failure {
       f.append(el('p', 'lrq-where', 'Answer it where the run was started: this page only follows the run.'));
       return;
     }
-    const busy = sent.has(r.id);
-    const mode = composer[r.id] || '';
+    const busy = M.sending(desk, r.id);
+    const mode = desk.composer[r.id] || '';
     const best = recommended(r);
     if (mode) {
       const box = el('div', 'lrq-compose');
@@ -210,7 +210,7 @@ namespace looprail.failure {
       const ta = el('textarea', 'lrq-box lrq-text');
       ta.id = lab.htmlFor = 'lrq-text';
       ta.rows = 3;
-      ta.value = drafts[r.id] || '';
+      ta.value = desk.drafts[r.id] || '';
       const row = el('div', 'lrq-composerow');
       const send = button(mode === 'feedback' ? 'Send feedback' : 'Ask', 'btn primary', 'send', mode);
       send.disabled = busy;
@@ -271,13 +271,8 @@ namespace looprail.failure {
     const ps = parts;
     if (!shown || !ps) return;
     const fs = failures();
-    const answered = sent.has(shown);
-    sent.forEach((id) => {
-      if (!fs.some((f) => f.id === id)) {
-        sent.delete(id);
-        tell();
-      }
-    });
+    const answered = M.sending(desk, shown);
+    run({ type: 'left', open: fs.map((f) => f.id) });
     let r = byId(shown);
     // A failure that closes while its answer is in flight was answered: the
     // closed event can come before the reply, so the modal moves on now to
@@ -287,7 +282,7 @@ namespace looprail.failure {
       return;
     }
     if (!r) {
-      const next = M.next(fs, sent);
+      const next = M.next(fs, new Set(Object.keys(desk.sent).filter((id) => M.sending(desk, id))));
       if (!next) {
         close(true);
         return;
@@ -297,7 +292,7 @@ namespace looprail.failure {
       reset();
     }
     const v: LooprailStepView = live.step(r.step ?? '') || {};
-    const hs = [r.id, r.elsewhere, v.kind, v.started, v.finished, fs.map((f) => f.id + ':' + (sent.has(f.id) ? 'sent' : stateOf(f))).join(',')].join('|');
+    const hs = [r.id, r.elsewhere, v.kind, v.started, v.finished, fs.map((f) => f.id + ':' + (M.sending(desk, f.id) ? 'sent' : stateOf(f))).join(',')].join('|');
     if (sig.head !== hs) {
       const at = document.activeElement;
       const tabbed = at && at.closest('.lrq-tab');
@@ -318,11 +313,11 @@ namespace looprail.failure {
       ps.ev = e;
     }
     const edit = !r.elsewhere && (r.choices || []).indexOf('fix') >= 0;
-    const drawn = looprail.opStatus.column(ps.opcol, r, { label: label, fix: fixes[r.id] || null, edit: edit, had: !!had[r.id] });
+    const drawn = looprail.opStatus.column(ps.opcol, r, { label: label, fix: desk.fixes[r.id] || null, edit: edit, had: !!had[r.id] });
     had[r.id] = had[r.id] || drawn;
     ps.main.classList.toggle('is-solo', !drawn);
     const o = responseOf(r);
-    const ft = [r.id, r.elsewhere, JSON.stringify(r.choices || null), recommended(r), o && o.fix ? o.fix.number : '', sent.has(r.id), composer[r.id] || ''].join('|');
+    const ft = [r.id, r.elsewhere, JSON.stringify(r.choices || null), recommended(r), o && o.fix ? o.fix.number : '', M.sending(desk, r.id), desk.composer[r.id] || ''].join('|');
     if (sig.foot !== ft) {
       const typing = !!document.activeElement && document.activeElement.id === 'lrq-text';
       sig.foot = ft;
@@ -335,7 +330,7 @@ namespace looprail.failure {
       ps.sheet.dataset.compose = '';
     }
     ps.sheet.dataset.lrqId = r.id;
-    ps.modal.busy(sent.has(r.id));
+    ps.modal.busy(M.sending(desk, r.id));
     // The output opens at its end, once the parts around it are drawn.
     const term = drew ? ps.ev.querySelector('.lrq-term') : null;
     if (term) term.scrollTop = term.scrollHeight;
@@ -386,7 +381,7 @@ namespace looprail.failure {
   // sending says whether an answer to id was sent and its request has not
   // closed.
   export function sending(id: string): boolean {
-    return sent.has(id);
+    return M.sending(desk, id);
   }
 
   // onChange registers fn, called when what sending says changes.
@@ -406,49 +401,50 @@ namespace looprail.failure {
     if (m) m.textContent = words;
   }
 
-  // answer posts body for failure r. The modal moves on at once to the
-  // next failure, or closes; a refused answer brings back its buttons and
-  // shows the error, when the modal still shows r.
-  function answer(r: LooprailRequestView, body: Answer, what: string): void {
-    if (sent.has(r.id)) return;
-    sent.add(r.id);
-    tell();
-    if (shown === r.id && parts) parts.modal.busy(true);
-    paint();
-    req.post(r.id, body, {
-      taken: () => {
-        looprail.modal.toast('Sent: ' + what + '.');
-        delete drafts[r.id];
-        delete composer[r.id];
-        delete fixes[r.id];
-        if (shown === r.id) looprail.requests.moveOn(r.id);
-      },
-      refused: (_res, words) => {
-        sent.delete(r.id);
-        tell();
-        if (shown !== r.id) return;
+  // run takes the desk to its next state for a, and carries out its
+  // effects: it tells who listens which answers are on their way, draws
+  // the failure shown again, says the error, toasts what the run took and
+  // moves on, puts the focus back, then posts, whose reply is the next
+  // action. What it says and where the focus goes are for the failure
+  // shown only.
+  function run(a: looprail.failureModel.Action): void {
+    const { state, effects: e } = M.step(desk, a);
+    desk = state;
+    const id = a.type === 'reply' ? a.id : e.post ? e.post.id : shown;
+    if (e.changed) {
+      tell();
+      if (a.type !== 'left' && id !== null && shown === id && parts) {
+        parts.modal.busy(M.sending(desk, id));
         paint();
-        say(words);
-        if (parts) req.refocus(parts.sheet, first());
-      },
-    });
+      }
+    }
+    if (e.toast) looprail.modal.toast(e.toast);
+    if (e.moveOn && id !== null && shown === id) looprail.requests.moveOn(id);
+    if (e.say !== null && shown === id) say(e.say);
+    if (e.focus && shown === id && parts) {
+      const ta = parts.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-text');
+      if (e.focus === 'text' && ta) ta.focus();
+      else if (e.focus === 'first') req.refocus(parts.sheet, first());
+    }
+    const p = e.post;
+    if (p) void live.answer(p.id, p.body).then((res) => run({ type: 'reply', id: p.id, token: p.token, status: res.status, error: res.body && res.body.error }));
   }
 
   function act(c: string): void {
     const r = byId(shown);
-    if (!r || r.elsewhere || sent.has(r.id) || !parts) return;
+    if (!r || !parts) return;
     const ta = parts.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-fix');
-    const a = M.act(c, r, c === 'fix' && ta ? { orig: ta.dataset.orig ?? '', value: ta.value } : null);
-    answer(r, a.body, a.what);
+    run({ type: 'choose', r, c, fix: c === 'fix' && ta ? { orig: ta.dataset.orig ?? '', value: ta.value } : null });
   }
 
   function compose(mode: string): void {
     const r = byId(shown);
     if (!r || !parts) return;
-    composer[r.id] = composer[r.id] === mode || !mode ? '' : mode;
-    parts.sheet.dataset.compose = composer[r.id] ? '1' : '';
+    run({ type: 'compose', id: r.id, mode });
+    const open = desk.composer[r.id] || '';
+    parts.sheet.dataset.compose = open ? '1' : '';
     paint();
-    if (!composer[r.id]) {
+    if (!open) {
       const b = parts.foot.querySelector<HTMLElement>('[data-lrf="compose"][data-value="' + mode + '"]') || parts.foot.querySelector<HTMLElement>('.lrq-acts .btn.primary');
       if (b) b.focus();
     }
@@ -457,14 +453,8 @@ namespace looprail.failure {
   function send(mode: string): void {
     const r = byId(shown);
     const ta = parts && parts.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-text');
-    if (!r || !ta || sent.has(r.id)) return;
-    const a = M.compose(mode, ta.value);
-    if ('error' in a) {
-      say(a.error);
-      ta.focus();
-      return;
-    }
-    answer(r, a.body, a.what);
+    if (!r || !ta) return;
+    run({ type: 'send', r, mode, text: ta.value });
   }
 
   function copy(b: HTMLElement): void {
@@ -503,7 +493,7 @@ namespace looprail.failure {
     }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && t.id === 'lrq-text') {
       e.preventDefault();
-      send(composer[shown ?? ''] || '');
+      send(desk.composer[shown ?? ''] || '');
       return true;
     }
     if (typing || e.ctrlKey || e.metaKey || e.altKey || !e.key || e.key.length !== 1) return false;
@@ -528,7 +518,7 @@ namespace looprail.failure {
     const undo = t.closest<HTMLElement>('[data-lrq-undo]');
     if (undo) {
       const ta = ps.sheet.querySelector<HTMLTextAreaElement>('textarea.lrq-fix');
-      delete fixes[shown];
+      run({ type: 'undo', id: shown });
       if (ta) {
         ta.value = ta.dataset.orig ?? '';
         ta.focus();
@@ -561,10 +551,7 @@ namespace looprail.failure {
         return;
       case 'say': {
         const r = byId(shown);
-        if (r && !sent.has(r.id)) {
-          const a = M.say(v, r);
-          answer(r, a.body, a.what);
-        }
+        if (r) run({ type: 'say', r, c: v });
         return;
       }
       case 'compose':
@@ -582,9 +569,9 @@ namespace looprail.failure {
   function typed(e: Event): void {
     const t = e.target;
     if (!shown || !parts || !(t instanceof HTMLTextAreaElement) || !parts.sheet.contains(t)) return;
-    if (t.id === 'lrq-text') drafts[shown] = t.value;
+    if (t.id === 'lrq-text') run({ type: 'typed', id: shown, text: t.value });
     if (t.id === 'lrq-fix') {
-      fixes[shown] = { orig: t.dataset.orig ?? '', value: t.value };
+      run({ type: 'fixed', id: shown, fix: { orig: t.dataset.orig ?? '', value: t.value } });
       const undo = parts.sheet.querySelector<HTMLElement>('[data-lrq-undo]');
       if (undo) undo.hidden = t.value === t.dataset.orig;
     }

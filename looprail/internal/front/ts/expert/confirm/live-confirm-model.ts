@@ -42,6 +42,17 @@
 //                         What Start and Cancel post.
 //   told(errs)            The errors that name no field, as the foot says
 //                         them.
+//   kept(), keep(k, a)    What a request keeps across a close, a reopen
+//                         and a redraw, its Kept, and the Kept after one
+//                         Keep: an edit, which keeps the field's text
+//                         unless it is the run's again; the errors that
+//                         show, those the run refused the answer with
+//                         too; or the run taking the answer, which forgets
+//                         it all.
+//   draft(shown, k, answers)
+//                         The text of every field as the review draws it:
+//                         the run's, with the edits kept over it when the
+//                         page answers the request.
 namespace looprail.confirmModel {
   // ConfirmPost is what Start or Cancel posts to answer a confirm request,
   // as confirmPost in web/confirm.go reads it. A model is its row, or null
@@ -298,5 +309,38 @@ namespace looprail.confirmModel {
 
   export function told(errs: readonly LooprailFieldError[]): string {
     return errs.map((e) => (e.field ? e.field + ': ' : '') + e.msg).join('\n');
+  }
+
+  // Kept is what a request keeps across redraws: the text of each edited
+  // field and the errors that show, those beside a field and those in the
+  // foot's message alike. A note, such as Copy's, is not kept.
+  export interface Kept {
+    values: Record<string, string>;
+    errors: LooprailFieldError[] | null;
+  }
+
+  export type Keep = { type: 'edit'; name: string; text: string; was: string } | { type: 'errors'; errors: LooprailFieldError[] } | { type: 'taken' };
+
+  export function kept(): Kept {
+    return { values: {}, errors: null };
+  }
+
+  export function keep(k: Kept, a: Keep): Kept {
+    switch (a.type) {
+      case 'edit': {
+        const values = { ...k.values };
+        if (a.text !== a.was) values[a.name] = a.text;
+        else delete values[a.name];
+        return { ...k, values };
+      }
+      case 'errors':
+        return { ...k, errors: a.errors.slice() };
+      case 'taken':
+        return kept();
+    }
+  }
+
+  export function draft(shown: Readonly<Record<string, string>>, k: Kept, answers: boolean): Record<string, string> {
+    return { ...shown, ...(answers ? k.values : {}) };
   }
 }

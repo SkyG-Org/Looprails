@@ -131,3 +131,107 @@ test('each button posts its body, and the toast says what was sent', () => {
   assert.deepEqual(press({ how: 'authorize', value: 'retry' }), { body: { authorize: { action: 'retry' } }, what: 'Words' });
   assert.equal(press({ how: 'dismiss' }), null);
 });
+
+type DeskAction = looprail.requestsModel.Action;
+type DeskPost = looprail.requestsModel.Post;
+type DeskEffects = looprail.requestsModel.Effects;
+
+// desk is the request modal's desk driven by a case: posted are the answers
+// sent, sent what each toast said, and said the words each put in a foot,
+// oldest first.
+function desk() {
+  let d = M.desk();
+  const posted: DeskPost[] = [];
+  const sent: string[] = [];
+  const act = (a: DeskAction): DeskEffects => {
+    const { state, effects } = M.step(d, a);
+    d = state;
+    if (effects.post) posted.push(effects.post);
+    if (effects.sent !== null) sent.push(effects.sent);
+    return effects;
+  };
+  return { act, posted, sent, d: () => d };
+}
+
+test("a question's draft stays across a refusal, a retry goes with it, and only the run taking it forgets it", () => {
+  const s = desk();
+  const r = q('q1');
+  s.act({ type: 'typed', id: 'q1', text: 'ship' });
+  s.act({ type: 'typed', id: 'q1', text: 'ship it' });
+  assert.equal(s.d().drafts.q1, 'ship it');
+  const press = { r, how: 'send', words: 'Send the answer', box: s.d().drafts.q1 };
+  assert.deepEqual(s.act({ type: 'press', press }), { post: { id: 'q1', token: 1, body: { text: 'ship it' } }, say: '', busy: true, sent: null, focus: null, modal: null });
+  assert.deepEqual(s.act({ type: 'reply', id: 'q1', token: 1, status: 409, error: 'the step moved on' }), {
+    post: null,
+    say: 'the step moved on',
+    busy: false,
+    sent: null,
+    focus: 'first',
+    modal: null,
+  });
+  assert.equal(s.d().drafts.q1, 'ship it', 'the refusal lost the draft');
+  assert.equal(s.d().kept.q1, 'the step moved on');
+  // The person closes it, and it opens no more by itself; its row opens it
+  // again as it was.
+  s.act({ type: 'closed', id: 'q1' });
+  assert.deepEqual([s.d().shut, s.d().drafts.q1, s.d().kept.q1], [['q1'], 'ship it', 'the step moved on']);
+  s.act({ type: 'press', press });
+  assert.equal(s.d().kept.q1, undefined, 'a retry clears the error it showed');
+  assert.deepEqual(s.act({ type: 'reply', id: 'q1', token: 2, status: 200 }).sent, 'your answer');
+  assert.deepEqual([s.d().drafts.q1, s.d().kept.q1, s.d().sending.q1], [undefined, undefined, undefined]);
+  assert.deepEqual(
+    s.posted.map((p) => p.body),
+    [{ text: 'ship it' }, { text: 'ship it' }],
+  );
+});
+
+test('a second press while an answer is on its way posts nothing, and a stale reply changes nothing', () => {
+  const s = desk();
+  const r = q('q2', { choices: ['retry', 'skip'] });
+  s.act({ type: 'press', press: { r, how: 'action', value: 'retry', words: 'Retry', box: ' once more ' } });
+  s.act({ type: 'press', press: { r, how: 'action', value: 'skip', words: 'Skip', box: '' } });
+  assert.deepEqual(s.posted, [{ id: 'q2', token: 1, body: { action: 'retry', text: 'once more' } }]);
+  // A reply to no answer on its way, to another request, or an older token.
+  const none = { post: null, say: null, busy: null, sent: null, focus: null, modal: null };
+  assert.deepEqual(s.act({ type: 'reply', id: 'q9', token: 1, status: 200 }), none);
+  assert.deepEqual(s.act({ type: 'reply', id: 'q2', token: 0, status: 500, error: 'old' }), none);
+  assert.equal(s.d().sending.q2?.token, 1, 'a stale reply ended the answer on its way');
+  s.act({ type: 'reply', id: 'q2', token: 1, status: 200 });
+  assert.deepEqual(s.act({ type: 'reply', id: 'q2', token: 1, status: 200 }), none, 'the same reply twice');
+  assert.deepEqual(s.sent, ['Retry']);
+  // A request answered elsewhere posts nothing.
+  s.act({ type: 'press', press: { r: q('q3', { elsewhere: true }), how: 'send', words: '', box: 'x' } });
+  assert.equal(s.posted.length, 1);
+});
+
+test('a request that leaves while its answer is on its way moves the modal on, and one that leaves unanswered closes it', () => {
+  const s = desk();
+  s.act({ type: 'typed', id: 'q1', text: 'draft' });
+  s.act({ type: 'typed', id: 'q2', text: 'other' });
+  s.act({ type: 'closed', id: 'q2' });
+  s.act({ type: 'press', press: { r: q('q1'), how: 'send', words: '', box: 'draft' } });
+  assert.equal(s.act({ type: 'left', open: ['q1', 'q2'], shown: 'q1' }).modal, null, 'the modal left a request still open');
+  assert.equal(s.act({ type: 'left', open: ['q2'], shown: 'q1' }).modal, 'move');
+  // What the run took then only toasts.
+  assert.equal(s.act({ type: 'reply', id: 'q1', token: 1, status: 200 }).sent, 'your answer');
+  assert.equal(s.act({ type: 'left', open: [], shown: 'q2' }).modal, 'close');
+  assert.deepEqual([s.d().drafts, s.d().kept, s.d().shut], [{}, {}, []], 'what was kept for requests that left stays');
+  assert.equal(s.act({ type: 'left', open: [], shown: 'q3', posting: true }).modal, 'move', "another drawer's answer on its way");
+});
+
+test('the modal moves on in arrival order, past requests closed, busy, undrawn or answered elsewhere, and routes by kind', () => {
+  const open = [failed('f1'), q('q1'), q('q2'), q('q3', { elsewhere: true }), q('q4'), failed('f2'), q('q5')];
+  let d = M.step(M.desk(), { type: 'closed', id: 'q2' }).state;
+  d = M.step(d, { type: 'press', press: { r: q('q4'), how: 'send', words: '', box: 'x' } }).state;
+  const drawn = ['q1', 'q2', 'q3', 'q4', 'q5'];
+  assert.equal(M.handoff(open, 'f1', d, [], drawn)?.id, 'q1');
+  assert.equal(M.handoff(open, 'q1', d, [], drawn)?.id, 'f1', 'the first open, a failure, comes first');
+  assert.equal(M.handoff(open, 'q1', d, ['f1'], drawn)?.id, 'f2', 'past a closed one, one answered elsewhere and one on its way');
+  assert.equal(M.handoff(open, 'q1', d, ['f1', 'f2'], drawn)?.id, 'q5');
+  assert.equal(M.handoff(open, 'q1', d, ['f1', 'f2'], ['q1', 'q2', 'q3', 'q4']), null, 'an undrawn request');
+  assert.equal(M.route('requests', null), 'close');
+  assert.equal(M.route('failure', failed('f2')), 'failure');
+  assert.equal(M.route('requests', failed('f2')), 'to-failure');
+  assert.equal(M.route('requests', q('q5')), 'request');
+  assert.equal(M.route('failure', q('q5')), 'to-request');
+});

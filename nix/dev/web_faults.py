@@ -1,9 +1,11 @@
-"""Which tests catch the faults of the state transitions' slice: each fault
-of looprail/internal/front/render/testdata/faults.json, put in its
+"""Which tests catch the faults of the state transitions' slice and of the
+request flows: each fault of
+looprail/internal/front/render/testdata/faults.json, put in its
 TypeScript source alone, against the Node tests it names, the new Go tests
 and the old journeys beside them, and the history check's CPU from the
 samples' Node trace. docs/contributing/web-baseline/state-transitions.md
-gives the results.
+gives the results, and docs/contributing/web-baseline/data/request-flows/
+holds those of the requests' groups.
 
     web_faults.py run OUT [ID...]
         Runs the faults named, in the order named, or every fault in the
@@ -795,7 +797,16 @@ def tables(results: list[dict[str, Any]]) -> str:
             by[r["id"]] = r
     order_ids = [f["id"] for f in json.loads(FAULTS.read_text()) if f["id"] in by]
     out = []
-    for group in ("map", "controls", "history"):
+    for group in (
+        "map",
+        "controls",
+        "history",
+        "requests",
+        "failure",
+        "signal",
+        "migrate",
+        "drafts",
+    ):
         rows = [by[i] for i in order_ids if by[i]["group"] == group]
         if not rows:
             continue

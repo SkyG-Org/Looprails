@@ -40,6 +40,39 @@
 //   answer(press)         The body a button of a request posts, and what
 //                         the toast says of it, or null when it posts
 //                         nothing.
+//   desk(), step(d, a)    The Desk, what the request modal keeps between
+//                         events, and the next Desk with the Effects
+//                         live-requests.js carries out for one Action.
+//   handoff(open, id, d, busy, drawn)
+//                         The request to move on to once the answer to id
+//                         was taken, as next picks it: one not closed by
+//                         the person, with no answer on its way, whose
+//                         parts are drawn.
+//   route(cur, to)        How the modal named cur moves on to the request
+//                         to: it closes, shows to in place, or closes and
+//                         opens the modal of to.
+//
+// The Actions of step, which live-requests-model.test.ts drives with
+// replies it gives itself and no timer:
+//
+//   typed     Text typed in a request's box: it stays, by request, until
+//             the run takes an answer to it.
+//   press     A button of a request, or Ctrl or Cmd with Enter: posts what
+//             answer says, once. A press while an answer to the request is
+//             on its way, or on a request answered elsewhere, posts
+//             nothing.
+//   reply     The run's reply to the answer posted: taken, it forgets the
+//             text and the error and says what was sent; refused, it keeps
+//             the error, gives the buttons back and the focus to the
+//             first control. A reply to no answer on its way, or to an
+//             older one, is stale and changes nothing.
+//   closed    The person closed the request's modal without an answer: it
+//             opens no more by itself.
+//   left      The open requests changed: what was kept for one that left
+//             goes, and when the modal showed it, the modal moves on if its
+//             answer was on its way, as the run took it, and else closes.
+//             posting says an answer of another drawer, live-ask.js's or
+//             live-confirm.js's, was on its way.
 namespace looprail.requestsModel {
   // Answer is what live-requests.js posts: a continue for a checkpoint or
   // a mismatch, the text of a question with no choices, a choice with a
@@ -199,5 +232,120 @@ namespace looprail.requestsModel {
         return { body: { authorize: { action: v ?? '' } }, what: p.words };
     }
     return null;
+  }
+
+  // Desk is what the request modal keeps, by request id: the text typed in
+  // its box, the error it showed, whether the person closed it without an
+  // answer, and the answer on its way, with its token and what the toast
+  // says of it. seq is the last token given.
+  export interface Desk {
+    drafts: Record<string, string>;
+    kept: Record<string, string>;
+    shut: string[];
+    sending: Record<string, { token: number; what: string }>;
+    seq: number;
+  }
+
+  export type Action =
+    | { type: 'typed'; id: string; text: string }
+    | { type: 'press'; press: Press }
+    | { type: 'reply'; id: string; token: number; status: number; error?: string }
+    | { type: 'closed'; id: string }
+    | { type: 'left'; open: readonly string[]; shown: string | null; posting?: boolean };
+
+  // Post is an answer to send: the request, its body, and the token its
+  // reply comes back with.
+  export interface Post {
+    id: string;
+    token: number;
+    body: Answer;
+  }
+
+  // Effects are what live-requests.js does after a step: post an answer;
+  // say words in the foot of the request, '' to clear them; mark it busy or
+  // not; tell it the run took the answer, with what the toast says of it;
+  // put the focus back on its first control; and move the modal on to the
+  // next request or close it.
+  export interface Effects {
+    post: Post | null;
+    say: string | null;
+    busy: boolean | null;
+    sent: string | null;
+    focus: 'first' | null;
+    modal: 'move' | 'close' | null;
+  }
+
+  export interface Step {
+    state: Desk;
+    effects: Effects;
+  }
+
+  export function desk(): Desk {
+    return { drafts: {}, kept: {}, shut: [], sending: {}, seq: 0 };
+  }
+
+  const none: Effects = { post: null, say: null, busy: null, sent: null, focus: null, modal: null };
+  const stay = (d: Desk): Step => ({ state: d, effects: none });
+
+  function without<T>(o: Record<string, T>, id: string): Record<string, T> {
+    if (!(id in o)) return o;
+    const rest = { ...o };
+    delete rest[id];
+    return rest;
+  }
+
+  function only<T>(o: Record<string, T>, keep: ReadonlySet<string>): Record<string, T> {
+    return Object.fromEntries(Object.entries(o).filter(([id]) => keep.has(id)));
+  }
+
+  export function step(d: Desk, a: Action): Step {
+    switch (a.type) {
+      case 'typed':
+        return stay({ ...d, drafts: { ...d.drafts, [a.id]: a.text } });
+      case 'press': {
+        const id = a.press.r.id;
+        if (!answerable(a.press.r) || d.sending[id]) return stay(d);
+        const got = answer(a.press);
+        if (!got) return stay(d);
+        const token = d.seq + 1;
+        return {
+          state: { ...d, seq: token, kept: without(d.kept, id), sending: { ...d.sending, [id]: { token, what: got.what } } },
+          effects: { ...none, post: { id, token, body: got.body }, say: '', busy: true },
+        };
+      }
+      case 'reply': {
+        const on = d.sending[a.id];
+        if (!on || on.token !== a.token) return stay(d);
+        const sending = without(d.sending, a.id);
+        if (a.status >= 200 && a.status < 300) {
+          return { state: { ...d, sending, drafts: without(d.drafts, a.id), kept: without(d.kept, a.id) }, effects: { ...none, sent: on.what } };
+        }
+        const words = a.error || 'The run refused the answer (' + a.status + ').';
+        return { state: { ...d, sending, kept: { ...d.kept, [a.id]: words } }, effects: { ...none, say: words, busy: false, focus: 'first' } };
+      }
+      case 'closed':
+        return d.shut.includes(a.id) ? stay(d) : stay({ ...d, shut: [...d.shut, a.id] });
+      case 'left': {
+        const open = new Set(a.open);
+        // An answer on its way stays until its reply, which then only toasts.
+        const next = { ...d, drafts: only(d.drafts, open), kept: only(d.kept, open), shut: d.shut.filter((id) => open.has(id)) };
+        if (a.shown === null || open.has(a.shown)) return stay(next);
+        return { state: next, effects: { ...none, modal: d.sending[a.shown] || a.posting ? 'move' : 'close' } };
+      }
+    }
+  }
+
+  export function handoff(open: readonly LooprailRequestView[], id: string, d: Desk, busy: readonly string[], drawn: readonly string[]): LooprailRequestView | null {
+    return next(open, id, (r) => !d.shut.includes(r.id) && !busy.includes(r.id) && !d.sending[r.id] && (isFailure(r) || drawn.includes(r.id)));
+  }
+
+  // Route is how the modal moves on: close it, show the next failure or
+  // request in the modal already open, or close it and open the other.
+  export type Route = 'close' | 'failure' | 'to-failure' | 'request' | 'to-request';
+
+  export function route(cur: string, to: LooprailRequestView | null): Route {
+    if (!to) return 'close';
+    if (isFailure(to)) return cur === 'failure' ? 'failure' : 'to-failure';
+    return cur === 'requests' ? 'request' : 'to-request';
   }
 }

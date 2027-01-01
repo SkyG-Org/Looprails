@@ -1,0 +1,77 @@
+{
+ "about": "check web, pinned-2cpu, warm, first attempts, by nix/dev/ts_toolchain.py sample, base 989479d0 and the change alternating, on a host running a VM and other sessions at a one-minute load of 12 to 59. The first sample of the change is a warm-up. Process counts are sampled, so a process shorter than the sampling interval may be missed.",
+ "samples": [
+  {
+   "id": "20270101T021345-pinned-2cpu-warm",
+   "side": "cand",
+   "exit": 0,
+   "retried": false,
+   "wall_s": 371.84,
+   "cpu_s": 434.68,
+   "processes": {
+    "chromium browser": 17,
+    "chromium": 17,
+    "node": 83,
+    "test binary": 15,
+    "compile": 50,
+    "go": 16,
+    "tsc": 20,
+    "nu": 1
+   },
+   "node_runs": 39,
+   "node_cpu_s": 231.48,
+   "tabs": 87,
+   "navigations": 114,
+   "loadavg": "58.92 23.70 12.56 32/3200 2838166",
+   "warm_up": true
+  },
+  {
+   "id": "20270101T022010-pinned-2cpu-warm",
+   "side": "base",
+   "exit": 0,
+   "retried": false,
+   "wall_s": 522.0,
+   "cpu_s": 431.96,
+   "processes": {
+    "chromium browser": 23,
+    "chromium": 23,
+    "node": 82,
+    "test binary": 17,
+    "compile": 43,
+    "go": 17,
+    "tsc": 22,
+    "nu": 1
+   },
+   "node_runs": 39,
+   "node_cpu_s": 231.33,
+   "tabs": 87,
+   "navigations": 114,
+   "loadavg": "12.24 17.72 13.93 37/2769 2930545",
+   "warm_up": false
+  },
+  {
+   "id": "20270101T022859-pinned-2cpu-warm",
+   "side": "cand",
+   "exit": 0,
+   "retried": false,
+   "wall_s": 706.3,
+   "cpu_s": 477.69,
+   "processes": {
+    "chromium browser": 29,
+    "chromium": 29,
+    "node": 101,
+    "test binary": 17,
+    "compile": 16,
+    "go": 20,
+    "tsc": 24,
+    "nu": 1
+   },
+   "node_runs": 39,
+   "node_cpu_s": 268.06,
+   "tabs": 87,
+   "navigations": 114,
+   "loadavg": "15.51 16.58 14.87 13/2849 2979666",
+   "warm_up": false
+  }
+ ]
+}

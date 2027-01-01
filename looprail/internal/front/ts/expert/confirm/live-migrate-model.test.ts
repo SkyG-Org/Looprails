@@ -120,3 +120,83 @@ test('the note of a run that ended at the offer says why, and never that you can
   assert.equal(M.choseOf(end('later')), null);
   assert.equal(M.choseOf(null), null);
 });
+
+type MigrateAction = looprail.migrateModel.Action;
+type MigratePostOf = looprail.migrateModel.Post;
+
+// session is the offer's desk driven by a case: posted are the answers
+// sent and dialog the dialog's moves, oldest first.
+function session() {
+  let d = M.desk();
+  const posted: MigratePostOf[] = [];
+  const dialog: string[] = [];
+  const act = (a: MigrateAction) => {
+    const { state, effects } = M.step(d, a);
+    d = state;
+    if (effects.post) posted.push(effects.post);
+    if (effects.dialog) dialog.push(effects.dialog);
+    return effects;
+  };
+  return { act, posted, dialog, d: () => d };
+}
+
+const offered = (id: string): looprail.migrateModel.Offer => ({ id, kind: 'migrate', migrate: offer });
+
+test('Cancel posts once and holds from then, and a run that ends at the offer says you cancelled it', () => {
+  const s = session();
+  assert.deepEqual(s.act({ type: 'offer', now: offered('m1') }), { draw: 'fresh', dialog: 'open', post: null, say: null, focus: null });
+  s.act({ type: 'toggle', path: 'ship.toml', files: offer.files });
+  assert.deepEqual(s.d().opened, ['ship.toml']);
+  // The same offer again, as in a snapshot, keeps what it holds.
+  assert.equal(s.act({ type: 'offer', now: offered('m1') }).draw, null);
+  assert.deepEqual(s.d().opened, ['ship.toml']);
+  s.act({ type: 'answer', update: false });
+  s.act({ type: 'answer', update: true });
+  assert.deepEqual(s.posted, [{ id: 'm1', token: 1, body: { migrate: { update: false } } }]);
+  assert.equal(s.d().chose, false);
+  // The run ends before the reply: the offer closes, the choice stays.
+  assert.equal(s.act({ type: 'offer', now: null }).dialog, 'shut');
+  assert.deepEqual(s.act({ type: 'reply', id: 'm1', token: 1, status: 200 }), { draw: null, dialog: null, post: null, say: null, focus: null });
+  assert.equal(
+    M.ending(s.d().chose, null, offer).why,
+    'The run ended at the offer to update ship.toml: you cancelled it, so no file was written and nothing ran.',
+  );
+  // Each offer the person did not shut asks for the dialog open.
+  assert.deepEqual(s.dialog, ['open', 'open', 'shut']);
+});
+
+test('a refused Update forgets the choice and gives the buttons back, and a reply to another offer is stale', () => {
+  const s = session();
+  s.act({ type: 'offer', now: offered('m1') });
+  s.act({ type: 'answer', update: true });
+  assert.deepEqual(s.act({ type: 'reply', id: 'm1', token: 1, status: 409, error: 'a file changed' }), {
+    draw: 'again',
+    dialog: null,
+    post: null,
+    say: 'a file changed',
+    focus: 'update',
+  });
+  assert.deepEqual([s.d().busy, s.d().chose], [false, null]);
+  s.act({ type: 'answer', update: false });
+  assert.deepEqual(s.act({ type: 'reply', id: 'm1', token: 2, status: 500 }).focus, 'cancel');
+  // Answer later shuts the dialog, and it opens no more by itself.
+  assert.deepEqual(s.act({ type: 'later' }), { draw: null, dialog: 'shut', post: null, say: null, focus: 'card' });
+  assert.equal(s.act({ type: 'offer', now: offered('m1') }).dialog, null);
+  s.act({ type: 'review' });
+  s.act({ type: 'answer', update: true });
+  // A new offer comes before the reply: the old one's reply changes nothing.
+  assert.equal(s.act({ type: 'offer', now: offered('m2') }).draw, 'fresh');
+  assert.deepEqual([s.d().seen, s.d().busy, s.d().chose, s.d().shut], ['m2', false, null, false]);
+  assert.equal(s.act({ type: 'reply', id: 'm1', token: 3, status: 409, error: 'gone' }).say, null);
+  s.act({ type: 'answer', update: true });
+  assert.deepEqual(
+    s.posted.map((p) => [p.id, p.token, p.body.migrate.update]),
+    [
+      ['m1', 1, true],
+      ['m1', 2, false],
+      ['m1', 3, true],
+      ['m2', 4, true],
+    ],
+  );
+  assert.equal(s.act({ type: 'reply', id: 'm2', token: 3, status: 409 }).say, null, 'an older token');
+});

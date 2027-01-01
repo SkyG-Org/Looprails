@@ -71,12 +71,9 @@ namespace looprail.ask {
   // or the id picked, the ids checked, or a form's text and grids by field.
   type Entered = string | string[] | Record<string, string | looprail.grid.State>;
 
-  // Kept is what was entered, and the errors and the message that show.
-  interface Kept {
-    entered: Entered | null;
-    errors: LooprailFieldError[] | null;
-    msg: string;
-  }
+  // Kept is what was entered, and the errors and the message that show, as
+  // live-ask-model.js keeps them.
+  type Kept = looprail.askModel.Kept<Entered>;
 
   const live = looprail.live;
   let seq = 0;
@@ -102,8 +99,12 @@ namespace looprail.ask {
     return M.is(r);
   }
   function keptOf(id: string): Kept {
-    if (!kept[id]) kept[id] = { entered: null, errors: null, msg: '' };
-    return kept[id];
+    return kept[id] || M.kept<Entered>();
+  }
+
+  // keepFor takes what request id keeps to the next Kept for a.
+  function keepFor(id: string, a: looprail.askModel.Keep<Entered>): void {
+    kept[id] = M.keep(keptOf(id), a);
   }
   function isLine(input: Field['input']): input is HTMLInputElement | HTMLSelectElement {
     return input instanceof HTMLInputElement || input instanceof HTMLSelectElement;
@@ -416,7 +417,7 @@ namespace looprail.ask {
   // say shows words in the foot's message, and keeps them for the request.
   function say(c: Asked, words: string): void {
     if (c.msg) c.msg.textContent = words;
-    keptOf(c.r.id).msg = words;
+    keepFor(c.r.id, { type: 'said', msg: words });
   }
 
   // showErrors puts each error under its form field, and what names no
@@ -446,7 +447,7 @@ namespace looprail.ask {
     }
     // A grid flags the items the server named in place.
     for (const x of c.fields || []) if (x.grid) x.grid.mark(placed.get(x.f.name) || []);
-    keptOf(c.r.id).errors = errs && errs.length ? errs : null;
+    keepFor(c.r.id, { type: 'errors', errors: errs || null });
     say(c, general.join('\n'));
     if (focus && first) (first.grid ? first.grid.first() : first.input)?.focus();
   }
@@ -457,7 +458,7 @@ namespace looprail.ask {
   function post(c: Asked, body: Answer, what: string): void {
     req.send(c, body, what, {
       start: () => say(c, ''),
-      done: () => delete kept[c.r.id],
+      done: () => keepFor(c.r.id, { type: 'taken' }),
       refused: (b, words) => {
         if (Array.isArray(b.errors) && b.errors.length) showErrors(c, b.errors, c.shows());
         else say(c, words);
@@ -552,13 +553,14 @@ namespace looprail.ask {
   export function update(c: Asked, r: LooprailRequestView): void {
     const before = c.r;
     c.r = r;
-    if (M.shape(before) !== M.shape(r)) {
-      keptOf(r.id).entered = entered(c);
+    const anew = M.taking(before, r);
+    if (anew === 'fill') {
+      keepFor(r.id, { type: 'entered', entered: entered(c) });
       fill(c);
       if (c.busy && c.shows() && c.modal) c.modal.busy(true);
       return;
     }
-    if (c.view && JSON.stringify(before.proposal || null) !== JSON.stringify(r.proposal || null)) {
+    if (c.view && anew === 'proposal') {
       const body = c.view.body;
       const old = body.querySelector('.lra-proposal');
       const p = proposal(r);
@@ -606,7 +608,7 @@ namespace looprail.ask {
       if (e.type === 'change' && t.classList.contains('lra-upin')) sendFiles(c, t);
       return;
     }
-    keptOf(c.r.id).entered = entered(c);
+    keepFor(c.r.id, { type: 'entered', entered: entered(c) });
   }
 
   document.addEventListener('click', clicked);

@@ -140,3 +140,30 @@ test('a question taken again with the same shape keeps its controls', () => {
   assert.notEqual(A.shape(r), A.shape({ ...r, options: [{ id: 'a' }, { id: 'b' }] }));
   assert.notEqual(A.shape(r), A.shape({ ...r, default: 'a' }));
 });
+
+test('what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now', () => {
+  type Entered = Record<string, string>;
+  let k = A.kept<Entered>();
+  const r = human({ question_kind: 'form', form: [{ name: 'name', type: 'string', required: true }] });
+  k = A.keep(k, { type: 'entered', entered: { name: 'v1' } });
+  k = A.keep(k, { type: 'entered', entered: { name: 'v2' } });
+  // The run refuses it: the errors show, and what was entered stays.
+  const errors = [{ field: 'name', msg: 'taken' }];
+  k = A.keep(k, { type: 'errors', errors });
+  k = A.keep(k, { type: 'said', msg: 'check the name' });
+  assert.deepEqual(k, { entered: { name: 'v2' }, errors, msg: 'check the name' });
+  // A proposal comes while the person answers: only it is drawn anew.
+  const proposed = { ...r, proposal: { value: { name: 'ops' }, text: 'the usual' } };
+  assert.equal(A.taking(r, proposed), 'proposal');
+  assert.equal(A.taking(proposed, { ...proposed, proposal: { value: { name: 'db' } } }), 'proposal', 'an edit of the proposal');
+  assert.equal(A.taking(proposed, { ...proposed, uploads: ['f'] }), null);
+  assert.equal(A.taking(proposed, { ...proposed, prompt: 'Name it again.' }), 'fill');
+  assert.deepEqual(k.entered, { name: 'v2' }, 'the proposal lost what was entered');
+  assert.deepEqual(A.proposalBody({ ...proposed, proposal: { value: { name: 'db' } } }), { values: { name: 'db' } });
+  // Starting to send clears the message alone; the run taking it forgets all.
+  k = A.keep(k, { type: 'said', msg: '' });
+  assert.deepEqual(k.entered, { name: 'v2' });
+  k = A.keep(k, { type: 'errors', errors: [] });
+  assert.equal(k.errors, null);
+  assert.deepEqual(A.keep(k, { type: 'taken' }), { entered: null, errors: null, msg: '' });
+});

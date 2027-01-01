@@ -117,13 +117,9 @@ namespace looprail.confirm {
   const M = looprail.confirmModel;
   const { modelsOf, limitOf, kindOf, sectionOf, limitSource, capped, inputsOf, confOf, initial } = M;
 
-  // Kept is what a request keeps across redraws: the text of each edited
-  // field and the errors that show, those beside a field and those in the
-  // foot's message alike. A note, such as Copy's, is not kept.
-  interface Kept {
-    values: Record<string, string>;
-    errors: LooprailFieldError[] | null;
-  }
+  // Kept is what a request keeps across redraws, as live-confirm-model.js
+  // keeps it: the text of each edited field and the errors that show.
+  type Kept = looprail.confirmModel.Kept;
 
   const page: { live?: typeof looprail.live } = looprail;
   const live = page.live;
@@ -138,8 +134,12 @@ namespace looprail.confirm {
   const button = req.buttons('lrc', 'btn');
 
   function keptOf(id: string): Kept {
-    if (!kept[id]) kept[id] = { values: {}, errors: null };
-    return kept[id];
+    return kept[id] || M.kept();
+  }
+
+  // keepFor takes what request id keeps to the next Kept for a.
+  function keepFor(id: string, a: looprail.confirmModel.Keep): void {
+    kept[id] = M.keep(keptOf(id), a);
   }
 
   // form is the parts' state of c, which fill made before anything reads it.
@@ -414,7 +414,7 @@ namespace looprail.confirm {
     cmd.setAttribute('aria-label', 'The command line');
     const s: Form = {
       inputs,
-      values: Object.assign({}, shown, answers ? k.values : {}),
+      values: M.draft(shown, k, answers),
       initial: shown,
       fields: {},
       rows: {},
@@ -531,7 +531,7 @@ namespace looprail.confirm {
   // keep saves the errors that show now for the request: those beside a
   // field, and those in the foot's message.
   function keep(c: Asked, s: Form): void {
-    keptOf(c.r.id).errors = errorList(s).concat(s.general);
+    keepFor(c.r.id, { type: 'errors', errors: errorList(s).concat(s.general) });
   }
 
   // errors puts each error beside its field, opening the section that has
@@ -585,7 +585,7 @@ namespace looprail.confirm {
         keep(c, s);
         say(c, '');
       },
-      done: () => delete kept[c.r.id],
+      done: () => keepFor(c.r.id, { type: 'taken' }),
       refused: (b, words) => {
         if (Array.isArray(b.errors) && b.errors.length) errors(c, b.errors, c.shows());
         else errors(c, errorList(s).concat([{ field: '', msg: words }]), false);
@@ -642,9 +642,7 @@ namespace looprail.confirm {
 
   // remember keeps the text of an edited field for the request.
   function remember(c: Asked, s: Form, name: string): void {
-    const k = keptOf(c.r.id);
-    if (s.values[name] === s.initial[name]) delete k.values[name];
-    else k.values[name] = s.values[name];
+    keepFor(c.r.id, { type: 'edit', name, text: s.values[name], was: s.initial[name] });
   }
 
   function clearError(c: Asked, s: Form, name: string): void {

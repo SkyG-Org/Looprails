@@ -42,9 +42,10 @@
 // path of a request opens its modal, or, while any modal or dialog is open,
 // puts it in the queue to wait as its row: it never replaces the modal
 // that is open. A request marked elsewhere, as status --web shows one,
-// never opens by itself: its row's Show opens it read-only. Every answer
-// goes through looprail.answer.send, of live-answer.js, which shares the
-// helpers, the close button and the posting with the other request
+// never opens by itself: its row's Show opens it read-only. The answers
+// this script draws post through looprail.live.answer, and live-ask.js's
+// and live-confirm.js's through looprail.answer.send, of live-answer.js,
+// which shares the helpers and the close button with the other request
 // scripts, and clicks bind by delegation on document. It is the rest of
 // looprail.requests, which live-ask.js and live-failure.js call at ready
 // time or later:
@@ -80,13 +81,15 @@
 // also give opened(c), which hears that the modal shows c's parts again.
 //
 // What it decides with no page under it, which request is which, what a row
-// says, which request comes next and what a button posts, is
-// live-requests-model.js's, which loads before it. It builds its elements
+// says, which request comes next and how the modal moves on to it, what a
+// button posts, and the desk, the text typed, the error kept, the requests
+// closed and the answers on their way, which it takes from one typed
+// action to the next, is live-requests-model.js's, which loads before it. It builds its elements
 // with looprail.dom, through looprail.answer.el.
 namespace looprail.requests {
   // What every drawer shares, from live-answer.js, which loads first.
   type Answering = looprail.answer.Answering;
-  const { el, buttons, nameOf, later, refocus, send, setBusy, signIn, signInHarness, harnessActions } = looprail.answer;
+  const { el, buttons, nameOf, later, refocus, setBusy, signIn, signInHarness, harnessActions } = looprail.answer;
 
   // Part is a node or words, as head takes them.
   export type Part = Node | string;
@@ -137,24 +140,21 @@ namespace looprail.requests {
     cf?: looprail.confirm.Form;
   }
 
-  // Answer is what this script posts, as live-requests-model.js makes it.
-  type Answer = looprail.requestsModel.Answer;
   const M = looprail.requestsModel;
   const { isFailure, isOperatorQueue, isOperatorCommand, isMigrate, answerable, queueKey, failureKey, choicesOf, firstLine, harnessForm, sigOf } = M;
 
   const live = looprail.live;
   // reqs holds each open request that is no failure, by id; rows the
   // failure bar's rows. auto is every request queued once to open by
-  // itself, waiting those still in the queue, and shut those the person
-  // closed without an answer. drafts holds the text of a step question's
-  // box, and kept the error it showed, by request id.
+  // itself, and waiting those still in the queue. desk is what
+  // live-requests-model.js keeps between events, by request id: the text of
+  // a step question's box, the error it showed, those the person closed
+  // without an answer, and the answers on their way.
   const reqs = new Map<string, Asked>();
   const rows = new Map<string, HTMLButtonElement>();
   const auto = new Set<string>();
   const waiting = new Set<string>();
-  const shut = new Set<string>();
-  const drafts: Record<string, string> = {};
-  const kept: Record<string, string> = {};
+  let desk = M.desk();
   let seq = 0;
   let box: HTMLElement | null = null;
   let bar: HTMLElement | null = null;
@@ -364,7 +364,7 @@ namespace looprail.requests {
       steps.append(one, two, three);
       body.append(steps);
       c.box = textBox('The address the browser ended on', three);
-      c.box.value = drafts[c.r.id] || '';
+      c.box.value = desk.drafts[c.r.id] || '';
       c.lead = button('Send the address', 'primary', 'authorize', 'paste');
       acts.append(c.lead, button('New link', '', 'authorize', 'retry'));
     } else {
@@ -431,7 +431,7 @@ namespace looprail.requests {
         holder.append(el('p', 'lrq-text', 'On this machine the harness takes the sign-in by itself. Elsewhere, paste the address the browser ended on, which starts with ' + h.redirect + '.'));
         body.append(holder);
         c.box = textBox('The address the browser ended on', holder);
-        c.box.value = drafts[c.r.id] || '';
+        c.box.value = desk.drafts[c.r.id] || '';
         c.lead = button('Send the address', 'primary', 'authorize', 'paste');
         acts.append(c.lead);
       }
@@ -485,7 +485,7 @@ namespace looprail.requests {
       if (cmd) v.body.append(el('p', 'lrq-text', 'In ' + cmd.cwd + '.' + (cmd.why ? ' Why: ' + cmd.why : '')));
       if (!ro) {
         c.box = textBox('The command Run edited runs', v.body);
-        c.box.value = drafts[r.id] ?? (cmd ? cmd.run : '');
+        c.box.value = desk.drafts[r.id] ?? (cmd ? cmd.run : '');
         c.lead = button('Run it', 'primary', 'action', 'run');
         acts.append(c.lead, button('Run edited', '', 'action', 'run_edited'), button('Decline', '', 'action', 'decline'));
       }
@@ -496,7 +496,7 @@ namespace looprail.requests {
       const picks = choicesOf(r);
       if (!ro) {
         c.box = textBox(picks.length ? 'A note with your choice (optional)' : 'Your answer', v.body);
-        c.box.value = drafts[r.id] || '';
+        c.box.value = desk.drafts[r.id] || '';
         if (picks.length) picks.forEach((p, i) => acts.append(button(M.capital(p), i === 0 ? 'primary' : '', 'action', p)));
         else acts.append(button('Send the answer', 'primary', 'send'));
       }
@@ -531,7 +531,7 @@ namespace looprail.requests {
     acts.querySelectorAll('button').forEach((b) => {
       b.dataset.answer = '';
     });
-    c.msg.textContent = kept[r.id] || '';
+    c.msg.textContent = desk.kept[r.id] || '';
     v.foot.append(c.msg, acts);
   }
 
@@ -573,8 +573,7 @@ namespace looprail.requests {
 
   // press posts what the button p names, as live-requests-model.js reads it.
   function press(c: Asked, p: looprail.requestsModel.Press): void {
-    const a = M.answer(p);
-    if (a) post(c, a.body, a.what);
+    act(c, { type: 'press', press: p });
   }
 
   // key sends a step's question with no choices on Ctrl or Cmd with Enter
@@ -599,24 +598,25 @@ namespace looprail.requests {
 
   const own: Drawer = { fill, update, first, key };
 
-  function say(c: Asked, words: string): void {
-    if (c.msg) c.msg.textContent = words;
-    kept[c.r.id] = words;
-  }
-
-  // post sends an answer to a request this script draws, what as the toast
-  // says it, through send. A refusal's error stays for the request.
-  function post(c: Asked, body: Answer, what: string): void {
-    if (!answerable(c.r)) return;
-    send(c, body, what, {
-      start: () => say(c, ''),
-      done: () => {
-        delete drafts[c.r.id];
-        delete kept[c.r.id];
-      },
-      refused: (_b, words) => say(c, words),
-      first: () => first(c),
-    });
+  // act takes the desk to its next state for a, an action on the request
+  // c this script draws, and carries out its effects: the words in the
+  // foot, the busy mark, the toast and the move on once the run took the
+  // answer, the focus after a refusal, then the post, whose reply is the
+  // next action, for the request's c then, as a request drawn anew has
+  // another. Once no c is the request's, only the toast goes.
+  function act(c: Asked, a: looprail.requestsModel.Action): void {
+    const { state, effects: e } = M.step(desk, a);
+    desk = state;
+    if (e.sent !== null) c.sent(e.sent);
+    if (e.post) c.posting = true;
+    else if (e.busy === false) c.posting = false;
+    if (c.alive()) {
+      if (e.say !== null && c.msg) c.msg.textContent = e.say;
+      if (e.busy !== null) setBusy(c, e.busy);
+      if (e.focus === 'first' && c.shows() && modal) refocus(modal.sheet, first(c));
+    }
+    const p = e.post;
+    if (p) void live.answer(p.id, p.body).then((res) => act(reqs.get(p.id) || c, { type: 'reply', id: p.id, token: p.token, status: res.status, error: res.body && res.body.error }));
   }
 
   // mount puts the parts of the request the modal shows in its head, body
@@ -656,15 +656,19 @@ namespace looprail.requests {
   }
 
   // nextAfter is the open request to move on to once the answer to id was
-  // taken: the first in arrival order that the person has not closed and
-  // that waits for no answer already sent.
+  // taken, as live-requests-model.js's handoff picks it: the first in
+  // arrival order that the person has not closed, that waits for no answer
+  // already sent, and whose parts are drawn.
   function nextAfter(id: string): LooprailRequestView | null {
-    return M.next(live.requests(), id, (r) => {
-      if (shut.has(r.id)) return false;
-      if (isFailure(r)) return !looprail.failure.sending(r.id);
-      const c = reqs.get(r.id);
-      return !!c && !c.busy && !!c.view;
+    const open = live.requests();
+    const busy: string[] = [];
+    const drawn: string[] = [];
+    for (const r of open) if (isFailure(r) && looprail.failure.sending(r.id)) busy.push(r.id);
+    reqs.forEach((c, rid) => {
+      if (c.busy) busy.push(rid);
+      if (c.view) drawn.push(rid);
     });
+    return M.handoff(open, id, desk, busy, drawn);
   }
 
   export function moveOn(id: string): void {
@@ -674,31 +678,31 @@ namespace looprail.requests {
     const f = looprail.failure;
     if (!cur) return;
     m.hold(() => {
-      if (!next) {
-        cur.close();
-        return;
-      }
-      if (isFailure(next)) {
-        if (cur.name === 'failure') {
-          f.open(next.id);
+      switch (M.route(cur === modal ? 'requests' : cur.name, next)) {
+        case 'close':
+          cur.close();
           return;
-        }
-        cur.close();
-        f.open(next.id, document.activeElement);
-        return;
+        case 'failure':
+          if (next) f.open(next.id);
+          return;
+        case 'to-failure':
+          cur.close();
+          if (next) f.open(next.id, document.activeElement);
+          return;
+        case 'request':
+          if (next) openRequest(next.id);
+          return;
+        case 'to-request':
+          cur.close();
+          if (next) openRequest(next.id, document.activeElement);
+          return;
       }
-      if (cur === modal) {
-        openRequest(next.id);
-        return;
-      }
-      cur.close();
-      openRequest(next.id, document.activeElement);
     });
   }
 
   // closed says the person closed id without an answer.
   export function closed(id: string): void {
-    shut.add(id);
+    desk = M.step(desk, { type: 'closed', id }).state;
   }
 
   // build makes c for the request r, with its row and its parts.
@@ -755,12 +759,12 @@ namespace looprail.requests {
     if (isFailure(r)) {
       m.queue.add(failureKey(id), () => {
         const f = looprail.failure;
-        if (!f.sending(id) && !shut.has(id)) f.open(id, document.activeElement);
+        if (!f.sending(id) && !desk.shut.includes(id)) f.open(id, document.activeElement);
       });
     } else {
       m.queue.add(queueKey(id), () => {
         const c = reqs.get(id);
-        if (c && !c.busy && !shut.has(id)) openRequest(id, document.activeElement);
+        if (c && !c.busy && !desk.shut.includes(id)) openRequest(id, document.activeElement);
       });
     }
   }
@@ -807,11 +811,13 @@ namespace looprail.requests {
     // again anew. A request that closes while its answer is in flight was
     // answered: the closed event can come before the reply, so the modal
     // moves on now, and the reply then only toasts.
-    if (modal && modal.isOpen() && openId !== null) {
-      if (!reqs.get(openId)) {
-        if (was && was.posting) moveOn(openId);
-        else modal.close(true);
-      } else if (again) {
+    const shown = modal && modal.isOpen() ? openId : null;
+    const left = M.step(desk, { type: 'left', open: open.map((r) => r.id), shown: shown !== null && !reqs.get(shown) ? shown : null, posting: !!was && !!was.posting });
+    desk = left.state;
+    if (modal && shown !== null) {
+      if (left.effects.modal === 'move') moveOn(shown);
+      else if (left.effects.modal === 'close') modal.close(true);
+      else if (again) {
         mount();
         modal.focusIn();
       }
@@ -865,7 +871,7 @@ namespace looprail.requests {
     const t = e.target;
     if (!(t instanceof HTMLTextAreaElement) || !t.classList.contains('lrq-box')) return;
     const c = holderOf(t);
-    if (c && c.box === t) drafts[c.r.id] = t.value;
+    if (c && c.box === t) desk = M.step(desk, { type: 'typed', id: c.r.id, text: t.value }).state;
   }
 
   // requestAt is the open request at a path that which holds, the one for
@@ -941,7 +947,7 @@ namespace looprail.requests {
       },
       onOpen: mount,
       onClose: (why) => {
-        if (why !== 'call' && openId !== null) shut.add(openId);
+        if (why !== 'call' && openId !== null) closed(openId);
         openId = null;
         if (modal) delete modal.sheet.dataset.lrqId;
       },

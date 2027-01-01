@@ -147,9 +147,11 @@ namespace looprail.answer {
   }
 
   // post posts body to answer the request id, through looprail.live.answer,
-  // and hands the reply to on. Every answer goes through it: send for the
-  // drawers of looprail.requests, and the failure modal and the offer to
-  // update the files, which keep their own busy state and focus.
+  // and hands the reply to on. send goes through it for live-ask.js and
+  // live-confirm.js. live-requests.js's own answers, the failure modal and
+  // the offer to update the files post through looprail.live.answer
+  // themselves, as the desks of their models say, which keep the tokens
+  // that tell a stale reply.
   export function post(id: string, body: object, on: Outcome): void {
     void looprail.live.answer(id, body).then((res) => {
       if (on.alive && !on.alive()) return;

@@ -1,0 +1,864 @@
+{
+ "tree": {
+  "revision": "989479d086b4a08b1cf39f842b2b180598de4f54",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/expert/confirm/live-confirm-model.test.ts",
+   "looprail/internal/front/ts/expert/confirm/live-confirm-model.ts",
+   "looprail/internal/front/ts/expert/confirm/live-confirm.ts",
+   "looprail/internal/front/ts/expert/confirm/live-migrate-model.test.ts",
+   "looprail/internal/front/ts/expert/confirm/live-migrate-model.ts",
+   "looprail/internal/front/ts/expert/confirm/live-migrate.ts",
+   "looprail/internal/front/ts/expert/requests/live-ask-model.test.ts",
+   "looprail/internal/front/ts/expert/requests/live-ask-model.ts",
+   "looprail/internal/front/ts/expert/requests/live-ask.ts",
+   "looprail/internal/front/ts/expert/requests/live-failure-model.test.ts",
+   "looprail/internal/front/ts/expert/requests/live-failure-model.ts",
+   "looprail/internal/front/ts/expert/requests/live-failure.ts",
+   "looprail/internal/front/ts/expert/requests/live-requests-model.test.ts",
+   "looprail/internal/front/ts/expert/requests/live-requests-model.ts",
+   "looprail/internal/front/ts/expert/requests/live-requests.ts",
+   "looprail/internal/front/ts/expert/requests/live-signal-model.test.ts",
+   "looprail/internal/front/ts/expert/requests/live-signal-model.ts",
+   "looprail/internal/front/ts/expert/requests/live-signal.ts",
+   "nix/dev/web_faults.py"
+  ],
+  "trees": {
+   "looprail": "c016a17612b76776b3d2d6eec11b287aab3830c4",
+   "nix/dev": "979da6f5dddf523c78952a78fffa3545beb0a6cc"
+  },
+  "time": "2027-01-01T02:09:45-0500",
+  "loadavg": "10.04 9.29 7.11 7/2908 2731609",
+  "node": "v24.22.3",
+  "end": "2027-01-01T02:11:05-0500"
+ },
+ "order": [
+  "requests-lost-draft",
+  "requests-second-press",
+  "requests-stale-reply",
+  "requests-handoff-shut",
+  "requests-left-close",
+  "failure-lost-draft",
+  "failure-late-toast",
+  "signal-wrong-message",
+  "signal-stale-reply",
+  "migrate-cancel-forgotten",
+  "migrate-stale-reply",
+  "confirm-lost-edits",
+  "confirm-draft-redraw",
+  "ask-lost-entry",
+  "ask-proposal-missed"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/requests/live-requests-model.test.ts": {
+   "kind": "node",
+   "test": "expert/requests/live-requests-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^requests$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^requests$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 4.7,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/requests/live-failure-model.test.ts": {
+   "kind": "node",
+   "test": "expert/requests/live-failure-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/requests/live-signal-model.test.ts": {
+   "kind": "node",
+   "test": "expert/requests/live-signal-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/confirm/live-migrate-model.test.ts": {
+   "kind": "node",
+   "test": "expert/confirm/live-migrate-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^confirm$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^confirm$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/confirm/live-confirm-model.test.ts": {
+   "kind": "node",
+   "test": "expert/confirm/live-confirm-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/requests/live-ask-model.test.ts": {
+   "kind": "node",
+   "test": "expert/requests/live-ask-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "requests-lost-draft",
+   "group": "requests",
+   "says": "A refused answer forgets what every question's box held (lost draft)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a question's draft stays across a refusal, a retry goes with it, and only the run taking it forgets it",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a question's draft stays across a refusal, a retry goes with it, and only the run taking it forgets it: AssertionError: the refusal lost the draft"
+      ],
+      "failures": [
+       "a question's draft stays across a refusal, a retry goes with it, and only the run taking it forgets it: AssertionError: the refusal lost the draft"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "requests-second-press",
+   "group": "requests",
+   "says": "A press while an answer is on its way posts again (duplicate submission)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: a refused reply belongs to its question and keeps its draft",
+     "exit": 1,
+     "s": 5.0,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: ✖ a refused reply belongs to its question and keeps its draft (142.131891ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (314.860591ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (188.147946ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (171.076823ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (189.923365ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "requests-stale-reply",
+   "group": "requests",
+   "says": "A reply with an older token is taken (stale reply)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 5.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "requests-handoff-shut",
+   "group": "requests",
+   "says": "The modal moves on to a request the person closed (stale handoff)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal moves on in arrival order, past requests closed, busy, undrawn or answered elsewhere, and routes by kind",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the modal moves on in arrival order, past requests closed, busy, undrawn or answered elsewhere, and routes by kind: AssertionError: past a closed one, one answered elsewhere and one on its way"
+      ],
+      "failures": [
+       "the modal moves on in arrival order, past requests closed, busy, undrawn or answered elsewhere, and routes by kind: AssertionError: past a closed one, one answered elsewhere and one on its way"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: the modal moved on to a closed request",
+     "exit": 1,
+     "s": 4.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: the modal moved on to a closed request"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: the modal moved on to a closed request",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (339.361083ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (209.648296ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (148.112487ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (197.740433ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "requests-left-close",
+   "group": "requests",
+   "says": "A request that closes while its answer is on its way closes the modal instead of moving on (stale handoff)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a request that leaves while its answer is on its way moves the modal on, and one that leaves unanswered closes it",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a request that leaves while its answer is on its way moves the modal on, and one that leaves unanswered closes it: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "a request that leaves while its answer is on its way moves the modal on, and one that leaves unanswered closes it: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "failure-lost-draft",
+   "group": "failure",
+   "says": "A refused answer to a failure forgets the box and its text (lost draft)",
+   "file": "ts/expert/requests/live-failure-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-failure-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Feedback keeps its box and its text across a refusal, a retry posts the text again, and the run taking it forgets both",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Feedback keeps its box and its text across a refusal, a retry posts the text again, and the run taking it forgets both: AssertionError: the refusal lost the box or its text"
+      ],
+      "failures": [
+       "Feedback keeps its box and its text across a refusal, a retry posts the text again, and the run taking it forgets both: AssertionError: the refusal lost the box or its text"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-failure-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "failure-late-toast",
+   "group": "failure",
+   "says": "The late reply to a failure that closed first says nothing (stale handoff)",
+   "file": "ts/expert/requests/live-failure-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-failure-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a failure that closes before its reply is done at once: its late reply only toasts, and a stale one changes nothing",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a failure that closes before its reply is done at once: its late reply only toasts, and a stale one changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a failure that closes before its reply is done at once: its late reply only toasts, and a stale one changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: '' !== 'Sent: Skip.'",
+     "exit": 1,
+     "s": 4.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: '' !== 'Sent: Skip.'"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (329.202376ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (181.02044ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (144.791ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (177.068207ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-failure-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "signal-wrong-message",
+   "group": "signal",
+   "says": "Fail… posts the message as typed, untrimmed (wrong payload)",
+   "file": "ts/expert/requests/live-signal-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-signal-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Fail… posts its step, the failure and the message trimmed, once, and the modal says what the run said",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Fail… posts its step, the failure and the message trimmed, once, and the modal says what the run said: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Fail… posts its step, the failure and the message trimmed, once, and the modal says what the run said: AssertionError: Expected values to be strictly deep-equal:",
+       "Release… posts no message, and a reply to a signal the modal no longer waits for is stale: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: message: 'kept out'",
+     "exit": 1,
+     "s": 4.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: +   message: 'kept out',"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (319.603914ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (178.821143ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (140.787491ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (175.443531ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-signal-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "signal-stale-reply",
+   "group": "signal",
+   "says": "A reply to an older signal speaks in the modal (stale reply)",
+   "file": "ts/expert/requests/live-signal-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-signal-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Release… posts no message, and a reply to a signal the modal no longer waits for is stale",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Release… posts no message, and a reply to a signal the modal no longer waits for is stale: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Release… posts no message, and a reply to a signal the modal no longer waits for is stale: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-signal-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "migrate-cancel-forgotten",
+   "group": "migrate",
+   "says": "Cancel does not hold its choice, so a run that ends at the offer does not say you cancelled it (migration cancellation)",
+   "file": "ts/expert/confirm/live-migrate-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/confirm/live-migrate-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Cancel posts once and holds from then, and a run that ends at the offer says you cancelled it",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Cancel posts once and holds from then, and a run that ends at the offer says you cancelled it: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "Cancel posts once and holds from then, and a run that ends at the offer says you cancelled it: AssertionError: Expected values to be strictly equal:",
+       "a refused Update forgets the choice and gives the buttons back, and a reply to another offer is stale: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^confirm$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/confirm: a step left by hand is listed with its guide step, a refusal keeps the modal",
+     "exit": 1,
+     "s": 2.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/confirm: ✖ a step left by hand is listed with its guide step, a refusal keeps the modal, and the run that ends there says why (25.353828ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/confirm: AssertionError [ERR_ASSERTION]: Expected \"actual\" to be reference-equal to \"expected\":",
+       "TestLiveComponents/confirm: ✔ the review opens filled in with the keys on Start, which starts the run as shown (208.581866ms)",
+       "TestLiveComponents/confirm: ✔ each section opens in place, an edit is marked and reset, a model is pinned, and a wrong limit keeps Start from sending (168.990054ms)",
+       "TestLiveComponents/confirm: ✔ an object or an array input is entered in the JSON editor, and the command line carries it as JSON (104.917857ms)",
+       "TestLiveComponents/confirm: ✔ a refusal that names no field, and a plain error, show again after a close, a reopen and a redraw, but no note of Copy (228.614587ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/confirm/live-migrate-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "migrate-stale-reply",
+   "group": "migrate",
+   "says": "A refusal of an older answer to the offer gives the buttons back (stale reply)",
+   "file": "ts/expert/confirm/live-migrate-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/confirm/live-migrate-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a refused Update forgets the choice and gives the buttons back, and a reply to another offer is stale",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a refused Update forgets the choice and gives the buttons back, and a reply to another offer is stale: AssertionError: an older token"
+      ],
+      "failures": [
+       "a refused Update forgets the choice and gives the buttons back, and a reply to another offer is stale: AssertionError: an older token"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^confirm$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/confirm/live-migrate-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "confirm-lost-edits",
+   "group": "drafts",
+   "says": "A refusal of Start forgets the edits of the review (lost draft)",
+   "file": "ts/expert/confirm/live-confirm-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/confirm/live-confirm-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^confirm$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/confirm/live-confirm-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "confirm-draft-redraw",
+   "group": "drafts",
+   "says": "A review drawn again shows the run's text, not the edits kept (lost draft)",
+   "file": "ts/expert/confirm/live-confirm-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/confirm/live-confirm-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: a wrong limit keeps Start from sending"
+      ],
+      "failures": [
+       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: a wrong limit keeps Start from sending"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^confirm$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/confirm/live-confirm-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "ask-lost-entry",
+   "group": "drafts",
+   "says": "A message shown forgets what a question's controls held (lost draft)",
+   "file": "ts/expert/requests/live-ask-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-ask-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-ask-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "ask-proposal-missed",
+   "group": "drafts",
+   "says": "A proposal that comes while a person answers is not drawn (proposal edits)",
+   "file": "ts/expert/requests/live-ask-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-ask-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "what was entered stays through a refusal, a proposal that comes or changes keeps it, and Use this answer posts the proposal of now: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: no .lra-proposal",
+     "exit": 1,
+     "s": 5.0,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: no .lra-proposal"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: no .lra-proposal",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (375.445138ms)",
+       "TestLiveComponents/requests: ✖ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (151.699799ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (161.928324ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (209.812448ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-ask-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}
