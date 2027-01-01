@@ -245,7 +245,10 @@
       P.sheet('half');
       await until(() => drawn > d2, 'the trail drawn in the half sheet');
       check(T.selected()?.id === 'plan~2', 'the sheet lost the selection');
-      return;
+      // jsdom boots this at a phone's width alone, and goes on to what a
+      // desktop checks, which no width changes; Chromium stops here.
+      if (!component) return;
+      P.sheet('full');
     }
 
     // ---- hovering an episode rings its node and lights its note ----

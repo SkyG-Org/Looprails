@@ -133,7 +133,7 @@ func TestTheNodeTestsRejectTheirFaults(t *testing.T) {
 		seen[f.ID] = true
 		groups[f.Group]++
 	}
-	for _, g := range []string{"map", "controls", "history", "simple", "requests", "failure", "signal", "migrate", "drafts", "title", "outputs", "core", "badge", "rows"} {
+	for _, g := range []string{"map", "controls", "history", "simple", "requests", "failure", "signal", "migrate", "drafts", "title", "outputs", "core", "badge", "rows", "keys", "trail", "flat", "link", "notes"} {
 		if groups[g] == 0 {
 			t.Errorf("no fault of the group %s", g)
 		}

@@ -880,6 +880,11 @@ def tables(results: list[dict[str, Any]]) -> str:
         "signal",
         "migrate",
         "drafts",
+        "keys",
+        "trail",
+        "flat",
+        "link",
+        "notes",
     )
     seen = dict.fromkeys(by[i]["group"] for i in order_ids)
     groups = list(known) + [g for g in seen if g not in known]

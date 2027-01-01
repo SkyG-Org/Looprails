@@ -1,0 +1,529 @@
+{
+ "tree": {
+  "revision": "485888b5605a7a66516817fc1265d232371e9ce1",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/internal/front/render/testdata/checks/live-link.ts",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/expert/core/live.component.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes-model.test.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes-model.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes.ts",
+   "looprail/internal/front/ts/expert/trail/live-link.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-flat.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-keys.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.component.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.ts",
+   "docs/contributing/web-baseline/data/trail-decisions/",
+   "looprail/internal/front/ts/expert/trail/live-link-model.test.ts",
+   "looprail/internal/front/ts/expert/trail/live-link-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-walk.test.ts"
+  ],
+  "trees": {
+   "looprail": "015bc9a099b13cf0da3d6c455efae6b2bdf3869f",
+   "nix/dev": "925c12bc5d8c0368a96ebe713d220e9913a16a0e"
+  },
+  "time": "2027-01-01T02:20:02-0500",
+  "loadavg": "13.02 18.05 13.99 8/2833 2928055",
+  "node": "v24.22.3",
+  "end": "2027-01-01T02:20:35-0500"
+ },
+ "order": [
+  "flat-wide-narrow",
+  "flat-opens-header",
+  "link-no-nearest",
+  "link-no-pin",
+  "link-summary-of-another-run"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/trail/live-trail-walk.test.ts": {
+   "kind": "node",
+   "test": "expert/trail/live-trail-walk.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^trail$ ./internal/front/render/": {
+   "kind": "new",
+   "test": "^TestLiveComponents$/^trail$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveFlat$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveFlat$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.5,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/trail/live-link-model.test.ts": {
+   "kind": "node",
+   "test": "expert/trail/live-link-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveLink$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveLink$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "flat-wide-narrow",
+   "group": "flat",
+   "says": "A panel of 400 px shows every column (the width rule)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view: AssertionError: the default panel is narrow"
+      ],
+      "failures": [
+       "the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view: AssertionError: the default panel is narrow"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveFlat$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveFlat: the table is wide at 460 px",
+     "exit": 1,
+     "s": 1.3,
+     "evidence": {
+      "matched": [
+       "TestLiveFlat/1440,1000: live_flat_test.go:24: file://<tmp>/TestLiveFlat535233677/001/live.html: the table is wide at 460 px"
+      ],
+      "failures": [
+       "TestLiveFlat/1440,1000: live_flat_test.go:24: file://<tmp>/TestLiveFlat535233677/001/live.html: the table is wide at 460 px"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.d.ts",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "flat-opens-header",
+   "group": "flat",
+   "says": "The flat view opens a selected header's row, not the selected row",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view: AssertionError: a selected row opens itself"
+      ],
+      "failures": [
+       "the rules a width changes: a key opens the sheet on a phone, and the panel, not the window, widens the flat view: AssertionError: a selected row opens itself"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for the selected row",
+     "exit": 1,
+     "s": 1.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: timed out waiting for the selected row"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: timed out waiting for the selected row",
+       "TestLiveComponents/trail: ✖ flat at 1440 (758.647299ms)",
+       "TestLiveComponents/trail: ✔ link at 390 (386.622864ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for the selected row",
+     "exit": 1,
+     "s": 1.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: timed out waiting for the selected row"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: timed out waiting for the selected row",
+       "TestLiveComponents/trail: ✖ flat at 1440 (761.123896ms)",
+       "TestLiveComponents/trail: ✔ link at 390 (428.085426ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveFlat$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveFlat: timed out waiting for the selected row",
+     "exit": 1,
+     "s": 1.1,
+     "evidence": {
+      "matched": [
+       "TestLiveFlat/1440,1000: live_flat_test.go:24: file://<tmp>/TestLiveFlat651810496/001/live.html: timed out waiting for the selected row"
+      ],
+      "failures": [
+       "TestLiveFlat/1440,1000: live_flat_test.go:24: file://<tmp>/TestLiveFlat651810496/001/live.html: timed out waiting for the selected row",
+       "TestLiveFlat/390,844: live_flat_test.go:24: file://<tmp>/TestLiveFlat651810496/001/live.html: timed out waiting for the selected row"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "link-no-nearest",
+   "group": "link",
+   "says": "A node folded away lights no note above it",
+   "file": "ts/expert/trail/live-link-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-link-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a node without a note lights the note of the nearest step or item above it",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a node without a note lights the note of the nearest step or item above it: AssertionError: the nearest above it, not the farther"
+      ],
+      "failures": [
+       "a node without a note lights the note of the nearest step or item above it: AssertionError: the nearest above it, not the farther"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: the canary rang",
+     "exit": 1,
+     "s": 1.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: the canary rang rl-r is-rail st-running ln-ping lk-ring region[0], its note lit: false"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: the canary rang rl-r is-rail st-running ln-ping lk-ring region[0], its note lit: false",
+       "TestLiveComponents/trail: ✔ flat at 1440 (1008.514462ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (268.454162ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: the canary rang",
+     "exit": 1,
+     "s": 2.0,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: the canary rang rl-r is-rail st-running ln-ping lk-ring region[0], its note lit: false"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: the canary rang rl-r is-rail st-running ln-ping lk-ring region[0], its note lit: false",
+       "TestLiveComponents/trail: ✔ flat at 1440 (1049.314097ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (261.733906ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveLink$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-link-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "link-no-pin",
+   "group": "link",
+   "says": "A tap on a phone pins nothing to the peek bar",
+   "file": "ts/expert/trail/live-link-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-link-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on on a phone a tap pins its episode to the peek bar until the trail selects another or the sheet moves",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "on a phone a tap pins its episode to the peek bar until the trail selects another or the sheet moves: AssertionError: the pin keeps the sheet and 60 characters"
+      ],
+      "failures": [
+       "on a phone a tap pins its episode to the peek bar until the trail selects another or the sheet moves: AssertionError: the pin keeps the sheet and 60 characters",
+       "on a desktop a tap selects and pins nothing, and a selection moves the marks: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for the peek bar on plan",
+     "exit": 1,
+     "s": 2.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: timed out waiting for the peek bar on plan, not region ▸ us ▸ zones · sh rollout.sh zones us"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: timed out waiting for the peek bar on plan, not region ▸ us ▸ zones · sh rollout.sh zones us",
+       "TestLiveComponents/trail: ✔ flat at 1440 (1072.180332ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (654.03177ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for the peek bar on plan",
+     "exit": 1,
+     "s": 2.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: timed out waiting for the peek bar on plan, not region ▸ us ▸ zones · sh rollout.sh zones us"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: timed out waiting for the peek bar on plan, not region ▸ us ▸ zones · sh rollout.sh zones us",
+       "TestLiveComponents/trail: ✔ flat at 1440 (1041.507888ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (667.905056ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveLink$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-link-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "link-summary-of-another-run",
+   "group": "link",
+   "says": "A header marks the summary of another run (incorrect note scope)",
+   "file": "ts/expert/trail/live-link-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-link-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the selection marks its record’s note lines, else the summary of its run once settled",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the selection marks its record’s note lines, else the summary of its run once settled: AssertionError: a record gone from the notes: its summary"
+      ],
+      "failures": [
+       "the selection marks its record’s note lines, else the summary of its run once settled: AssertionError: a record gone from the notes: its summary"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: the summary line is not marked",
+     "exit": 1,
+     "s": 1.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: the summary line is not marked"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: the summary line is not marked",
+       "TestLiveComponents/trail: ✔ flat at 1440 (1036.615909ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (199.2192ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: the summary line is not marked",
+     "exit": 1,
+     "s": 1.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: the summary line is not marked"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: the summary line is not marked",
+       "TestLiveComponents/trail: ✔ flat at 1440 (1083.548906ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (244.124114ms)",
+       "TestLiveComponents/trail: ℹ tests 2",
+       "TestLiveComponents/trail: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveLink$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-link-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}

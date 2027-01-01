@@ -168,6 +168,14 @@ function fixtureFile(name: string): string {
   return fs.readFileSync(file, 'utf8');
 }
 
+// widths is the widths a scenario of the replay group boots at: width
+// alone, or a phone's and a desktop's when LOOPRAIL_BROWSER_REPLAY names the
+// group, as browsertest.Replay reads it, for parity with the journeys that
+// booted at both.
+export function widths(group: string, width: number): number[] {
+  return (process.env.LOOPRAIL_BROWSER_REPLAY || '').split(',').includes(group) ? [390, 1440] : [width];
+}
+
 // live runs the fixture file name, at query when given, as page does.
 export function live(name: string, run: (c: Case) => unknown, width?: number, query = ''): Promise<void> {
   return page(fixtureFile(name), run, width, undefined, query);

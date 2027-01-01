@@ -1,0 +1,562 @@
+{
+ "tree": {
+  "revision": "485888b5605a7a66516817fc1265d232371e9ce1",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/internal/front/render/testdata/checks/live-link.ts",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/expert/core/live.component.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes-model.test.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes-model.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes.ts",
+   "looprail/internal/front/ts/expert/trail/live-link.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-flat.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-keys.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.component.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.ts",
+   "docs/contributing/web-baseline/data/trail-decisions/",
+   "looprail/internal/front/ts/expert/trail/live-link-model.test.ts",
+   "looprail/internal/front/ts/expert/trail/live-link-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-walk.test.ts"
+  ],
+  "trees": {
+   "looprail": "015bc9a099b13cf0da3d6c455efae6b2bdf3869f",
+   "nix/dev": "925c12bc5d8c0368a96ebe713d220e9913a16a0e"
+  },
+  "time": "2027-01-01T02:17:51-0500",
+  "loadavg": "15.82 20.45 14.02 15/3017 2905480",
+  "node": "v24.22.3",
+  "end": "2027-01-01T02:18:32-0500"
+ },
+ "order": [
+  "notes-toggle-off",
+  "notes-summary-next-run",
+  "notes-scope-first-key",
+  "notes-fold-keyed",
+  "notes-first-run"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/notes/live-notes-model.test.ts": {
+   "kind": "node",
+   "test": "expert/notes/live-notes-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^notes$ ./internal/front/render/": {
+   "kind": "new",
+   "test": "^TestLiveComponents$/^notes$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^trail$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^trail$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveNotes$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveNotes$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.4,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "notes-toggle-off",
+   "group": "notes",
+   "says": "The notes are off until a stored choice turns them on",
+   "file": "ts/expert/notes/live-notes-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/notes/live-notes-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the toggle is on unless a stored 0 says it is off",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the toggle is on unless a stored 0 says it is off: AssertionError: on when nothing is stored"
+      ],
+      "failures": [
+       "the toggle is on unless a stored 0 says it is off: AssertionError: on when nothing is stored"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: Expected values to be strictly equal:",
+     "exit": 1,
+     "s": 0.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: no .ln-l",
+       "TestLiveComponents/notes: ✖ the notes say each node newest records, a settled stop its summary, and a parent the newest line from inside it (135.26922ms)",
+       "TestLiveComponents/notes: ✖ a click on a note line opens its node, and a node pulses once per record with the notes on and off (108.5611ms)",
+       "TestLiveComponents/notes: ℹ tests 2"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: Expected values to be strictly equal:",
+     "exit": 1,
+     "s": 0.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: no .ln-l",
+       "TestLiveComponents/notes: ✖ the notes say each node newest records, a settled stop its summary, and a parent the newest line from inside it (133.171515ms)",
+       "TestLiveComponents/notes: ✖ a click on a note line opens its node, and a node pulses once per record with the notes on and off (102.201852ms)",
+       "TestLiveComponents/notes: ℹ tests 2"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for the note of a node with no rows",
+     "exit": 1,
+     "s": 3.4,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: timed out waiting for the note of a node with no rows"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: timed out waiting for the note of a node with no rows",
+       "TestLiveComponents/trail: ✔ flat at 390 (985.842321ms)",
+       "TestLiveComponents/trail: ✔ flat at 1440 (858.226693ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (509.16843ms)",
+       "TestLiveComponents/trail: ✖ link at 1440 (497.760029ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveNotes$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveNotes: the notes do not start on",
+     "exit": 1,
+     "s": 1.1,
+     "evidence": {
+      "matched": [
+       "TestLiveNotes/1440,1000: live_notes_test.go:30: file://<tmp>/TestLiveNotes3686939252/001/live.html: the notes do not start on"
+      ],
+      "failures": [
+       "TestLiveNotes/1440,1000: live_notes_test.go:30: file://<tmp>/TestLiveNotes3686939252/001/live.html: the notes do not start on",
+       "TestLiveNotes/390,844: live_notes_test.go:30: file://<tmp>/TestLiveNotes3686939252/001/live.html: the notes do not start on",
+       "TestLiveNotes/still: live_notes_test.go:36: file://<tmp>/TestLiveNotes3686939252/001/live.html?phase=still: the notes do not start on"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/notes/live-notes-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "notes-summary-next-run",
+   "group": "notes",
+   "says": "A settled node's summary line names the run after its own (incorrect note scope)",
+   "file": "ts/expert/notes/live-notes-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/notes/live-notes-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a settled node says its summary, a running one its rows",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a settled node says its summary, a running one its rows: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a settled node says its summary, a running one its rows: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: Expected values to be strictly equal:",
+     "exit": 1,
+     "s": 0.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/notes: ✖ the notes say each node newest records, a settled stop its summary, and a parent the newest line from inside it (174.889659ms)",
+       "TestLiveComponents/notes: ✔ a click on a note line opens its node, and a node pulses once per record with the notes on and off (177.335197ms)",
+       "TestLiveComponents/notes: ℹ tests 2",
+       "TestLiveComponents/notes: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: Expected values to be strictly equal:",
+     "exit": 1,
+     "s": 0.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "TestLiveComponents/notes: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/notes: ✖ the notes say each node newest records, a settled stop its summary, and a parent the newest line from inside it (172.984627ms)",
+       "TestLiveComponents/notes: ✔ a click on a note line opens its node, and a node pulses once per record with the notes on and off (163.498891ms)",
+       "TestLiveComponents/notes: ℹ tests 2",
+       "TestLiveComponents/notes: ℹ suites 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for the plan header selected",
+     "exit": 1,
+     "s": 3.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/trail: Error: timed out waiting for the plan header selected"
+      ],
+      "failures": [
+       "TestLiveComponents/trail: Error: timed out waiting for the plan header selected",
+       "TestLiveComponents/trail: ✔ flat at 390 (965.808811ms)",
+       "TestLiveComponents/trail: ✔ flat at 1440 (873.938555ms)",
+       "TestLiveComponents/trail: ✖ link at 390 (610.841086ms)",
+       "TestLiveComponents/trail: ✔ link at 1440 (284.083718ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveNotes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/notes/live-notes-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "notes-scope-first-key",
+   "group": "notes",
+   "says": "A note of many keys scopes to the first it holds, not to the subtree of all (incorrect note scope)",
+   "file": "ts/expert/notes/live-notes-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/notes/live-notes-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys: AssertionError: steps of one parent scope to it"
+      ],
+      "failures": [
+       "the fold of 300 items rolls up only what it hides: AssertionError: Expected values to be strictly equal:",
+       "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys: AssertionError: steps of one parent scope to it"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveNotes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/notes/live-notes-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "notes-fold-keyed",
+   "group": "notes",
+   "says": "A fold stands for the first item it hides, not for what it rolls up",
+   "file": "ts/expert/notes/live-notes-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/notes/live-notes-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys: AssertionError: a fold rolls up what it hides"
+      ],
+      "failures": [
+       "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys: AssertionError: a fold rolls up what it hides"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveNotes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/notes/live-notes-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "notes-first-run",
+   "group": "notes",
+   "says": "A note whose node shows no run stands for the first, not the step’s latest",
+   "file": "ts/expert/notes/live-notes-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/notes/live-notes-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys: AssertionError: else the step view’s latest"
+      ],
+      "failures": [
+       "a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys: AssertionError: else the step view’s latest"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^notes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 0.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^trail$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 3.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveNotes$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/notes/live-notes-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}

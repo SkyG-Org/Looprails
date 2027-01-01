@@ -33,7 +33,6 @@ namespace looprail.trailFlat {
     const R = looprail.records;
     const F = looprail.format;
     const D = looprail.dom;
-    const WIDE = 640;
     const VIEW_KEY = 'looprail-trail-view';
     const STEPS_KEY = 'looprail-trail-steps';
     let hide = stored(STEPS_KEY) !== 'shown';
@@ -201,7 +200,7 @@ namespace looprail.trailFlat {
     // is what its columns share.
     function fit(host: HTMLElement): void {
       const lp = host.closest('.lp') || host;
-      const wide = lp.getBoundingClientRect().width >= WIDE;
+      const wide = TM.wide(lp.getBoundingClientRect().width);
       host.classList.toggle('is-wide', wide);
       if (watched !== lp && typeof ResizeObserver !== 'undefined') {
         watched = lp;
@@ -251,11 +250,9 @@ namespace looprail.trailFlat {
         fit(host);
         const steps = D.one(host, '[data-fl="steps"]', HTMLInputElement);
         if (steps) steps.checked = hide;
-        const sel = T.selected();
         const lines = TM.entries(model.list, {
           hide,
-          selRow: sel && !sel.header ? sel.id : null,
-          selEp: sel && sel.header ? sel.key + '~' + sel.loop : null,
+          ...TM.opened(T.selected()),
           says: L.says,
           error: (key, loop) => {
             const st = R.status(key, loop);

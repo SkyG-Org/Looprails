@@ -18,50 +18,32 @@
 //   repaint of either side.
 //
 // It reaches the trail only through looprail.trail and the marks every view
-// puts on its headers and rows: data-key, data-loop, data-id, data-ep.
+// puts on its headers and rows: data-key, data-loop, data-id, data-ep. What
+// it decides with no page under it, what lights, what the selection marks
+// and the pin, is looprail.linkModel's (live-link-model.ts).
 namespace looprail.link {
-  // Hover is what the mouse is over: the node keys, the loop and the
-  // record of a trail header or row, a note line, a note or a node.
-  interface Hover {
-    trail?: boolean;
-    keys: string[];
-    loop: number | null;
-    record: string;
-    note?: Element | null;
-  }
-
-  // Sel is the selection the note lines mark.
-  // A note's line names no loop: null, as looprail-note says.
-  interface Sel {
-    record: string;
-    key: string;
-    loop: number | null;
-  }
-
-  // Pin is what a tap on a phone pinned to the peek bar.
-  interface Pin {
-    ep: string;
-    record: string;
-    text: string;
-    sheet: looprail.panel.Sheet;
-    el?: HTMLElement;
-  }
+  type Hover = looprail.linkModel.Hover & { note?: Element | null };
+  type Sel = looprail.linkModel.Sel;
+  type Pin = looprail.linkModel.Pin;
 
   looprail.kit.ready(() => {
     const T = looprail.trail;
     const N = looprail.nodes;
     const P = looprail.panel;
+    const K = looprail.linkModel;
     const found = document.querySelector('.railhost .line');
     if (!N || !found) return;
     const root: Element = found;
     const phone = window.matchMedia('(max-width: 899px)');
     // hover is what the mouse is over, sel the selection the note lines
-    // mark, seen the trail's selection last told, pin what the peek bar says.
+    // mark, seen the trail's selection last told, pin what the peek bar
+    // says and peeked the peek bar's element for it.
     let hover: Hover | null = null;
     let told = '';
     let sel: Sel | null = null;
     let seen = '';
     let pin: Pin | null = null;
+    let peeked: { pin: Pin; el: HTMLElement } | null = null;
     let lit = false;
 
     function each(list: NodeListOf<HTMLElement> | HTMLElement[], fn: (e: HTMLElement) => void): void {
@@ -73,17 +55,16 @@ namespace looprail.link {
     function body(): HTMLElement | null {
       return document.querySelector<HTMLElement>('.railhost .lp-body');
     }
-    function above(k: string): string[] {
-      const out: string[] = [];
-      for (let i = k.length - 1; i > 0; i--) if (k[i] === '/' || k[i] === '[') out.push(k.slice(0, i));
-      return out;
-    }
-    function runs(e: HTMLElement, loop: number | null): boolean {
-      return loop === null || !e.dataset.loop || +e.dataset.loop === loop;
-    }
     function on(e: Element, cls: string): void {
       e.classList.add(cls);
       lit = true;
+    }
+    function noteLines(): HTMLElement[] {
+      return Array.from(root.querySelectorAll<HTMLElement>('.ln-l'));
+    }
+    function lineMark(l: HTMLElement): looprail.linkModel.Mark {
+      const d = l.dataset;
+      return { key: d.rowKey || '', loop: d.rowLoop || '', record: d.record || '', sum: l.classList.contains('is-sum') };
     }
 
     // ---- what the mouse is over
@@ -110,7 +91,7 @@ namespace looprail.link {
     }
 
     function point(h: Hover | null): void {
-      const now = h ? [h.trail ? 't' : 'l', h.keys.join(' '), h.loop, h.record].join('|') : '';
+      const now = K.said(h);
       if (now === told) return;
       told = now;
       hover = h;
@@ -123,18 +104,10 @@ namespace looprail.link {
     // that has one.
     function notes(k: string): HTMLElement[] {
       const all = Array.from(root.querySelectorAll<HTMLElement>('.ln-note[data-note-key]'));
-      const ks = [k].concat(above(k));
-      for (let i = 0; i < ks.length; i++) {
-        const hit = all.filter((n) => (n.dataset.noteKey || '').split(' ').indexOf(ks[i]) >= 0);
-        if (hit.length) return hit;
-      }
-      return [];
-    }
-
-    function lines(match: (l: HTMLElement) => boolean): void {
-      each(root.querySelectorAll<HTMLElement>('.ln-l'), (l) => {
-        if (match(l)) on(l, 'lk-on');
-      });
+      return K.nearest(
+        all.map((n) => (n.dataset.noteKey || '').split(' ')),
+        k,
+      ).map((i) => all[i]);
     }
 
     // onLine rings the node of a trail header or row, lights its note, and
@@ -146,7 +119,10 @@ namespace looprail.link {
       notes(k).forEach((n) => {
         on(n, 'lk-on');
       });
-      if (h.record) lines((l) => l.dataset.record === h.record);
+      if (h.record)
+        each(noteLines(), (l) => {
+          if (l.dataset.record === h.record) on(l, 'lk-on');
+        });
     }
 
     // onTrail lights the episodes of a node, a note or a note line, and a
@@ -158,14 +134,15 @@ namespace looprail.link {
         if (n === h.note || (!h.note && n.dataset.noteKey === ks)) on(n, 'lk-on');
       });
       if (!b) return;
-      const heads = b.querySelectorAll<HTMLElement>('[data-ep]');
-      each(heads.length ? heads : b.querySelectorAll<HTMLElement>('[data-key][data-id]'), (e) => {
-        if (h.keys.indexOf(e.dataset.key || '') >= 0 && runs(e, h.loop)) on(e, 'lk-on');
+      const els = Array.from(b.querySelectorAll<HTMLElement>('[data-ep], [data-id]'));
+      const marks = els.map((e) => ({ head: e.dataset.ep !== undefined, key: e.dataset.key ?? null, loop: e.dataset.loop || '', record: e.dataset.id || '' }));
+      K.lit(
+        h,
+        marks,
+        marks.some((m) => m.head),
+      ).forEach((i) => {
+        on(els[i], 'lk-on');
       });
-      if (h.record)
-        each(b.querySelectorAll<HTMLElement>('[data-id]'), (e) => {
-          if (e.dataset.id === h.record) on(e, 'lk-on');
-        });
     }
 
     // paint puts the lights and the marks on again, after a repaint of
@@ -181,26 +158,12 @@ namespace looprail.link {
         if (hover.trail) onLine(hover);
         else onTrail(hover);
       }
-      if (sel) mark(sel);
-    }
-
-    // mark marks the note line of the selection: its record's, else, once
-    // the node settled into a summary line, that line.
-    function mark(s: Sel): void {
-      const ls = root.querySelectorAll<HTMLElement>('.ln-l');
-      let hit = false;
-      if (s.record)
-        each(ls, (l) => {
-          if (l.dataset.record === s.record) {
-            on(l, 'lk-sel');
-            hit = true;
-          }
+      if (sel) {
+        const ls = noteLines();
+        K.marked(ls.map(lineMark), sel).forEach((i) => {
+          on(ls[i], 'lk-sel');
         });
-      if (hit) return;
-      each(ls, (l) => {
-        const d = l.dataset;
-        if (l.classList.contains('is-sum') && d.rowKey === s.key && Number(d.rowLoop) === s.loop) on(l, 'lk-sel');
-      });
+      }
     }
 
     // ---- the selection
@@ -209,12 +172,10 @@ namespace looprail.link {
     // note lines mark.
     function heard(): void {
       const s = T.selected();
-      const id = s ? s.id : '';
-      if (id === seen) return;
-      seen = id;
-      if (!s) return;
-      sel = { record: s.header ? '' : s.id, key: s.key, loop: s.loop };
-      if (pin && id !== pin.record && id !== pin.ep) pin = null;
+      const h = K.heard(seen, s, sel, pin);
+      seen = h.seen;
+      sel = h.sel;
+      pin = h.pin;
     }
 
     function find(d: Sel): Promise<boolean> {
@@ -230,21 +191,22 @@ namespace looprail.link {
       const m = p && T.model();
       const e = p && m && m.byId && m.byId.get(p.ep);
       const bar = document.querySelector('.railhost .lp-peek-t');
-      if (!p || !e || !bar || (p.el && bar.contains(p.el))) return;
+      if (!p || !e || !bar || (peeked && peeked.pin === p && bar.contains(peeked.el))) return;
       const names: string[] = [];
       for (let x: looprail.trail.Episode | null = e; x; x = x.parent) names.unshift(x.title);
       // An episode of no kind shows the shape of a shell step, as shape does.
       const span = T.peekOf('tr-peek st-' + e.state, e.kind || 'shell', names.join(' ▸ ') + (p.text ? ' · ' + p.text : ''));
-      p.el = span;
+      peeked = { pin: p, el: span };
       P.peek(span);
     }
 
     document.addEventListener('looprail-note', (ev) => {
       const d = ev.detail;
       const tx = d.line && d.line.querySelector('.ln-tx');
-      sel = { record: d.record, key: d.key, loop: d.loop };
+      const t = K.tapped({ record: d.record, key: d.key, loop: d.loop }, phone.matches, P.sheet(), tx ? tx.textContent || '' : '');
+      sel = t.sel;
       paint();
-      pin = phone.matches ? { ep: d.key + '~' + d.loop, record: d.record, text: tx ? (tx.textContent || '').slice(0, 60) : '', sheet: P.sheet() } : null;
+      pin = t.pin;
       void find(d).then(() => {
         heard();
         paint();
@@ -255,10 +217,10 @@ namespace looprail.link {
     // The sheet moved: the trail shows the selection a tap pinned.
     document.addEventListener('looprail-panel', (ev) => {
       const detail: looprail.panel.Detail | null = ev.detail;
-      if (!pin || !detail || detail.sheet === pin.sheet) return;
-      const d = { key: pin.ep.replace(/~\d+$/, ''), loop: +pin.ep.replace(/^.*~/, ''), record: pin.record };
+      const m = detail && K.moved(pin, detail.sheet);
+      if (!m) return;
       pin = null;
-      if (detail.sheet !== 'peek') void find(d);
+      if (m.find) void find(m.find);
     });
 
     // ---- the ⟩

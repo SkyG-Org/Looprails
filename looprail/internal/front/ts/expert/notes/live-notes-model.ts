@@ -16,6 +16,8 @@
 //                               the stored choice is '0'.
 //   writeToggle(storage, on)    Stores the choice, leaving it to the page
 //                               when the storage refuses.
+//   keyOf(keys, fold)           The one key a node's note stands for.
+//   loopOf(shown, latest)       The run a note stands for.
 //   forData(env)                { said, newest, content, lineOf, scopeOf,
 //                               took } over the data layer env gives:
 //                               rows(key), latest(key), crumbs(key, base),
@@ -151,6 +153,19 @@ namespace looprail.notesModel {
     lineOf(x: Line, age: number, chars: number): NoteLine;
     scopeOf(ks: string[]): string;
     took(w: Row): string;
+  }
+
+  // keyOf is the one key a node's note stands for: its key when it draws
+  // one step, null for a fold or a node of many, whose note rolls them up.
+  export function keyOf(ks: string[], fold: boolean): string | null {
+    return ks.length === 1 && !fold ? ks[0] : null;
+  }
+
+  // loopOf is the run a note stands for: the one its node shows, shown,
+  // else latest, the step view's latest, else the first.
+  export function loopOf(shown: string | undefined, latest: number | null | undefined): number {
+    if (shown) return +shown;
+    return latest || 1;
   }
 
   export function lastLine(t: string | null | undefined): string {

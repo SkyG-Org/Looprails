@@ -175,18 +175,13 @@ namespace looprail.trail {
   const TN = looprail.trailNames;
   const F = looprail.format;
   const D = looprail.dom;
-  // PER rows of an episode are drawn at first, STEP more each time; BUDGET
-  // rows are drawn in all and KIDS episodes of one for_each. PAGE records
-  // are fetched at a time, HOLD are held per episode and CAP in all, by at
-  // most FETCHES requests at once. LINES lines of a failed output show.
-  // What a jump in the jump index reaches flashes for FLASH ms.
-  const PER = 30;
-  const STEP = 30;
-  const BUDGET = 300;
-  const KIDS = 100;
-  const PAGE = 50;
-  const HOLD = 400;
-  const CAP = 3000;
+  // The bounds are the model's: PER rows of an episode are drawn at first,
+  // STEP more each time; BUDGET rows are drawn in all and KIDS episodes of
+  // one for_each. PAGE records are fetched at a time, HOLD are held per
+  // episode and CAP in all, by at most FETCHES requests at once. LINES
+  // lines of a failed output show. What a jump in the jump index reaches
+  // flashes for FLASH ms.
+  const { PER, STEP, BUDGET, KIDS, PAGE, HOLD, CAP } = TM;
   const FETCHES = 4;
   const LINES = TM.LINES;
   const FLASH = 1500;
@@ -632,7 +627,10 @@ namespace looprail.trail {
       });
     };
     walk(roots0(m), 0);
-    const want = openEps.map((e) => Math.min(rowsOf(e.id).length, S.windows.get(e.id) || PER));
+    const want = TM.wants(
+      openEps.map((e) => rowsOf(e.id).length),
+      openEps.map((e) => S.windows.get(e.id)),
+    );
     const focus = TM.focusOf(
       openEps.map((e) => e.id),
       S.focus,
@@ -880,7 +878,7 @@ namespace looprail.trail {
     for (let i = 0; i < els.length; i++) {
       const d = els[i].dataset;
       const r = els[i].getBoundingClientRect();
-      if (r.bottom > top + 96) return { id: d.ep || d.back || d.id, ep: d.ep || idOf(d.key, d.loop), off: r.top - top };
+      if (r.bottom > top + TM.STUCK) return { id: d.ep || d.back || d.id, ep: d.ep || idOf(d.key, d.loop), off: r.top - top };
     }
     return null;
   }
@@ -906,7 +904,7 @@ namespace looprail.trail {
     const body = u.body;
     // A reader who scrolled up since the last draw pauses it, before the
     // scroll event says so.
-    if (S.follow && body.scrollTop < mine - 2 && !atBottom(body)) setFollow(false);
+    if (TM.paused({ top: body.scrollTop, height: body.scrollHeight, client: body.clientHeight }, mine, S.follow)) setFollow(false);
     const a = S.follow ? null : anchorOf(u);
     const m = build();
     const f = frame(m, a ? a.ep : null);
@@ -1182,14 +1180,9 @@ namespace looprail.trail {
   // a row whose record no episode holds, such as a step record a view
   // draws, by its id.
   function selOf(el: HTMLElement, at: { e: Episode; w: Row | null }): void {
-    const d = el.dataset;
-    if (at.w) {
-      S.sel = { id: at.w.id, ep: at.e, header: false };
-      S.focus = at.e.id;
-    } else if (!d.ep && !d.back && d.id) {
-      S.sel = { id: d.id, ep: at.e, header: false };
-      S.focus = at.e.id;
-    } else S.sel = { id: d.back || at.e.id, ep: at.e, header: true };
+    const p = TM.pickOf(el.dataset, at.w ? at.w.id : null, at.e.id);
+    S.sel = { id: p.id, ep: at.e, header: p.header };
+    if (p.focus) S.focus = at.e.id;
   }
 
   function click(ev: MouseEvent): void {
@@ -1216,9 +1209,6 @@ namespace looprail.trail {
 
   // ---- the selection, by what is drawn ----
 
-  // STUCK is the room the stuck headers take at the top of the body.
-  const STUCK = 96;
-
   function marks(): HTMLElement[] {
     return ui ? Array.from(ui.host.querySelectorAll<HTMLElement>('[data-key]')) : [];
   }
@@ -1235,11 +1225,8 @@ namespace looprail.trail {
     const el = S.sel && find(S.sel.id);
     if (!el || !ui) return;
     const body = ui.body;
-    const r = el.getBoundingClientRect();
-    const b = body.getBoundingClientRect();
-    const stuck = el.dataset.ep ? 0 : Math.min(STUCK, b.height / 3);
-    if (r.top < b.top + stuck) scrollBody(body.scrollTop + r.top - b.top - stuck);
-    else if (r.bottom > b.bottom) scrollBody(body.scrollTop + Math.min(r.bottom - b.bottom + 8, r.top - b.top - stuck));
+    const to = TM.nearBy(el.getBoundingClientRect(), body.getBoundingClientRect(), body.scrollTop, !!el.dataset.ep);
+    if (to !== null) scrollBody(to);
   }
 
   // pick selects a header, divider or row that is drawn.
@@ -1255,25 +1242,36 @@ namespace looprail.trail {
 
   // inSight is the index of the first of els below the stuck headers.
   function inSight(u: Ui, els: HTMLElement[]): number {
-    const top = u.body.getBoundingClientRect().top + STUCK;
-    for (let i = 0; i < els.length; i++) if (els[i].getBoundingClientRect().bottom > top) return i;
-    return els.length - 1;
+    return TM.inSight(
+      els.map((el) => el.getBoundingClientRect().bottom),
+      u.body.getBoundingClientRect().top,
+    );
   }
 
-  export function step(n: number): boolean {
+  // go selects the header, divider or row the motion m reaches, as
+  // TM.target says, of those drawn.
+  export function go(m: looprail.trailModel.Motion): boolean {
     const els = marks();
-    if (!els.length || !ui) return false;
-    const i = indexOf(els);
-    return pick(els[TM.stepTo(i, n, els.length, i < 0 && isFinite(n) ? inSight(ui, els) : 0)]);
+    const u = ui;
+    if (!els.length || !u) return false;
+    const to = TM.target(
+      m,
+      indexOf(els),
+      els.map((el) => ({ ep: !!el.dataset.ep, back: !!el.dataset.back, run: epOf(el) })),
+      () => inSight(u, els),
+    );
+    return to === undefined ? false : pick(els[to]);
+  }
+
+  // step selects the header or row n on, held to the ends.
+  export function step(n: number): boolean {
+    return go({ step: n });
   }
 
   // move selects the next or previous start of an episode: a header, or
   // in a view with none, a row whose episode is not the one before it.
   export function move(dir: number): boolean {
-    const els = marks();
-    const at = TM.starts(els.map((el) => ({ ep: !!el.dataset.ep, back: !!el.dataset.back, run: epOf(el) })));
-    const to = TM.moveTo(at, indexOf(els), dir);
-    return to === undefined ? false : pick(els[to]);
+    return go({ move: dir });
   }
 
   export function toggle(): boolean {
@@ -1287,18 +1285,13 @@ namespace looprail.trail {
     return true;
   }
 
-  function atBottom(body: HTMLElement): boolean {
-    return body.scrollHeight - body.scrollTop - body.clientHeight < 24;
-  }
-
   function scrolled(): void {
     if (!ui) return;
     const body = ui.body;
-    if (Math.abs(body.scrollTop - mine) < 2) return;
-    const end = atBottom(body);
-    if (end && !S.follow) setFollow(true);
-    else if (!end && S.follow && body.scrollTop < mine) setFollow(false);
-    mine = body.scrollTop;
+    const s = TM.scrolled({ top: body.scrollTop, height: body.scrollHeight, client: body.clientHeight }, mine, S.follow);
+    if (!s) return;
+    if (s.follow !== S.follow) setFollow(s.follow);
+    mine = s.mine;
   }
 
   // ---- mounting ----

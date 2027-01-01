@@ -74,7 +74,7 @@ test('the toggle is on unless a stored 0 says it is off', () => {
       this.items[k] = v;
     },
   });
-  assert.equal(model.readToggle(fake()), true);
+  assert.equal(model.readToggle(fake()), true, 'on when nothing is stored');
   assert.equal(model.readToggle(fake('1')), true);
   assert.equal(model.readToggle(fake('0')), false);
   const s = fake();
@@ -195,4 +195,23 @@ test('the fold of 300 items rolls up only what it hides', () => {
   assert.equal(m.scopeOf(hidden), 'check');
   assert.equal(m.scopeOf(['plan']), 'plan');
   assert.equal(m.scopeOf(['a', 'b']), '');
+});
+
+test('a note stands for its one step and the run its node shows, and its ⟩ for the subtree that holds its keys', () => {
+  assert.equal(model.keyOf(['plan'], false), 'plan', 'a node of one step');
+  assert.equal(model.keyOf(['plan'], true), null, 'a fold rolls up what it hides');
+  assert.equal(model.keyOf(['check[0]', 'check[1]'], false), null, 'a node of many');
+  assert.equal(model.loopOf('3', 2), 3, 'the run its node shows');
+  assert.equal(model.loopOf(undefined, 2), 2, 'else the step view’s latest');
+  assert.equal(model.loopOf('', 0), 1, 'else the first');
+  assert.equal(model.loopOf(undefined, null), 1);
+  const m = model.forData(layer([]));
+  // The scope of each kind of note: a step, an item, the items a fold
+  // hides, steps of one parent, and steps with none in common.
+  assert.equal(m.scopeOf(['region[0]/zone[1]/canary']), 'region[0]/zone[1]/canary');
+  assert.equal(m.scopeOf(['check[4]']), 'check[4]');
+  assert.equal(m.scopeOf(['region[0]/zones', 'region[0]/zone[1]']), 'region[0]', 'steps of one parent scope to it');
+  assert.equal(m.scopeOf(['region[0]/zone[0]/canary', 'region[1]/zone[0]/canary']), 'region', 'items of a step scope to the step');
+  assert.equal(m.scopeOf(['plan', 'check']), '', 'no subtree holds both');
+  assert.equal(m.scopeOf([]), '');
 });

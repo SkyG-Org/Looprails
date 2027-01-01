@@ -1,12 +1,16 @@
 // The Expert page's Keys and Trail scenarios in jsdom, which
-// TestLiveComponents in render draws as the fixtures keys and trail, at a
-// phone's width and a desktop's: each passes once it marks the body
-// data-test="passed".
+// TestLiveComponents in render draws as the fixtures keys and trail: each
+// passes once it marks the body data-test="passed". Each boots once, at a
+// phone's width, whose code path holds a desktop's: the phone adds the
+// sheet and the peek bar and drops nothing. The decisions no width changes
+// are live-trail-walk.test.ts's, and the rules a width changes are held
+// there at both widths. A replay of the group (LOOPRAIL_BROWSER_REPLAY)
+// boots it at a desktop's width too, as before, for parity.
 import { test } from 'node:test';
-import { live } from '../../dom.ts';
+import { live, widths } from '../../dom.ts';
 
 for (const scenario of ['keys', 'trail']) {
-  for (const width of [390, 1440]) {
+  for (const width of widths(scenario, 390)) {
     test(scenario + ' at ' + width, () =>
       live(
         scenario,

@@ -1,0 +1,604 @@
+{
+ "tree": {
+  "revision": "485888b5605a7a66516817fc1265d232371e9ce1",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/internal/front/render/testdata/checks/live-link.ts",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/expert/core/live.component.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes-model.test.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes-model.ts",
+   "looprail/internal/front/ts/expert/notes/live-notes.ts",
+   "looprail/internal/front/ts/expert/trail/live-link.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-flat.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-keys.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.component.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.ts",
+   "looprail/internal/front/ts/expert/trail/live-link-model.test.ts",
+   "looprail/internal/front/ts/expert/trail/live-link-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-walk.test.ts"
+  ],
+  "trees": {
+   "looprail": "015bc9a099b13cf0da3d6c455efae6b2bdf3869f",
+   "nix/dev": "925c12bc5d8c0368a96ebe713d220e9913a16a0e"
+  },
+  "time": "2027-01-01T02:14:28-0500",
+  "loadavg": "49.16 25.90 13.79 9/3138 2874492",
+  "node": "v24.22.3",
+  "end": "2027-01-01T02:16:59-0500"
+ },
+ "order": [
+  "keys-bracket-reversed",
+  "keys-skip-across-pages",
+  "keys-stale-reply",
+  "trail-budget-doubled",
+  "trail-row-picks-header",
+  "trail-follow-down"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/trail/live-trail-walk.test.ts": {
+   "kind": "node",
+   "test": "expert/trail/live-trail-walk.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^core$ ./internal/front/render/": {
+   "kind": "new",
+   "test": "^TestLiveComponents$/^core$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 12.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveKeys$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveKeys$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 3.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveTrail$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveTrail$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 5.3,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "keys-bracket-reversed",
+   "group": "keys",
+   "says": "] moves to the previous episode (reversed movement)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on ] and [ walk the episodes forward and back, held at both ends, and j and k the marks",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "] and [ walk the episodes forward and back, held at both ends, and j and k the marks: AssertionError: ] with nothing selected goes to the first episode"
+      ],
+      "failures": [
+       "] and [ walk the episodes forward and back, held at both ends, and j and k the marks: AssertionError: ] with nothing selected goes to the first episode"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: ] went to",
+     "exit": 1,
+     "s": 7.2,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (71.390601ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (423.939267ms)",
+       "TestLiveComponents/core: ✖ keys at 1440 (326.573491ms)",
+       "TestLiveComponents/core: ✔ trail at 390 (2578.738625ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: ] went to",
+     "exit": 1,
+     "s": 6.6,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (63.766775ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (392.923314ms)",
+       "TestLiveComponents/core: ✖ keys at 1440 (288.615306ms)",
+       "TestLiveComponents/core: ✔ trail at 390 (2374.473463ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveKeys$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveKeys: ] went to",
+     "exit": 1,
+     "s": 1.2,
+     "evidence": {
+      "matched": [
+       "TestLiveKeys/1440,1000: page_test.go:289: file://<tmp>/TestLiveKeys4240174787/001/live.html: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" title=\"plan, run 1:"
+      ],
+      "failures": [
+       "TestLiveKeys/1440,1000: page_test.go:289: file://<tmp>/TestLiveKeys4240174787/001/live.html: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" title=\"plan, run 1:",
+       "TestLiveKeys/390,844: page_test.go:289: file://<tmp>/TestLiveKeys4240174787/001/live.html: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" title=\"plan, run 1:"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "keys-skip-across-pages",
+   "group": "keys",
+   "says": "n past the matches held skips the first of the page it asked (wrong row bounds)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on n walks every match once, newest to oldest across pages, then around; N walks back",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "n walks every match once, newest to oldest across pages, then around; N walks back: AssertionError: n selects each match once, newest first, fetching older pages before the oldest held"
+      ],
+      "failures": [
+       "n walks every match once, newest to oldest across pages, then around; N walks back: AssertionError: n selects each match once, newest first, fetching older pages before the oldest held"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for tick 50 at 51/120",
+     "exit": 1,
+     "s": 12.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: timed out waiting for tick 50 at 51/120: 50/120 r109"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: timed out waiting for tick 50 at 51/120: 50/120 r109",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (68.987042ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (2661.985016ms)",
+       "TestLiveComponents/core: ✖ keys at 1440 (2753.66712ms)",
+       "TestLiveComponents/core: ✔ trail at 390 (3078.378636ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: timed out waiting for tick 50 at 51/120",
+     "exit": 1,
+     "s": 12.0,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: timed out waiting for tick 50 at 51/120: 50/120 r109"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: timed out waiting for tick 50 at 51/120: 50/120 r109",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (73.255949ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (2730.214532ms)",
+       "TestLiveComponents/core: ✖ keys at 1440 (2594.222163ms)",
+       "TestLiveComponents/core: ✔ trail at 390 (2887.691981ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveKeys$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveKeys: timed out waiting for tick 50 at 51/120",
+     "exit": 1,
+     "s": 2.4,
+     "evidence": {
+      "matched": [
+       "TestLiveKeys/1440,1000: page_test.go:289: file://<tmp>/TestLiveKeys1752597457/001/live.html: timed out waiting for tick 50 at 51/120: 50/120 r109"
+      ],
+      "failures": [
+       "TestLiveKeys/1440,1000: page_test.go:289: file://<tmp>/TestLiveKeys1752597457/001/live.html: timed out waiting for tick 50 at 51/120: 50/120 r109",
+       "TestLiveKeys/390,844: page_test.go:289: file://<tmp>/TestLiveKeys1752597457/001/live.html: timed out waiting for tick 50 at 51/120: 50/120 r109"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "keys-stale-reply",
+   "group": "keys",
+   "says": "A reply to an older search is taken (stale reply)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a reply to an older search, or one that failed, is taken as it should be",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a reply to an older search, or one that failed, is taken as it should be: AssertionError: the first search's reply is dropped"
+      ],
+      "failures": [
+       "a reply to an older search, or one that failed, is taken as it should be: AssertionError: the first search's reply is dropped"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 10.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 10.9,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveKeys$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.8,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "trail-budget-doubled",
+   "group": "trail",
+   "says": "The trail draws 600 rows, not 300 (row bounds)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the rows drawn stay within the budget, from the focus, and the held within their caps",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the rows drawn stay within the budget, from the focus, and the held within their caps: AssertionError: out from the focus, one side then the other"
+      ],
+      "failures": [
+       "the rows drawn stay within the budget, from the focus, and the held within their caps: AssertionError: out from the focus, one side then the other"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: with every earlier row asked for, the trail draws",
+     "exit": 1,
+     "s": 12.8,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: with every earlier row asked for, the trail draws 500 rows"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: with every earlier row asked for, the trail draws 500 rows",
+       "TestLiveComponents/core: Error: with every earlier row asked for, the trail draws 499 rows",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (86.742988ms)",
+       "TestLiveComponents/core: ✔ keys at 390 (2683.570869ms)",
+       "TestLiveComponents/core: ✔ keys at 1440 (2740.377523ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: with every earlier row asked for, the trail draws",
+     "exit": 1,
+     "s": 12.5,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: with every earlier row asked for, the trail draws 500 rows"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: with every earlier row asked for, the trail draws 500 rows",
+       "TestLiveComponents/core: Error: with every earlier row asked for, the trail draws 499 rows",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (82.272752ms)",
+       "TestLiveComponents/core: ✔ keys at 390 (2654.106706ms)",
+       "TestLiveComponents/core: ✔ keys at 1440 (2735.3293ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveTrail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveTrail: with every earlier row asked for, the trail draws",
+     "exit": 1,
+     "s": 4.7,
+     "evidence": {
+      "matched": [
+       "TestLiveTrail/1440,1000: page_test.go:289: file://<tmp>/TestLiveTrail3713038838/001/live.html: with every earlier row asked for, the trail draws 499 rows"
+      ],
+      "failures": [
+       "TestLiveTrail/1440,1000: page_test.go:289: file://<tmp>/TestLiveTrail3713038838/001/live.html: with every earlier row asked for, the trail draws 499 rows",
+       "TestLiveTrail/390,844: page_test.go:289: file://<tmp>/TestLiveTrail3713038838/001/live.html: with every earlier row asked for, the trail draws 500 rows"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.d.ts",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "trail-row-picks-header",
+   "group": "trail",
+   "says": "A click on a row selects its header (stale selection)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the selection is a row, a record no episode holds, a header or a send-back, and the body scrolls to show it",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the selection is a row, a record no episode holds, a header or a send-back, and the body scrolls to show it: AssertionError: a row of its episode"
+      ],
+      "failures": [
+       "the selection is a row, a record no episode holds, a header or a send-back, and the body scrolls to show it: AssertionError: a row of its episode"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: G went to; TestLiveComponents: the clicked row is not the selection",
+     "exit": 1,
+     "s": 2.9,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: G went to 24 of 27, following true",
+       "TestLiveComponents/core: Error: the clicked row is not the selection"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: G went to 24 of 27, following true",
+       "TestLiveComponents/core: Error: the clicked row is not the selection",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (65.395276ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (381.668128ms)",
+       "TestLiveComponents/core: ✖ keys at 1440 (273.927809ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: G went to; TestLiveComponents: the clicked row is not the selection",
+     "exit": 1,
+     "s": 2.5,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: G went to 24 of 27, following true",
+       "TestLiveComponents/core: Error: the clicked row is not the selection"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: G went to 24 of 27, following true",
+       "TestLiveComponents/core: Error: the clicked row is not the selection",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (69.915245ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (339.626005ms)",
+       "TestLiveComponents/core: ✖ keys at 1440 (259.950036ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveTrail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveTrail: the clicked row is not the selection",
+     "exit": 1,
+     "s": 1.5,
+     "evidence": {
+      "matched": [
+       "TestLiveTrail/1440,1000: page_test.go:289: file://<tmp>/TestLiveTrail1903870357/001/live.html: the clicked row is not the selection"
+      ],
+      "failures": [
+       "TestLiveTrail/1440,1000: page_test.go:289: file://<tmp>/TestLiveTrail1903870357/001/live.html: the clicked row is not the selection",
+       "TestLiveTrail/390,844: page_test.go:289: file://<tmp>/TestLiveTrail1903870357/001/live.html: the clicked row is not the selection"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "trail-follow-down",
+   "group": "trail",
+   "says": "Scrolling down, not up, pauses follow-live",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on follow-live pauses when the reader scrolls up, resumes at the end, and ignores the trail’s own scrolls",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "follow-live pauses when the reader scrolls up, resumes at the end, and ignores the trail’s own scrolls: AssertionError: follow-live over the scrolls"
+      ],
+      "failures": [
+       "follow-live pauses when the reader scrolls up, resumes at the end, and ignores the trail’s own scrolls: AssertionError: follow-live over the scrolls"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 11.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 11.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveTrail$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveTrail: scrolling up did not pause",
+     "exit": 1,
+     "s": 1.4,
+     "evidence": {
+      "matched": [
+       "TestLiveTrail/1440,1000: page_test.go:289: file://<tmp>/TestLiveTrail2186433564/001/live.html: scrolling up did not pause"
+      ],
+      "failures": [
+       "TestLiveTrail/1440,1000: page_test.go:289: file://<tmp>/TestLiveTrail2186433564/001/live.html: scrolling up did not pause",
+       "TestLiveTrail/390,844: page_test.go:289: file://<tmp>/TestLiveTrail2186433564/001/live.html: scrolling up did not pause"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}

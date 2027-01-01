@@ -102,9 +102,8 @@ namespace looprail.notes {
     // loopOf is the run of the node a note stands for: the one its element
     // shows, else the latest of its step view.
     function loopOf(el: HTMLElement, k: string): number {
-      if (el.dataset.loop) return +el.dataset.loop;
-      const v = k && L.step(k.replace(/\[\d+\]$/, ''));
-      return v ? M.loop(M.record(v, null)) || v.loops || 1 : 1;
+      const v = !el.dataset.loop && k ? L.step(k.replace(/\[\d+\]$/, '')) : null;
+      return X.loopOf(el.dataset.loop, v && (M.loop(M.record(v, null)) || v.loops));
     }
 
     // T is how a note reads, from the data layer.
@@ -142,7 +141,7 @@ namespace looprail.notes {
     function node(el: HTMLElement, host: HTMLElement | null, max: number, at: Element | null, fold?: boolean): Drawn | null {
       const ks = keysOf(el);
       if (!ks.length || !host) return null;
-      const k = ks.length === 1 && !fold ? ks[0] : null;
+      const k = X.keyOf(ks, !!fold);
       return { el, host, keys: ks, key: k, loop: loopOf(el, k || ks[0]), max, at, fold: !!fold, state: stateOf(el) };
     }
 
