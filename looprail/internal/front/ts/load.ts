@@ -1,8 +1,10 @@
 // load runs the compiled scripts of the named TypeScript files, each named
 // by its path under ts/ without .ts, as a page carries them: one after
-// another in one global scope. It returns the looprail namespace they fill.
+// another, sharing one root. It returns the looprail namespace they fill.
 // The unit tests, *.test.ts beside the files they test, use it under
-// node --test, which TestPageModulesInNode runs.
+// node --test, which TestPageModulesInNode runs, the pure ones all in one
+// process: each load has a root and a globalThis of its own, so no test
+// file sees what another loaded or stood in.
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as os from 'node:os';
@@ -66,12 +68,84 @@ export function withFault(source: string): string {
   return copy;
 }
 
-export function load(...names: string[]): typeof looprail {
-  for (const name of names) {
-    const file = built(name);
-    vm.runInThisContext(faulted(path.join(here, name + '.ts'), fs.readFileSync(file, 'utf8')), { filename: file });
+// pure says the process runs the pure tests together, as
+// TestPageModulesInNode sets it: no test of it may open a window.
+const pure = process.env.LOOPRAIL_NODE_BATCH === 'pure';
+
+// texts holds each compiled script's text, the fault in it, and compiled
+// the function each compiles to: each is read and compiled once a process.
+const texts = new Map<string, string>();
+const compiled = new Map<string, (scope: object) => (root: object) => void>();
+
+// script is the compiled script of name as a function of the globals it
+// sees, which gives a function of the root. Its free names are read from
+// those globals as they run, as on a page, so a stub a test puts there
+// after the load is seen by every later call. The script is the body as
+// tsc wrote it, its "use strict" first and each line where it is in the
+// file, so a stack names the compiled file and its line.
+function script(name: string): (scope: object) => (root: object) => void {
+  const file = built(name);
+  let fn = compiled.get(file);
+  if (fn) return fn;
+  let text = texts.get(file);
+  if (text === undefined) {
+    text = faulted(path.join(here, name + '.ts'), fs.readFileSync(file, 'utf8'));
+    texts.set(file, text);
   }
-  return (globalThis as unknown as { looprail: typeof looprail }).looprail;
+  fn = new vm.Script('(function (globalThis) { with (globalThis) return function (looprail) {' + text + '\n}; })', { filename: file }).runInThisContext() as (
+    scope: object,
+  ) => (root: object) => void;
+  compiled.set(file, fn);
+  return fn;
+}
+
+const scopes = new WeakMap<object, Record<string, unknown>>();
+
+export function load(...names: string[]): typeof looprail {
+  const root = {} as typeof looprail;
+  // The globals of this load: its own globalThis, which holds the root and
+  // reads every other global from the process's.
+  const scope: Record<string, unknown> = Object.create(globalThis) as Record<string, unknown>;
+  Object.assign(scope, { globalThis: scope, looprail: root });
+  scopes.set(root, scope);
+  for (const name of names) script(name)(scope)(root);
+  return root;
+}
+
+// globalsOf is the globals of the load that gave root, where a test puts
+// what a page has and Node lacks, such as a document or getComputedStyle,
+// for its scripts alone. Nothing a test or a script puts there reaches the
+// process's globalThis, which the other test files of a batch share.
+export function globalsOf(root: typeof looprail): Record<string, unknown> {
+  const scope = scopes.get(root);
+  if (!scope) throw new Error('globalsOf: not a root of load');
+  return scope;
+}
+
+// fixtures holds each JSON fixture a test reads, parsed once per process
+// and frozen whole.
+const fixtures = new Map<string, unknown>();
+
+// fixture is the JSON file at url, as T: the cases a test and Go's tests
+// share, such as common/json.cases.json. It is read and parsed once per
+// process, however many files of a batch read it, and frozen, so no case
+// changes what another case, or another file, reads: a test that would
+// change it fails, as strict code that writes to a frozen object throws.
+export function fixture<T>(url: URL): T {
+  let v = fixtures.get(url.href);
+  if (v === undefined) {
+    v = frozen(JSON.parse(fs.readFileSync(url, 'utf8')) as unknown);
+    fixtures.set(url.href, v);
+  }
+  return v as T;
+}
+
+function frozen(v: unknown): unknown {
+  if (v !== null && typeof v === 'object') {
+    for (const x of Object.values(v)) frozen(x);
+    Object.freeze(v);
+  }
+  return v;
 }
 
 // Window is a jsdom window, with the looprail its scripts fill.
@@ -85,6 +159,7 @@ type JSDOMClass = new (
 // jsdom is the shell's jsdom, from LOOPRAIL_PAGE_MODULES, which nix develop
 // sets, as dom.ts loads it for the component tests.
 function jsdom(): JSDOMClass {
+  if (pure) throw new Error('a pure test opens no window: LOOPRAIL_NODE_BATCH=pure runs no jsdom, so this test belongs with the window tests');
   const modules = process.env.LOOPRAIL_PAGE_MODULES;
   if (!modules || !path.isAbsolute(modules)) throw new Error('LOOPRAIL_PAGE_MODULES must be an absolute directory: run the tests in nix develop');
   const required: { JSDOM: JSDOMClass } = createRequire(import.meta.url)(path.join(modules, 'jsdom'));

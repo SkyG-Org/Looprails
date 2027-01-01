@@ -5,7 +5,7 @@
 // step link's address is its key.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { load } from '../load.ts';
+import { globalsOf, load } from '../load.ts';
 
 const lr = load('common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight');
 const { spotlight, words } = lr.linemap;
@@ -15,7 +15,7 @@ type FileDef = looprail.linemap.data.FileDef;
 type Definition = looprail.linemap.data.Definition;
 
 const def: Definition = { version: '1', root: 'a.toml', files: {}, hidden: '‹hidden›' };
-Object.assign(globalThis, {
+Object.assign(globalsOf(lr), {
   document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: JSON.stringify(def) } : null) },
   getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
 });

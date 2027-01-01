@@ -3,29 +3,23 @@
 import * as assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { load } from '../load.ts';
+import { globalsOf, load } from '../load.ts';
 
 const require = createRequire(import.meta.url);
 const LIB = '../../render/assets/vendor/markdown-it.min.js';
 
-type MarkdownGlobal = {
-  markdownit?: unknown;
-  looprail: {
-    live?: { refs: () => (ref: string) => string | undefined | null };
-  };
-};
-
-const g = globalThis as unknown as MarkdownGlobal;
+type Live = { refs: () => (ref: string) => string | undefined | null };
 
 // loaded is the wrapper as the page has it: after markdown-it, unless bare.
-// Each load runs the script again, so it reads the global anew.
-function loaded(bare: boolean): typeof looprail.markdown {
-  if (bare) delete g.markdownit;
-  else g.markdownit = require(LIB) as unknown;
-  return load('common/escape', 'common/markdown').markdown;
+// Each load runs the script again, with globals of its own.
+function loaded(bare: boolean): typeof looprail {
+  const root = load('common/escape', 'common/markdown');
+  if (!bare) globalsOf(root).markdownit = require(LIB) as unknown;
+  return root;
 }
 
-const md = loaded(false);
+const lr = loaded(false);
+const md = lr.markdown;
 
 test('Markdown renders as its elements', () => {
   const cases = [
@@ -83,12 +77,13 @@ test('a reference is a placeholder only where refs says so', () => {
   assert.equal(md.html('[a]({{inputs.u}})', { refs: true }), '<p><a href="%7B%7Binputs.u%7D%7D" target="_blank" rel="noopener noreferrer">a</a></p>', 'in a link');
   assert.equal(md.hasPlaceholder(src), true);
   assert.equal(md.hasPlaceholder('none'), false);
-  g.looprail.live = { refs: () => refs };
+  const page = lr as unknown as { live?: Live };
+  page.live = { refs: () => refs };
   try {
     assert.equal(md.hasPlaceholder(src, 'code'), true, 'a reference the run has no value for yet');
     assert.equal(md.hasPlaceholder('Fix {{ steps.review.outputs.notes }}.', 'code'), false, 'every reference has its value');
   } finally {
-    delete g.looprail.live;
+    delete page.live;
   }
 });
 
@@ -123,14 +118,11 @@ test('prose is text to render, not data', () => {
 });
 
 test('with no markdown-it, the text shows as it is', () => {
-  loaded(true);
-  try {
-    assert.equal(md.html('**a** <b>'), '<pre>**a** &lt;b&gt;</pre>');
-    assert.equal(md.html(null), '<pre></pre>', 'null is nothing');
-    assert.equal(md.html(undefined), '<pre></pre>', 'undefined is nothing');
-  } finally {
-    loaded(false);
-  }
+  const bare = loaded(true).markdown;
+  assert.equal(bare.html('**a** <b>'), '<pre>**a** &lt;b&gt;</pre>');
+  assert.equal(bare.html(null), '<pre></pre>', 'null is nothing');
+  assert.equal(bare.html(undefined), '<pre></pre>', 'undefined is nothing');
+  assert.equal(md.html('**a**'), '<p><strong>a</strong></p>', 'a load of its own leaves the first as it was');
 });
 
 test('a source of null or undefined renders as nothing, and any other value as its text', () => {

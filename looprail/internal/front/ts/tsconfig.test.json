@@ -19,6 +19,8 @@
   "include": [
     "load.ts",
     "dom.ts",
+    "batch.ts",
+    "../render/testdata/pure/*.test.ts",
     "**/*.test.ts",
     "**/*.component.ts",
     "../../cli/testdata/*.component.ts",

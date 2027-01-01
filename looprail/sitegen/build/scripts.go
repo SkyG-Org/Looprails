@@ -13,21 +13,20 @@ import (
 
 // The pages' scripts are not built in a fresh clone: run "go generate ./..."
 // in looprail/ (or looprail-dev gen). The site's TypeScript, in site/ts/,
-// compiles with render's shared modules to the outDir of
-// site/ts/tsconfig.json, assets/gen/, which Git does not track. Until it is
+// compiles against the declarations of render's shared modules, their one
+// build, to the outDir of site/ts/tsconfig.json, assets/gen/, which Git
+// does not track. The stamp runs tsc for both (tsbuild.Build). Until it is
 // built the build fails with "undefined: run_go_generate_in_looprail_first".
 // ts_gen.go declares it, with builtDir, where the scripts are, and
 // builtFrom, the hash of their sources, which the package holds them to in
 // a test binary (tsbuild.Fresh).
 //
-//go:generate tsc -p ../../../site/ts
-//go:generate go run ../../internal/front/ts/stamp -shared looprail ../../../site/ts
+//go:generate go run ../../internal/front/ts/stamp ../../../site/ts
 var _ = run_go_generate_in_looprail_first
 
 // packed is the site's compiled scripts, as one pack. The shared modules
-// tsc compiles beside them, under builtDir/looprail/, are not in it: the
-// pages carry render's copy of them (render.SharedScript), compiled from
-// the same sources.
+// are not in it: the site reads their declarations and compiles none, and
+// the pages carry render's build of them (render.SharedScript).
 var packed = packfs.Open(builtPack)
 
 // sharedScripts are the shared modules of render every page carries first,

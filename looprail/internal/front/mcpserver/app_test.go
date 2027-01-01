@@ -1,13 +1,13 @@
 package mcpserver
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
 // Tripwires for what the run view's hand checks cover: a live run keeps
@@ -109,18 +109,18 @@ func TestAppHTMLUsesCompiledScriptsAndSharedTokens(t *testing.T) {
 	}
 }
 
-// The app carries render's compiled shared modules in place of its own,
-// which it leaves out of its pack: they are the same scripts, compiled from
-// the same sources with the same options.
-func TestTheAppCarriesTheSharedModulesItCompiles(t *testing.T) {
+// The app carries render's build of the shared modules, the one there
+// is: its tsconfig references the common/ project, which tsc -b builds once
+// into render's outDir, and it compiles none of them itself, so it cannot
+// carry other code than render's.
+func TestTheAppCarriesTheOneBuildOfTheSharedModules(t *testing.T) {
 	t.Parallel()
+	if err := tsbuild.ReadsTheBuildOf(filepath.FromSlash("../ts/mcpapp"), filepath.FromSlash("../ts/common")); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range appShared {
-		own, err := os.ReadFile(filepath.Join(filepath.FromSlash(builtDir), filepath.FromSlash(name)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(own) != render.SharedScript(name) {
-			t.Errorf("%s compiles to other code here than in render: give ../ts/mcpapp/tsconfig.json the compiler options of ../ts/expert/tsconfig.json", name)
+		if render.SharedScript(name) == "" {
+			t.Errorf("render carries no %s", name)
 		}
 	}
 }

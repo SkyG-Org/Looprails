@@ -8,7 +8,7 @@
 // the same reads on a page, with the History it draws from them.
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { load, withFault } from '../../load.ts';
 
@@ -36,6 +36,13 @@ type Search = (records: readonly Found[], cap: number, params: URLSearchParams) 
 const here = path.dirname(fileURLToPath(import.meta.url));
 await import(withFault(path.join(here, '..', '..', '..', 'render', 'testdata', 'checks', ['live-search', 'ts'].join('.'))));
 const fake = globalThis as unknown as { fakeSearch: Search; searchVisited: number; searchCompared: number };
+// They are the only globals a test puts on the process's globalThis, which
+// the pure batch's other files share, so the file takes them off as its
+// tests end, as batch.ts asks.
+after(() => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  for (const k of ['fakeSearch', 'searchVisited', 'searchCompared']) delete g[k];
+});
 const search = (records: readonly Found[], query: string): Answer => fake.fakeSearch(records, 10000, new URLSearchParams(query));
 const ids = (a: Answer): string[] => (a.body.records ?? []).map((r) => r.id);
 

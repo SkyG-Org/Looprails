@@ -1,6 +1,6 @@
 # The Expert page's scenarios
 
-A scenario of the Expert page is a strict TypeScript check of this folder, on [the testkit](../../../ts/testkit/), which `internal/browsertest` compiles once per test binary, with the declarations the Expert page's TypeScript emits. Each check is one IIFE or block, since the checks compile as one program.
+A scenario of the Expert page is a strict TypeScript check of this folder, on [the testkit](../../../ts/testkit/), which `internal/browsertest` compiles once per checkout, kept under its key in `looprail/.tmp/tsbuild/` and read by every test binary, with the declarations the Expert page's TypeScript emits. Each check is one IIFE or block, since the checks compile as one program.
 
 - `live-prelude.ts` runs first on a live page in place of the server: it fakes `EventSource` and `fetch`, and reads the test's fixture, a `LiveFixture`, from `<meta name="looprail-test-live">`, typing each part it puts on `window`.
 - It gives the checks after it `check`, `until`, `$`, `$$`, `click`, `send`, `push`, `sendParts`, `posted`, `route`, `liveFeed`, `liveDesign`, `stateRun`, `pass`, `MARKDOWN` and `markdownShows`. It puts them on `globalThis`, as `prelude.d.ts` declares them, so a check calls each by its bare name and Biome holds each file to what it uses. `live-search.ts` puts `fakeSearch` there too. The Simple page's, `internal/cli`'s and `front/parity`'s checks run after it too.

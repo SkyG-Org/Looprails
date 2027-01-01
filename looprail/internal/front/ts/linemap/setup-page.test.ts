@@ -5,7 +5,7 @@
 // stubs: every kind has a fill, and a step link's address is its key.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { load } from '../load.ts';
+import { globalsOf, load } from '../load.ts';
 
 const lr = load('common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/setup-page');
 const { setupPage, address } = lr.linemap;
@@ -15,7 +15,7 @@ type FileDef = looprail.linemap.data.FileDef;
 type Definition = looprail.linemap.data.Definition;
 type EnvDef = looprail.linemap.data.EnvDef;
 
-Object.assign(globalThis, { getComputedStyle: () => ({ getPropertyValue: () => '#123456' }) });
+Object.assign(globalsOf(lr), { getComputedStyle: () => ({ getPropertyValue: () => '#123456' }) });
 Object.assign(lr.linemap, { app: { addressOf: (k: string) => '#sel=' + k } });
 
 let n = 0;

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 	"github.com/SkyG-Org/Looprail/looprail/internal/protocol/events"
 )
 
@@ -70,17 +71,17 @@ func jsonKeys(t reflect.Type) map[string]bool {
 	return keys
 }
 
-// The page carries render's compiled shared modules in place of its own,
-// which it leaves out of its pack: they are the same scripts, compiled from
-// the same sources with the same options.
-func TestThePageCarriesTheSharedModulesItCompiles(t *testing.T) {
+// The page carries render's build of the shared modules, the one there
+// is: its tsconfig references the common/ project, which tsc -b builds once
+// into render's outDir, and it compiles none of them itself, so it cannot
+// carry other code than render's.
+func TestThePageCarriesTheOneBuildOfTheSharedModules(t *testing.T) {
+	if err := tsbuild.ReadsTheBuildOf(filepath.FromSlash("../../ts/simple"), filepath.FromSlash("../../ts/common")); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range common {
-		own, err := os.ReadFile(filepath.Join(filepath.FromSlash(builtDir), filepath.FromSlash(name)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(own) != render.SharedScript(name) {
-			t.Errorf("%s compiles to other code here than in render: give ../../ts/simple/tsconfig.json the compiler options of ../../ts/expert/tsconfig.json", name)
+		if render.SharedScript(name) == "" {
+			t.Errorf("render carries no %s", name)
 		}
 	}
 }

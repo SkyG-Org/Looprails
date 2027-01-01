@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	checkts "github.com/SkyG-Org/Looprail/looprail/internal/browsertest"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
 func lookTool(t *testing.T, name string) string {
@@ -27,15 +30,45 @@ func lookTool(t *testing.T, name string) string {
 // The site's TypeScript, site/ts/, and the tests', testdata/browser/ and
 // testdata/node/, type-check in strict mode: the pages' with render's
 // shared modules, the browser checks' with the shared testkit, and the
-// node tests' with Node's declarations and the pages' emitted ones.
+// node tests' with Node's declarations and the pages' emitted ones. The
+// site's are checked as go generate compiles them, which fails on a type
+// error: what it built must be of the sources and the tsc now, as its
+// stamp in ../build/ts_gen.go says, and the record of a tsc build that
+// passed must hold that stamp, so the program is not checked twice.
 func TestSiteScriptsTypeCheck(t *testing.T) {
 	tsc := lookTool(t, "tsc")
+	t.Run("site/ts", func(t *testing.T) {
+		t.Parallel()
+		b, err := os.ReadFile(filepath.Join("..", "build", "ts_gen.go"))
+		if err != nil {
+			t.Fatalf("%s: %v", tsbuild.NotBuilt, err)
+		}
+		m := regexp.MustCompile(`(?m)^const builtFrom = "([^"]+)"$`).FindSubmatch(b)
+		if m == nil {
+			t.Fatal("../build/ts_gen.go has no builtFrom")
+		}
+		dir := filepath.Join(Root(t), "site", "ts")
+		if err := tsbuild.Stale(dir, string(m[1])); err != nil {
+			t.Fatal(err)
+		}
+		// And tsc built them, and passed: the record of that build holds
+		// the same stamp, as only a build with no error writes it.
+		if err := tsbuild.Passed(dir, string(m[1])); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// The browser checks are checked as they are compiled for the browser,
+	// once for every test binary of the checkout (browsertest).
+	t.Run("testdata/browser", func(t *testing.T) {
+		t.Parallel()
+		if js := checkts.CompileChecks(t, filepath.Join("testdata", "browser")); js == "" {
+			t.Error("the browser checks compiled to nothing")
+		}
+	})
 	for _, c := range []struct {
 		name string
 		args []string
 	}{
-		{"site/ts", []string{"-p", filepath.Join(Root(t), "site", "ts"), "--noEmit"}},
-		{"testdata/browser", []string{"-p", filepath.Join("testdata", "browser")}},
 		{"testdata/node", []string{"-p", filepath.Join("testdata", "node")}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

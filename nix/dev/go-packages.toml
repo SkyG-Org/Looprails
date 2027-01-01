@@ -126,7 +126,9 @@ web = [
   # split TestLineComponents from the rest so each run gets its own timeout.
   { run = "^TestLineComponents$", packages = ["./internal/front/linemap"] },
   { skip = "^TestLineComponents$", packages = ["./internal/front/linemap"] },
-  { packages = ["./internal/browsertest"] },
+  # The suites' store and the pages' build, whose tests hold that each is
+  # built once and never stale.
+  { packages = ["./internal/browsertest", "./internal/front/ts/tsbuild"] },
   { packages = ["./internal/front/progress"] },
   { packages = ["./internal/front/web/simple"] },
   {

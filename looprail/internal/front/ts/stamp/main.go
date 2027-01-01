@@ -1,10 +1,16 @@
-// Command stamp runs in go generate after tsc has compiled a page's
-// TypeScript:
+// Command stamp builds a page's TypeScript in go generate, and stamps it:
 //
-//	go run ../ts/stamp [-shared <folder>]... <the page's tsconfig folder> [<file or folder>...]
+//	go run ../ts/stamp <the page's tsconfig folder> [<file or folder>...]
 //
-// It reads the page's tsconfig.json for where tsc wrote the scripts, its
-// outDir, and removes each compiled script there whose TypeScript is gone.
+// It has tsc build the page, and first each project its tsconfig
+// references, as ../common, unless the last build of each is of its
+// sources and the tsc now (tsbuild.Build). So the shared modules compile
+// once, however many pages reference them, and nothing compiles while
+// nothing changed. It reads the page's tsconfig.json for where tsc wrote
+// the scripts, its outDir, and removes each compiled script there that the page's project,
+// and the projects it references with the same outDir, do not write: the
+// script of a source gone, and a copy of one a referenced project writes
+// elsewhere.
 // Then it writes ts_gen.go, which declares, for the package go generate
 // runs in:
 //
@@ -16,17 +22,17 @@
 //     reads its scripts.
 //   - builtSources, the page's tsconfig folder from the root of the module
 //     of the package, as ../site/ts when it lies outside it.
-//   - builtFrom, the hash of the sources the scripts were compiled from,
-//     which the package recomputes from builtSources as it loads its
-//     scripts in a test binary (tsbuild.Fresh), so no test runs on stale
-//     scripts.
+//   - builtFrom, the hash of the sources the scripts were compiled from
+//     and the tsc that compiled them (tsbuild.Stamp), which the package
+//     recomputes from builtSources and PATH as it loads its scripts in a
+//     test binary (tsbuild.Fresh), so no test runs on stale scripts.
 //   - builtPack, the compiled scripts as one pack (packfs.Pack), with the
 //     files and folders named after the tsconfig folder, of the package's
 //     folder, which it writes beside the scripts as scripts.pack and
-//     ts_gen.go embeds, so the package embeds the pack and not them.
-//     A -shared folder of the outDir, as common, is left out of the pack:
-//     the package reads those scripts from another package that compiles
-//     the same sources and packs them, so the binary carries them once.
+//     ts_gen.go embeds, so the package embeds the pack and not them. A
+//     page compiles none of the shared common/ modules: its tsconfig
+//     references ../common, which tsc -b builds once into render's outDir,
+//     so render's pack alone holds them, and the binary carries them once.
 //   - builtPacked, what the pack holds, and builtPackage, the package's
 //     folder from the root of the module, with which the package holds the
 //     pack to the files outside the outDir in a test binary (packfs.Fresh
@@ -34,12 +40,9 @@
 package main
 
 import (
-	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
@@ -54,28 +57,19 @@ func main() {
 	}
 }
 
-// shared are the folders of the outDir stamp leaves out of the pack.
-type shared []string
-
-func (s *shared) String() string     { return strings.Join(*s, ",") }
-func (s *shared) Set(v string) error { *s = append(*s, v); return nil }
-
 func stamp() error {
-	var leave shared
-	flags := flag.NewFlagSet("stamp", flag.ContinueOnError)
-	flags.Var(&leave, "shared", "a folder of the outDir another package packs, left out of this one's pack")
-	if err := flags.Parse(os.Args[1:]); err != nil {
-		return err
-	}
-	args := flags.Args()
+	args := os.Args[1:]
 	if len(args) < 1 {
-		return fmt.Errorf("usage: stamp [-shared <folder>]... <the page's tsconfig folder> [<file or folder>...]")
+		return fmt.Errorf("usage: stamp <the page's tsconfig folder> [<file or folder>...]")
 	}
 	pkg := os.Getenv("GOPACKAGE")
 	if pkg == "" {
 		return fmt.Errorf("GOPACKAGE is not set: run it from a //go:generate line")
 	}
 	dir := args[0]
+	if err := tsbuild.Build("tsc", dir); err != nil {
+		return err
+	}
 	c, err := tsbuild.Read(dir)
 	if err != nil {
 		return err
@@ -84,10 +78,10 @@ func stamp() error {
 	if err != nil {
 		return err
 	}
-	if err := prune(c.Root(), out); err != nil {
+	if err := tsbuild.Prune(c); err != nil {
 		return err
 	}
-	hash, err := tsbuild.Hash(dir)
+	hash, err := tsbuild.Stamp(dir)
 	if err != nil {
 		return err
 	}
@@ -96,11 +90,7 @@ func stamp() error {
 		return err
 	}
 	slashed := filepath.ToSlash(out)
-	packed, err := packedOf(out, leave)
-	if err != nil {
-		return err
-	}
-	packed = append(packed, args[1:]...)
+	packed := append([]string{slashed}, args[1:]...)
 	pack, err := packfs.Pack(os.DirFS("."), tsbuild.Packs, packed...)
 	if err != nil {
 		return err
@@ -134,12 +124,11 @@ const builtDir = %[2]q
 const builtSources = %[5]q
 
 // builtFrom is the hash of the sources the scripts in builtDir were
-// compiled from, as tsbuild.Hash gives it.
+// compiled from and the tsc that compiled them, as tsbuild.Stamp gives it.
 const builtFrom = %[4]q
 
 // builtPacked are the folders and files builtPack holds: builtDir's
-// scripts, but for the folders -shared leaves out, then the package's
-// files the go:generate line names.
+// scripts, then the package's files the go:generate line names.
 var builtPacked = []string{%[7]s}
 
 // builtPackage is the package's folder from the root of the module.
@@ -152,33 +141,6 @@ const builtPackage = %[8]q
 var builtPack []byte
 `, pkg, slashed, filepath.ToSlash(dir), hash, sources, slashed+"/"+tsbuild.PackName, strings.Join(quoted, ", "), here)
 	return fsx.ReplaceChanged("ts_gen.go", []byte(src), 0o644)
-}
-
-// packedOf is what of the outDir out the pack holds: out whole, or with
-// no folder left out, each of its entries but the pack and the folders
-// leave names, by name.
-func packedOf(out string, leave []string) ([]string, error) {
-	slashed := filepath.ToSlash(out)
-	if len(leave) == 0 {
-		return []string{slashed}, nil
-	}
-	entries, err := os.ReadDir(out)
-	if err != nil {
-		return nil, err
-	}
-	var packed []string
-	for _, e := range entries {
-		if slices.Contains(leave, e.Name()) || !tsbuild.Packs(e.Name()) {
-			continue
-		}
-		packed = append(packed, slashed+"/"+e.Name())
-	}
-	for _, l := range leave {
-		if _, err := os.Stat(filepath.Join(out, l)); err != nil {
-			return nil, fmt.Errorf("-shared %s: %w", l, err)
-		}
-	}
-	return packed, nil
 }
 
 // fromModule is the folder dir from the root of the module that holds it.
@@ -222,33 +184,4 @@ func fromHere(p string) (string, error) {
 		return "", err
 	}
 	return filepath.Rel(here, abs)
-}
-
-// prune removes each .js or .d.ts of out that no .ts of root compiles to,
-// as tsc lays them out: out/<path>.js and out/<path>.d.ts from root/<path>.ts.
-func prune(root, out string) error {
-	return filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		var stem string
-		switch {
-		case strings.HasSuffix(p, ".d.ts"):
-			stem = strings.TrimSuffix(p, ".d.ts")
-		case strings.HasSuffix(p, ".js"):
-			stem = strings.TrimSuffix(p, ".js")
-		default:
-			return nil
-		}
-		rel, err := filepath.Rel(out, stem)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Stat(filepath.Join(root, rel+".ts")); err == nil {
-			return nil
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-		return os.Remove(p)
-	})
 }

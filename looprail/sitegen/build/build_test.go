@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/SkyG-Org/Looprail/looprail/internal/front/render"
+	"github.com/SkyG-Org/Looprail/looprail/internal/front/ts/tsbuild"
 )
 
 func write(t *testing.T, dir string, files map[string]string) {
@@ -257,17 +258,17 @@ func TestTheVersionLinksTheLatestRelease(t *testing.T) {
 	}
 }
 
-// The site compiles render's shared modules with its own scripts, for their
-// types, and carries render's copy of them: the two must be the same code,
-// as they are while both tsconfigs compile them alike.
-func TestThePagesCarryTheSharedModulesTheSiteCompiles(t *testing.T) {
+// The site carries render's build of the shared modules, the one there
+// is: its tsconfig references the common/ project, which tsc -b builds once
+// into render's outDir, and it compiles none of them itself, so it cannot
+// carry other code than render's.
+func TestTheSiteCarriesTheOneBuildOfTheSharedModules(t *testing.T) {
+	if err := tsbuild.ReadsTheBuildOf(filepath.FromSlash("../../../site/ts"), filepath.FromSlash("../../internal/front/ts/common")); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range sharedScripts {
-		b, err := os.ReadFile(filepath.Join(builtDir, "looprail", "internal", "front", "ts", filepath.FromSlash(name)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(b) != render.SharedScript(name) {
-			t.Errorf("site/ts compiles %s to other code than render's", name)
+		if render.SharedScript(name) == "" {
+			t.Errorf("render carries no %s", name)
 		}
 	}
 }

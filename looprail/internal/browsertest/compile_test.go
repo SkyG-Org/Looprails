@@ -1,10 +1,13 @@
 package browsertest
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -84,8 +87,8 @@ func TestCompileChecksConsumerAndRejectsStrictErrors(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(badDir, "tsconfig.json"), strings.ReplaceAll(tsconfigJSON, filepath.ToSlash(relTestkit), filepath.ToSlash(relBad)))
 	writeTestFile(t, filepath.Join(badDir, "bad.ts"), "const x: number = 'not a number';\nvoid x;\n")
-	if _, err := compileSuite(tsc, badDir, t.TempDir()); err == nil {
-		t.Error("compileSuite passed a strict type error")
+	if _, err := buildSuite(tscCompiler(tsc), badDir); err == nil {
+		t.Error("buildSuite passed a strict type error")
 	}
 }
 
@@ -332,5 +335,196 @@ func TestScriptEndsWhereItsCodeDoes(t *testing.T) {
 	want := `<script>const s = "<\/script><b>"; const u = '<\/SCRIPT>';</script>`
 	if got != want {
 		t.Errorf("Script gave %s, want %s", got, want)
+	}
+}
+
+// standIn is a compiler of id for the store's tests, so their builds start
+// no tsc, and its count of runs. It writes each script as its source, as
+// tsc lays them out under --outDir, and fails as tsc does, writing nothing,
+// on a source marked @type-error. That tsc fails a strict error, and that
+// the store keeps what tsc wrote, the tests of CompileChecks hold.
+func standIn(t *testing.T, id string) (compiler, func() int) {
+	t.Helper()
+	var mu sync.Mutex
+	runs := 0
+	flag := func(args []string, name string) string {
+		i := slices.Index(args, name)
+		if i < 0 || i+1 >= len(args) {
+			t.Fatalf("the stand-in has no %s in %v", name, args)
+		}
+		return args[i+1]
+	}
+	run := func(args ...string) ([]byte, error) {
+		mu.Lock()
+		runs++
+		mu.Unlock()
+		l, err := layoutOf(flag(args, "-p"))
+		if err != nil {
+			return nil, err
+		}
+		out := flag(args, "--outDir")
+		sources := map[string][]byte{}
+		for _, src := range l.impl {
+			b, err := os.ReadFile(src)
+			if err != nil {
+				return nil, err
+			}
+			if strings.Contains(string(b), "@type-error") {
+				return []byte(src + "(1,7): error TS2322: Type 'string' is not assignable to type 'number'."), errors.New("exit status 2")
+			}
+			sources[src] = b
+		}
+		for src, b := range sources {
+			rel, err := filepath.Rel(l.rootDir, src)
+			if err != nil {
+				return nil, err
+			}
+			js := filepath.Join(out, strings.TrimSuffix(rel, ".ts")+".js")
+			if err := os.MkdirAll(filepath.Dir(js), 0o755); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(js, b, 0o644); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	return compiler{id: id, run: run}, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return runs
+	}
+}
+
+// Two suites whose folders read alike once flattened, a/b_c and a_b/c,
+// keep a build each in the store: neither prunes the other's, so built
+// once, each is read again with no tsc run.
+func TestSuitesOfLikeNamesKeepTheirOwnBuilds(t *testing.T) {
+	t.Parallel()
+	tsc, runs := standIn(t, "tsc")
+	module := t.TempDir()
+	writeTestFile(t, filepath.Join(module, "go.mod"), "module example.com/m\n")
+	var dirs []string
+	for _, d := range []string{"a/b_c", "a_b/c"} {
+		dir := filepath.Join(module, filepath.FromSlash(d))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(dir, "tsconfig.json"), `{"compilerOptions": {"strict": true, "target": "es2020", "lib": ["es2020"], "types": [], "noEmit": true, "noEmitOnError": true}, "include": ["**/*.ts"]}`)
+		writeTestFile(t, filepath.Join(dir, "check.ts"), "const mark: string = '"+d+"';\nvoid mark;\n")
+		dirs = append(dirs, dir)
+	}
+	if a, b := suiteName(module, dirs[0]), suiteName(module, dirs[1]); a == b {
+		t.Fatalf("both suites are named %s", a)
+	}
+	for round, want := range []int{2, 0} {
+		before := runs()
+		for i, dir := range dirs {
+			s, err := buildSuite(tsc, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mark := []string{"a/b_c", "a_b/c"}[i]; !strings.Contains(s.checks["check.ts"], mark) {
+				t.Errorf("%s gave %q", mark, s.checks["check.ts"])
+			}
+		}
+		if got := runs() - before; got != want {
+			t.Errorf("round %d ran tsc %d times, want %d", round, got, want)
+		}
+	}
+}
+
+// A suite's build is kept in the store of its module and read again while
+// nothing it is built from changes: the compiler runs for the first build
+// alone. A changed shared source, a deleted check, another option or
+// another compiler builds it anew with what changed in it; a type error
+// builds nothing and keeps nothing; a script changed in the store is not
+// read but built again.
+func TestASuiteIsBuiltOnceAndNeverStale(t *testing.T) {
+	t.Parallel()
+	module := t.TempDir()
+	writeTestFile(t, filepath.Join(module, "go.mod"), "module example.com/m\n")
+	for _, d := range []string{"kit", "checks"} {
+		if err := os.MkdirAll(filepath.Join(module, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := func(extra string) string {
+		// No DOM, so each build is cheap: it reads ES2020's declarations alone.
+		return `{"compilerOptions": {"strict": true, "target": "es2020", "lib": ["es2020"], "types": [], "rootDir": "..", "noEmit": true, "newLine": "lf", "removeComments": true, "noEmitOnError": true` + extra + `}, "include": ["**/*.ts", "../kit/**/*.ts"]}`
+	}
+	writeTestFile(t, filepath.Join(module, "checks", "tsconfig.json"), config(""))
+	writeTestFile(t, filepath.Join(module, "kit", "kit.ts"), "namespace kit { export const mark = 'kit-one'; }\n")
+	writeTestFile(t, filepath.Join(module, "checks", "a.ts"), "const a: string = kit.mark + 'check-a';\nvoid a;\n")
+	writeTestFile(t, filepath.Join(module, "checks", "b.ts"), "const b: string = kit.mark + 'check-b';\nvoid b;\n")
+	tsc, runs := standIn(t, "tsc")
+	dir := filepath.Join(module, "checks")
+	build := func(what string, wantRuns int) *compiledSuite {
+		t.Helper()
+		before := runs()
+		s, err := buildSuite(tsc, dir)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if got := runs() - before; got != wantRuns {
+			t.Errorf("%s ran tsc %d times, want %d", what, got, wantRuns)
+		}
+		return s
+	}
+	joined := func(s *compiledSuite) string { return strings.Join(s.shared, "\n") + strings.Join(s.checkOrder, ",") }
+
+	fresh := build("the first build", 1)
+	if got := joined(fresh); !strings.Contains(got, "kit-one") || !strings.Contains(got, "a.ts,b.ts") {
+		t.Errorf("the first build gave %q", got)
+	}
+	if again := build("a build with nothing changed", 0); joined(again) != joined(fresh) || again.checks["a.ts"] != fresh.checks["a.ts"] {
+		t.Error("a build with nothing changed gave other scripts")
+	}
+
+	writeTestFile(t, filepath.Join(module, "kit", "kit.ts"), "namespace kit { export const mark = 'kit-two'; }\n")
+	if got := joined(build("a changed shared source", 1)); !strings.Contains(got, "kit-two") || strings.Contains(got, "kit-one") {
+		t.Errorf("a changed shared source gave %q", got)
+	}
+
+	if err := os.Remove(filepath.Join(module, "checks", "b.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if s := build("a deleted check", 1); strings.Join(s.checkOrder, ",") != "a.ts" {
+		t.Errorf("a deleted check left %v", s.checkOrder)
+	}
+
+	writeTestFile(t, filepath.Join(module, "checks", "tsconfig.json"), config(`, "noUnusedLocals": true`))
+	build("another option", 1)
+	other, otherRuns := standIn(t, "another tsc")
+	if _, err := buildSuite(other, dir); err != nil || otherRuns() != 1 {
+		t.Errorf("another compiler: %v, %d runs, want a build of its own", err, otherRuns())
+	}
+	build("this compiler again, after another's build", 1)
+
+	builds := filepath.Join(module, filepath.FromSlash(StoreDir), suiteName(module, dir))
+	entries, err := os.ReadDir(builds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("the store keeps %d builds of one suite, want the last alone", len(entries))
+	}
+	script := filepath.Join(builds, entries[0].Name(), "out", "checks", "a.js")
+	writeTestFile(t, script, "'tampered';\n")
+	if s := build("a script changed in the store", 1); strings.Contains(s.checks["a.ts"], "tampered") {
+		t.Error("a script changed in the store was read")
+	}
+	build("the build that replaced it", 0)
+
+	writeTestFile(t, filepath.Join(module, "checks", "a.ts"), "const n: number = 'not a number'; // @type-error\nvoid n;\n")
+	if _, err := buildSuite(tsc, dir); err == nil || !strings.Contains(err.Error(), "TS2322") {
+		t.Errorf("a type error: %v", err)
+	}
+	after, err := os.ReadDir(builds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after[0].Name() != entries[0].Name() {
+		t.Errorf("a type error left the store holding %v, want %s alone", after, entries[0].Name())
 	}
 }
