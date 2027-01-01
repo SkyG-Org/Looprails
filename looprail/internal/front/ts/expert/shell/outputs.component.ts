@@ -7,9 +7,12 @@
 // as looprail.json draws it, Copy and Copy all; a failed run's partial
 // outputs; a secret output masked as Copy and Copy all copy it; the modal
 // that waits while another modal is open and opens by itself once it
-// closes, at most once per page; a page opened on a run already over, and
-// a run that starts and ends with no paint between; no button for a run
-// with none; and the button that stays once looprail is gone. Its size,
+// closes; a page opened on a run already over; no button for a run with
+// none; and the button that stays once looprail is gone. That the modal
+// opens by itself at most once per page, also for a run that starts and
+// ends with no paint between, and that the same outputs draw nothing
+// again, are live-outputs-model.test.ts's and live.test.ts's, with no
+// page. Its size,
 // focus and the value viewer, a native modal dialog, stay in
 // testdata/checks/live-outputs.ts, and its green edge in
 // TestTheModalTintsColourTheEdgeAndTheHead.
@@ -118,18 +121,6 @@ test('a page opened on a run already over shows the button only', () =>
     assert.equal(rows().length, 4);
   }));
 
-test('a run that starts and ends with no paint between still opens the modal by itself', () =>
-  outputs(async (c) => {
-    const { w, tick, markdown } = c;
-    const { button, rows, shown } = parts(c);
-    w.feed.onmessage({ data: JSON.stringify({ type: 'snapshot', run: running, steps: steps(markdown), requests: [], limits: {} }) });
-    w.feed.onmessage({ data: JSON.stringify(ended(0, { outputs: { report: markdown, artifact: 'out/app', files: ['a', 'b'], log: LOG } })) });
-    await tick(40);
-    assert.ok(shown(), 'the Outputs modal of a run that ended within a frame');
-    assert.equal(button().textContent, 'Outputs (4)');
-    assert.equal(rows().length, 4);
-  }));
-
 test('the Outputs modal shows, copies and masks what the run produced', () =>
   outputs(async (c) => {
     const { w, document, tick, send, copied, $, maybe, $$, markdown, markdownShows } = c;
@@ -226,15 +217,12 @@ test('the Outputs modal shows, copies and masks what the run produced', () =>
     assert.equal(copied[before + 2], JSON.stringify({ api_token: mask, config: { db: { password: mask }, user: 'me' } }, null, 2));
     close().click();
 
-    // A run with no outputs has no button; with them again, the modal does
-    // not open by itself a second time.
+    // A run with no outputs has no button.
     await send(ended(0));
     assert.ok(button().hidden && !M.open(), 'a run with no outputs shows the button');
     await send(ended(0, { outputs: { artifact: 'out/app' } }));
     assert.ok(!button().hidden);
     assert.equal(button().textContent, 'Outputs (1)');
-    assert.equal(M.open(), null);
-    assert.ok(!M.queue.has('run-outputs'), 'the modal opened by itself twice');
 
     // Once looprail stopped serving the page, the button stays and opens it.
     (w.feed as unknown as { onerror(e: Event): void }).onerror(new w.Event('error'));

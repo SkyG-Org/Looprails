@@ -5,7 +5,10 @@
 // looprail.live.title, an empty one handing the title back to the operator;
 // Escape cancels; a refusal shows beside the field, which stays open.
 // Once looprail stopped serving the page, the title no longer opens, and
-// the pencil is greyed out with a tooltip that says why.
+// the pencil is greyed out with a tooltip that says why. What the field
+// does is looprail.retitleModel's (live-retitle-model.ts): this script
+// keeps the elements, hears the clicks and keys, and carries out the
+// model's effects.
 namespace looprail.retitle {
   // Parts are a header's field, its note and its pencil.
   interface Parts {
@@ -16,9 +19,11 @@ namespace looprail.retitle {
   }
 
   const live = looprail.live;
+  const M = looprail.retitleModel;
+  // editing is the header whose field is open, the one element the state
+  // points to; the model holds whether one is.
   let editing: Element | null = null;
-  let busy = false;
-  let refused = '';
+  let state = M.start();
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, words?: string): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
@@ -53,7 +58,7 @@ namespace looprail.retitle {
     pen.innerHTML =
       '<svg class="retitleic" viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.5l2.5 2.5L6 12.5 3 13l.5-3z"/><path d="M9.5 4l2.5 2.5"/></svg>';
     pen.type = 'button';
-    pen.title = "Set the run's title";
+    pen.title = M.SET;
     pen.setAttribute('aria-label', pen.title);
     pen.hidden = true;
     const wrap = head.querySelector('.titlewrap');
@@ -93,75 +98,67 @@ namespace looprail.retitle {
     return !!(live.gone && live.gone());
   }
 
-  const GONE = "looprail stopped serving this page: the run's title can no longer be set here";
+  // act takes a to the next state and carries out its effects: the paint,
+  // then the field's value and focus, then the post, whose reply is the
+  // next action.
+  function act(a: looprail.retitleModel.Action, head?: Element): void {
+    const { state: next, effects } = M.step(state, a);
+    state = next;
+    if (head && effects.fill !== null) editing = head;
+    if (!state.editing) editing = null;
+    paint();
+    const p = editing && made.get(editing);
+    if (p && effects.fill !== null) {
+      p.field.value = effects.fill;
+      p.field.focus();
+      p.field.select();
+    }
+    const title = effects.post;
+    if (title !== null) void live.title(title).then((r) => act({ type: 'reply', title, status: r.status, gone: !!(r.body && r.body.gone), error: r.body && r.body.error }));
+  }
 
   function open(head: Element): void {
-    const p = made.get(head);
-    if (!p || !live.run().retitle || gone() || busy) return;
-    editing = head;
-    refused = '';
-    p.field.value = live.run().title || '';
-    paint();
-    p.field.focus();
-    p.field.select();
+    const run = live.run();
+    act({ type: 'open', title: run.title || '', offered: !!run.retitle, gone: gone() }, head);
   }
 
   function close(): void {
-    editing = null;
-    refused = '';
-    paint();
+    act({ type: 'cancel' });
   }
 
   function save(value: string): void {
-    const title = value.trim();
-    if (title === (live.run().title || '')) {
-      close();
-      return;
-    }
-    busy = true;
-    refused = '';
-    paint();
-    void live.title(title).then((r) => {
-      busy = false;
-      if (r.status === 200 || (r.body && r.body.gone)) {
-        close();
-        return;
-      }
-      refused = (r.body && r.body.error) || 'The run did not take the title.';
-      paint();
-    });
+    act({ type: 'submit', value, title: live.run().title || '' });
   }
 
   function paint(): void {
-    const run = live.run();
-    const off = !!run.retitle && gone();
-    const may = !!run.retitle && !off;
-    if (!may) editing = null;
+    const offered = !!live.run().retitle;
+    const off = gone();
+    state = M.step(state, { type: 'shown', offered, gone: off }).state;
+    if (!state.editing) editing = null;
     document.querySelectorAll('.vtitle').forEach((head) => {
       const shown = head.querySelector<HTMLElement>('.runtitle');
       if (!shown) return;
       const p = parts(head, shown);
-      const isOpen = editing === head;
-      p.form.hidden = !isOpen;
-      p.field.disabled = busy;
-      p.note.textContent = refused;
-      p.note.hidden = !isOpen || !refused;
-      p.pen.hidden = !(may || off) || isOpen;
-      p.pen.disabled = off;
-      p.pen.title = off ? GONE : "Set the run's title";
+      const v = M.view(state, offered, off, editing === head);
+      p.form.hidden = !v.open;
+      p.field.disabled = v.disabled;
+      p.note.textContent = v.note.text;
+      p.note.hidden = v.note.hidden;
+      p.pen.hidden = v.pen.hidden;
+      p.pen.disabled = v.pen.disabled;
+      p.pen.title = v.pen.title;
       p.pen.setAttribute('aria-label', p.pen.title);
-      shown.hidden = isOpen;
-      shown.classList.toggle('editable', may);
-      if (may) {
+      shown.hidden = v.title.hidden;
+      shown.classList.toggle('editable', v.title.editable);
+      if (v.title.editable) {
         shown.tabIndex = 0;
         shown.setAttribute('role', 'button');
-        shown.title = "Change the run's title";
       } else {
         shown.removeAttribute('tabindex');
         shown.removeAttribute('role');
-        if (off) shown.title = GONE;
-        else shown.removeAttribute('title');
       }
+      if (v.title.tip) shown.title = v.title.tip;
+      else shown.removeAttribute('title');
     });
   }
 

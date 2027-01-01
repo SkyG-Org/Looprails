@@ -1,0 +1,580 @@
+{
+ "tree": {
+  "revision": "4efbfea0d902ad7f61d19e20f37627224525e420",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/design.go",
+   "looprail/internal/front/render/faults_test.go",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/expert/core/live.test.ts",
+   "looprail/internal/front/ts/expert/shell/live-outputs.ts",
+   "looprail/internal/front/ts/expert/shell/live-retitle.ts",
+   "nix/dev/web_faults.py",
+   "looprail/internal/front/ts/expert/shell/live-outputs-model.test.ts",
+   "looprail/internal/front/ts/expert/shell/live-outputs-model.ts",
+   "looprail/internal/front/ts/expert/shell/live-retitle-model.test.ts",
+   "looprail/internal/front/ts/expert/shell/live-retitle-model.ts"
+  ],
+  "trees": {
+   "looprail": "6079c305a3a7fc5fa183ad45b72f4c46321e6a8a",
+   "nix/dev": "9771ccb229b0b508f60760fb87bdd1753980b559"
+  },
+  "time": "2027-01-01T02:03:18-0500",
+  "loadavg": "7.08 6.49 5.46 8/2846 2684657",
+  "node": "v24.22.3",
+  "end": "2027-01-01T02:03:53-0500"
+ },
+ "order": [
+  "title-refusal-closes",
+  "title-same-posts",
+  "title-busy-guard",
+  "title-stale-reply",
+  "outputs-while-going",
+  "outputs-redraw",
+  "outputs-queue-twice",
+  "outputs-unwatched",
+  "core-watched"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/shell/live-retitle-model.test.ts": {
+   "kind": "node",
+   "test": "expert/shell/live-retitle-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^shell$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^shell$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.4,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/shell/live-outputs-model.test.ts": {
+   "kind": "node",
+   "test": "expert/shell/live-outputs-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveOutputs$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveOutputs$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/core/live.test.ts": {
+   "kind": "node",
+   "test": "expert/core/live.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "title-refusal-closes",
+   "group": "title",
+   "says": "A refusal closes the field (refused edit)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter: AssertionError: a refusal closed the field"
+      ],
+      "failures": [
+       "a refusal keeps the field open with its reason, or says the run did not take the title, until the next open or Enter: AssertionError: a refusal closed the field"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal",
+     "exit": 1,
+     "s": 2.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal (108.299049ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (311.056665ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (98.94753ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (98.581712ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (234.740212ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "title-same-posts",
+   "group": "title",
+   "says": "The title shown now posts again (no-op update)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the title it shows now posts nothing and closes the field, and an empty one posts as empty",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the title it shows now posts nothing and closes the field, and an empty one posts as empty: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "the title it shows now posts nothing and closes the field, and an empty one posts as empty: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "invalid",
+     "why": "it failed, but the fault names no assertion for it",
+     "exit": 1,
+     "s": 2.4,
+     "evidence": {
+      "matched": [],
+      "failures": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (291.648851ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (116.124308ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (118.935294ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (240.972283ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "title-busy-guard",
+   "group": "title",
+   "says": "Enter while a title is sent posts it again (missing busy guard)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on Enter posts the title trimmed, once, and the field closes when it is taken",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "Enter posts the title trimmed, once, and the field closes when it is taken: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "Enter posts the title trimmed, once, and the field closes when it is taken: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "title-stale-reply",
+   "group": "title",
+   "says": "A reply to another title is taken (stale reply)",
+   "file": "ts/expert/shell/live-retitle-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-retitle-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field: AssertionError: a reply to another title was taken"
+      ],
+      "failures": [
+       "a reply to no title, or to another, is stale, and a reply that finds looprail gone closes the field: AssertionError: a reply to another title was taken"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.6,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-retitle-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-while-going",
+   "group": "outputs",
+   "says": "The outputs show while the run goes",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued while the run goes"
+      ],
+      "failures": [
+       "the outputs show, sorted by name, only once the run is over: AssertionError: Expected values to be strictly deep-equal:",
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued while the run goes"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-redraw",
+   "group": "outputs",
+   "says": "A paint that sees the same outputs draws them again (no-op update)",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a paint that sees the same outputs, exit and end draws nothing again, and a change draws once",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a paint that sees the same outputs, exit and end draws nothing again, and a change draws once: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a paint that sees the same outputs, exit and end draws nothing again, and a change draws once: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-queue-twice",
+   "group": "outputs",
+   "says": "The modal queues to open by itself again once its outputs change",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued again"
+      ],
+      "failures": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: the modal queued again"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "invalid",
+     "why": "it failed, but the fault names no assertion for it",
+     "exit": 1,
+     "s": 2.5,
+     "evidence": {
+      "matched": [],
+      "failures": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (312.508688ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (115.533313ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (130.041782ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (257.109008ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "outputs-unwatched",
+   "group": "outputs",
+   "says": "A page opened on a run already over opens the modal by itself",
+   "file": "ts/expert/shell/live-outputs-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/shell/live-outputs-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the modal queues to open by itself once per page, once the page saw the run go and end with outputs",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: a page opened on a run already over queued the modal"
+      ],
+      "failures": [
+       "the modal queues to open by itself once per page, once the page saw the run go and end with outputs: AssertionError: a page opened on a run already over queued the modal"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only",
+     "exit": 1,
+     "s": 2.4,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only (79.407024ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (301.460878ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (100.648296ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (93.231786ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (262.240699ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveOutputs$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.0,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-watched",
+   "group": "core",
+   "says": "A run that starts and ends before a step came is not watched (run completion)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the page sees the run end only once a message said it was not done, in the same batch too",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the page sees the run end only once a message said it was not done, in the same batch too: AssertionError: a run with no steps that started and ended at once was not watched"
+      ],
+      "failures": [
+       "the end of the run closes its requests and names how it ended: AssertionError: Expected values to be strictly equal:",
+       "the page sees the run end only once a message said it was not done, in the same batch too: AssertionError: a run with no steps that started and ended at once was not watched"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^shell$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}
