@@ -10,6 +10,20 @@
 
 The samples ran 366 Go tests, `TestEachRowIsDrawnInOneTab` among them, which skips unless its variable is set. It claims no parity between two tests and removes nothing: it says where two tests hold the same thing, so a review can decide.
 
+## Since the samples
+
+#1995 moved the line map's suites after these samples, and `ledger.tsv` is not yet rebuilt for it:
+
+| Row of `ledger.tsv` | Its scope now |
+| --- | --- |
+| `TestRowComponents` and the visual rows | `rows.ts` on `componentRowPages`, seven pages, not every fixture and folder |
+| `TestLineComponents` | `keys.ts` and the walk on the files of [the table of walks](../../../looprail/internal/front/linemap/VISUALS.md#representative-keyboard-walks) only |
+| `TestLineModels` | `ts/linemap/line/`: `line.component.ts` and `pages.component.ts`, on every input of `modelInputs`, with no page |
+| None yet | `TestEveryRowHasAnOwner` and `TestRowPageSelection`, two more Go tests of `linemap` |
+
+- The visual-row scope is a string of `nix/dev/web_ledger.py`, so the rebuild needs a change to it.
+- [The line map's models](../../../looprail/internal/front/ts/linemap/line/README.md) give these suites' owners, faults and costs.
+
 ## Its rows
 
 | Layer | Rows | Each is | Counted from |
@@ -106,8 +120,8 @@ The ledger flags 106 rows where one check runs in jsdom and in Chromium. It does
 
 | Check | jsdom | Chromium |
 | --- | --- | --- |
-| `rows.ts`, and the 75 visual rows of `measured` | `TestRowComponents`, every row on every fixture | `TestEachRowIsDrawn`, the measures only, on four pages, and `TestEachRowIsDrawnInOneTab` |
-| `keys.ts` | `TestLineComponents`, on every input | `TestTheKeyboardWalksTheLine` and `TestTheWalkHoldsStillUnderReducedMotion` |
+| `rows.ts`, and the 75 visual rows of `measured` | `TestRowComponents`, every row on the seven pages of `componentRowPages` | `TestEachRowIsDrawn`, the measures only, on four pages, and `TestEachRowIsDrawnInOneTab` |
+| `keys.ts` | `TestLineComponents`, on the files of the table of walks | `TestTheKeyboardWalksTheLine` and `TestTheWalkHoldsStillUnderReducedMotion` |
 | `live-trail.ts`, `live-keys.ts`, `live-flat.ts`, `live-link.ts` | `TestLiveComponents` | `TestLiveTrail`, `TestLiveKeys`, `TestLiveFlat`, `TestLiveLink` |
 | `live-state-view.ts` | `TestLiveStateViewOfALooprailWithNone` | `TestLiveStateView` |
 | `replay-update.ts`, `replay-header.ts` | `TestSimpleComponents` | The `updates` and `chips` replays |
