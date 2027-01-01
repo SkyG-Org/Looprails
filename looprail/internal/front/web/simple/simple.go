@@ -100,16 +100,16 @@ import (
 )
 
 // The page's scripts are not built in a fresh clone: run "go generate ./..."
-// in looprail/ (or looprail-dev gen). The page's TypeScript, in ../../ts/simple/
-// and ../../ts/common/, compiles to the outDir of ../../ts/simple/tsconfig.json,
-// which Git does not track. Until it is built the build fails with
+// in looprail/ (or looprail-dev gen). The page's TypeScript, in ../../ts/simple/,
+// compiles against the declarations of ../../ts/common/'s one build, which
+// render's outDir holds, to the outDir of ../../ts/simple/tsconfig.json,
+// which Git does not track. The stamp runs tsc for both (tsbuild.Build). Until it is built the build fails with
 // "undefined: run_go_generate_in_looprail_first": an undefined symbol carries
 // no prose, so its name says the command. ts_gen.go declares it, with
 // builtDir, where the scripts are, and builtFrom, the hash of their sources,
 // which pageScript holds them to in a test binary (tsbuild.Fresh).
 //
-//go:generate tsc -p ../../ts/simple
-//go:generate go run ../../ts/stamp -shared common ../../ts/simple assets/page.css
+//go:generate go run ../../ts/stamp ../../ts/simple assets/page.css
 var _ = run_go_generate_in_looprail_first
 
 // assets are the page's styles and compiled scripts, in builtDir, which

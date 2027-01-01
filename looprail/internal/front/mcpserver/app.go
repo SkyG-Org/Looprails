@@ -15,16 +15,16 @@ import (
 )
 
 // The app's scripts are not built in a fresh clone: run "go generate ./..."
-// in looprail/ (or looprail-dev gen). The app's TypeScript, in ../ts/mcpapp/
-// and ../ts/common/, compiles to the outDir of ../ts/mcpapp/tsconfig.json,
-// which Git does not track. Until it is built the build fails with
+// in looprail/ (or looprail-dev gen). The app's TypeScript, in ../ts/mcpapp/,
+// compiles against the declarations of ../ts/common/'s one build, which
+// render's outDir holds, to the outDir of ../ts/mcpapp/tsconfig.json, which
+// Git does not track. The stamp runs tsc for both (tsbuild.Build). Until it is built the build fails with
 // "undefined: run_go_generate_in_looprail_first": an undefined symbol carries
 // no prose, so its name says the command. ts_gen.go declares it, with
 // builtDir, where the scripts are, and builtFrom, the hash of their sources,
 // which appJS holds them to in a test binary (tsbuild.Fresh).
 //
-//go:generate tsc -p ../ts/mcpapp
-//go:generate go run ../ts/stamp -shared common ../ts/mcpapp
+//go:generate go run ../ts/stamp ../ts/mcpapp
 var _ = run_go_generate_in_looprail_first
 
 const (

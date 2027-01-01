@@ -122,6 +122,32 @@ export function globalsOf(root: typeof looprail): Record<string, unknown> {
   return scope;
 }
 
+// fixtures holds each JSON fixture a test reads, parsed once per process
+// and frozen whole.
+const fixtures = new Map<string, unknown>();
+
+// fixture is the JSON file at url, as T: the cases a test and Go's tests
+// share, such as common/json.cases.json. It is read and parsed once per
+// process, however many files of a batch read it, and frozen, so no case
+// changes what another case, or another file, reads: a test that would
+// change it fails, as strict code that writes to a frozen object throws.
+export function fixture<T>(url: URL): T {
+  let v = fixtures.get(url.href);
+  if (v === undefined) {
+    v = frozen(JSON.parse(fs.readFileSync(url, 'utf8')) as unknown);
+    fixtures.set(url.href, v);
+  }
+  return v as T;
+}
+
+function frozen(v: unknown): unknown {
+  if (v !== null && typeof v === 'object') {
+    for (const x of Object.values(v)) frozen(x);
+    Object.freeze(v);
+  }
+  return v;
+}
+
 // Window is a jsdom window, with the looprail its scripts fill.
 export type Window = typeof globalThis & { looprail: typeof looprail };
 

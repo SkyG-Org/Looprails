@@ -1,9 +1,8 @@
 // Tests of kit.ts: the shapes mini draws, short, count and the schema
 // helpers the forms and the state view draw from.
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import { test } from 'node:test';
-import { load } from '../load.ts';
+import { fixture, load } from '../load.ts';
 
 const lr = load('common/escape', 'common/kit');
 const { mini, short, count, schema } = lr.kit;
@@ -235,7 +234,7 @@ type SchemaCase = {
 // text the same way. A case the page leaves "unchecked" has a pattern only
 // Go reads: the page passes over it, as it never refuses on a schema rule.
 test('the page reads an input as the run does, by the shared schema cases', () => {
-  const cases = JSON.parse(fs.readFileSync(new URL('./schema.cases.json', import.meta.url), 'utf8')) as SchemaCase[];
+  const cases = fixture<SchemaCase[]>(new URL('./schema.cases.json', import.meta.url));
   assert.ok(cases.length > 0);
   for (const c of cases) {
     assert.ok(('json' in c) !== ('error' in c), c.name + ': one of json and error');

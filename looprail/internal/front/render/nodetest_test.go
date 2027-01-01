@@ -190,7 +190,8 @@ func diffRan(want, got map[string]string) string {
 // leaves on the process, a script its load names and no page builds, a
 // window on the pure path, a file with no test and a failing last case;
 // and, in one of its own, a test that never ends, which fails the batch
-// once its deadline passes. Two files that each change their own load and
+// once its deadline passes, a short one, so it holds a test's slot for
+// little time. Two files that each change their own load and
 // find it as built pass in both orders.
 func TestTheUnitBatchRejectsWhatItMust(t *testing.T) {
 	node := lookNode(t)
@@ -223,7 +224,7 @@ func TestTheUnitBatchRejectsWhatItMust(t *testing.T) {
 			[]string{"added looprailLeft", "common/no-such-script", "a pure test opens no window", "✔ a load sees nothing another load changed"},
 			0,
 		},
-		{"a test that never ends", []string{file("fresh"), file("hang")}, []string{"the batch did not end: context deadline exceeded"}, nil, 3 * time.Second},
+		{"a test that never ends", []string{file("fresh"), file("hang")}, []string{"the batch did not end: context deadline exceeded"}, nil, 500 * time.Millisecond},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

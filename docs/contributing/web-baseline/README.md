@@ -9,7 +9,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | [toolchain.md](toolchain.md) | The trial of TypeScript compilers on the whole check, and its decision |
 | [state-transitions.md](state-transitions.md) | Wave 2's slice of #1988: the map's, the run controls' and the history's transitions moved out of the page, which tests catch which faults, the large-history timings, two two-CPU pairs against the base, and what the slice saves, measured apart from estimated |
 | [decision.md](decision.md) | Wave 2's go/no-go against #1978's target: the check's two-CPU budget by step and by kind of process, what each part could save at most, and the decision |
-| [build-once.md](build-once.md) | Task 3A of #1981: what is built once, what makes a product stale, the artifact interface, the unit tests' two batches, and fourteen alternating two-CPU samples against the base |
+| [build-once.md](build-once.md) | Task 3A of #1981: what is built once, what makes a product stale, the artifact interface, the unit tests' two batches, and four rounds of alternating two-CPU samples against the base |
 | `data/state-transitions/<id>.json` | Those two pairs' four samples, base and branch, each with its `tree`. They record no load |
 | `data/state-transitions/faults.json` | What `nix/dev/web_faults.py run` wrote for the fault tables: its tree, with the Git tree ids of `looprail/` and `nix/dev/` it ran, and its load, the control, and for each fault and test the outcome, why, the exit, the time, the line its catch matched and each failing test's first lines |
 | `data/state-transitions/faults-order.json` | What `web_faults.py order` wrote: three history faults run in order, each alone and in reverse, and whether every outcome was the same |
@@ -24,7 +24,7 @@ This folder measures `looprail-dev check web` on a stated revision: how long it 
 | `data/floor-<profile>.json` | Each round of `TestBrowserFloor` |
 | `data/ci-web.json` | The `check web` jobs of the last main-checks runs on main: their revision, runner, step times and test lines |
 | `data/toolchain.json` | What `nix/dev/ts_toolchain.py` measured for [toolchain.md](toolchain.md): each part's distributions, each sample and its tsc calls, the slice and the faults. `ts_toolchain.py generation` reads `go generate`'s share from it |
-| `data/build-once.json` | [build-once.md](build-once.md)'s samples, base and change, each with its tree, load, steps and tsc calls, and their distributions |
+| `data/build-once.json` | [build-once.md](build-once.md)'s samples, base and change, round by round, each with its tree, load, steps, processes and tsc calls, the warm-ups marked, and round 4's distributions |
 
 ## What it measures with
 

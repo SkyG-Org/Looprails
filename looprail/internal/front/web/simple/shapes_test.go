@@ -48,7 +48,8 @@ func TestMiniDrawsAsTheKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen := filepath.Join("assets", "gen", "common")
+	// The shared modules' one build, which render's outDir holds.
+	gen := filepath.Join("..", "..", "render", "assets", "gen", "common")
 	out, err := exec.Command(node, "-e", drawMini, string(kinds), string(px), filepath.Join(gen, "escape.js"), filepath.Join(gen, "kit.js")).Output()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)

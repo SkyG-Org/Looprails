@@ -170,7 +170,7 @@ Every page carries the look and the scripts of the pages `looprail render` write
 
 - Every page's style starts with `render.Tokens()` and `render.BaseStyle()`, its head runs `render.ThemeHead()` before its style, and its body carries render's escape, markup, dom, kit and theme modules. Each icon it draws, and its favicon, are render's (`TestEveryPageCarriesRendersLook` in `sitetest/look_test.go`).
 - `site.css` and the pages' sheets copy none of render's: no style or colour-vision block, no Theme dialog style, no rule of a state's or a kind's class, no state's or kind's token, and none of render's keyframes (`TestTheSiteCopiesNoneOfRendersLook` in `sitetest/tokens_test.go`). Where render's base sheet would change the site, `site.css` says so and sets it back, as for the margins of headings and paragraphs.
-- The site compiles render's shared modules with its own scripts for their types, and the compiled modules must be render's code (`TestThePagesCarryTheSharedModulesTheSiteCompiles` in `sitegen/build`).
+- The site compiles none of render's shared modules: `site/ts/tsconfig.json` references their project, `looprail/internal/front/ts/common`, and reads the declarations of its one build, and the pages carry render's copy (`TestTheSiteCarriesTheOneBuildOfTheSharedModules` in `sitegen/build`).
 - Home's mock tags its Trail's records as the run page's Trail does.
 
 ## How it is checked

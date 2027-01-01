@@ -1,6 +1,7 @@
 package tsbuild
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,5 +176,228 @@ func TestAnotherCompilerMakesTheScriptsStale(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if err := Stale(dir, built); err != nil {
 		t.Errorf("no tsc on PATH: %v", err)
+	}
+}
+
+// A page that references the shared project and holds none of its scripts
+// carries its one build; one with no reference, or with a copy of a shared
+// script in its outDir, does not.
+func TestAPageReadsTheOneBuildOfTheSharedProject(t *testing.T) {
+	dir := page(t)
+	ts := filepath.Dir(dir)
+	shared := filepath.Join(ts, "common")
+	write := func(p, src string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(shared, "tsconfig.json"), `{"compilerOptions": {"composite": true, "rootDir": "..", "outDir": "../../shared/gen"}, "include": ["**/*.ts"], "exclude": ["**/*.test.ts"]}`)
+	config := `{"compilerOptions": {"rootDir": "..", "outDir": "../../out/gen"}, "include": ["**/*.ts", "../common/**/*.ts"], "exclude": ["**/*.test.ts", "../common/**/*.test.ts"]%s}`
+	write(filepath.Join(dir, "tsconfig.json"), strings.Replace(config, "%s", "", 1))
+	if err := ReadsTheBuildOf(dir, shared); err == nil || !strings.Contains(err.Error(), "references no") {
+		t.Errorf("no reference: %v", err)
+	}
+	write(filepath.Join(dir, "tsconfig.json"), strings.Replace(config, "%s", `, "references": [{"path": "../common"}]`, 1))
+	if err := ReadsTheBuildOf(dir, shared); err != nil {
+		t.Errorf("a reference and no copy: %v", err)
+	}
+	c, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emits, err := c.Emits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emits[filepath.Join(c.Out(), "common", "c")] || !emits[filepath.Join(c.Out(), "page", "a")] || !emits[filepath.Join(c.Out(), "page", "sub", "b")] {
+		t.Errorf("the page emits %v: its own scripts, and none of the shared project's", emits)
+	}
+	write(filepath.Join(c.Out(), "common", "c.js"), "c")
+	if err := ReadsTheBuildOf(dir, shared); err == nil || !strings.Contains(err.Error(), "compiles") {
+		t.Errorf("a copy of a shared script: %v", err)
+	}
+	if _, err := Stamp(dir); err != nil {
+		t.Fatal(err)
+	}
+	files, err := c.Sources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := files[len(files)-1]; last != filepath.Join(shared, "tsconfig.json") {
+		t.Errorf("the sources end with %s, want the shared project's tsconfig.json, whose options make what the page reads", last)
+	}
+}
+
+// Build compiles a page and the shared project it references once, and
+// again only for what changed, by the sources' bytes: fresh, it compiles
+// both; unchanged, neither; a shared source changed at once, in the same
+// second as the build, both; a page's own source, the page alone; a
+// deleted source leaves no script once pruned; a type error fails and
+// writes nothing; a script gone builds it again. A stand-in compiles, so
+// the test starts no tsc: it writes each script as its source, where tsc
+// would, and fails on a source marked @type-error. go generate's own
+// builds, which every test that loads a page holds fresh (Passed), are
+// tsc's.
+func TestBuildCompilesEachProjectOnceAndNeverStale(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ts/common/tsconfig.json", `{"compilerOptions": {"composite": true, "rootDir": "..", "outDir": "../../gen/shared"}, "include": ["**/*.ts"]}`)
+	write("ts/common/a.ts", "a1")
+	write("ts/page/tsconfig.json", `{"compilerOptions": {"rootDir": "..", "outDir": "../../gen/page"}, "include": ["**/*.ts", "../common/**/*.ts"], "references": [{"path": "../common"}]}`)
+	write("ts/page/p.ts", "p1")
+	var compiled []string
+	compile := func(dir string) error {
+		c, err := Read(dir)
+		if err != nil {
+			return err
+		}
+		compiled = append(compiled, filepath.Base(dir))
+		files, err := c.own()
+		if err != nil {
+			return err
+		}
+		emits, err := c.Emits()
+		if err != nil {
+			return err
+		}
+		scripts := map[string][]byte{}
+		for _, f := range files[1:] {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(b), "@type-error") {
+				return errors.New(f + ": error TS2322")
+			}
+			rel, err := filepath.Rel(c.Root(), f)
+			if err != nil {
+				return err
+			}
+			if stem := filepath.Join(c.Out(), strings.TrimSuffix(rel, ".ts")); emits[stem] {
+				scripts[stem] = b
+			}
+		}
+		for stem, b := range scripts {
+			if err := os.MkdirAll(filepath.Dir(stem), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(stem+".js", b, 0o644); err != nil {
+				return err
+			}
+			if err := os.WriteFile(stem+".d.ts", nil, 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	page := filepath.Join(root, "ts", "page")
+	built := func(what string, want ...string) {
+		t.Helper()
+		compiled = nil
+		if err := build(compile, page, map[string]bool{}); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if strings.Join(compiled, " ") != strings.Join(want, " ") {
+			t.Errorf("%s compiled %v, want %v", what, compiled, want)
+		}
+	}
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
+		return err == nil
+	}
+
+	built("a fresh build", "common", "page")
+	if read("gen/shared/common/a.js") != "a1" || read("gen/page/page/p.js") != "p1" || exists("gen/page/common/a.js") {
+		t.Error("a fresh build wrote the shared script other than once, in the shared project's outDir")
+	}
+	built("a build with nothing changed")
+
+	write("ts/common/a.ts", "a2")
+	built("a shared source changed at once", "common", "page")
+	if read("gen/shared/common/a.js") != "a2" {
+		t.Error("the changed shared source was not built")
+	}
+	write("ts/page/p.ts", "p2")
+	built("a page's own source changed", "page")
+
+	write("ts/common/gone.ts", "gone")
+	built("an added shared source", "common", "page")
+	if err := os.Remove(filepath.Join(root, "ts", "common", "gone.ts")); err != nil {
+		t.Fatal(err)
+	}
+	built("a deleted shared source", "common", "page")
+	for _, d := range []string{"page", "common"} {
+		c, err := Read(filepath.Join(root, "ts", d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Prune(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if exists("gen/shared/common/gone.js") || exists("gen/shared/common/gone.d.ts") || !exists("gen/shared/common/a.js") {
+		t.Error("pruned, the deleted source's scripts are there, or another's are gone")
+	}
+
+	write("ts/page/p.ts", "p3 @type-error")
+	if err := build(compile, page, map[string]bool{}); err == nil {
+		t.Error("a type error built")
+	}
+	c, err := Read(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Built(c); err == nil {
+		t.Error("a type error left the page built")
+	}
+	// tsc writes nothing on a type error, so the page as it was before is
+	// built already, by the build its record names.
+	write("ts/page/p.ts", "p2")
+	built("the page as it was before the type error")
+	if read("gen/page/page/p.js") != "p2" {
+		t.Error("the type error's build changed the page's script")
+	}
+
+	if err := os.Remove(filepath.Join(root, "gen", "page", "page", "p.js")); err != nil {
+		t.Fatal(err)
+	}
+	built("a script gone", "page")
+
+	// Fresh and the tests that hold a stamp ask that a build that passed
+	// wrote it: a stamp of these sources with no record of the build, as
+	// one written by hand or after a failed tsc, is not.
+	stamp, err := Stamp(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Passed(page, stamp); err != nil {
+		t.Errorf("a build that passed: %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "gen", "page", "page"+BuiltSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Passed(page, stamp); err == nil || !strings.Contains(err.Error(), `run "go generate ./..."`) {
+		t.Errorf("no record of a build: %v", err)
 	}
 }

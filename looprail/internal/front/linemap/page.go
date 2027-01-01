@@ -15,16 +15,17 @@ import (
 
 // The page's scripts are not built in a fresh clone: run "go generate ./..."
 // in looprail/ (or looprail-dev gen). The page's TypeScript, in
-// ../ts/linemap/ and ../ts/common/, compiles to the outDir of
-// ../ts/linemap/tsconfig.json, which Git does not track. Until it is built
+// ../ts/linemap/, compiles against the declarations of ../ts/common/'s one
+// build, which render's outDir holds, to the outDir of
+// ../ts/linemap/tsconfig.json, which Git does not track. The stamp runs tsc
+// for both (tsbuild.Build). Until it is built
 // the build fails with "undefined: run_go_generate_in_looprail_first": an
 // undefined symbol carries no prose, so its name says the command.
 // ts_gen.go declares it, with builtDir, where the scripts are, and
 // builtFrom, the hash of their sources, which the page holds them to in a
 // test binary (tsbuild.Fresh).
 //
-//go:generate tsc -p ../ts/linemap
-//go:generate go run ../ts/stamp -shared common ../ts/linemap assets/linemap.css
+//go:generate go run ../ts/stamp ../ts/linemap assets/linemap.css
 var _ = run_go_generate_in_looprail_first
 
 // packed is the page's style and its compiled scripts, in builtDir, as one

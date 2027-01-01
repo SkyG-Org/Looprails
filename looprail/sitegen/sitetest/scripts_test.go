@@ -33,7 +33,8 @@ func lookTool(t *testing.T, name string) string {
 // node tests' with Node's declarations and the pages' emitted ones. The
 // site's are checked as go generate compiles them, which fails on a type
 // error: what it built must be of the sources and the tsc now, as its
-// stamp in ../build/ts_gen.go says, so the program is not checked twice.
+// stamp in ../build/ts_gen.go says, and the record of a tsc build that
+// passed must hold that stamp, so the program is not checked twice.
 func TestSiteScriptsTypeCheck(t *testing.T) {
 	tsc := lookTool(t, "tsc")
 	t.Run("site/ts", func(t *testing.T) {
@@ -46,7 +47,13 @@ func TestSiteScriptsTypeCheck(t *testing.T) {
 		if m == nil {
 			t.Fatal("../build/ts_gen.go has no builtFrom")
 		}
-		if err := tsbuild.Stale(filepath.Join(Root(t), "site", "ts"), string(m[1])); err != nil {
+		dir := filepath.Join(Root(t), "site", "ts")
+		if err := tsbuild.Stale(dir, string(m[1])); err != nil {
+			t.Fatal(err)
+		}
+		// And tsc built them, and passed: the record of that build holds
+		// the same stamp, as only a build with no error writes it.
+		if err := tsbuild.Passed(dir, string(m[1])); err != nil {
 			t.Fatal(err)
 		}
 	})

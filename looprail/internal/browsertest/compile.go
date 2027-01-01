@@ -79,7 +79,7 @@ func suiteOf(t testing.TB, tsconfigDir string) *compiledSuite {
 
 	entry := cacheEntryFor(absDir)
 	entry.once.Do(func() {
-		entry.suite, entry.err = buildSuite(tsc, absDir)
+		entry.suite, entry.err = buildSuite(tscCompiler(tsc), absDir)
 	})
 	if entry.err != nil {
 		t.Fatalf("browsertest: %v", entry.err)
@@ -272,17 +272,33 @@ func layoutOf(absDir string) (layout, error) {
 	return layout{cfg: cfg, sources: allSources, impl: implSources, rootDir: rootDir, args: args}, nil
 }
 
-func compileSuite(tsc, absDir, outDir string) (*compiledSuite, error) {
-	l, err := layoutOf(absDir)
-	if err != nil {
-		return nil, err
-	}
-	return compileLayout(tsc, absDir, l, outDir)
+// compiler is what builds a suite: its id, which names it in the suite's
+// key, and run, which runs it with tsc's arguments. tscCompiler gives
+// tsc; a test of the store gives a stand-in.
+type compiler struct {
+	id  string
+	run func(args ...string) ([]byte, error)
 }
 
-func compileLayout(tsc, absDir string, l layout, outDir string) (*compiledSuite, error) {
-	cmd := exec.Command(tsc, append(slices.Clone(l.args), "--outDir", outDir)...)
-	if out, err := cmd.CombinedOutput(); err != nil {
+// tscCompiler is the tsc of path, by the file it is with every link
+// resolved, as /nix/store/<hash>-typescript-7.0.2/lib/typescript/tsc: a
+// path that names its version and its build, so another tsc gives another
+// key. tsbuild.Compiler names the pages' tsc alike, but the two need not
+// agree: each id is only held to the builds it keyed.
+func tscCompiler(tsc string) compiler {
+	id := tsc
+	if real, err := filepath.EvalSymlinks(id); err == nil {
+		id = real
+	}
+	if abs, err := filepath.Abs(id); err == nil {
+		id = abs
+	}
+	return compiler{id: id, run: func(args ...string) ([]byte, error) { return exec.Command(tsc, args...).CombinedOutput() }}
+}
+
+// compileLayout has c build l into outDir and reads the scripts it wrote.
+func compileLayout(c compiler, absDir string, l layout, outDir string) (*compiledSuite, error) {
+	if out, err := c.run(append(slices.Clone(l.args), "--outDir", outDir)...); err != nil {
 		return nil, fmt.Errorf("tsc -p %s: %w\n%s", absDir, err, out)
 	}
 	return readSuite(absDir, l, outDir, nil)
@@ -328,27 +344,12 @@ func sum(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// compiler is the tsc of path with every link resolved, as
-// /nix/store/<hash>-typescript-7.0.2/lib/typescript/tsc: a path that names
-// its version and its build. It resolves the path as tsbuild.Compiler does
-// for the pages' stamps; it repeats that code because this package imports
-// nothing of looprail, so any package's tests may use it.
-func compiler(tsc string) string {
-	if real, err := filepath.EvalSymlinks(tsc); err == nil {
-		tsc = real
-	}
-	if abs, err := filepath.Abs(tsc); err == nil {
-		tsc = abs
-	}
-	return tsc
-}
-
 // suiteKey is the hash of all a suite's compiled scripts are built from:
 // the compiler, its arguments, the tsconfig.json and every source tsc
 // reads for it, the declarations of the pages and the testkit among them,
 // each by its path from module and its bytes. A source added, changed or
 // deleted, another tsc or another option gives another key.
-func suiteKey(tsc, module, absDir string, l layout) (string, error) {
+func suiteKey(c compiler, module, absDir string, l layout) (string, error) {
 	h := sha256.New()
 	rel := func(p string) string {
 		if r, err := filepath.Rel(module, p); err == nil {
@@ -356,7 +357,7 @@ func suiteKey(tsc, module, absDir string, l layout) (string, error) {
 		}
 		return p
 	}
-	fmt.Fprintf(h, "tsc\x00%s\x00", compiler(tsc))
+	fmt.Fprintf(h, "tsc\x00%s\x00", c.id)
 	for _, a := range l.args {
 		fmt.Fprintf(h, "arg\x00%s\x00", rel(a))
 	}
@@ -386,7 +387,7 @@ type built struct {
 // its key is there and whole, or compiled there by tsc otherwise. Out of
 // a module, as for a suite in a temporary folder, it is compiled for the
 // binary alone.
-func buildSuite(tsc, absDir string) (*compiledSuite, error) {
+func buildSuite(c compiler, absDir string) (*compiledSuite, error) {
 	l, err := layoutOf(absDir)
 	if err != nil {
 		return nil, err
@@ -398,9 +399,9 @@ func buildSuite(tsc, absDir string) (*compiledSuite, error) {
 			return nil, err
 		}
 		defer os.RemoveAll(dir)
-		return compileLayout(tsc, absDir, l, dir)
+		return compileLayout(c, absDir, l, dir)
 	}
-	key, err := suiteKey(tsc, module, absDir, l)
+	key, err := suiteKey(c, module, absDir, l)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +423,7 @@ func buildSuite(tsc, absDir string) (*compiledSuite, error) {
 	}
 	defer os.RemoveAll(tmp)
 	out := filepath.Join(tmp, "out")
-	suite, err := compileLayout(tsc, absDir, l, out)
+	suite, err := compileLayout(c, absDir, l, out)
 	if err != nil {
 		return nil, err
 	}

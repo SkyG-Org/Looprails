@@ -2,9 +2,8 @@
 // TestJSONFollowsTheSharedCases in render holds render/json.go to too, and
 // the helpers a line uses.
 import * as assert from 'node:assert/strict';
-import * as fs from 'node:fs';
 import { test } from 'node:test';
-import { load } from '../load.ts';
+import { fixture, load } from '../load.ts';
 
 const J = load('common/escape', 'common/kit', 'common/values', 'common/json').json;
 
@@ -16,7 +15,7 @@ type JSONCase = {
   html: string;
 };
 
-const cases = JSON.parse(fs.readFileSync(new URL('./json.cases.json', import.meta.url), 'utf8')) as JSONCase[];
+const cases = fixture<JSONCase[]>(new URL('./json.cases.json', import.meta.url));
 
 test('each shared case draws its markup', () => {
   for (const c of cases) assert.equal(c.component ? J.value(c.value, c.component) : J.html(c.value, c.opts), c.html, c.name);

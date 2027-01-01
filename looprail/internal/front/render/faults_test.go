@@ -150,7 +150,10 @@ func caught(out string, exited error, want []nodeFail) string {
 // of testdata.
 func script(t *testing.T, file string) string {
 	t.Helper()
-	src := filepath.Join("..", filepath.FromSlash(file))
+	src, err := filepath.Abs(filepath.Join("..", filepath.FromSlash(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := src
 	if rest, ok := strings.CutPrefix(file, "ts/"); ok {
 		page := "expert"

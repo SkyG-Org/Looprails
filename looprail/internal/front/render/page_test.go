@@ -219,6 +219,9 @@ func checkDeclarationFreshness(t *testing.T) {
 			if err := tsbuild.Stale(page.sources, string(m[1])); err != nil {
 				t.Fatal(err)
 			}
+			if err := tsbuild.Passed(page.sources, string(m[1])); err != nil {
+				t.Fatal(err)
+			}
 		}
 		found := false
 		err := filepath.WalkDir(page.declDir, func(p string, d fs.DirEntry, err error) error {

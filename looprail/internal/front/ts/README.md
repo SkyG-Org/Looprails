@@ -6,20 +6,20 @@ This folder holds the TypeScript of the two web pages `--web` serves (the Simple
 
 | Folder | Holds |
 | ------ | ----- |
-| `common/` | Modules shared across pages, such as `escape.ts`, `markup.ts`, `dom.ts` (the typed DOM builder, below), `values.ts`, `json.ts`, `authorize.ts` (sign-in helpers mirroring `protocol/events`) and `events.d.ts` (held to `protocol/events` by `TestEventTypesMatchTheProtocol`). |
+| `common/` | Its own project, built once: modules shared across pages, such as `escape.ts`, `markup.ts`, `dom.ts` (the typed DOM builder, below), `values.ts`, `json.ts`, `authorize.ts` and `events.d.ts` (held to `protocol/events` by `TestEventTypesMatchTheProtocol`). |
 | `simple/` | The Simple page, with its `tsconfig.json`. |
 | `linemap/` | The line map page, with its `tsconfig.json`: one script per subject, each adding to `looprail.linemap`, such as `data.ts`, `layout.ts`, `map.ts`, `spotlight.ts`, `card.ts` (the full card), `source.ts`, `syntax.ts`, `trail.ts` (the trail of a dive), `state-page.ts`, `setup-page.ts` and `app.ts`. |
 | `mcpapp/` | The MCP app (`ui://looprail/runs` and `ui://looprail/run`), with its `tsconfig.json`: `model.ts` (pure JSON-RPC/payload/draft helpers) and `app.ts` (`postMessage` transport and typed DOM views under `looprail.mcpapp`). |
 | `expert/<area>/` | The Expert page, one folder per area, such as `page/` and `shell/`, with one `tsconfig.json` for the page in `expert/`. An area's pure rules may be a module of their own, with its `*.test.ts`, as below. |
-| `stamp/` | The Go command `go generate` runs after `tsc`, below. |
-| `tsbuild/` | The Go package `stamp` and the pages' tests read a tsconfig with: its `outDir`, and the hash of the sources it compiles. |
+| `stamp/` | The Go command `go generate` runs: it builds a page with `tsc` and stamps it, below. |
+| `tsbuild/` | What `stamp` and the pages' tests read a tsconfig with: its `outDir`, its references, the hash of its sources, and whether its last build passed and is of them. |
 | `testkit/` | Shared strict TypeScript helpers (`dom.ts`, `wait.ts`, `events.ts`, `guard.ts`) for browser checks under `namespace looprailTest`, compiled with each check suite by `internal/browsertest`, once per checkout, not stamped into page packs. |
 | [`site/ts/`](../../../../site/ts/) | Not here: the website's TypeScript, which compiles these `common/` modules with its own for their types and carries render's copy of them (`render.SharedScript`), as `sitegen/build`'s package doc says. |
-| `load.ts`, `batch.ts` | `load` runs compiled scripts from each page's tsconfig `outDir`, `withFault` gives a `testdata` file's path, and both apply `LOOPRAIL_FAULT`. `prepare` and `runPrepared` run a page's inline scripts in a component window. `batch.ts` guards and reports the unit tests' batches. |
+| `load.ts`, `batch.ts` | `load` runs compiled scripts from each page's tsconfig `outDir`, `withFault` gives a `testdata` file's path, both applying `LOOPRAIL_FAULT`, and `fixture` a frozen JSON fixture. `prepare` and `runPrepared` run a page's inline scripts. `batch.ts` guards and reports the unit tests' batches. |
 | `dom.ts` | The jsdom window harness of the component tests, `*.component.ts`: `page`, `live`, `ship` and `fixtures`, with the types `Case`, `Ship` and `ComponentWindow`. Each case gets a fresh window, a fake clock, a blocked network and the fixtures the Go test drew. |
 | `tsconfig.test.json` | Strict config (`nodenext`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noEmit`) for `load.ts`, `dom.ts`, `batch.ts`, `**/*.test.ts`, `**/*.component.ts`, `render/testdata/pure/` and `internal/cli/testdata/*.component.ts` against emitted page declarations and `@types/node`. |
 
-Each page tsconfig takes its files by glob: its own `**/*.ts` and `../common/**/*.ts`, excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/`, `linemap/` and `expert/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and check suites such as `internal/cli/testdata/tsconfig.json` and `render/testdata/checks/tsconfig.json` include their own `**/*.ts` plus the testkit's `**/*.ts`.
+Each page tsconfig references `../common` and takes its files by glob: its own `**/*.ts` and `../common/**/*.ts` (read as declarations), excluding `**/*.test.ts` and `../common/**/*.test.ts` (and, in `simple/`, `linemap/` and `expert/`, `**/*.component.ts`), and emits `.d.ts` declarations beside the compiled `.js` scripts (left out of `scripts.pack`). A new file needs no change to a tsconfig. `testkit/tsconfig.json` includes only its own `**/*.ts`, and a check suite, as `render/testdata/checks/tsconfig.json`, includes its own `**/*.ts` plus the testkit's.
 
 The types several scripts read are hand-written `.d.ts` files beside them, which `tsc` reads but never emits:
 
@@ -55,7 +55,7 @@ Each package embeds its scripts as one pack, which `stamp` writes (below) and `i
 
 No package carries its templates, `assets/*.html.tmpl`: `go generate` writes each as a Go renderer, `tmpl_gen.go`, after the stamps (`internal/tmplgen`).
 
-`web/simple`, `linemap` and `mcpserver` leave their compiled `common/` out of their packs: they carry `render`'s copy of those modules, through `render.SharedScript` (and `render.JSONScript` for the MCP app), so the binary holds them once. `TestThePageCarriesTheSharedModulesItCompiles` (in `web/simple` and `linemap`) and `TestTheAppCarriesTheSharedModulesItCompiles` (in `mcpserver`) fail when a page compiles them to other code than `render`, as with other compiler options.
+`web/simple`, `linemap`, `mcpserver` and the site compile none of `common/`: they read the declarations of its one build, in `render`'s `outDir`, and carry `render`'s copy, through `render.SharedScript` (and `render.JSONScript` for the MCP app), so the binary holds them once. `TestThePageCarriesTheOneBuildOfTheSharedModules` (in `web/simple` and `linemap`) and its twins in `mcpserver` and `sitegen/build` fail on a page that does not reference `../common`, or holds a copy of its scripts.
 
 Both tsconfigs set `removeComments`, so the compiled scripts carry no comments. A test finds a script on a page by its compiled text, not by a comment.
 
@@ -71,7 +71,7 @@ Two things are left out on purpose:
   - Its styles are `render.Tokens()`, then `render.BaseStyle()`, the shared resets, focus ring and reduced motion, then `linemap/assets/linemap.css`, whose classes and ids start `lmap-`.
   - `linemap.HTML` and `linemap.Folder` write them into `linemap/assets/page.html.tmpl`, through its renderer, with the definition document as one JSON block, `#looprail-definition`, which `data.ts` reads.
   - It is a file, not a served page: it fetches nothing, and its Content-Security-Policy allows no host.
-  - It carries no script of `expert/` but `theme-head`, and none of the Expert page's sheets; `TestThePageCarriesNothingOfTheExpertPage` in `linemap` holds both. It leaves its compiled `common/` out of its pack, as `web/simple` does.
+  - It carries no script of `expert/` but `theme-head`, and none of the Expert page's sheets; `TestThePageCarriesNothingOfTheExpertPage` in `linemap` holds both. It compiles none of `common/`, as `web/simple` does.
 - The Simple page: `common` and `scripts` in `web/simple/simple.go` list its compiled files in order: `common/escape.js`, `common/markup.js`, `common/dom.js`, `common/format.js`, `common/kit.js`, `common/values.js`, `common/json.js`, `common/content.js`, `common/authorize.js`, `common/markdown.js`, `common/live-chips.js`, `common/live-header.js`, `common/live-modal.js`, `common/live-opctl.js` and `common/theme.js`.
   - Then come `render.SimpleScript`, markdown-it and the Expert page's live scripts that `simpleScripts` in `render/design.go` names, in the live order, as `TestTheSimplePageCarriesItsLiveScriptsInTheLiveOrder` holds. Last come `simple/model.js` and `simple/page.js`, which put what they share under `looprail.simple`, as `TestTheSimpleScriptsDefineNoGlobalButTheRoot` holds.
 - `common/theme.ts` is the Theme dialog of both pages, which the Expert page carries as `theme.js` among its `pageScripts`. `expert/theme/theme-head.ts` applies a stored look before a page the server does not serve paints.
@@ -113,16 +113,16 @@ Run this in `looprail/`, once in a fresh clone and again after a change to a `.t
 go generate ./...
 ```
 
-`stamp` takes `-shared <folder>` before the tsconfig folder, which leaves that folder of the `outDir` out of the pack, as `web/simple` leaves `common`.
+A page's stamp builds the projects it references first, as `common/`, then the page, each with `tsc -p`, unless the record of its last build is of its sources and tsc now and its scripts are there (`tsbuild.Build`): so `common/` compiles once, and nothing while nothing changed.
 
-Each page's package has two `//go:generate` lines: `tsc -p ../ts/<page>`, then `go run ../ts/stamp ../ts/<page>`, followed by the package's files it packs. The stamp reads the page's `tsconfig.json` and removes each compiled script of its `outDir` whose `.ts` is gone. It writes the scripts and those files as one pack, `scripts.pack` in the `outDir`, and `ts_gen.go`, which Git ignores. `ts_gen.go` declares four constants, then `builtPack`, the pack it embeds, with `builtPacked` and `builtPackage`, what the pack holds and where:
+Each page's package has one `//go:generate` line, `go run ../ts/stamp ../ts/<page>`, followed by the package's files it packs. The stamp builds the page, then removes each compiled script of its `outDir` that the page does not write (`tsbuild.Prune`). It writes the scripts and those files as one pack, `scripts.pack` in the `outDir`, and `ts_gen.go`, which Git ignores. `ts_gen.go` declares four constants, then `builtPack`, the pack it embeds, with `builtPacked` and `builtPackage`, what the pack holds and where:
 
 - `run_go_generate_in_looprail_first`, which the package refers to, so a `go build` before `go generate` fails with `undefined: run_go_generate_in_looprail_first`. An undefined symbol carries no prose, so its name says the command; the comments above the `//go:generate` lines, and the panic of a script that is not built, say `the page's scripts are not built: run "go generate ./..." in looprail/ (or looprail-dev gen)`.
 - `builtDir`, the `outDir` from the package's folder, where the package reads its scripts.
 - `builtSources`, the page's tsconfig folder from the root of the module.
 - `builtFrom`, the hash of the `tsconfig.json` and the `.ts` files it compiles (`tsbuild.Hash`), then the tsc that compiled them, by its resolved path (`tsbuild.Stamp`). A source added, changed or deleted, or another tsc on `PATH`, makes the scripts stale.
 
-In a test binary, `render`, `web/simple`, `linemap` and `mcpserver` recompute `builtFrom` as they first load their scripts (`tsbuild.Fresh`), and pack again what of `builtPacked` lies outside `builtDir` to compare it with those files of `builtPack` (`packfs.Fresh` with `tsbuild.Written`). The compiled scripts are held only to their sources: a `go generate` running beside the tests, as a check does, rewrites them in place.
+In a test binary, `render`, `web/simple`, `linemap` and `mcpserver` recompute `builtFrom` as they first load their scripts, and ask for the record of a build that passed with it (`tsbuild.Fresh`), and pack again what of `builtPacked` lies outside `builtDir` to compare it with those files of `builtPack` (`packfs.Fresh` with `tsbuild.Written`). The compiled scripts are held only to their sources: a `go generate` running beside the tests, as a check does, rewrites them in place.
 
 They read the sources at `builtSources` and the package's files in the checkout the binary was compiled in, wherever it runs. They panic, saying to run `go generate`, when either changed since the build, so no test that draws a page runs on stale scripts or styles. Such tests include those of `parity`, `cli` and `sitegen/sitetest`, which also read the compiled files on disk. A released binary carries no sources and checks nothing.
 
