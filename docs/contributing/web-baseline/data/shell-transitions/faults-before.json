@@ -1,28 +1,32 @@
 {
  "tree": {
-  "revision": "4efbfea0d902ad7f61d19e20f37627224525e420",
+  "revision": "a9d5362d19f26db7b739d81c86c9c4e8b43e3bc7",
   "dirty": true,
   "changed": [
-   "looprail/internal/front/render/design.go",
    "looprail/internal/front/render/faults_test.go",
    "looprail/internal/front/render/testdata/faults.json",
    "looprail/internal/front/ts/expert/core/live.test.ts",
-   "looprail/internal/front/ts/expert/shell/live-outputs.ts",
-   "looprail/internal/front/ts/expert/shell/live-retitle.ts",
+   "looprail/internal/front/ts/expert/core/live.ts",
+   "looprail/internal/front/ts/expert/line/live-io.ts",
+   "looprail/internal/front/ts/expert/line/live-nodes.ts",
+   "looprail/internal/front/ts/expert/line/live-rows.ts",
+   "looprail/internal/front/ts/expert/line/live-runs.ts",
+   "looprail/internal/front/ts/expert/shell/live-operator.ts",
+   "looprail/internal/front/ts/expert/shell/outputs.component.ts",
+   "looprail/internal/front/ts/expert/shell/retitle.component.ts",
+   "looprail/internal/front/ts/expert/state/live-state-line.ts",
+   "looprail/internal/front/ts/expert/state/live-state.ts",
    "nix/dev/web_faults.py",
-   "looprail/internal/front/ts/expert/shell/live-outputs-model.test.ts",
-   "looprail/internal/front/ts/expert/shell/live-outputs-model.ts",
-   "looprail/internal/front/ts/expert/shell/live-retitle-model.test.ts",
-   "looprail/internal/front/ts/expert/shell/live-retitle-model.ts"
+   "docs/contributing/web-baseline/data/shell-transitions/faults-before-spec.json"
   ],
   "trees": {
-   "looprail": "6079c305a3a7fc5fa183ad45b72f4c46321e6a8a",
-   "nix/dev": "9771ccb229b0b508f60760fb87bdd1753980b559"
+   "looprail": "c6814d687b9026b1914b257208c94f058376bd98",
+   "nix/dev": "4cdf492cb3b6badfa5309918b41873dc3b48c057"
   },
-  "time": "2027-01-01T02:03:18-0500",
-  "loadavg": "7.08 6.49 5.46 8/2846 2684657",
+  "time": "2027-01-01T09:20:13-0500",
+  "loadavg": "35.33 34.30 18.24 8/2704 682066",
   "node": "v24.22.3",
-  "end": "2027-01-01T02:03:53-0500"
+  "end": "2027-01-01T09:22:06-0500"
  },
  "order": [
   "title-refusal-closes",
@@ -33,7 +37,14 @@
   "outputs-redraw",
   "outputs-queue-twice",
   "outputs-unwatched",
-  "core-watched"
+  "core-record-twice",
+  "core-record-cap",
+  "core-reconnect-gap",
+  "core-record-wiring",
+  "core-watched",
+  "core-state-noop",
+  "badge-seen-counts",
+  "badge-backlog"
  ],
  "control": {
   "node --test --test-reporter=spec internal/front/ts/expert/shell/live-retitle-model.test.ts": {
@@ -54,7 +65,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 2.4,
+   "s": 2.9,
    "evidence": {
     "matched": [],
     "failures": []
@@ -78,7 +89,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 1.1,
+   "s": 1.0,
    "evidence": {
     "matched": [],
     "failures": []
@@ -91,6 +102,78 @@
    "why": "it passed",
    "exit": 0,
    "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveRecords$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveRecords$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveCore$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveCore$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.2,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveState$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveState$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.0,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveStateView$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveStateView$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 1.5,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/common/live-opctl.test.ts": {
+   "kind": "node",
+   "test": "common/live-opctl.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^op$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveComponents$/^op$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 4.9,
    "evidence": {
     "matched": [],
     "failures": []
@@ -127,17 +210,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal",
      "exit": 1,
-     "s": 2.3,
+     "s": 2.7,
      "evidence": {
       "matched": [
-       "TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal (108.299049ms)"
+       "TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal (124.649697ms)"
       ],
       "failures": [
        "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
-       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (311.056665ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (98.94753ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (98.581712ms)",
-       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (234.740212ms)"
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (319.745141ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (113.613786ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (124.323032ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (287.474543ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -176,18 +259,20 @@
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^shell$",
-     "outcome": "invalid",
-     "why": "it failed, but the fault names no assertion for it",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal",
      "exit": 1,
-     "s": 2.4,
+     "s": 3.3,
      "evidence": {
-      "matched": [],
+      "matched": [
+       "TestLiveComponents/shell: ✖ while the server offers it, the title or its pencil opens a field that posts the title, cancels on Escape and shows a refusal (114.697775ms)"
+      ],
       "failures": [
        "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
-       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (291.648851ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (116.124308ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (118.935294ms)",
-       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (240.972283ms)"
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (483.680597ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (141.191691ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (146.27034ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (404.294509ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -229,7 +314,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.6,
+     "s": 2.7,
      "evidence": {
       "matched": [],
       "failures": []
@@ -273,7 +358,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.6,
+     "s": 2.7,
      "evidence": {
       "matched": [],
       "failures": []
@@ -318,7 +403,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.4,
+     "s": 2.6,
      "evidence": {
       "matched": [],
       "failures": []
@@ -388,7 +473,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.0,
+     "s": 1.3,
      "evidence": {
       "matched": [],
       "failures": []
@@ -429,18 +514,20 @@
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^shell$",
-     "outcome": "invalid",
-     "why": "it failed, but the fault names no assertion for it",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/shell: ✖ the Outputs modal shows, copies and masks what the run produced",
      "exit": 1,
-     "s": 2.5,
+     "s": 2.7,
      "evidence": {
-      "matched": [],
+      "matched": [
+       "TestLiveComponents/shell: ✖ the Outputs modal shows, copies and masks what the run produced (217.484856ms)"
+      ],
       "failures": [
        "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
-       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (312.508688ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (115.533313ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (130.041782ms)",
-       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (257.109008ms)"
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (357.696235ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (119.376063ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (119.198038ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (303.274977ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -495,17 +582,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only",
      "exit": 1,
-     "s": 2.4,
+     "s": 2.5,
      "evidence": {
       "matched": [
-       "TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only (79.407024ms)"
+       "TestLiveComponents/shell: ✖ a page opened on a run already over shows the button only (79.618266ms)"
       ],
       "failures": [
        "TestLiveComponents/shell: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
-       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (301.460878ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (100.648296ms)",
-       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (93.231786ms)",
-       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (262.240699ms)"
+       "TestLiveComponents/shell: ✔ the run bar offers Pause, Resume and Stop… while the run goes, and posts each (353.774682ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 390 (103.977118ms)",
+       "TestLiveComponents/shell: ✔ the served status bar holds Stop… before the view stream draws, and the selector keeps the open sections, at 1440 (112.011935ms)",
+       "TestLiveComponents/shell: ✔ the shell of the modals on the live page (267.536668ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -516,7 +603,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 1.0,
+     "s": 1.1,
      "evidence": {
       "matched": [],
       "failures": []
@@ -528,6 +615,261 @@
     "looprail/internal/front/render/assets/gen/expert.built",
     "looprail/internal/front/render/assets/gen/scripts.pack",
     "looprail/internal/front/render/assets/gen/expert/shell/live-outputs-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-record-twice",
+   "group": "core",
+   "says": "A record heard again is handed on again (stale records)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: a record heard twice was handed on twice"
+      ],
+      "failures": [
+       "a snapshot replaces the views and hands on only the records it had not: AssertionError: Expected values to be strictly deep-equal:",
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: a record heard twice was handed on twice",
+       "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveRecords: the reconnect handed on",
+     "exit": 1,
+     "s": 3.2,
+     "evidence": {
+      "matched": [
+       "TestLiveRecords: Error: the reconnect handed on r11,r12,r13,r14,r15,r16,r17,r18,r19"
+      ],
+      "failures": [
+       "TestLiveRecords: Error: the reconnect handed on r11,r12,r13,r14,r15,r16,r17,r18,r19",
+       "TestLiveRecords: ✖ the scenario at 1440 (343.533396ms)",
+       "TestLiveRecords: ℹ tests 1",
+       "TestLiveRecords: ℹ suites 0",
+       "TestLiveRecords: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.3,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-record-cap",
+   "group": "core",
+   "says": "The page holds twice RECORDS records",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the page holds the newest records, hands each on once in the order it came, and repaints nothing for one",
+     "exit": 1,
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: the page holds more records, or fewer, than RECORDS"
+      ],
+      "failures": [
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: the page holds more records, or fewer, than RECORDS"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveRecords: the script holds",
+     "exit": 1,
+     "s": 4.3,
+     "evidence": {
+      "matched": [
+       "TestLiveRecords: Error: the script holds {\"records\":100,\"nodes\":12,\"rows\":31,\"latest\":7,\"open\":200,\"steps\":2,\"calls\":10,\"counts\":2}"
+      ],
+      "failures": [
+       "TestLiveRecords: Error: the script holds {\"records\":100,\"nodes\":12,\"rows\":31,\"latest\":7,\"open\":200,\"steps\":2,\"calls\":10,\"counts\":2}",
+       "TestLiveRecords: ✖ the scenario at 1440 (574.898955ms)",
+       "TestLiveRecords: ℹ tests 1",
+       "TestLiveRecords: ℹ suites 0",
+       "TestLiveRecords: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 1.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-reconnect-gap",
+   "group": "core",
+   "says": "A reconnect that shares records with the page begins its records again (disconnection)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again",
+     "exit": 1,
+     "s": 0.2,
+     "evidence": {
+      "matched": [
+       "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: a reconnect with no gap moved since"
+      ],
+      "failures": [
+       "a reconnect's snapshot hands on only what it had not, and a full one that shares no record begins the page's records again: AssertionError: a reconnect with no gap moved since"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.4,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.7,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-record-wiring",
+   "group": "core",
+   "says": "A record event is not handed on (broken stream wiring)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a view moved under its loop path leaves its page path",
+     "exit": 1,
+     "s": 0.2,
+     "evidence": {
+      "matched": [
+       "a view moved under its loop path leaves its page path: AssertionError: the record was not moved with its view"
+      ],
+      "failures": [
+       "a view moved under its loop path leaves its page path: AssertionError: the record was not moved with its view",
+       "the page holds the newest records, hands each on once in the order it came, and repaints nothing for one: AssertionError: a record heard twice was handed on twice"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveRecords$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveRecords: the records were handed on as",
+     "exit": 1,
+     "s": 5.0,
+     "evidence": {
+      "matched": [
+       "TestLiveRecords: Error: the records were handed on as r1,r2,r3"
+      ],
+      "failures": [
+       "TestLiveRecords: Error: the records were handed on as r1,r2,r3",
+       "TestLiveRecords: ✖ the scenario at 1440 (396.564454ms)",
+       "TestLiveRecords: ℹ tests 1",
+       "TestLiveRecords: ℹ suites 0",
+       "TestLiveRecords: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveCore$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
     "looprail/internal/front/render/ts_gen.go"
    ]
   },
@@ -544,7 +886,7 @@
      "outcome": "caught",
      "why": "it failed on the page sees the run end only once a message said it was not done, in the same batch too",
      "exit": 1,
-     "s": 0.1,
+     "s": 0.3,
      "evidence": {
       "matched": [
        "the page sees the run end only once a message said it was not done, in the same batch too: AssertionError: a run with no steps that started and ended at once was not watched"
@@ -561,7 +903,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.5,
+     "s": 6.4,
      "evidence": {
       "matched": [],
       "failures": []
@@ -573,6 +915,185 @@
     "looprail/internal/front/render/assets/gen/expert.built",
     "looprail/internal/front/render/assets/gen/scripts.pack",
     "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "core-state-noop",
+   "group": "core",
+   "says": "A state view the page held is handed on again (no-op update)",
+   "file": "ts/expert/core/live.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/core/live.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a state view the page already held, again or in a snapshot, is no change",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a state view the page already held, again or in a snapshot, is no change: AssertionError: a state view the page held was handed on again"
+      ],
+      "failures": [
+       "a state view the page already held, again or in a snapshot, is no change: AssertionError: a state view the page held was handed on again"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveState$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveState: a snapshot of the views held told",
+     "exit": 1,
+     "s": 5.3,
+     "evidence": {
+      "matched": [
+       "TestLiveState: Error: a snapshot of the views held told ~,ticket@1[0]/~,ticket@1[0]/checks@1/~"
+      ],
+      "failures": [
+       "TestLiveState: Error: a snapshot of the views held told ~,ticket@1[0]/~,ticket@1[0]/checks@1/~",
+       "TestLiveState: ✖ the scenario at 1440 (783.569992ms)",
+       "TestLiveState: ℹ tests 1",
+       "TestLiveState: ℹ suites 0",
+       "TestLiveState: ℹ pass 0"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveStateView$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 4.5,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/core/live.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "badge-seen-counts",
+   "group": "badge",
+   "says": "The update the browser saw counts as new (incorrect badge count)",
+   "file": "ts/common/live-opctl.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "common/live-opctl.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a browser that showed the operator's view counts what came since",
+     "exit": 1,
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "a browser that showed the operator's view counts what came since: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "a browser that never showed the operator's view counts the backlog as one new update: AssertionError: Expected values to be strictly equal:",
+       "updates that came after the page loaded count each: AssertionError: Expected values to be strictly equal:",
+       "a browser that showed the operator's view counts what came since: AssertionError: Expected values to be strictly equal:",
+       "a new server that keeps the same updates counts what came since the browser saw: AssertionError: Expected values to be strictly equal:",
+       "two updates that say the same count as two: AssertionError: Expected values to be strictly equal:",
+       "an update the server keeps no more counts only the updates after it: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^op$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened",
+     "exit": 1,
+     "s": 10.0,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened (209.895603ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/op: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/op: ✔ the operator's note shows under its step's row, and a tap opens it whole (1029.649317ms)",
+       "TestLiveComponents/op: ✔ the failure modal shows the operator's response, keeps an edit to its fix, and runs it (929.258981ms)",
+       "TestLiveComponents/op: ✔ the Ask Operator view asks a question, shows it waiting, then under Past questions with its transcript (379.300769ms)",
+       "TestLiveComponents/op: ✔ once the run ended, Self-reflect and a question wait with a Stop that ends them, and once looprail stopped serving the page both are greyed out (396.74979ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-opctl.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "badge-backlog",
+   "group": "badge",
+   "says": "A browser that never opened the operator counts no new update in the backlog",
+   "file": "ts/common/live-opctl.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "common/live-opctl.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a browser that never showed the operator's view counts the backlog as one new update",
+     "exit": 1,
+     "s": 0.3,
+     "evidence": {
+      "matched": [
+       "a browser that never showed the operator's view counts the backlog as one new update: AssertionError: Expected values to be strictly equal:"
+      ],
+      "failures": [
+       "a browser that never showed the operator's view counts the backlog as one new update: AssertionError: Expected values to be strictly equal:",
+       "updates that came after the page loaded count each: AssertionError: Expected values to be strictly equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^op$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened",
+     "exit": 1,
+     "s": 7.3,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/op: ✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened (153.19611ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/op: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
+       "TestLiveComponents/op: ✔ the operator's note shows under its step's row, and a tap opens it whole (380.071601ms)",
+       "TestLiveComponents/op: ✔ the failure modal shows the operator's response, keeps an edit to its fix, and runs it (545.947884ms)",
+       "TestLiveComponents/op: ✔ the Ask Operator view asks a question, shows it waiting, then under Past questions with its transcript (322.111998ms)",
+       "TestLiveComponents/op: ✔ once the run ended, Self-reflect and a question wait with a Stop that ends them, and once looprail stopped serving the page both are greyed out (476.452149ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/common.built",
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/common.tsbuildinfo",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/common/live-opctl.js",
     "looprail/internal/front/render/ts_gen.go"
    ]
   }

@@ -5,9 +5,11 @@ and the old journeys beside them, and the history check's CPU from the
 samples' Node trace. docs/contributing/web-baseline/state-transitions.md
 and shell-transitions.md give the results.
 
-    web_faults.py run OUT [ID...]
+    web_faults.py run OUT [--faults FILE] [ID...]
         Runs the faults named, in the order named, or every fault in the
         order of faults.json, from the checkout root in `nix develop`.
+        With --faults, it reads the faults from FILE, in faults.json's
+        format, as for old tests whose assertions differ from faults.json's.
         It builds every page first and keeps its sources and generated
         files, then runs each test the faults name with no fault, the
         control. For each fault it changes the source, builds its page
@@ -700,8 +702,8 @@ def one(
     return r
 
 
-def load(ids: list[str]) -> list[dict[str, Any]]:
-    faults: list[dict[str, Any]] = json.loads(FAULTS.read_text())
+def load(ids: list[str], path: Path = FAULTS) -> list[dict[str, Any]]:
+    faults: list[dict[str, Any]] = json.loads(path.read_text())
     by = {f["id"]: f for f in faults}
     unknown = [i for i in ids if i not in by]
     if unknown:
@@ -709,10 +711,10 @@ def load(ids: list[str]) -> list[dict[str, Any]]:
     return [by[i] for i in ids] if ids else faults
 
 
-def run(out: Path, ids: list[str]) -> int:
+def run(out: Path, ids: list[str], path: Path = FAULTS) -> int:
     global LOGS
     LOGS = logs(out)
-    faults = load(ids)
+    faults = load(ids, path)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     build_all()
@@ -1428,6 +1430,8 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
+    if cmd == "run" and len(rest) > 2 and rest[1] == "--faults":
+        return run(Path(rest[0]).resolve(), rest[3:], Path(rest[2]).resolve())
     if cmd == "run" and rest:
         return run(Path(rest[0]).resolve(), rest[1:])
     if cmd == "order" and len(rest) > 2:

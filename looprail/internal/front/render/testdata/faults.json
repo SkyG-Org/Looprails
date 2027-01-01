@@ -868,7 +868,7 @@
         "fails": [
           {
             "test": "TestLiveRecords",
-            "line": "the reconnect handed on"
+            "line": "the summary is"
           }
         ]
       },
@@ -1018,13 +1018,7 @@
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveState$",
-        "fails": [
-          {
-            "test": "TestLiveState",
-            "line": "a snapshot of the views held told"
-          }
-        ]
+        "run": "^TestLiveState$"
       },
       {
         "package": "./internal/front/render/",
@@ -1089,6 +1083,78 @@
             "line": "✖ the Ask Operator control of the served Expert page counts new updates, opens the view and closes back to where it was opened"
           }
         ]
+      }
+    ]
+  },
+  {
+    "id": "rows-change-wiring",
+    "group": "rows",
+    "says": "A change of the rows reaches no script that draws on them (broken subscription)",
+    "file": "ts/expert/core/live.ts",
+    "find": "rowsHearers.slice().forEach(safely);",
+    "replace": "rowsHearers.slice(0, 0).forEach(safely);",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rows' changes and draws reach their listeners in the order they registered, with no document event",
+        "message": "a change reached the wrong listeners, or out of order"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveRows$",
+        "fails": [
+          {
+            "test": "TestLiveRows",
+            "line": "timed out waiting for the earlier run"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveLoops$",
+        "fails": [
+          {
+            "test": "TestLiveLoops/rows",
+            "line": "timed out waiting for loop 1 open"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateOnTheLine$"
+      }
+    ]
+  },
+  {
+    "id": "rows-drawn-wiring",
+    "group": "rows",
+    "says": "Rows drawn anew reach no script that adds to them (broken subscription)",
+    "file": "ts/expert/core/live.ts",
+    "find": "drawnHearers.slice().forEach(safely);",
+    "replace": "drawnHearers.slice(0, 0).forEach(safely);",
+    "tests": [
+      "expert/core/live.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "the rows' changes and draws reach their listeners in the order they registered, with no document event",
+        "message": "a draw reached the wrong listeners"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateOnTheLine$"
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveStateOnTheLineInTheBrowser$"
       }
     ]
   }

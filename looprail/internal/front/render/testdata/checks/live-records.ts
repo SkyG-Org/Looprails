@@ -1,7 +1,8 @@
 // live-records.ts feeds the live page of rows.toml a faked run's log
 // records and checks what live.js and live-records.js make of them, with
-// nothing drawn: live.js hands each record on once, a reconnect's snapshot
-// included, and repaints nothing for one; pairs and blocks fold into one
+// nothing drawn: live.js hands each record event on, in order, as
+// live.test.ts holds the Store to with none (once each, a reconnect's
+// snapshot included, the newest RECORDS, and no repaint); pairs and blocks fold into one
 // row each, and step records into none; the joins of a top step, a plain
 // item and a step three levels down; each node's newest rows and a
 // parent's rolled-up row after a burst from parallel items; the summary of
@@ -99,9 +100,7 @@
       rec('plan', 'shell', 'result', 'exit 0', { data: { index: 0, exit: 0 } }),
     ];
     await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: seeds });
-    check(ids(heard) === 'r1,r2,r3', 'the snapshot handed on ' + ids(heard));
     await frame();
-    const paints = updates;
 
     // Then one record event for each kind of row.
     const live = [
@@ -123,9 +122,7 @@
     ];
     for (const r of live) await push({ type: 'record', record: r });
     await frame();
-    check(updates === paints, 'a record repainted the page: ' + (updates - paints) + ' paints');
     check(heard.length === 18 && heard.every((r, i) => r.id === 'r' + (i + 1)), 'the records were handed on as ' + ids(heard));
-    check(ids(L.records()) === ids(heard), 'records() holds ' + ids(L.records()));
 
     const rows = R.fold(heard);
     const said = (w: looprail.records.Row) =>
@@ -176,15 +173,18 @@
     );
     check(R.id({ step: 'region[0]/zones', seq: 4 } as LooprailRecord) === 'region[0]/zones#4', 'a record with no id has no identity');
 
-    // A reconnect's snapshot hands on only what it did not hand on before.
-    const extra = rec('plan', 'harness', 'stderr', 'warming up');
+    // A reconnect's snapshot, which hands on only the record it did not
+    // hand on before.
+    rec('plan', 'harness', 'stderr', 'warming up');
     await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: fed.slice(-9) });
-    check((heard.length as number) === 19 && heard[18].id === extra.id, 'the reconnect handed on ' + ids(heard.slice(18)));
 
+    // A reconnect after a gap, whose snapshot shares no record with what
+    // the page held, so the page holds every record only from its oldest.
+    // What a reconnect hands on, and since(), are live.test.ts's, on the
+    // Store.
     const reconnectAfterGap = async () => {
       const later = Array.from({ length: 10 }, (_, i) => rec('region[1]/zones', 'harness', 'stderr', 'later ' + i, { at: at(200 + i) }));
       await send({ type: 'snapshot', run: { state: 'running', loop: 'rows', inputs }, requests: [], steps, records: later });
-      check(L.since() === Date.parse(at(200)), 'a reconnect after a gap holds every record since ' + L.since());
     };
 
     // The joins.

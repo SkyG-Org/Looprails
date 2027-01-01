@@ -9,7 +9,9 @@
 // seen; Close Operator returns to the view it was opened from and keeps
 // Expert as the mode last used; from the view, the selector's Expert opens
 // the Line in place and its Simple leads to the Simple page; and back on
-// the Line a new update counts again. How the control looks and that it
+// the Line a new update shows the badge again. How many updates the badge
+// counts, as marks come and go, is common/live-opctl.test.ts's, with no
+// page; here it is read once. How the control looks and that it
 // fits the screen is render/testdata/checks/live-opctl.ts's, in Chromium.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -148,11 +150,11 @@ test('the Ask Operator control of the served Expert page counts new updates, ope
     await click(sw('simple'));
     assert.equal(went, true, 'Simple did not lead to the Simple page');
 
-    // Back on the Line, a new update counts.
+    // Back on the Line, a new update shows the badge again. How many it
+    // counts is live-opctl.test.ts's, with no page.
     w.location.hash = '#overview~line';
     await mode('line');
     assert.ok(!ctl().hasAttribute('aria-current'), 'the control stays current on the Line');
     await parts({ op: op('1 2 3 4', run) });
-    assert.ok(!badge().hidden);
-    assert.equal(badge().textContent, '1 new');
+    assert.ok(!badge().hidden, 'a new update after the view was seen shows no badge');
   }));

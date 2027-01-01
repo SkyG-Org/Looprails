@@ -130,7 +130,7 @@ namespace looprail.operator {
     looprail.kit.ready(() => {
       live.onPaint(paintNotes);
       document.addEventListener('looprail-line-drawn', paintNotes);
-      document.addEventListener('looprail-rows', paintNotes);
+      live.onRows(paintNotes);
     });
   }
 }

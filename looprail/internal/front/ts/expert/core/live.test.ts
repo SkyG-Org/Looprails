@@ -293,3 +293,21 @@ test('a state view the page already held, again or in a snapshot, is no change',
   ]);
   assert.ok(heard.touched.has('plan'), 'a state view touched no step that wrote it');
 });
+
+test("the rows' changes and draws reach their listeners in the order they registered, with no document event", () => {
+  const L = load('common/format', 'expert/core/live-format', 'expert/core/live').live;
+  const heard: string[] = [];
+  L.onRows(() => heard.push('rows'));
+  L.onRows(() => {
+    heard.push('runs');
+    // One registered while the rows change hears only the next change.
+    L.onRows(() => heard.push('late'));
+  });
+  L.onRowsDrawn(() => heard.push('drawn'));
+  L.rowsChanged();
+  assert.deepEqual(heard, ['rows', 'runs'], 'a change reached the wrong listeners, or out of order');
+  L.rowsDrawn();
+  assert.deepEqual(heard, ['rows', 'runs', 'drawn'], 'a draw reached the wrong listeners');
+  L.rowsChanged();
+  assert.deepEqual(heard.slice(3), ['rows', 'runs', 'late']);
+});
