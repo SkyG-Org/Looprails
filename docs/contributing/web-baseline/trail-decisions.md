@@ -2,7 +2,7 @@
 
 This page reports task 4C of [#1982](https://github.com/SkyG-Org/LoopRail/issues/1982), [#1997](https://github.com/SkyG-Org/LoopRail/issues/1997), under [#1978](https://github.com/SkyG-Org/LoopRail/issues/1978). It moves what the trail, its keys, its flat view, its links to the margin notes and the notes decide into models the page calls, holds them with Node tests that need no window, and boots each jsdom journey of those groups once instead of twice.
 
-It was measured on 1 January 2027 on the host of [the baseline](report.md#the-machine), from base revision `485888b5`. Other sessions shared the host, and two of them took their own two-CPU samples on the same CPUs through the day.
+It was measured on 1 January 2027 on the host of [the baseline](report.md#the-machine). The faults and the targeted timings ran from base revision `485888b5`, the whole check's final samples from `b0b429ee`, once the rest of wave 4 had merged. Other sessions shared the host through the day.
 
 ## What moved
 
@@ -100,42 +100,56 @@ The faults are the `keys`, `trail`, `flat`, `link` and `notes` groups of `loopra
 
 ## The whole check on two CPUs
 
-Samples of `looprail-dev check web` taken with `nix/dev/web_baseline.py sample pinned-2cpu warm`, each a first attempt, alternating base and change. The base is `485888b5`'s `looprail/` and `nix/`, put in place by taking the change off as one patch, so each sample records `c32ae240` with changes.
+Samples of `looprail-dev check web` taken with `nix/dev/web_baseline.py sample pinned-2cpu warm`, each a first attempt, alternating change and base. Each started after a minute with no other `web-baseline-*` scope and a load under 12, and a watcher saw no other scope during any of them.
+
+### Three pairs on main with wave 4
+
+The base is `b0b429ee`, origin/main with the rest of wave 4 merged. It was put in place by taking this change off as one patch, so each sample records the merge with changes. One warm-up a side came first and is left out. The host's load peaked at 6.5 to 7.9 during the samples.
 
 | Sample | Side | Wall s | CPU s | memory.peak MiB |
 | --- | --- | --- | --- | --- |
-| `20270101T095504` | Change | 199.3 | 346.8 | 1,612 |
-| `20270101T095828` | Base | 231.3 | 408.5 | 1,590 |
-| `20270101T103400` | Base | 223.8 | 396.8 | 1,639 |
-| `20270101T104221` | Change | 216.1 | 375.4 | 1,610 |
-| Wave 1, `8ff632fa`, 5 samples | | 200.62 (196.97 to 203.95) | 357.4 (354.4 to 359.4) | 1,579 |
+| `20270101T110839` | Change | 142.66 | 246.49 | 1,461 |
+| `20270101T111205` | Base | 147.04 | 252.03 | 1,486 |
+| `20270101T111538` | Change | 140.84 | 244.39 | 1,441 |
+| `20270101T111903` | Base | 145.83 | 251.63 | 1,419 |
+| `20270101T112241` | Change | 141.80 | 244.52 | 1,330 |
+| `20270101T112606` | Base | 147.39 | 253.77 | 1,350 |
 
-- **What was left out.** A base warm-up, which compiled its binaries, and four samples that another scope overlapped on CPUs 2 and 3. Each kept sample started after a minute with no other scope and a load under 12. No other scope was seen during the last two, though the host's load rose to 32 and 35 during them. Another one started in the last second of `095828`.
-- **Against wave 1.** The change's two samples took 199.3 and 216.1 s and 346.8 and 375.4 CPU-s, against wave 1's 200.62 s and 357.4 CPU-s. Their base took 223.8 and 231.3 s and 396.8 and 408.5 CPU-s the same morning. So the host ran slower than on wave 1's day, and only a base of the same session can be compared with the change.
-- **The host's share.** The base's samples took 34 to 35 CPU-s more than the change's in the line map's `TestLineComponents` step, which the change does not touch. Run apart, twice a side on CPUs 2 and 3, it took 71.5 to 73.1 CPU-s on the base and 71.9 to 74.6 with the change. That gap is the host's load, not the change, and no whole-check difference is credited to it.
+| Measure, three a side | Wave 1, `8ff632fa`, 5 samples | Base: median [min–max] | Change | Difference of medians |
+| --- | --- | --- | --- | --- |
+| Wall s | 200.62 [196.97–203.95] | 147.04 [145.83–147.39] | 141.80 [140.84–142.66] | −5.2, no overlap |
+| CPU s | 357.4 [354.4–359.4] | 252.03 [251.63–253.77] | 244.52 [244.39–246.49] | −7.5, no overlap |
+| memory.peak MiB | 1,579 | 1,419 [1,350–1,486] | 1,441 [1,330–1,461] | None shown |
 
-| Step, CPU s | Base | Change |
-| --- | --- | --- |
-| `-run ^TestLive[A-O] ./internal/front/render`, `TestLiveComponents` among it | 76.7, 67.0 | 62.9, 61.5 |
-| `-skip ^TestLive[A-O] ./internal/front/render`, the unit tests and the fault checks | 49.8, 41.1 | 43.9, 41.3 |
-| `-run ^TestLineComponents$ ./internal/front/linemap`, untouched | 110.6, 108.8 | 75.5, 74.6 |
-| `-skip ^TestLineComponents$ ./internal/front/linemap`, untouched | 102.6, 103.6 | 97.6, 125.5 |
-| `./sitegen/...`, untouched | 40.4, 40.7 | 38.1, 38.6 |
+Wave 1's figures are of another tree and day. Waves 3 and 4 together brought the check from about 200 s to 147, so the base of the same session measures this change, not wave 1.
+
+| Step, CPU s | Base | Change | Difference |
+| --- | --- | --- | --- |
+| `-run ^TestLive[A-O] ./internal/front/render`, `TestLiveComponents` among it | 69.5, 72.3, 71.5 | 62.8, 60.2, 62.3 | −9.2 in median, no overlap |
+| Its `TestLiveComponents/core`, keys and trail, in the trace | 15.1 | 8.7 | −6.4 |
+| Its `TestLiveComponents/trail`, flat and link, in the trace | 4.0 | 2.3 | −1.7 |
+| `-skip ^TestLive[A-O] ./internal/front/render`, the unit tests and the fault checks | 45.8, 45.5, 46.9 | 48.4, 48.1, 48.0 | +2.3, the 17 fault checks |
+| `-skip ^TestLineComponents$ ./internal/front/linemap`, untouched | 62.7, 66.3, 63.0 | 66.6, 66.0, 65.9 | +3.0, the ranges overlapping |
+| Every other step, untouched | 66.9, 65.9, 66.0 | 65.7, 66.5, 66.2 | None shown |
 
 | Processes | Wave 1, median (range) | Base | Change |
 | --- | --- | --- | --- |
 | Launches, contexts, tabs, loads | 6, 49, 87, 114 | 6, 49, 87, 114 | 6, 49, 87, 114 |
-| Protocol calls | 876 | 877, 878 | 877, 875 |
+| Protocol calls | 876 | 876, 875, 876 | 880, 877, 877 |
 | Node runs of the harness | 39 | 39 | 39 |
-| Node, distinct | 76 (71 to 77) | 74, 73 | 84, 83 |
-| Chromium browsers, distinct | 18 (16 to 20) | 21, 19 | 16, 17 |
-| Test binaries, go, compile, tsc | 14, 11, 12, 22 | 15, 16, 14, 18 and 15, 17, 12, 21 | 15, 16, 15, 20 and 18, 17, 13, 20 |
-| Peak processes at once | 23 (22 to 23) | 23, 23 | 23, 24 |
+| jsdom windows of these groups | 8 | 8 | 4 |
+| Node, distinct | 76 (71 to 77) | 108, 112, 111 | 118, 118, 117 |
+| Chromium browsers, distinct | 18 (16 to 20) | 17, 18, 18 | 16, 14, 16 |
+| Peak processes at once | 23 (22 to 23) | 23, 23, 25 | 22, 25, 23 |
 
-- The browser trace is exact: the change starts no other browser, context, tab or load. The jsdom windows `TestLiveComponents` boots for these groups fall from 8 to 4, in the same Node processes, which the harness counts once an area.
-- The distinct counts are lower bounds from polling, as [state-transitions.md](state-transitions.md#the-engines-and-processes-the-check-starts) says. The change's ten more Node processes are the 17 fault checks, less the processes polling misses.
-- **What is credited.** What holds in both pairs: the step that holds `TestLiveComponents` falls 5.5 to 13.8 CPU-s, as the targeted pairs above measure about 10. The fault checks cost about 2 CPU-s more. The whole check's wall and CPU fell in both pairs, but by more than these, with the host's share above.
-- **Thin evidence.** Two pairs, on a shared host. The stretch targets of under 5 s and 10 CPU-s are not approached.
+- The trace's counts are exact. The change starts no other browser, context, tab or load, and no other Node run of the harness: the jsdom windows fall from 8 to 4 in the same one Node process an area.
+- **Processes that rise.** Distinct Node processes rise by 6 to 10, as each of the 17 new faults runs in a Node process of its own, as every fault of `TestTheNodeTestsRejectTheirFaults` does. Polling counts them as a lower bound, as [state-transitions.md](state-transitions.md#the-engines-and-processes-the-check-starts) says. They cost 2.3 CPU-s, a quarter of what the fewer boots save.
+- Against wave 1, every count but distinct Node processes is the same or lower. The Node count rose from wave 1's 76 to the base's 108 to 112 with waves 2 to 4's fault checks and batches, before this change.
+- The stretch targets of under 5 s and 10 CPU-s are not approached.
+
+### Two pairs on the wave 3 tree
+
+An earlier round, on `485888b5` with this change as it was then, took two pairs on a busy host, as `data/trail-decisions/samples/` holds. The change took 199.3 and 216.1 s and 346.8 and 375.4 CPU-s, and the base 231.3 and 223.8 s and 408.5 and 396.8. The step holding `TestLiveComponents` fell 5.5 to 13.8 CPU-s there too. Most of the rest was the host's: the untouched line map's `TestLineComponents` step took 35 CPU-s more in both base samples, and 71.5 to 74.6 either way run apart.
 
 ## Run it
 

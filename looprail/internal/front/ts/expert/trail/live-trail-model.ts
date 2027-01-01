@@ -374,14 +374,14 @@ namespace looprail.trailModel {
     return follow ? ids.length - 1 : Math.max(0, ids.indexOf(anchor || ''));
   }
 
-  // share gives out budget rows to the episodes that want them, from the
-  // one at focus outwards, one side then the other: how many each gets.
   // wants is how many rows each open episode asks to draw: what it holds,
   // up to its window, PER until the reader widened it.
   export function wants(held: number[], windows: (number | undefined)[]): number[] {
     return held.map((n, i) => Math.min(n, windows[i] || PER));
   }
 
+  // share gives out budget rows to the episodes that want them, from the
+  // one at focus outwards, one side then the other: how many each gets.
   export function share(want: number[], focus: number, budget: number): number[] {
     let left = budget;
     const got = want.map(() => 0);
