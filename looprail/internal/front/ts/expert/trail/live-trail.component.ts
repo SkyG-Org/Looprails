@@ -15,10 +15,7 @@
 // A replay of the group (LOOPRAIL_BROWSER_REPLAY) boots it at both
 // widths, as before, for parity.
 import { test } from 'node:test';
-import { live } from '../../dom.ts';
-
-// widths is the width a group boots at, and both under its replay.
-const widths = (group: string, width: number): number[] => ((process.env.LOOPRAIL_BROWSER_REPLAY || '').split(',').includes(group) ? [390, 1440] : [width]);
+import { live, widths } from '../../dom.ts';
 
 for (const [scenario, width0] of [
   ['flat', 1440],

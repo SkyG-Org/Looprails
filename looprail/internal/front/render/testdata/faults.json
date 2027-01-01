@@ -760,6 +760,57 @@
     ]
   },
   {
+    "id": "keys-forth-motion-back",
+    "group": "keys",
+    "says": "] has the motion of [ (the act mapped to the wrong motion)",
+    "file": "ts/expert/trail/live-trail-model.ts",
+    "find": "return { move: 1 };",
+    "replace": "return { move: -1 };",
+    "tests": [
+      "expert/trail/live-trail-walk.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "each act moves the selection by its own motion, and the others move nothing",
+        "message": "the motion of forth"
+      }
+    ],
+    "new": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "] went to"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^core$",
+        "fails": [
+          {
+            "test": "TestLiveComponents",
+            "line": "] went to"
+          }
+        ]
+      },
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveKeys$",
+        "fails": [
+          {
+            "test": "TestLiveKeys",
+            "line": "] went to"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "id": "trail-budget-doubled",
     "group": "trail",
     "says": "The trail draws 600 rows, not 300 (row bounds)",

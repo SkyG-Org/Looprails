@@ -25,7 +25,9 @@
 //   crumbs(key, labelOf), chain(e), path(e)
 //   index(all), tally(groups), controlKey(data)
 //   tag(w), tail(w), text(w), what(w), peekWords(...), idleWords(...)
-//   stepTo(i, n, count, sight), starts(marks), moveTo(starts, i, dir)
+//   stepTo(i, n, count, sight), starts(marks), moveTo(starts, i, dir),
+//   motion(act), target(motion, i, marks, sight)
+//                           Where a key moves the selection.
 //   widen(count, at, win)   The window that shows the row at.
 //   count(n, one, many), stateWord(e, says), stick(depth), headTitle(e),
 //   twisty(e), nameCrumbs(e), rowLines(e), outputLines(w, whole),
@@ -204,11 +206,13 @@ namespace looprail.trailModel {
   export const LINES = 12;
   // The trail's bounds: PER rows of an episode are drawn at first, STEP
   // more each time; BUDGET rows are drawn in all, KIDS episodes of one
-  // for_each; HOLD records are held per episode and CAP in all.
+  // for_each; PAGE records, or matches of the search box, are asked for at
+  // a time; HOLD records are held per episode and CAP in all.
   export const PER = 30;
   export const STEP = 30;
   export const BUDGET = 300;
   export const KIDS = 100;
+  export const PAGE = 50;
   export const HOLD = 400;
   export const CAP = 3000;
   // STICK levels of headers stick, each HEAD px below the one above.
@@ -596,6 +600,45 @@ namespace looprail.trailModel {
     if (i < 0) return dir > 0 ? at[0] : at[at.length - 1];
     if (dir > 0) return at.filter((j) => j > i)[0];
     return at.filter((j) => j < i).pop();
+  }
+
+  // Motion is how a key moves the selection: by marks, step, to an end for
+  // -Infinity or Infinity, or between the starts of episodes, move; and
+  // the end of the body it goes to then, end.
+  export interface Motion {
+    step?: number;
+    move?: number;
+    end?: 'top' | 'bottom';
+  }
+
+  // motion is how the act moves the selection: j and k a mark, gg and G to
+  // the ends, [ and ] an episode; null for an act that moves nothing.
+  export function motion(act: Act): Motion | null {
+    switch (act) {
+      case 'down':
+        return { step: 1 };
+      case 'up':
+        return { step: -1 };
+      case 'top':
+        return { step: -Infinity, end: 'top' };
+      case 'bottom':
+        return { step: Infinity, end: 'bottom' };
+      case 'back':
+        return { move: -1 };
+      case 'forth':
+        return { move: 1 };
+      default:
+        return null;
+    }
+  }
+
+  // target is the mark, of marks, the motion m selects from the mark i, -1
+  // for none: sight, the first in sight, is asked only when a step starts
+  // from no selection. undefined when it selects nothing.
+  export function target(m: Motion, i: number, marks: Mark[], sight: () => number): number | undefined {
+    if (m.move !== undefined) return moveTo(starts(marks), i, m.move);
+    if (m.step === undefined || !marks.length) return undefined;
+    return stepTo(i, m.step, marks.length, i < 0 && isFinite(m.step) ? sight() : 0);
   }
 
   // widen is the window of an episode of count rows that shows its row at,
@@ -1028,8 +1071,6 @@ namespace looprail.trailModel {
   // or nothing.
   export type Seek = { go: number } | { ask: Ask } | null;
 
-  // PAGE matches are asked for at a time.
-  export const PAGE = 50;
 
   // walk is no search, numbered asked.
   export function walk(asked: number): Walk {

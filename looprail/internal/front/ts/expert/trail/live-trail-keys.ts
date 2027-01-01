@@ -309,33 +309,21 @@ namespace looprail.trailKeys {
         case 'unselect':
           T.unselect();
           break;
-        case 'down':
-          T.step(1);
-          break;
-        case 'up':
-          T.step(-1);
-          break;
-        case 'top':
-          T.step(-Infinity);
-          T.top();
-          break;
         case 'wait':
-          break;
-        case 'bottom':
-          T.step(Infinity);
-          T.bottom();
           break;
         case 'open':
           T.open();
           break;
-        case 'back':
-          T.move(-1);
-          break;
-        case 'forth':
-          T.move(1);
-          break;
         case '':
           return;
+        default: {
+          // j, k, gg, G, [ and ]: how far is TM.motion's and TM.target's.
+          const m = TM.motion(p.act);
+          if (!m) return;
+          T.go(m);
+          if (m.end === 'top') T.top();
+          else if (m.end === 'bottom') T.bottom();
+        }
       }
       e.preventDefault();
     }

@@ -181,8 +181,7 @@ namespace looprail.trail {
   // episode and CAP in all, by at most FETCHES requests at once. LINES
   // lines of a failed output show. What a jump in the jump index reaches
   // flashes for FLASH ms.
-  const { PER, STEP, BUDGET, KIDS, HOLD, CAP } = TM;
-  const PAGE = 50;
+  const { PER, STEP, BUDGET, KIDS, PAGE, HOLD, CAP } = TM;
   const FETCHES = 4;
   const LINES = TM.LINES;
   const FLASH = 1500;
@@ -1249,20 +1248,30 @@ namespace looprail.trail {
     );
   }
 
-  export function step(n: number): boolean {
+  // go selects the header, divider or row the motion m reaches, as
+  // TM.target says, of those drawn.
+  export function go(m: looprail.trailModel.Motion): boolean {
     const els = marks();
-    if (!els.length || !ui) return false;
-    const i = indexOf(els);
-    return pick(els[TM.stepTo(i, n, els.length, i < 0 && isFinite(n) ? inSight(ui, els) : 0)]);
+    const u = ui;
+    if (!els.length || !u) return false;
+    const to = TM.target(
+      m,
+      indexOf(els),
+      els.map((el) => ({ ep: !!el.dataset.ep, back: !!el.dataset.back, run: epOf(el) })),
+      () => inSight(u, els),
+    );
+    return to === undefined ? false : pick(els[to]);
+  }
+
+  // step selects the header or row n on, held to the ends.
+  export function step(n: number): boolean {
+    return go({ step: n });
   }
 
   // move selects the next or previous start of an episode: a header, or
   // in a view with none, a row whose episode is not the one before it.
   export function move(dir: number): boolean {
-    const els = marks();
-    const at = TM.starts(els.map((el) => ({ ep: !!el.dataset.ep, back: !!el.dataset.back, run: epOf(el) })));
-    const to = TM.moveTo(at, indexOf(els), dir);
-    return to === undefined ? false : pick(els[to]);
+    return go({ move: dir });
   }
 
   export function toggle(): boolean {

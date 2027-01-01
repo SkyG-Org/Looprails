@@ -1,0 +1,157 @@
+{
+ "tree": {
+  "revision": "c32ae240540d5b35936da6b9e8c09f33bdc947f6",
+  "dirty": true,
+  "changed": [
+   "looprail/internal/front/render/testdata/checks/README.md",
+   "looprail/internal/front/render/testdata/faults.json",
+   "looprail/internal/front/ts/README.md",
+   "looprail/internal/front/ts/dom.ts",
+   "looprail/internal/front/ts/expert/core/live.component.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-keys.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-model.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail-walk.test.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.component.ts",
+   "looprail/internal/front/ts/expert/trail/live-trail.ts",
+   "docs/contributing/web-baseline/data/trail-decisions/replay-motion.json"
+  ],
+  "trees": {
+   "looprail": "1b325b60b48d478a54243cb4da1be2b9c6b6e602",
+   "nix/dev": "8c94d9e48159ea5f41a0dd7d1dde058bec2fdf42"
+  },
+  "time": "2027-01-01T02:50:25-0500",
+  "loadavg": "12.35 21.78 21.89 11/2858 3268064",
+  "node": "v24.22.3",
+  "end": "2027-01-01T02:50:44-0500"
+ },
+ "order": [
+  "keys-forth-motion-back"
+ ],
+ "control": {
+  "node --test --test-reporter=spec internal/front/ts/expert/trail/live-trail-walk.test.ts": {
+   "kind": "node",
+   "test": "expert/trail/live-trail-walk.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveComponents$/^core$ ./internal/front/render/": {
+   "kind": "new",
+   "test": "^TestLiveComponents$/^core$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 6.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "go test -json -count=1 -timeout=570s -run ^TestLiveKeys$ ./internal/front/render/": {
+   "kind": "old",
+   "test": "^TestLiveKeys$",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 2.7,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  }
+ },
+ "faults": [
+  {
+   "id": "keys-forth-motion-back",
+   "group": "keys",
+   "says": "] has the motion of [ (the act mapped to the wrong motion)",
+   "file": "ts/expert/trail/live-trail-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/trail/live-trail-walk.test.ts",
+     "outcome": "caught",
+     "why": "it failed on each act moves the selection by its own motion, and the others move nothing",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "each act moves the selection by its own motion, and the others move nothing: AssertionError: the motion of forth"
+      ],
+      "failures": [
+       "] and [ walk the episodes forward and back, held at both ends, and j and k the marks: AssertionError: ] with nothing selected goes to the first episode",
+       "each act moves the selection by its own motion, and the others move nothing: AssertionError: the motion of forth"
+      ]
+     }
+    },
+    {
+     "kind": "new",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: ] went to",
+     "exit": 1,
+     "s": 3.7,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (70.733821ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (418.95566ms)",
+       "TestLiveComponents/core: ✔ trail at 390 (2646.68488ms)",
+       "TestLiveComponents/core: ℹ tests 3"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^core$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents: ] went to",
+     "exit": 1,
+     "s": 4.0,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:"
+      ],
+      "failures": [
+       "TestLiveComponents/core: Error: ] went to <div class=\"tr-h st-passed is-old is-settled is-sel\" data-key=\"plan\" data-loop=\"1\" data-ep=\"plan~1\" style=\"--d: 0; top:",
+       "TestLiveComponents/core: ✔ classic scripts share only their own window and clock (70.048712ms)",
+       "TestLiveComponents/core: ✖ keys at 390 (413.410879ms)",
+       "TestLiveComponents/core: ✔ trail at 390 (2814.964556ms)",
+       "TestLiveComponents/core: ℹ tests 3"
+      ]
+     },
+     "package": "./internal/front/render/"
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveKeys$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/trail/live-trail-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  }
+ ]
+}

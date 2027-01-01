@@ -22,8 +22,8 @@ const rec = (id: string, t: number, more?: Partial<LooprailRecord>): LooprailRec
 const id = (r: LooprailRecord): string => r.id;
 
 // Keyboard is the keys pressed on a trail of marks, as live-trail-keys and
-// live-trail do it: the chord and the clock, the selected mark, and what
-// each key did.
+// live-trail do it, through TM.press, TM.motion and TM.target: the chord
+// and the clock, the selected mark, and what each key did.
 interface Keyboard {
   chord: looprail.trailModel.Chord;
   now: number;
@@ -39,14 +39,12 @@ function press(marks: looprail.trailModel.Mark[], keys: string[], ms = 100, kb: 
     const p = TM.press(kb.chord, k, kb.now, { collapsed: false, searching: false, selected: kb.sel >= 0, control: false });
     kb.chord = p.chord;
     kb.acts.push(p.act);
-    const n = marks.length;
-    if (p.act === 'down' || p.act === 'up') kb.sel = TM.stepTo(kb.sel, p.act === 'down' ? 1 : -1, n, sight);
-    else if (p.act === 'top') kb.sel = TM.stepTo(kb.sel, -Infinity, n, sight);
-    else if (p.act === 'bottom') kb.sel = TM.stepTo(kb.sel, Infinity, n, sight);
-    else if (p.act === 'back' || p.act === 'forth') {
-      const to = TM.moveTo(TM.starts(marks), kb.sel, p.act === 'forth' ? 1 : -1);
-      if (to !== undefined) kb.sel = to;
-    } else if (p.act === 'unselect') kb.sel = -1;
+    // How far each act moves is the model's, as live-trail-keys and
+    // live-trail's go ask it.
+    const m = TM.motion(p.act);
+    const to = m ? TM.target(m, kb.sel, marks, () => sight) : undefined;
+    if (to !== undefined) kb.sel = to;
+    else if (p.act === 'unselect') kb.sel = -1;
   }
   return kb;
 }
@@ -81,6 +79,35 @@ test('] and [ walk the episodes forward and back, held at both ends, and j and k
   const f = press(flat, [']', ']', ']', '[']);
   assert.deepEqual(TM.starts(flat), [0, 1, 3]);
   assert.equal(f.sel, 1, 'the flat view walks by its runs');
+});
+
+test('each act moves the selection by its own motion, and the others move nothing', () => {
+  const want: [Act, looprail.trailModel.Motion | null][] = [
+    ['down', { step: 1 }],
+    ['up', { step: -1 }],
+    ['top', { step: -Infinity, end: 'top' }],
+    ['bottom', { step: Infinity, end: 'bottom' }],
+    ['back', { move: -1 }],
+    ['forth', { move: 1 }],
+    ['open', null],
+    ['unselect', null],
+    ['fold', null],
+    ['wait', null],
+    ['', null],
+  ];
+  for (const [act, m] of want) assert.deepEqual(TM.motion(act), m, 'the motion of ' + (act || 'no act'));
+  let asked = 0;
+  const sight = (): number => {
+    asked++;
+    return 4;
+  };
+  assert.equal(TM.target({ step: 1 }, -1, TRAIL, sight), 4, 'a step from nothing starts in sight');
+  assert.equal(TM.target({ step: 1 }, 2, TRAIL, sight), 3);
+  assert.equal(TM.target({ step: Infinity }, -1, TRAIL, sight), 7, 'an end needs no sight');
+  assert.equal(TM.target({ move: 1 }, 2, TRAIL, sight), 5);
+  assert.equal(asked, 1, 'the sight is read only for a step from nothing');
+  assert.equal(TM.target({ step: 1 }, -1, [], sight), undefined, 'nothing drawn, nothing selected');
+  assert.equal(TM.target({}, 2, TRAIL, sight), undefined);
 });
 
 test('gg and za count only within 800 ms of their first key, and j from nothing starts in sight', () => {
