@@ -160,10 +160,11 @@ test("a question's draft stays across a refusal, a retry goes with it, and only 
   s.act({ type: 'typed', id: 'q1', text: 'ship it' });
   assert.equal(s.d().drafts.q1, 'ship it');
   const press = { r, how: 'send', words: 'Send the answer', box: s.d().drafts.q1 };
-  assert.deepEqual(s.act({ type: 'press', press }), { post: { id: 'q1', token: 1, body: { text: 'ship it' } }, say: '', busy: true, sent: null, focus: null, modal: null });
+  assert.deepEqual(s.act({ type: 'press', press }), { post: { id: 'q1', token: 1, body: { text: 'ship it' } }, say: '', errors: null, busy: true, sent: null, focus: null, modal: null });
   assert.deepEqual(s.act({ type: 'reply', id: 'q1', token: 1, status: 409, error: 'the step moved on' }), {
     post: null,
     say: 'the step moved on',
+    errors: null,
     busy: false,
     sent: null,
     focus: 'first',
@@ -192,7 +193,7 @@ test('a second press while an answer is on its way posts nothing, and a stale re
   s.act({ type: 'press', press: { r, how: 'action', value: 'skip', words: 'Skip', box: '' } });
   assert.deepEqual(s.posted, [{ id: 'q2', token: 1, body: { action: 'retry', text: 'once more' } }]);
   // A reply to no answer on its way, to another request, or an older token.
-  const none = { post: null, say: null, busy: null, sent: null, focus: null, modal: null };
+  const none = { post: null, say: null, errors: null, busy: null, sent: null, focus: null, modal: null };
   assert.deepEqual(s.act({ type: 'reply', id: 'q9', token: 1, status: 200 }), none);
   assert.deepEqual(s.act({ type: 'reply', id: 'q2', token: 0, status: 500, error: 'old' }), none);
   assert.equal(s.d().sending.q2?.token, 1, 'a stale reply ended the answer on its way');
@@ -234,4 +235,40 @@ test('the modal moves on in arrival order, past requests closed, busy, undrawn o
   assert.equal(M.route('requests', failed('f2')), 'to-failure');
   assert.equal(M.route('requests', q('q5')), 'request');
   assert.equal(M.route('failure', q('q5')), 'to-request');
+});
+
+test("an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly", () => {
+  const s = desk();
+  const values = { values: { name: 'v2', count: '3', env: 'dev', ok: true, tags: ['x'] } };
+  // Files still on their way keep the answer back.
+  assert.equal(s.act({ type: 'submit', id: 'a4', body: values, what: 'your answer', uploading: true }).post, null);
+  s.act({ type: 'submit', id: 'a4', body: values, what: 'your answer' });
+  s.act({ type: 'submit', id: 'a4', body: values, what: 'your answer' });
+  assert.deepEqual(s.posted, [{ id: 'a4', token: 1, body: values }], 'a second Submit posted again');
+  const errors = [{ field: 'count', msg: '3 is too many' }];
+  assert.deepEqual(s.act({ type: 'reply', id: 'a4', token: 1, status: 422, error: 'bad values', errors }), {
+    post: null,
+    say: 'bad values',
+    errors,
+    busy: false,
+    sent: null,
+    focus: 'first',
+    modal: null,
+  });
+  // A retry goes, and the review's Start, refused before, goes on its own.
+  const start = { confirm: { start: true, inputs: { task: 'fix login' } } };
+  s.act({ type: 'submit', id: 'c1', body: start, what: 'Start the run' });
+  s.act({ type: 'submit', id: 'a4', body: values, what: 'your answer' });
+  assert.deepEqual(
+    s.posted.map((p) => [p.id, p.token]),
+    [
+      ['a4', 1],
+      ['c1', 2],
+      ['a4', 3],
+    ],
+  );
+  // The reply to the first Submit, late, changes nothing.
+  assert.equal(s.act({ type: 'reply', id: 'a4', token: 1, status: 200 }).sent, null, 'a stale reply was taken');
+  assert.equal(s.act({ type: 'reply', id: 'c1', token: 2, status: 200 }).sent, 'Start the run');
+  assert.equal(s.act({ type: 'reply', id: 'a4', token: 3, status: 200 }).sent, 'your answer');
 });

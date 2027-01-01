@@ -651,30 +651,24 @@
   {
     "id": "requests-second-press",
     "group": "requests",
-    "says": "A press while an answer is on its way posts again (duplicate submission)",
+    "says": "A Submit of Ask or Confirm while its answer is on its way posts again (duplicate submission)",
     "file": "ts/expert/requests/live-requests-model.ts",
-    "find": "if (!answerable(a.press.r) || d.sending[id])",
-    "replace": "if (!answerable(a.press.r))",
+    "find": "if (d.sending[a.id] || a.uploading)",
+    "replace": "if (a.uploading)",
     "tests": [
       "expert/requests/live-requests-model.test.ts"
     ],
     "fails": [
       {
-        "test": "a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
-        "message": "Expected values to be strictly deep-equal:"
+        "test": "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly",
+        "message": "a second Submit posted again"
       }
     ],
     "new": [],
     "old": [
       {
         "package": "./internal/front/render/",
-        "run": "^TestLiveComponents$/^requests$",
-        "fails": [
-          {
-            "test": "TestLiveComponents/requests",
-            "line": "a refused reply belongs to its question and keeps its draft"
-          }
-        ]
+        "run": "^TestLiveComponents$/^requests$"
       }
     ]
   },
@@ -1017,6 +1011,90 @@
             "line": "no .lra-proposal"
           }
         ]
+      }
+    ]
+  },
+  {
+    "id": "requests-press-twice",
+    "group": "requests",
+    "says": "A press while an answer is on its way posts again (duplicate submission)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "if (!answerable(a.press.r) || d.sending[a.press.r.id])",
+    "replace": "if (!answerable(a.press.r))",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "a refused reply belongs to its question and keeps its draft"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "requests-refusal-errors",
+    "group": "drafts",
+    "says": "A refusal of an Ask or Confirm answer drops the errors by field the run named (wrong payload)",
+    "file": "ts/expert/requests/live-requests-model.ts",
+    "find": "const errors = Array.isArray(a.errors) && a.errors.length ? a.errors.slice() : null;",
+    "replace": "const errors = null;",
+    "tests": [
+      "expert/requests/live-requests-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$",
+        "fails": [
+          {
+            "test": "TestLiveComponents/requests",
+            "line": "- '3 is too many'"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "grid-last-row",
+    "group": "drafts",
+    "says": "Removing the only item of a grid leaves it no row to type in (lost draft)",
+    "file": "ts/expert/requests/live-grid-model.ts",
+    "find": "if (sh.rows.length <= 1)",
+    "replace": "if (sh.rows.length < 1)",
+    "tests": [
+      "expert/requests/live-grid-model.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "edits take the sheet to the list the answer posts: a paste adds items, the last row is emptied, and no sheet given is changed",
+        "message": "Expected values to be strictly deep-equal:"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveComponents$/^requests$"
       }
     ]
   }

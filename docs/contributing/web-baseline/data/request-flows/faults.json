@@ -1,38 +1,29 @@
 {
  "tree": {
-  "revision": "989479d086b4a08b1cf39f842b2b180598de4f54",
+  "revision": "30f98169953b20f03a0db318c214d29aa083557c",
   "dirty": true,
   "changed": [
-   "looprail/internal/front/render/faults_test.go",
+   "docs/contributing/web-baseline/data/request-flows/faults.json",
+   "docs/contributing/web-baseline/data/request-flows/samples.json",
    "looprail/internal/front/render/testdata/faults.json",
-   "looprail/internal/front/ts/expert/confirm/live-confirm-model.test.ts",
-   "looprail/internal/front/ts/expert/confirm/live-confirm-model.ts",
    "looprail/internal/front/ts/expert/confirm/live-confirm.ts",
-   "looprail/internal/front/ts/expert/confirm/live-migrate-model.test.ts",
-   "looprail/internal/front/ts/expert/confirm/live-migrate-model.ts",
-   "looprail/internal/front/ts/expert/confirm/live-migrate.ts",
-   "looprail/internal/front/ts/expert/requests/live-ask-model.test.ts",
-   "looprail/internal/front/ts/expert/requests/live-ask-model.ts",
+   "looprail/internal/front/ts/expert/requests/live-answer.ts",
    "looprail/internal/front/ts/expert/requests/live-ask.ts",
-   "looprail/internal/front/ts/expert/requests/live-failure-model.test.ts",
-   "looprail/internal/front/ts/expert/requests/live-failure-model.ts",
-   "looprail/internal/front/ts/expert/requests/live-failure.ts",
+   "looprail/internal/front/ts/expert/requests/live-grid-model.test.ts",
+   "looprail/internal/front/ts/expert/requests/live-grid-model.ts",
+   "looprail/internal/front/ts/expert/requests/live-grid.ts",
    "looprail/internal/front/ts/expert/requests/live-requests-model.test.ts",
    "looprail/internal/front/ts/expert/requests/live-requests-model.ts",
-   "looprail/internal/front/ts/expert/requests/live-requests.ts",
-   "looprail/internal/front/ts/expert/requests/live-signal-model.test.ts",
-   "looprail/internal/front/ts/expert/requests/live-signal-model.ts",
-   "looprail/internal/front/ts/expert/requests/live-signal.ts",
-   "nix/dev/web_faults.py"
+   "looprail/internal/front/ts/expert/requests/live-requests.ts"
   ],
   "trees": {
-   "looprail": "c016a17612b76776b3d2d6eec11b287aab3830c4",
-   "nix/dev": "979da6f5dddf523c78952a78fffa3545beb0a6cc"
+   "looprail": "ca662bb14bc96939f525464ed606552a46d1baad",
+   "nix/dev": "d39b56bf54c837062bc45aa8daf60aba8daca10d"
   },
-  "time": "2027-01-01T02:09:45-0500",
-  "loadavg": "10.04 9.29 7.11 7/2908 2731609",
+  "time": "2027-01-01T02:52:31-0500",
+  "loadavg": "12.94 18.58 20.68 14/2826 3289608",
   "node": "v24.22.3",
-  "end": "2027-01-01T02:11:05-0500"
+  "end": "2027-01-01T02:54:18-0500"
  },
  "order": [
   "requests-lost-draft",
@@ -47,9 +38,12 @@
   "migrate-cancel-forgotten",
   "migrate-stale-reply",
   "confirm-lost-edits",
-  "confirm-draft-redraw",
   "ask-lost-entry",
-  "ask-proposal-missed"
+  "confirm-draft-redraw",
+  "ask-proposal-missed",
+  "requests-press-twice",
+  "requests-refusal-errors",
+  "grid-last-row"
  ],
  "control": {
   "node --test --test-reporter=spec internal/front/ts/expert/requests/live-requests-model.test.ts": {
@@ -70,7 +64,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 4.7,
+   "s": 4.5,
    "evidence": {
     "matched": [],
     "failures": []
@@ -118,7 +112,7 @@
    "passed": true,
    "why": "it passed",
    "exit": 0,
-   "s": 2.2,
+   "s": 2.3,
    "evidence": {
     "matched": [],
     "failures": []
@@ -139,6 +133,18 @@
   "node --test --test-reporter=spec internal/front/ts/expert/requests/live-ask-model.test.ts": {
    "kind": "node",
    "test": "expert/requests/live-ask-model.test.ts",
+   "passed": true,
+   "why": "it passed",
+   "exit": 0,
+   "s": 0.1,
+   "evidence": {
+    "matched": [],
+    "failures": []
+   }
+  },
+  "node --test --test-reporter=spec internal/front/ts/expert/requests/live-grid-model.test.ts": {
+   "kind": "node",
+   "test": "expert/requests/live-grid-model.test.ts",
    "passed": true,
    "why": "it passed",
    "exit": 0,
@@ -179,7 +185,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.8,
+     "s": 5.1,
      "evidence": {
       "matched": [],
       "failures": []
@@ -197,7 +203,7 @@
   {
    "id": "requests-second-press",
    "group": "requests",
-   "says": "A press while an answer is on its way posts again (duplicate submission)",
+   "says": "A Submit of Ask or Confirm while its answer is on its way posts again (duplicate submission)",
    "file": "ts/expert/requests/live-requests-model.ts",
    "applied": true,
    "tests": [
@@ -205,36 +211,28 @@
      "kind": "node",
      "test": "expert/requests/live-requests-model.test.ts",
      "outcome": "caught",
-     "why": "it failed on a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+     "why": "it failed on an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly",
      "exit": 1,
-     "s": 0.1,
+     "s": 0.2,
      "evidence": {
       "matched": [
-       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+       "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly: AssertionError: a second Submit posted again"
       ],
       "failures": [
-       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+       "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly: AssertionError: a second Submit posted again"
       ]
      }
     },
     {
      "kind": "old",
      "test": "^TestLiveComponents$/^requests$",
-     "outcome": "caught",
-     "why": "it failed on TestLiveComponents/requests: a refused reply belongs to its question and keeps its draft",
-     "exit": 1,
-     "s": 5.0,
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 5.6,
      "evidence": {
-      "matched": [
-       "TestLiveComponents/requests: ✖ a refused reply belongs to its question and keeps its draft (142.131891ms)"
-      ],
-      "failures": [
-       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
-       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (314.860591ms)",
-       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (188.147946ms)",
-       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (171.076823ms)",
-       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (189.923365ms)"
-      ]
+      "matched": [],
+      "failures": []
      },
      "package": "./internal/front/render/"
     }
@@ -265,7 +263,8 @@
        "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
       ],
       "failures": [
-       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:",
+       "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly: AssertionError: a stale reply was taken"
       ]
      }
     },
@@ -275,7 +274,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 5.2,
+     "s": 4.7,
      "evidence": {
       "matched": [],
       "failures": []
@@ -319,17 +318,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/requests: the modal moved on to a closed request",
      "exit": 1,
-     "s": 4.9,
+     "s": 4.4,
      "evidence": {
       "matched": [
        "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: the modal moved on to a closed request"
       ],
       "failures": [
        "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: the modal moved on to a closed request",
-       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (339.361083ms)",
-       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (209.648296ms)",
-       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (148.112487ms)",
-       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (197.740433ms)"
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (395.39102ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (207.938272ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (137.198955ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (180.475352ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -371,7 +370,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.9,
+     "s": 7.4,
      "evidence": {
       "matched": [],
       "failures": []
@@ -415,7 +414,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.9,
+     "s": 5.2,
      "evidence": {
       "matched": [],
       "failures": []
@@ -459,17 +458,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/requests: '' !== 'Sent: Skip.'",
      "exit": 1,
-     "s": 4.9,
+     "s": 4.7,
      "evidence": {
       "matched": [
        "TestLiveComponents/requests: '' !== 'Sent: Skip.'"
       ],
       "failures": [
        "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
-       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (329.202376ms)",
-       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (181.02044ms)",
-       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (144.791ms)",
-       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (177.068207ms)"
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (332.485046ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (197.528229ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (151.25212ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (185.291551ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -495,7 +494,7 @@
      "outcome": "caught",
      "why": "it failed on Fail… posts its step, the failure and the message trimmed, once, and the modal says what the run said",
      "exit": 1,
-     "s": 0.1,
+     "s": 0.2,
      "evidence": {
       "matched": [
        "Fail… posts its step, the failure and the message trimmed, once, and the modal says what the run said: AssertionError: Expected values to be strictly deep-equal:"
@@ -512,17 +511,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/requests: message: 'kept out'",
      "exit": 1,
-     "s": 4.9,
+     "s": 8.6,
      "evidence": {
       "matched": [
        "TestLiveComponents/requests: +   message: 'kept out',"
       ],
       "failures": [
        "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
-       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (319.603914ms)",
-       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (178.821143ms)",
-       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (140.787491ms)",
-       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (175.443531ms)"
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (751.211758ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (364.856478ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (283.4422ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (278.541772ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -548,7 +547,7 @@
      "outcome": "caught",
      "why": "it failed on Release… posts no message, and a reply to a signal the modal no longer waits for is stale",
      "exit": 1,
-     "s": 0.1,
+     "s": 0.2,
      "evidence": {
       "matched": [
        "Release… posts no message, and a reply to a signal the modal no longer waits for is stale: AssertionError: Expected values to be strictly deep-equal:"
@@ -564,7 +563,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.8,
+     "s": 7.6,
      "evidence": {
       "matched": [],
       "failures": []
@@ -609,17 +608,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/confirm: a step left by hand is listed with its guide step, a refusal keeps the modal",
      "exit": 1,
-     "s": 2.3,
+     "s": 2.6,
      "evidence": {
       "matched": [
-       "TestLiveComponents/confirm: ✖ a step left by hand is listed with its guide step, a refusal keeps the modal, and the run that ends there says why (25.353828ms)"
+       "TestLiveComponents/confirm: ✖ a step left by hand is listed with its guide step, a refusal keeps the modal, and the run that ends there says why (37.417455ms)"
       ],
       "failures": [
        "TestLiveComponents/confirm: AssertionError [ERR_ASSERTION]: Expected \"actual\" to be reference-equal to \"expected\":",
-       "TestLiveComponents/confirm: ✔ the review opens filled in with the keys on Start, which starts the run as shown (208.581866ms)",
-       "TestLiveComponents/confirm: ✔ each section opens in place, an edit is marked and reset, a model is pinned, and a wrong limit keeps Start from sending (168.990054ms)",
-       "TestLiveComponents/confirm: ✔ an object or an array input is entered in the JSON editor, and the command line carries it as JSON (104.917857ms)",
-       "TestLiveComponents/confirm: ✔ a refusal that names no field, and a plain error, show again after a close, a reopen and a redraw, but no note of Copy (228.614587ms)"
+       "TestLiveComponents/confirm: ✔ the review opens filled in with the keys on Start, which starts the run as shown (230.66468ms)",
+       "TestLiveComponents/confirm: ✔ each section opens in place, an edit is marked and reset, a model is pinned, and a wrong limit keeps Start from sending (176.217991ms)",
+       "TestLiveComponents/confirm: ✔ an object or an array input is entered in the JSON editor, and the command line carries it as JSON (120.725285ms)",
+       "TestLiveComponents/confirm: ✔ a refusal that names no field, and a plain error, show again after a close, a reopen and a redraw, but no note of Copy (314.671233ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -661,7 +660,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 2.3,
+     "s": 3.2,
      "evidence": {
       "matched": [],
       "failures": []
@@ -696,50 +695,6 @@
       ],
       "failures": [
        "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: Expected values to be strictly deep-equal:"
-      ]
-     }
-    },
-    {
-     "kind": "old",
-     "test": "^TestLiveComponents$/^confirm$",
-     "outcome": "survived",
-     "why": "it passed",
-     "exit": 0,
-     "s": 2.2,
-     "evidence": {
-      "matched": [],
-      "failures": []
-     },
-     "package": "./internal/front/render/"
-    }
-   ],
-   "restored": [
-    "looprail/internal/front/render/assets/gen/expert.built",
-    "looprail/internal/front/render/assets/gen/scripts.pack",
-    "looprail/internal/front/render/assets/gen/expert/confirm/live-confirm-model.js",
-    "looprail/internal/front/render/ts_gen.go"
-   ]
-  },
-  {
-   "id": "confirm-draft-redraw",
-   "group": "drafts",
-   "says": "A review drawn again shows the run's text, not the edits kept (lost draft)",
-   "file": "ts/expert/confirm/live-confirm-model.ts",
-   "applied": true,
-   "tests": [
-    {
-     "kind": "node",
-     "test": "expert/confirm/live-confirm-model.test.ts",
-     "outcome": "caught",
-     "why": "it failed on the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them",
-     "exit": 1,
-     "s": 0.1,
-     "evidence": {
-      "matched": [
-       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: a wrong limit keeps Start from sending"
-      ],
-      "failures": [
-       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: a wrong limit keeps Start from sending"
       ]
      }
     },
@@ -793,7 +748,7 @@
      "outcome": "survived",
      "why": "it passed",
      "exit": 0,
-     "s": 4.8,
+     "s": 4.5,
      "evidence": {
       "matched": [],
       "failures": []
@@ -805,6 +760,50 @@
     "looprail/internal/front/render/assets/gen/expert.built",
     "looprail/internal/front/render/assets/gen/scripts.pack",
     "looprail/internal/front/render/assets/gen/expert/requests/live-ask-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "confirm-draft-redraw",
+   "group": "drafts",
+   "says": "A review drawn again shows the run's text, not the edits kept (lost draft)",
+   "file": "ts/expert/confirm/live-confirm-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/confirm/live-confirm-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: a wrong limit keeps Start from sending"
+      ],
+      "failures": [
+       "the edits kept for a review survive a refusal and a redraw, Start posts them, and the run taking it forgets them: AssertionError: a wrong limit keeps Start from sending"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^confirm$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 2.2,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/confirm/live-confirm-model.js",
     "looprail/internal/front/render/ts_gen.go"
    ]
   },
@@ -837,17 +836,17 @@
      "outcome": "caught",
      "why": "it failed on TestLiveComponents/requests: no .lra-proposal",
      "exit": 1,
-     "s": 5.0,
+     "s": 4.6,
      "evidence": {
       "matched": [
        "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: no .lra-proposal"
       ],
       "failures": [
        "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: no .lra-proposal",
-       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (375.445138ms)",
-       "TestLiveComponents/requests: ✖ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (151.699799ms)",
-       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (161.928324ms)",
-       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (209.812448ms)"
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (323.68099ms)",
+       "TestLiveComponents/requests: ✖ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (126.329266ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (141.322278ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (189.677058ms)"
       ]
      },
      "package": "./internal/front/render/"
@@ -857,6 +856,154 @@
     "looprail/internal/front/render/assets/gen/expert.built",
     "looprail/internal/front/render/assets/gen/scripts.pack",
     "looprail/internal/front/render/assets/gen/expert/requests/live-ask-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "requests-press-twice",
+   "group": "requests",
+   "says": "A press while an answer is on its way posts again (duplicate submission)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on a second press while an answer is on its way posts nothing, and a stale reply changes nothing",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "a second press while an answer is on its way posts nothing, and a stale reply changes nothing: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: a refused reply belongs to its question and keeps its draft",
+     "exit": 1,
+     "s": 4.6,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: ✖ a refused reply belongs to its question and keeps its draft (95.411085ms)"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (330.144047ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (188.500985ms)",
+       "TestLiveComponents/requests: ✔ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (152.10413ms)",
+       "TestLiveComponents/requests: ✔ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (201.678864ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "requests-refusal-errors",
+   "group": "drafts",
+   "says": "A refusal of an Ask or Confirm answer drops the errors by field the run named (wrong payload)",
+   "file": "ts/expert/requests/live-requests-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-requests-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "an Ask or Confirm answer goes once, waits for the files picked, and a refusal hands back its errors by field, exactly: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "caught",
+     "why": "it failed on TestLiveComponents/requests: - '3 is too many'",
+     "exit": 1,
+     "s": 4.5,
+     "evidence": {
+      "matched": [
+       "TestLiveComponents/requests: - '3 is too many'"
+      ],
+      "failures": [
+       "TestLiveComponents/requests: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+       "TestLiveComponents/requests: ✔ a yes-or-no question lands the keys on its default, or on the close button, and its prompt and proposal are Markdown (306.06967ms)",
+       "TestLiveComponents/requests: ✔ a choice keeps its pick and its refusal across a close, and the proposal that comes later answers it with one click (187.740955ms)",
+       "TestLiveComponents/requests: ✖ a form draws a control per field, flags a required one left out, and keeps the server's error and what was typed (122.702733ms)",
+       "TestLiveComponents/requests: ✖ a form's lists are grids: their keys, a pasted block, Choice cells, Add from list, the JSON editor and the server's problem in place (146.343684ms)"
+      ]
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-requests-model.js",
+    "looprail/internal/front/render/ts_gen.go"
+   ]
+  },
+  {
+   "id": "grid-last-row",
+   "group": "drafts",
+   "says": "Removing the only item of a grid leaves it no row to type in (lost draft)",
+   "file": "ts/expert/requests/live-grid-model.ts",
+   "applied": true,
+   "tests": [
+    {
+     "kind": "node",
+     "test": "expert/requests/live-grid-model.test.ts",
+     "outcome": "caught",
+     "why": "it failed on edits take the sheet to the list the answer posts: a paste adds items, the last row is emptied, and no sheet given is changed",
+     "exit": 1,
+     "s": 0.1,
+     "evidence": {
+      "matched": [
+       "edits take the sheet to the list the answer posts: a paste adds items, the last row is emptied, and no sheet given is changed: AssertionError: Expected values to be strictly deep-equal:"
+      ],
+      "failures": [
+       "edits take the sheet to the list the answer posts: a paste adds items, the last row is emptied, and no sheet given is changed: AssertionError: Expected values to be strictly deep-equal:"
+      ]
+     }
+    },
+    {
+     "kind": "old",
+     "test": "^TestLiveComponents$/^requests$",
+     "outcome": "survived",
+     "why": "it passed",
+     "exit": 0,
+     "s": 5.1,
+     "evidence": {
+      "matched": [],
+      "failures": []
+     },
+     "package": "./internal/front/render/"
+    }
+   ],
+   "restored": [
+    "looprail/internal/front/render/assets/gen/expert.built",
+    "looprail/internal/front/render/assets/gen/scripts.pack",
+    "looprail/internal/front/render/assets/gen/expert/requests/live-grid-model.js",
     "looprail/internal/front/render/ts_gen.go"
    ]
   }

@@ -33,7 +33,7 @@
 // live-requests.js moves on, and a refusal shows in the modal, which stays
 // open. What was picked or typed, and the errors that show, stay by
 // request id while the page is open: across a close, a reopen and a redraw.
-// Every answer goes through looprail.answer.send, every file through
+// Every answer goes through looprail.requests.submit, every file through
 // looprail.live.upload, and clicks bind by delegation on document. What it
 // decides with no page under it, the options under their groups, what a
 // form's field gives and the answer each kind posts, is live-ask-model.js's,
@@ -452,11 +452,11 @@ namespace looprail.ask {
     if (focus && first) (first.grid ? first.grid.first() : first.input)?.focus();
   }
 
-  // post sends an answer, what as the toast says it, through
-  // looprail.answer.send. A refusal's reason, under its field or in the
-  // foot, stays for the request.
+  // post sends an answer, what as the toast says it, through the desk of
+  // looprail.requests, once, with a token its reply must carry. A refusal's
+  // reason, under its field or in the foot, stays for the request.
   function post(c: Asked, body: Answer, what: string): void {
-    req.send(c, body, what, {
+    looprail.requests.submit(c, body, what, {
       start: () => say(c, ''),
       done: () => keepFor(c.r.id, { type: 'taken' }),
       refused: (b, words) => {
@@ -527,6 +527,7 @@ namespace looprail.ask {
     const picked = Array.from(input.files || []);
     input.value = '';
     if (!picked.length || c.busy) return;
+    c.uploading = true;
     req.setBusy(c, true);
     say(c, M.sending(picked.length));
     const errors: string[] = [];
@@ -543,6 +544,7 @@ namespace looprail.ask {
         Promise.resolve(),
       )
       .then(() => {
+        c.uploading = false;
         if (!c.alive()) return;
         req.setBusy(c, false);
         paintUploads(c);

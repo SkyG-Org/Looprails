@@ -22,9 +22,6 @@
 //   post(id, body, on)    Posts body to answer the request id, and calls
 //                         on.taken or on.refused with the reply, or
 //                         neither once on.alive() is false.
-//   send(c, body, what, p)
-//                         Posts body to answer c, what as the toast says
-//                         it, with p doing the drawer's part, through post.
 //   taken(res)            Whether the run took the answer res replies.
 //   refusal(res)          The error of a reply that refused the answer.
 //   refocus(sheet, first) Puts focus back on first after a refusal, unless
@@ -53,7 +50,8 @@ namespace looprail.answer {
     sent(what: string): void;
   }
 
-  // Poster is the drawer's part of send.
+  // Poster is the drawer's part of an answer looprail.requests.submit
+  // posts.
   export interface Poster {
     // start clears what the foot says as the answer goes.
     start(): void;
@@ -147,11 +145,10 @@ namespace looprail.answer {
   }
 
   // post posts body to answer the request id, through looprail.live.answer,
-  // and hands the reply to on. send goes through it for live-ask.js and
-  // live-confirm.js. live-requests.js's own answers, the failure modal and
-  // the offer to update the files post through looprail.live.answer
-  // themselves, as the desks of their models say, which keep the tokens
-  // that tell a stale reply.
+  // and hands the reply to on. It keeps no token: the request modal, the
+  // failure modal and the offer to update the files post through
+  // looprail.live.answer themselves, as the desks of their models say,
+  // which keep the tokens that tell a stale reply.
   export function post(id: string, body: object, on: Outcome): void {
     void looprail.live.answer(id, body).then((res) => {
       if (on.alive && !on.alive()) return;
@@ -163,28 +160,6 @@ namespace looprail.answer {
     });
   }
 
-  // send posts body to answer c. The modal is busy until the run takes it;
-  // a refusal gives the buttons back and shows its error, and focus goes
-  // back to p.first() when it was on nothing else in the modal.
-  export function send(c: Answering, body: object, what: string, p: Poster): void {
-    if (c.busy) return;
-    setBusy(c, true);
-    c.posting = true;
-    p.start();
-    post(c.r.id, body, {
-      taken: () => {
-        p.done();
-        c.sent(what);
-      },
-      refused: (res, words) => {
-        c.posting = false;
-        if (!c.alive()) return;
-        setBusy(c, false);
-        p.refused(res.body || {}, words);
-        if (c.shows() && c.modal) refocus(c.modal.sheet, p.first());
-      },
-    });
-  }
   // SignIn is the server of the sign-in form the page shows, its index,
   // and how many servers the form has.
   export interface SignIn {

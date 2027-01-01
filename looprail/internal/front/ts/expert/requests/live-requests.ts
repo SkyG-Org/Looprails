@@ -42,11 +42,11 @@
 // path of a request opens its modal, or, while any modal or dialog is open,
 // puts it in the queue to wait as its row: it never replaces the modal
 // that is open. A request marked elsewhere, as status --web shows one,
-// never opens by itself: its row's Show opens it read-only. The answers
-// this script draws post through looprail.live.answer, and live-ask.js's
-// and live-confirm.js's through looprail.answer.send, of live-answer.js,
-// which shares the helpers and the close button with the other request
-// scripts, and clicks bind by delegation on document. It is the rest of
+// never opens by itself: its row's Show opens it read-only. Every answer,
+// this script's and live-ask.js's and live-confirm.js's through submit,
+// goes through the desk and posts through looprail.live.answer.
+// live-answer.js shares the helpers and the close button with the other
+// request scripts, and clicks bind by delegation on document. It is the rest of
 // looprail.requests, which live-ask.js and live-failure.js call at ready
 // time or later:
 //
@@ -58,6 +58,11 @@
 //                        open request, in the modal already open when it is
 //                        of the same kind, else closes it.
 //   closed(id)           Says the person closed id without an answer.
+//   submit(c, body, what, p)
+//                        Posts body, the answer live-ask.js or
+//                        live-confirm.js made for c, through the desk of
+//                        live-requests-model.js: once, with a token its
+//                        reply must carry, p doing the drawer's part.
 //
 // live-confirm.js and live-ask.js get from it, for each request c, an
 // Asked:
@@ -89,6 +94,7 @@
 namespace looprail.requests {
   // What every drawer shares, from live-answer.js, which loads first.
   type Answering = looprail.answer.Answering;
+  type Poster = looprail.answer.Poster;
   const { el, buttons, nameOf, later, refocus, setBusy, signIn, signInHarness, harnessActions } = looprail.answer;
 
   // Part is a node or words, as head takes them.
@@ -136,6 +142,8 @@ namespace looprail.requests {
     yes?: HTMLButtonElement | null;
     no?: HTMLButtonElement | null;
     uploads?: string[];
+    // uploading is whether the files picked are still being sent.
+    uploading?: boolean;
     // What live-confirm.js keeps: what its parts hold.
     cf?: looprail.confirm.Form;
   }
@@ -155,6 +163,8 @@ namespace looprail.requests {
   const auto = new Set<string>();
   const waiting = new Set<string>();
   let desk = M.desk();
+  // posters holds, by request, the drawer's part of the answer on its way.
+  const posters = new Map<string, Poster>();
   let seq = 0;
   let box: HTMLElement | null = null;
   let bar: HTMLElement | null = null;
@@ -604,19 +614,58 @@ namespace looprail.requests {
   // answer, the focus after a refusal, then the post, whose reply is the
   // next action, for the request's c then, as a request drawn anew has
   // another. Once no c is the request's, only the toast goes.
-  function act(c: Asked, a: looprail.requestsModel.Action): void {
+  function act(c: Asked, a: looprail.requestsModel.Action, by?: Poster): void {
     const { state, effects: e } = M.step(desk, a);
     desk = state;
-    if (e.sent !== null) c.sent(e.sent);
+    const id = a.type === 'reply' ? a.id : e.post ? e.post.id : c.r.id;
+    if (e.post) posters.set(id, by || ownPoster(c));
+    const p = posters.get(id) || ownPoster(c);
+    if (e.sent !== null) {
+      posters.delete(id);
+      p.done();
+      c.sent(e.sent);
+    }
     if (e.post) c.posting = true;
     else if (e.busy === false) c.posting = false;
+    if (e.busy === false) posters.delete(id);
     if (c.alive()) {
-      if (e.say !== null && c.msg) c.msg.textContent = e.say;
       if (e.busy !== null) setBusy(c, e.busy);
-      if (e.focus === 'first' && c.shows() && modal) refocus(modal.sheet, first(c));
+      if (e.post) p.start();
+      else if (e.say !== null) p.refused({ error: e.say, errors: e.errors || undefined }, e.say);
+      if (e.focus === 'first' && c.shows() && modal) refocus(modal.sheet, p.first());
     }
-    const p = e.post;
-    if (p) void live.answer(p.id, p.body).then((res) => act(reqs.get(p.id) || c, { type: 'reply', id: p.id, token: p.token, status: res.status, error: res.body && res.body.error }));
+    const post = e.post;
+    if (post)
+      void live.answer(post.id, post.body).then((res) =>
+        act(reqs.get(post.id) || c, { type: 'reply', id: post.id, token: post.token, status: res.status, error: res.body && res.body.error, errors: res.body && res.body.errors }),
+      );
+  }
+
+  // ownPoster is what this script's own parts do as an answer goes: the
+  // foot's message cleared, then the refusal's error in it; the desk
+  // forgets what was typed itself.
+  function ownPoster(c: Asked): Poster {
+    return {
+      start: () => {
+        if (c.msg) c.msg.textContent = '';
+      },
+      done: () => {},
+      refused: (_b, words) => {
+        if (c.msg) c.msg.textContent = words;
+      },
+      first: () => c.drawer.first(c),
+    };
+  }
+
+  // submit posts body, the answer live-ask.js or live-confirm.js made for
+  // c, what as the toast says it, through the desk, as a press of this
+  // script's own parts goes: once, with a token its reply must carry. p
+  // does the drawer's part: it clears the foot as the answer goes, forgets
+  // what it kept once the run took it, and shows a refusal.
+  export function submit(c: Answering, body: object, what: string, p: Poster): void {
+    const held = reqs.get(c.r.id);
+    if (held !== c) return;
+    act(held, { type: 'submit', id: held.r.id, body, what, uploading: !!held.uploading }, p);
   }
 
   // mount puts the parts of the request the modal shows in its head, body

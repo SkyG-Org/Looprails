@@ -61,11 +61,15 @@
 //             answer says, once. A press while an answer to the request is
 //             on its way, or on a request answered elsewhere, posts
 //             nothing.
+//   submit    The answer live-ask.js or live-confirm.js made, once it is
+//             valid: posts it, once, as press does. One while the files
+//             picked are still sent, uploading, posts nothing too.
 //   reply     The run's reply to the answer posted: taken, it forgets the
 //             text and the error and says what was sent; refused, it keeps
-//             the error, gives the buttons back and the focus to the
-//             first control. A reply to no answer on its way, or to an
-//             older one, is stale and changes nothing.
+//             the error and the errors by field the run named, gives the
+//             buttons back and the focus to the first control. A reply to
+//             no answer on its way, or to an older one, is stale and
+//             changes nothing.
 //   closed    The person closed the request's modal without an answer: it
 //             opens no more by itself.
 //   left      The open requests changed: what was kept for one that left
@@ -249,7 +253,8 @@ namespace looprail.requestsModel {
   export type Action =
     | { type: 'typed'; id: string; text: string }
     | { type: 'press'; press: Press }
-    | { type: 'reply'; id: string; token: number; status: number; error?: string }
+    | { type: 'submit'; id: string; body: object; what: string; uploading?: boolean }
+    | { type: 'reply'; id: string; token: number; status: number; error?: string; errors?: LooprailFieldError[] | null }
     | { type: 'closed'; id: string }
     | { type: 'left'; open: readonly string[]; shown: string | null; posting?: boolean };
 
@@ -258,17 +263,18 @@ namespace looprail.requestsModel {
   export interface Post {
     id: string;
     token: number;
-    body: Answer;
+    body: Answer | object;
   }
 
   // Effects are what live-requests.js does after a step: post an answer;
   // say words in the foot of the request, '' to clear them; mark it busy or
-  // not; tell it the run took the answer, with what the toast says of it;
-  // put the focus back on its first control; and move the modal on to the
-  // next request or close it.
+  // not; show the errors by field a refusal named; tell it the run took
+  // the answer, with what the toast says of it; put the focus back on its
+  // first control; and move the modal on to the next request or close it.
   export interface Effects {
     post: Post | null;
     say: string | null;
+    errors: LooprailFieldError[] | null;
     busy: boolean | null;
     sent: string | null;
     focus: 'first' | null;
@@ -284,7 +290,7 @@ namespace looprail.requestsModel {
     return { drafts: {}, kept: {}, shut: [], sending: {}, seq: 0 };
   }
 
-  const none: Effects = { post: null, say: null, busy: null, sent: null, focus: null, modal: null };
+  const none: Effects = { post: null, say: null, errors: null, busy: null, sent: null, focus: null, modal: null };
   const stay = (d: Desk): Step => ({ state: d, effects: none });
 
   function without<T>(o: Record<string, T>, id: string): Record<string, T> {
@@ -298,21 +304,26 @@ namespace looprail.requestsModel {
     return Object.fromEntries(Object.entries(o).filter(([id]) => keep.has(id)));
   }
 
+  function posting(d: Desk, id: string, body: Answer | object, what: string): Step {
+    const token = d.seq + 1;
+    return {
+      state: { ...d, seq: token, kept: without(d.kept, id), sending: { ...d.sending, [id]: { token, what } } },
+      effects: { ...none, post: { id, token, body }, say: '', busy: true },
+    };
+  }
+
   export function step(d: Desk, a: Action): Step {
     switch (a.type) {
       case 'typed':
         return stay({ ...d, drafts: { ...d.drafts, [a.id]: a.text } });
       case 'press': {
-        const id = a.press.r.id;
-        if (!answerable(a.press.r) || d.sending[id]) return stay(d);
+        if (!answerable(a.press.r) || d.sending[a.press.r.id]) return stay(d);
         const got = answer(a.press);
-        if (!got) return stay(d);
-        const token = d.seq + 1;
-        return {
-          state: { ...d, seq: token, kept: without(d.kept, id), sending: { ...d.sending, [id]: { token, what: got.what } } },
-          effects: { ...none, post: { id, token, body: got.body }, say: '', busy: true },
-        };
+        return got ? posting(d, a.press.r.id, got.body, got.what) : stay(d);
       }
+      case 'submit':
+        if (d.sending[a.id] || a.uploading) return stay(d);
+        return posting(d, a.id, a.body, a.what);
       case 'reply': {
         const on = d.sending[a.id];
         if (!on || on.token !== a.token) return stay(d);
@@ -321,7 +332,8 @@ namespace looprail.requestsModel {
           return { state: { ...d, sending, drafts: without(d.drafts, a.id), kept: without(d.kept, a.id) }, effects: { ...none, sent: on.what } };
         }
         const words = a.error || 'The run refused the answer (' + a.status + ').';
-        return { state: { ...d, sending, kept: { ...d.kept, [a.id]: words } }, effects: { ...none, say: words, busy: false, focus: 'first' } };
+        const errors = Array.isArray(a.errors) && a.errors.length ? a.errors.slice() : null;
+        return { state: { ...d, sending, kept: { ...d.kept, [a.id]: words } }, effects: { ...none, say: words, errors, busy: false, focus: 'first' } };
       }
       case 'closed':
         return d.shut.includes(a.id) ? stay(d) : stay({ ...d, shut: [...d.shut, a.id] });
