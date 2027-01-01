@@ -4,68 +4,52 @@
 // every stop under every set of layers, the stops, badges, zones, chips,
 // ledger rows and nested chips the wide and the narrow map write for each
 // of the sixteen sets of layers, and the strip and the spotlight card of
-// every stop (B4, P1-P8), each worked out from the document on its own. Each definition gets a context
-// of its own, since data.doc reads the page's block once. What only a
-// page holds, the clicks, the keys, the dives and what the maps draw by
-// measuring, is walk.component.ts. The moves of the keys, Escape, a pick
-// and a dive at every route are nav.ts's, held here with no page too.
+// every stop (B4, P1-P8), with the address of each of its links read
+// back, each worked out from the document on its own. The moves of the
+// keys, Escape, a pick and a dive at every route are nav.ts's, held here
+// with no page too. pages.component.ts holds the rest of the rows in the
+// same way, and what only a page holds, the clicks, the keys, the dives
+// and what the maps draw by measuring, is walk.component.ts's.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import * as vm from 'node:vm';
+import { globalsOf, load } from '../../load.ts';
+
+// registered is set as the last line of this file runs. node --test
+// --test-isolation=none, as the component tests run, passes a file that
+// throws as it registers its tests and leaves out every test after the
+// throw, so this first test fails when the file did not run to its end.
+let registered = false;
+test('the file registers every test', () => {
+  assert.ok(registered, 'the file threw before it registered all its tests');
+});
 
 type Definition = looprail.linemap.data.Definition;
 type FileDef = looprail.linemap.data.FileDef;
-type Linemap = typeof looprail.linemap;
 
 const file = process.env.LOOPRAIL_FIXTURES;
 if (!file) throw Error('LOOPRAIL_FIXTURES must name the fixtures the Go test drew');
 const definitions = (JSON.parse(fs.readFileSync(file, 'utf8')) as { definitions: Record<string, Definition> }).definitions;
 
-// built is the script go generate compiles from the TypeScript file name,
-// as load.ts finds it: a name under linemap/ is the line map page's, every
-// other the Expert page's, which compiles common/ too.
-const ts = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-function built(name: string): string {
-  const page = path.join(ts, name.startsWith('linemap/') ? 'linemap' : 'expert');
-  const { compilerOptions: o } = JSON.parse(fs.readFileSync(path.join(page, 'tsconfig.json'), 'utf8')) as { compilerOptions: { rootDir: string; outDir: string } };
-  return path.join(page, o.outDir, path.relative(path.join(page, o.rootDir), path.join(ts, name)) + '.js');
-}
-const modules = ['common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/nav', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight', 'linemap/map-wide', 'linemap/map-narrow'];
-const scripts = modules.map((name) => new vm.Script(fs.readFileSync(built(name), 'utf8'), { filename: built(name) }));
+// owns are the rows of VISUALS.md this file holds on every input, which
+// TestEveryRowHasAnOwner reads with the tables of pages.component.ts.
+const owns = ['B4', 'C1', 'C3', 'C5', 'F1', 'F2', 'F3', 'F4', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9', 'L10', 'L11', 'L12', 'L13', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S8', 'X1', 'X2', 'X3'];
+test('the rows this file owns are rows', () => {
+  for (const id of owns) assert.match(id, /^[A-Z]+[0-9]+$/);
+});
 
-// linemap runs the modules in a context of their own, as the unit tests
-// load them, with no document; then the page block holds d, and every
-// kind has a fill. The stubs are those of map-wide.test.ts and
-// spotlight.test.ts: a document with only the definition block, a theme
-// that fills every kind, and a step link's address as #sel=<key>.
-function linemap(d: Definition): Linemap {
-  const text = JSON.stringify(d);
-  const context = vm.createContext({});
-  for (const s of scripts) s.runInContext(context);
-  Object.assign(context, {
-    document: { documentElement: {}, getElementById: (id: string) => (id === 'looprail-definition' ? { textContent: text } : null) },
-    getComputedStyle: () => ({ getPropertyValue: () => '#123456' }),
-  });
-  const lm = (context as unknown as { looprail: typeof looprail }).looprail.linemap;
-  // A step link's address is the app's, which reads the page's place.
-  Object.assign(lm, { app: { addressOf: (k: string) => '#sel=' + k } });
-  return lm;
-}
+// lm is the modules, loaded once as the unit tests load them (load.ts,
+// which puts LOOPRAIL_FAULT in one of them), with no document and a theme
+// that fills every kind, the stub of map-wide.test.ts. Every renderer is
+// given the document and the place it draws from, so every definition
+// shares them.
+const root = load('common/escape', 'common/kit', 'linemap/data', 'linemap/syntax', 'linemap/source', 'linemap/address', 'linemap/nav', 'linemap/layout', 'linemap/words', 'linemap/marks', 'linemap/card', 'linemap/spotlight', 'linemap/map-wide', 'linemap/map-narrow');
+Object.assign(globalsOf(root), { document: { documentElement: {} }, getComputedStyle: () => ({ getPropertyValue: () => '#123456' }) });
+const lm = root.linemap;
 
-// linemapOf is linemap(d) for the looprail name, made once and shared by
-// its tests, which read it and change nothing in it.
-const contexts = new Map<string, Linemap>();
-function linemapOf(name: string, d: Definition): Linemap {
-  let lm = contexts.get(name);
-  if (!lm) {
-    lm = linemap(d);
-    contexts.set(name, lm);
-  }
-  return lm;
-}
+// hereOf is what the pages of d draw from at the end of the dive at, from
+// the file from the page starts from, with nothing picked.
+const hereOf = (d: Definition, from: string, at: string[]): looprail.linemap.address.Here => ({ d, place: { ...lm.address.start(d), file: from, at } });
 
 const layers = ['cond', 'state', 'life', 'facts'];
 // sets are the sixteen sets of layers, in the order address.ts writes
@@ -80,27 +64,50 @@ const all = (html: string, re: RegExp): string[] => [...html.matchAll(re)].map((
 const keysOf = (html: string): string[] => all(html, /<button class="st stop[^"]*" type="button" data-key="([^"]*)"/g);
 const stepsOf = (html: string): string[] => all(html, /<button class="st stop[^"]*" type="button" data-key="[^"]*" data-step="([^"]*)"/g);
 const count = (html: string, re: RegExp): number => [...html.matchAll(re)].length;
+// linksOf are the address and the key of each step link of html.
+const linksOf = (html: string): [string, string][] => [...html.matchAll(/<a class="(?:ref )?sl" href="([^"]*)" data-key="([^"]*)"/g)].map((m) => [unescape(m[1]), unescape(m[2])]);
 
-// Route is a file of a definition and the dive that reaches it.
+// Route is a file of a definition, the file from its page starts from,
+// and the dive that reaches it from there.
 interface Route {
   file: string;
+  from: string;
   at: string[];
 }
 
 // routes are every file of d at every route a dive reaches it by, from
-// the root, failing on a cycle of looprail steps.
+// each file its page can start from, a folder's loaded files or the root,
+// failing on a cycle of looprail steps.
 function routes(d: Definition): Route[] {
   const out: Route[] = [];
-  const ancestors = new Set<string>();
-  const visit = (key: string, at: string[]): void => {
-    assert.ok(!ancestors.has(key), 'cycle at ' + at.join('/'));
-    ancestors.add(key);
-    out.push({ file: key, at });
-    for (const s of d.files[key].steps) if (s.runs && d.files[s.runs.file]) visit(s.runs.file, [...at, s.name]);
-    ancestors.delete(key);
-  };
-  visit(d.root, []);
+  const starts = d.folder ? d.folder.entries.filter((e) => e.key && d.files[e.key]).map((e) => e.key!) : [d.root];
+  for (const from of starts) {
+    const ancestors = new Set<string>();
+    const visit = (key: string, at: string[]): void => {
+      assert.ok(!ancestors.has(key), 'cycle at ' + at.join('/'));
+      ancestors.add(key);
+      out.push({ file: key, from, at });
+      for (const s of d.files[key].steps) if (s.runs && d.files[s.runs.file]) visit(s.runs.file, [...at, s.name]);
+      ancestors.delete(key);
+    };
+    visit(from, []);
+  }
   return out;
+}
+
+// guarded is what make answers, or null, with a failing test in its place
+// when it throws: node --test --test-isolation=none, as the component
+// tests run, passes a file that throws as it registers its tests, with
+// every test after the throw left out.
+function guarded<T>(name: string, make: () => T): T | null {
+  try {
+    return make();
+  } catch (e) {
+    test(name + ': the tests register', () => {
+      throw e;
+    });
+    return null;
+  }
 }
 
 // shared is the looprail whose walk reaches one leaf by two routes, which
@@ -112,13 +119,13 @@ test('the looprail that reaches one leaf by two routes is drawn', () => {
 });
 
 for (const [name, d] of Object.entries(definitions)) {
-  const lm = linemapOf(name, d);
   const { address, data, layout, marks, wide, narrow } = lm;
-  const reached = routes(d);
+  const reached = guarded(name, () => routes(d));
+  if (!reached) continue;
 
   test(name + ': a dive reaches every file of the document, and each route its file', () => {
     assert.deepEqual([...new Set(reached.map((r) => r.file))].sort(), Object.keys(d.files).sort());
-    for (const r of reached) assert.equal(data.at(d, d.root, r.at), d.files[r.file], r.at.join('/'));
+    for (const r of reached) assert.equal(data.at(d, r.from, r.at), d.files[r.file], r.at.join('/'));
     if (name === shared) {
       const at = reached.map((r) => r.at.join('/'));
       assert.ok(at.includes('one/down') && at.includes('two/down'), 'both routes to the shared leaf');
@@ -139,17 +146,18 @@ for (const [name, d] of Object.entries(definitions)) {
   });
 
   test(name + ': every route, every set of layers and every stop of it reads back from its address', () => {
-    for (const { file: key, at } of reached) {
+    for (const { file: key, from, at } of reached) {
       const f = d.files[key];
       for (const selected of sets) {
-        const place = address.read(address.write({ ...address.start(d), at, layers: selected }, d), d);
+        const place = address.read(address.write({ ...address.start(d), file: from, at, layers: selected }, d), d);
+        assert.equal(place.file, from);
         assert.deepEqual([...place.at], at);
         assert.deepEqual([...place.layers], selected);
         assert.equal(place.sel, null);
         assert.equal(data.at(d, place.file, place.at), f);
         for (const stop of layout.of(f).order) {
           const sel = [...at, stop].join('/');
-          const got = address.read(address.write({ ...address.start(d), at, layers: selected, sel }, d), d);
+          const got = address.read(address.write({ ...address.start(d), file: from, at, layers: selected, sel }, d), d);
           assert.deepEqual([...got.at], at, sel);
           assert.equal(got.sel, sel);
           assert.deepEqual([...got.layers], selected, sel);
@@ -160,7 +168,7 @@ for (const [name, d] of Object.entries(definitions)) {
   });
 
   test(name + ': with each set of layers the maps write each stop in the line order, and only the marks of the layers on', () => {
-    for (const { file: key, at } of reached) {
+    for (const { file: key, from, at } of reached) {
       const f = d.files[key];
       const order = [...layout.of(f).order];
       const stopKeys = order.map((id) => marks.key(at, id));
@@ -174,13 +182,25 @@ for (const [name, d] of Object.entries(definitions)) {
         // room only moves the line right of the ledger's names, which the
         // page measures, so the stages sit at their least here.
         const C = wide.columns(f);
-        const w = wide.stops(f, at, C, wide.laneGap(f), null, shown);
-        const n = narrow.rows(f, at, null, shown);
+        const w = wide.stops(hereOf(d, from, at), f, at, C, wide.laneGap(f), null, shown);
+        const n = narrow.rows(hereOf(d, from, at), f, at, null, shown);
         for (const [map, html] of [
           ['wide', w],
           ['narrow', n],
         ]) {
           assert.deepEqual(stepsOf(html), order, when + 'the ' + map + ' stops');
+          // L2, L3, L9, L10, L11: the termini, the dashed ring of a when, and the
+          // stacked ring or the capsule of a for_each.
+          const looks = new Map([...html.matchAll(/<button class="st stop([^"]*)" type="button" data-key="[^"]*" data-step="([^"]*)"/g)].map((m) => [unescape(m[2]), m[1].split(' ')]));
+          for (const id of order) {
+            const s = f.steps.find((x) => x.name === id);
+            const look = looks.get(id) ?? [];
+            assert.equal(look.includes('term'), !s, when + 'the ' + map + ' stop ' + id + ' as a terminus');
+            assert.equal(look.includes('cond'), s?.when !== undefined, when + 'the ' + map + ' dashed ring of ' + id);
+            // A for_each stacks its ring unless it fans into a capsule.
+            assert.equal(look.includes('each'), !!s?.for_each, when + 'the ' + map + ' for_each of ' + id);
+            assert.equal(look.includes('fan'), !!s && fansOf(f, s) > 0, when + 'the ' + map + ' capsule of ' + id);
+          }
           assert.deepEqual(keysOf(html), stopKeys, when + 'the ' + map + ' keys');
           assert.equal(count(html, /<span class="no" /g), on('facts') ? f.steps.length : 0, when + 'the ' + map + ' badges');
           assert.deepEqual(all(html, /<button class="nest" type="button" data-nest="([^"]*)"/g), nested, when + 'the ' + map + ' nested chips');
@@ -224,6 +244,115 @@ for (const [name, d] of Object.entries(definitions)) {
   });
 }
 
+// tracksOf are the tracks of f as a reader finds them, worked out from the
+// needs alone: from each need a step has that no other of its needs
+// already implies, else from inputs, and from each step no step needs to
+// outputs; each as "a>b".
+function tracksOf(f: FileDef): string[] {
+  const names = new Set(f.steps.map((s) => s.name));
+  const needs = new Map(f.steps.map((s) => [s.name, s.needs.filter((n) => names.has(n))]));
+  const above = (name: string, seen = new Set<string>()): Set<string> => {
+    const out = new Set<string>();
+    if (seen.has(name)) return out;
+    seen.add(name);
+    for (const n of needs.get(name) || []) {
+      out.add(n);
+      for (const m of above(n, seen)) out.add(m);
+    }
+    return out;
+  };
+  const out: string[] = [];
+  for (const s of f.steps) {
+    const own = needs.get(s.name) || [];
+    const drawn = own.filter((x) => !own.some((y) => y !== x && above(y).has(x)));
+    if (!drawn.length) out.push('inputs>' + s.name);
+    for (const x of drawn) out.push(x + '>' + s.name);
+  }
+  for (const s of f.steps) if (!f.steps.some((o) => o.needs.includes(s.name))) out.push(s.name + '>outputs');
+  if (!f.steps.length) out.push('inputs>outputs');
+  return [...new Set(out)].sort();
+}
+
+// fansOf is how many thin tracks the for_each of s fans into: what the
+// file lets it run at once, at most 8 and at least 2, else 3; none for a
+// looprail step or a step with no for_each.
+function fansOf(f: FileDef, s: FileDef['steps'][number]): number {
+  if (!s.for_each || s.runs || s.kind === 'looprail') return 0;
+  const caps = (f.limits || []).filter((l) => s.limit_keys.includes(l.key) && l.max_parallel > 0).map((l) => l.max_parallel);
+  const most = [...caps, ...(s.for_each.max_items !== undefined ? [s.for_each.max_items] : [])];
+  return most.length ? Math.max(2, Math.min(8, Math.min(...most))) : 3;
+}
+
+// L4-L8, L10, L12: the tracks of both maps, from the needs alone, with
+// their dots, gate bars, fans and ways back, on every file of every
+// definition, with no page: where the wide map sets its stages and lanes,
+// and where the rows of the narrow map put each disc.
+for (const [name, d] of Object.entries(definitions)) {
+  const { layout, narrow, wide, marks } = lm;
+  test(name + ': the tracks of both maps, with their dots, gate bars, fans and ways back, as the needs say', () => {
+    for (const [key, f] of Object.entries(d.files)) {
+      const want = tracksOf(f);
+      const outs = new Map<string, number>();
+      const ins = new Map<string, number>();
+      for (const t of want) {
+        const [a, b] = t.split('>');
+        outs.set(a, (outs.get(a) || 0) + 1);
+        ins.set(b, (ins.get(b) || 0) + 1);
+      }
+      const forks = [...outs].filter(([, n]) => n > 1).map(([id]) => id).sort();
+      const joins = [...ins].filter(([, n]) => n > 1).map(([id]) => id).sort();
+      const g = narrow.gutter(f);
+      const c = new Map([...layout.of(f).nodes.values()].map((nd) => [nd.id, { x: g.w / 2 + nd.pos * g.lane, y: nd.stage * 100 }]));
+      const w = wide.lines(f, wide.columns(f), wide.laneGap(f));
+      const n = narrow.lines(f, c, marks.shownOf([]));
+      for (const [map, l] of [
+        ['wide', w],
+        ['narrow', n],
+      ] as const) {
+        const html = l.tracks + l.top;
+        const at = name + ': ' + key + ', the ' + map + ' map: ';
+        assert.deepEqual([...new Set(all(html, /<path class="e main" data-a="([^"]*" data-b="[^"]*)"/g).map((x) => x.replace('" data-b="', '>')))].sort(), want, at + 'the tracks');
+        assert.deepEqual(all(html, /<circle class="jn fork" data-step="([^"]*)"/g).sort(), forks, at + 'the fork dots');
+        assert.deepEqual(all(html, /<circle class="jn join" data-step="([^"]*)"/g).sort(), joins, at + 'the join dots');
+        assert.deepEqual(all(html, /<path class="gate" data-step="([^"]*)"/g).sort(), f.steps.filter((s) => s.gate).map((s) => s.name).sort(), at + 'the gate bars');
+        for (const s of f.steps) assert.equal(count(html, new RegExp('<path class="e thin" data-a="' + s.name.replace(/[^\w-]/g, '\\$&') + '"', 'g')), fansOf(f, s), at + 'the fan of ' + s.name);
+      }
+      // The narrow map draws each way back down its edge, and a way on.
+      assert.deepEqual(
+        [...n.tracks.matchAll(/<path class="e fail( ahead)?" data-a="([^"]*)" data-b="([^"]*)"/g)].map((m) => unescape(m[2]) + (m[1] ? '>' : '<') + unescape(m[3])).sort(),
+        f.steps.filter((s) => s.on_fail).map((s) => s.name + (s.on_fail?.ahead ? '>' : '<') + s.on_fail?.step).sort(),
+        name + ': ' + key + ': the ways back',
+      );
+    }
+  });
+}
+
+// L1-L4: every file of every definition drawn with no step, which no file
+// can be since spec refuses one, still writes both termini on both maps,
+// joined by one track, with the glance, the strip and the spotlight card
+// of each terminus. walk.component.ts draws one such file on its page.
+for (const [name, d] of Object.entries(definitions)) {
+  const { layout, marks, narrow, spotlight, wide, words } = lm;
+  test(name + ': each file with no step draws both termini, joined by one track', () => {
+    for (const [key, file] of Object.entries(d.files)) {
+      const f = { ...file, steps: [], outputs: undefined };
+      const at = name + ': ' + key + ' with no step: ';
+      assert.deepEqual([...layout.of(f).order], ['inputs', 'outputs'], at + 'the line');
+      const shown = marks.shownOf(['cond', 'state', 'life', 'facts']);
+      const here = hereOf(d, d.folder ? key : d.root, []);
+      assert.deepEqual(stepsOf(wide.stops(here, f, [], wide.columns(f), wide.laneGap(f), null, shown)), ['inputs', 'outputs'], at + 'the wide stops');
+      assert.deepEqual(stepsOf(narrow.rows(here, f, [], 'inputs', shown)), ['inputs', 'outputs'], at + 'the narrow stops');
+      const w = wide.lines(f, wide.columns(f), wide.laneGap(f));
+      assert.deepEqual(all(w.tracks, /<path class="e main" data-a="([^"]*" data-b="[^"]*)"/g).map((x) => x.replace('" data-b="', '>')), ['inputs>outputs'], at + 'the track');
+      assert.deepEqual(words.glance(f), ['no steps'], at + 'the glance');
+      for (const id of ['inputs', 'outputs']) {
+        assert.ok(spotlight.strip(f, [], id).html.includes('<b class="nm">' + id + '</b>'), at + 'the strip of ' + id);
+        assert.ok(spotlight.card(here, f, [], id, true).startsWith('<div class="spot" data-spot="' + id + '"'), at + 'the card of ' + id);
+      }
+    }
+  });
+}
+
 // keyTo is where the key k takes the focus from the stop at i of a line
 // of n stops, worked out by hand: one along, held at the termini, or to a
 // terminus.
@@ -237,16 +366,16 @@ const keyTo: Record<string, (i: number, n: number) => number> = {
 };
 
 for (const [name, d] of Object.entries(definitions)) {
-  const { address, layout, nav } = linemapOf(name, d);
+  const { address, layout, nav } = lm;
 
   test(name + ': at every route the keys walk the line, Escape ends what is picked in order, and a dive and Back come back, with no page', () => {
     const seen: string[] = [];
-    for (const { at } of routes(d)) {
+    for (const { from, at } of routes(d)) {
       seen.push(at.join('/'));
-      const f = fileAt(d, at);
+      const f = fileAt(d, from, at);
       const order = [...layout.of(f).order];
       const where = name + ' at ' + (at.join('/') || 'the root') + ': ';
-      const here = { ...address.start(d), at };
+      const here = { ...address.start(d), file: from, at };
       const k = (id: string): string => [...at, id].join('/');
       for (const [i, id] of order.entries()) {
         for (const [key, to] of Object.entries(keyTo)) {
@@ -282,7 +411,7 @@ for (const [name, d] of Object.entries(definitions)) {
         assert.equal(m.place.sel, null, where + 'the dive into ' + s.name);
         assert.deepEqual({ ...m.focus }, { to: 'back' }, where + 'the dive into ' + s.name);
         assert.deepEqual([...address.read(address.write(m.place, d), d).at], into, where + 'the address of the dive into ' + s.name);
-        const back = nav.step(d, m.place, [...layout.of(fileAt(d, into)).order], { type: 'dive', at });
+        const back = nav.step(d, m.place, [...layout.of(fileAt(d, from, into)).order], { type: 'dive', at });
         assert.deepEqual([...(back?.place.at ?? [])], at, where + 'Back from ' + s.name);
         assert.deepEqual({ ...back?.focus }, at.length ? { to: 'back' } : { to: 'nest', key: into.join('/') }, where + 'Back from ' + s.name);
       }
@@ -291,10 +420,10 @@ for (const [name, d] of Object.entries(definitions)) {
   });
 }
 
-// fileAt is the file of d at the end of the dive at, which the walk of
-// routes found.
-function fileAt(d: Definition, at: string[]): FileDef {
-  let f = d.files[d.root];
+// fileAt is the file of d at the end of the dive at from the file from,
+// which the walk of routes found.
+function fileAt(d: Definition, from: string, at: string[]): FileDef {
+  let f = d.files[from];
   for (const name of at) f = d.files[f.steps.find((s) => s.name === name)?.runs?.file ?? ''];
   assert.ok(f, 'no file at ' + at.join('/'));
   return f;
@@ -345,12 +474,11 @@ function remarkText(s: StepDef, k: string): string {
 }
 
 for (const [name, d] of Object.entries(definitions)) {
-  const lm = linemapOf(name, d);
-  const { layout, marks, narrow, spotlight } = lm;
+  const { address, layout, marks, narrow, spotlight } = lm;
   const none = marks.shownOf([]);
 
   test(name + ': the strip and the spotlight card of every stop at every route', () => {
-    for (const { file: key, at } of routes(d)) {
+    for (const { file: key, from, at } of routes(d)) {
       const f = d.files[key];
       const order = [...layout.of(f).order];
       const byName = new Map(f.steps.map((s) => [s.name, s]));
@@ -376,7 +504,7 @@ for (const [name, d] of Object.entries(definitions)) {
         assert.equal(next.includes(' disabled'), i === order.length - 1, when + '→ disabled');
 
         for (const named of [true, false]) {
-          const card = spotlight.card(f, at, id, named);
+          const card = spotlight.card(hereOf(d, from, at), f, at, id, named);
           const as = when + (named ? 'the named card: ' : 'the card: ');
           // P1, P3: a group of its stop, with ✕.
           assert.ok(card.startsWith('<div class="spot" data-spot="' + k(id) + '" role="group" aria-label="' + id + ', in the spotlight"'), as + card.slice(0, 120));
@@ -413,6 +541,15 @@ for (const [name, d] of Object.entries(definitions)) {
             for (const [j, [row, list]] of want.entries()) {
               const dd = rows[j][1];
               assert.deepEqual(text(dd) === 'nothing' ? [] : all(dd, /<a class="sl" [^>]*data-key="([^"]*)"/g), list.map(k), as + 'the links of ' + row);
+              // Each link's address reads back to its stop, at this route:
+              // a leaf reached by two routes has two addresses.
+              for (const [href, key] of linksOf(dd)) {
+                const got = address.read(href, d);
+                assert.equal(got.sel, key, as + row + ': ' + href);
+                assert.deepEqual([...got.at], at, as + row + ': ' + href);
+                assert.equal(got.page, 'map', as + row + ': ' + href);
+                assert.equal(got.file, from, as + row + ': ' + href);
+              }
             }
             const remarks = rows.slice(want.length);
             assert.deepEqual(
@@ -446,7 +583,7 @@ for (const [name, d] of Object.entries(definitions)) {
         }
 
         // P1: on the narrow map the card is the next sibling of its row.
-        const rows = narrow.rows(f, at, k(id), none);
+        const rows = narrow.rows(hereOf(d, from, at), f, at, k(id), none);
         assert.equal(count(rows, /<div class="spot" /g), 1, when + 'the narrow spotlight cards');
         const own = rows.indexOf(' data-key="' + k(id) + '" data-step="');
         assert.ok(own > 0 && rows.slice(rows.indexOf('</button>', own) + 9).startsWith('<div class="spot" data-spot="' + k(id) + '"'), when + 'the narrow card is not right after its row');
@@ -454,3 +591,5 @@ for (const [name, d] of Object.entries(definitions)) {
     }
   });
 }
+
+registered = true;

@@ -1,6 +1,6 @@
 # The web check's baseline
 
-This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It changes no check: the [results](report.md) and the [ledger](ledger.md) describe the check as it is.
+This folder measures `looprail-dev check web` on a stated revision: how long it takes from entry to exit, what CPU and memory it uses, and which run, test, browser page or Node process pays for it. It also holds the ledger of every assertion group the check runs. It changes no check. The [results](report.md) describe the check at the revision they name, wave 1's baseline, and the [ledger](ledger.md) at its samples', with what changed since. [The line map's models](../../../looprail/internal/front/ts/linemap/line/README.md) give #1995's line-map costs against that baseline.
 
 | File | Holds |
 | --- | --- |

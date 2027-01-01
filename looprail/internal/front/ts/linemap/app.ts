@@ -33,6 +33,11 @@ namespace looprail.linemap.app {
     return place;
   }
 
+  // here is what the pages draw from: the document and the place shown.
+  export function here(): looprail.linemap.address.Here {
+    return { d: data.doc(), place };
+  }
+
   // shown is the file the three pages draw: the one at the end of the
   // dive, and null on a folder's page with no file that loaded.
   export function shown(): FileDef | null {
@@ -288,12 +293,6 @@ namespace looprail.linemap.app {
     if (!el) return;
     el.scrollIntoView({ block: 'start' });
     if (focus) el.querySelector<HTMLElement>(':scope > h3')?.focus({ preventScroll: true });
-  }
-
-  // addressOf is the address of the Line map with the stop of key in the
-  // spotlight.
-  export function addressOf(key: string): string {
-    return address.write({ ...place, page: 'map', sel: key, touch: null, card: false }, data.doc());
   }
 
   // inView brings the stop in the spotlight and its card into view.
