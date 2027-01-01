@@ -175,7 +175,7 @@ Every page carries the look and the scripts of the pages `looprail render` write
 
 ## How it is checked
 
-The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` check builds `looprail-site` when what it is built from changes ([Repository checks](checks.md)). The tests in `looprail/sitegen/sitetest` build the four pages and test the built site. Its `TestMain` runs them under `sitetest.Main`, so each version is built once for the binary, read-only, and every test reads that one build. Once the tests end, `Main` checks that no build changed and removes them. `TestTwoBuildsGiveTheSameBytes` makes two builds of its own:
+The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` check builds `looprail-site` when what it is built from changes ([Repository checks](checks.md)). The tests in `looprail/sitegen/sitetest` build the four pages and test the built site. Its `TestMain` runs them under `sitetest.Main`, so each version is built once for the binary, in its HOME, with read-only files, and every test reads that one build. Once the tests end, `Main` checks that no build changed and removes them. `TestTwoBuildsGiveTheSameBytes` makes two builds of its own:
 
 - Every page shares render's look, as [Render's look](#renders-look) says.
 - Every page's header shows the built version's label under the wordmark, linking the latest release's page, and a GitHub link after the Theme button.
@@ -192,8 +192,11 @@ The `web` check runs the tests of `looprail/sitegen/...`, and the `nix-build` ch
 
 What a page's scripts decide with no layout under it runs in Node, in jsdom: `TestThePagesInNode` runs each `testdata/node/*.test.ts` with `node --test` against a release build. `testdata/node/site.ts` opens a page as a visitor's browser would, its inline scripts in order and its clock fake, and stubs what the visitor's browser says and answers: `fetch`, `navigator`, the screen, the storage, `matchMedia` and the clipboard. Its `head` runs a page's `<html>` tag and its head's inline scripts alone, for what a page does before it reads its body.
 
+`testdata/node/scripts.ts` runs the site's compiled scripts with no page at all, for what they decide from typed fixtures.
+
 - `telemetry.test.ts` serves every page as `looprails.io` and holds the body of every post. Each page posts its view and its GitHub link, and Home what each event is sent for and nothing for what none is. Each post keeps the `utm_` parameters alone and the referrer's origin, and is a keepalive JSON POST without credentials. No cookie or storage key is set, and nothing is thrown or logged. Home posts nothing under Do Not Track, Global Privacy Control or `navigator.webdriver`, on another host or from disk. The script's `events` are `telemetry.SiteEvents`.
-- `release.test.ts`: the label shows the built version until GitHub answers, then the answer's; on a failure, a 403 or a page off `github.com` it keeps the built version, with nothing logged, and a second page of the visit asks GitHub nothing.
+- `release.test.ts`: the label shows the built version until GitHub answers, then the answer's; on a failure or a 403 it keeps the built version, with nothing logged, and a second page of the visit asks GitHub nothing. What `read` takes of GitHub's answer, a page off `github.com` among them, is tested on typed answers.
+- `search.test.ts`: the spec page's search on typed entries, with no page: the words of a query, the scores, the order, the cap of 40 and the line under a result.
 - `pages.test.ts`: every page runs with nothing thrown, logged or fetched off the site, and holds the nav in header and footer, the brand, the GitHub link, the version label and its highlighted code, with no tokeniser script.
 - `theme.test.ts`: the Theme dialog opens with focus on Mode, and Dark, Moss and Deuteranopia show at once and are saved in `localStorage`. Escape, Done and a click on the backdrop close it and give the focus back, and Reset forgets the choices. Every page's head, run alone, puts a saved look on `<html>` and ignores one it does not know, and Home opened whole with a saved look has it too.
 - `landing.test.ts`: Home's rail and its stops, the chip tour, the callouts and what each highlights, the mock's loop with Pause, Resume and Kill, the mock holding still with reduced motion, and the install command naming its host.

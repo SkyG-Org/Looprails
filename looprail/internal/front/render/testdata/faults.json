@@ -640,8 +640,7 @@
         "message": "a header is held while a chip flashes"
       }
     ],
-    "new": [],
-    "old": [
+    "new": [
       {
         "package": "./internal/front/web/simple/",
         "run": "^TestSimpleComponents$",
@@ -649,6 +648,22 @@
           {
             "test": "TestSimpleComponents",
             "line": "AssertionError [ERR_ASSERTION]: the header was drawn while the chip flashed"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ copy, announce and defer header replacement through feedback ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: Expected \"actual\" to be reference-equal to \"expected\""
           }
         ]
       },
@@ -680,8 +695,7 @@
         "message": "a first change the server drew the same keeps the part"
       }
     ],
-    "new": [],
-    "old": [
+    "new": [
       {
         "package": "./internal/front/web/simple/",
         "run": "^TestSimpleComponents$",
@@ -689,6 +703,22 @@
           {
             "test": "TestSimpleComponents",
             "line": "AssertionError [ERR_ASSERTION]: the first change swapped a part"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ identical update preserves every part, a change replaces only now ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal"
           }
         ]
       },
@@ -720,12 +750,27 @@
         "message": "the hush holds as the part is drawn anew"
       }
     ],
-    "new": [],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew"
+          }
+        ]
+      }
+    ],
     "old": [
       {
         "package": "./internal/front/web/simple/",
         "run": "^TestSimpleComponents$",
         "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ the estimate opens, hushes and forgets its tip through redraws ("
+          },
           {
             "test": "TestSimpleComponents",
             "line": "AssertionError [ERR_ASSERTION]: the hush holds as the part is drawn anew"
@@ -750,7 +795,12 @@
         "message": "the hush holds as a redraw takes the focus"
       }
     ],
-    "new": [],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
     "old": [
       {
         "package": "./internal/front/web/simple/",
@@ -774,8 +824,7 @@
         "message": "the header is drawn once the flash ended"
       }
     ],
-    "new": [],
-    "old": [
+    "new": [
       {
         "package": "./internal/front/web/simple/",
         "run": "^TestSimpleComponents$",
@@ -783,6 +832,22 @@
           {
             "test": "TestSimpleComponents",
             "line": "AssertionError [ERR_ASSERTION]: the header was not drawn once the flash ended"
+          }
+        ]
+      }
+    ],
+    "old": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$",
+        "fails": [
+          {
+            "test": "TestSimpleComponents",
+            "line": "✖ copy, announce and defer header replacement through feedback ("
+          },
+          {
+            "test": "TestSimpleComponents",
+            "line": "'Second' !== 'Third'"
           }
         ]
       },
@@ -814,7 +879,12 @@
         "message": "a header is drawn while a chip flashes"
       }
     ],
-    "new": [],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
     "old": [
       {
         "package": "./internal/front/web/simple/",
@@ -842,7 +912,12 @@
         "message": "Follow live on draws the latest change held"
       }
     ],
-    "new": [],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
     "old": [
       {
         "package": "./internal/front/web/simple/",
@@ -926,7 +1001,12 @@
         "message": "the field says why the run refused the title"
       }
     ],
-    "new": [],
+    "new": [
+      {
+        "package": "./internal/front/web/simple/",
+        "run": "^TestSimpleComponents$"
+      }
+    ],
     "old": [
       {
         "package": "./internal/front/web/simple/",
@@ -959,6 +1039,36 @@
           {
             "test": "TestLiveHeader",
             "line": "the run chip copied "
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "chips-flash-never",
+    "group": "simple",
+    "says": "A chip's \"copied\" never ends (feedback expiry)",
+    "file": "ts/common/live-chips.ts",
+    "find": "if (!f || now >= f.until)",
+    "replace": "if (!f || now < 0)",
+    "tests": [
+      "common/live-chips.test.ts"
+    ],
+    "fails": [
+      {
+        "test": "a press flashes copied, or not copied, with what a screen reader hears, until FLASH later, then the chip reads its name again",
+        "message": "the flash does not end at FLASH"
+      }
+    ],
+    "new": [],
+    "old": [
+      {
+        "package": "./internal/front/render/",
+        "run": "^TestLiveHeader$",
+        "fails": [
+          {
+            "test": "TestLiveHeader",
+            "line": "timed out waiting for the run chip to read run again"
           }
         ]
       }

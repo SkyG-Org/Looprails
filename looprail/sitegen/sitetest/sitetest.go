@@ -13,11 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/SkyG-Org/Looprail/looprail/internal/hometest"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/build"
 	"github.com/SkyG-Org/Looprail/looprail/sitegen/guide"
 )
@@ -37,16 +37,20 @@ func Root(t testing.TB) string {
 
 // Build gives a test the checkout's site built with version, "" for a dev
 // build, and returns its folder, which the test only reads. Under Main, a
-// test binary builds each version once, into a folder of its own that
-// every test reads, made read-only so no test, run in parallel or not, can
-// change what another reads, and checked unchanged once the tests end,
-// when Main removes it. A build is the same bytes every time
+// test binary builds each version once, into the HOME hometest.Run made
+// for it, and every test reads that one build. Its files are read-only,
+// so no test, run in parallel or not, can write over a page another
+// reads, and its folders stay writable, so whatever removes the HOME
+// removes it, even after a binary that was killed. Once the tests end,
+// Main checks that each build holds what it was built with, files added
+// or removed too, and removes it. A build is the same bytes every time
 // (TestTwoBuildsGiveTheSameBytes, which calls BuildFresh for two builds
-// of its own). With no Main, as in a test binary of another package, it
-// builds afresh into a temp folder of the test.
+// of its own). With no Main or no such HOME, as in a test binary of
+// another package, it builds afresh into a temp folder of the test.
 func Build(t testing.TB, version string) string {
 	t.Helper()
-	if !owned.Load() {
+	home := os.Getenv(hometest.Env)
+	if !owned.Load() || home == "" {
 		return BuildFresh(t, version)
 	}
 	mu.Lock()
@@ -57,7 +61,7 @@ func Build(t testing.TB, version string) string {
 	}
 	mu.Unlock()
 	b.once.Do(func() {
-		dir, err := os.MkdirTemp("", "looprail-site-")
+		dir, err := os.MkdirTemp(home, "site-")
 		if err == nil {
 			b.dir = dir
 			err = build1(t, dir, version)
@@ -116,46 +120,25 @@ func Main(run func() int) int {
 	return code
 }
 
-// freeze makes the build in dir read-only, and gives its digest.
+// freeze makes every file of the build in dir read-only, and gives its
+// digest. Its folders keep their modes, so removing the build needs no
+// change of mode.
 func freeze(dir string) (string, error) {
 	sum, err := digest(dir)
 	if err != nil {
 		return "", err
 	}
-	return sum, chmodAll(dir, 0o444, 0o555)
-}
-
-// remove makes the build in dir writable again and removes it.
-func remove(dir string) error {
-	if err := chmodAll(dir, 0o644, 0o755); err != nil {
-		return err
-	}
-	return os.RemoveAll(dir)
-}
-
-// chmodAll gives every file under dir the mode file, then every folder,
-// dir itself among them, the mode folder, the deepest first.
-func chmodAll(dir string, file, folder fs.FileMode) error {
-	var folders []string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+	return sum, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
 			return err
 		}
-		if d.IsDir() {
-			folders = append(folders, path)
-			return nil
-		}
-		return os.Chmod(path, file)
+		return os.Chmod(path, 0o444)
 	})
-	if err != nil {
-		return err
-	}
-	for _, f := range slices.Backward(folders) {
-		if err := os.Chmod(f, folder); err != nil {
-			return err
-		}
-	}
-	return nil
+}
+
+// remove removes the build in dir.
+func remove(dir string) error {
+	return os.RemoveAll(dir)
 }
 
 // digest is the SHA-256 of every file under dir, its path, its length

@@ -16,6 +16,11 @@ gives the results.
         and checks that they are back. It writes OUT, JSON, and prints one
         line a fault and the Markdown tables.
 
+        With LOOPRAIL_FAULT_KINDS, a comma-separated list of node, new
+        and old, it runs only the tests of those kinds, as when the old
+        tests run on the base's test files and the new ones on the
+        change's: docs/contributing/web-baseline/simple-decisions.md.
+
     web_faults.py order OUT ID...
         Runs the faults in the order named, each alone, then in the
         reverse order, and writes OUT: the three runs and whether each
@@ -23,8 +28,11 @@ gives the results.
         differs.
 
     web_faults.py table RESULT...
-        Prints the Markdown tables of the run outputs named, the later
-        ones' faults over the earlier ones'.
+        Prints the Markdown tables of the run outputs named. A fault's
+        tests of a later output replace its tests of the same kind and
+        name of an earlier one, and add to the rest. A Go test that a
+        group's faults name both as new and as old has a column of each,
+        marked (new) and (old).
 
     web_faults.py history BASE BRANCH [BASE BRANCH...]
         Prints, as JSON then Markdown, the CPU of
@@ -449,9 +457,20 @@ def go_cmd(g: dict[str, Any]) -> list[str]:
     ]
 
 
+def run_kinds() -> set[str]:
+    """The kinds of test a run runs, as LOOPRAIL_FAULT_KINDS says: every
+    kind when it is unset or empty."""
+    asked = {k.strip() for k in os.environ.get("LOOPRAIL_FAULT_KINDS", "").split(",") if k.strip()}
+    unknown = asked - {"node", "new", "old"}
+    if unknown:
+        raise SystemExit("LOOPRAIL_FAULT_KINDS: no kind " + ", ".join(sorted(unknown)))
+    return asked or {"node", "new", "old"}
+
+
 def checks(f: dict[str, Any]) -> list[dict[str, Any]]:
     """The tests a fault names, each with its kind, its command and the
-    failures it must show."""
+    failures it must show, of the kinds the run runs (run_kinds)."""
+    run = run_kinds()
     out = [
         {
             "kind": "node",
@@ -471,7 +490,7 @@ def checks(f: dict[str, Any]) -> list[dict[str, Any]]:
                     "fails": g.get("fails", []),
                 }
             )
-    return out
+    return [c for c in out if c["kind"] in run]
 
 
 def judge(c: dict[str, Any], exit: int | None, out: str) -> tuple[str, str, dict[str, list[str]]]:
@@ -792,13 +811,39 @@ def tables(results: list[dict[str, Any]]) -> str:
     by: dict[str, dict[str, Any]] = {}
     for res in results:
         for r in res["faults"]:
-            by[r["id"]] = r
+            if r["id"] not in by:
+                by[r["id"]] = {**r, "tests": list(r["tests"])}
+                continue
+            tests = by[r["id"]]["tests"]
+            for t in r["tests"]:
+                at = [
+                    i
+                    for i, o in enumerate(tests)
+                    if (o["kind"], o["test"]) == (t["kind"], t["test"])
+                ]
+                if at:
+                    tests[at[0]] = t
+                else:
+                    tests.append(t)
     order_ids = [f["id"] for f in json.loads(FAULTS.read_text()) if f["id"] in by]
     out = []
     for group in ("map", "controls", "history", "simple"):
         rows = [by[i] for i in order_ids if by[i]["group"] == group]
         if not rows:
             continue
+        # A Go test named as new by one fault and old by another, or both,
+        # has a column of each kind.
+        seen: dict[str, set[str]] = {}
+        for r in rows:
+            for t in r["tests"]:
+                if t["kind"] != "node":
+                    seen.setdefault(t["test"], set()).add(t["kind"])
+        both = {n for n, k in seen.items() if len(k) > 1}
+
+        def column(t: dict[str, Any]) -> str:
+            name = test_column(t)
+            return f"{name} ({t['kind']})" if t["test"] in both else name
+
         cols: list[str] = []
         for r in rows:
             for t in r["tests"]:
@@ -827,7 +872,7 @@ def tables(results: list[dict[str, Any]]) -> str:
     return "\n".join(out)
 
 
-def column(t: dict[str, Any]) -> str:
+def test_column(t: dict[str, Any]) -> str:
     if t["kind"] == "node":
         return t["test"].split("/")[-1].removesuffix(".ts")
     return t["test"].strip("^$").replace("$/^", "/")
