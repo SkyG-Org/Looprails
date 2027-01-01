@@ -110,7 +110,7 @@ func TestAppHTMLUsesCompiledScriptsAndSharedTokens(t *testing.T) {
 }
 
 // The app carries render's build of the shared modules, the one there
-// is: its tsconfig references the common/ project, which tsc -b builds once
+// is: its tsconfig references the common/ project, which tsbuild.Build builds once
 // into render's outDir, and it compiles none of them itself, so it cannot
 // carry other code than render's.
 func TestTheAppCarriesTheOneBuildOfTheSharedModules(t *testing.T) {

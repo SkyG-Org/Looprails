@@ -3,6 +3,7 @@ package tsbuild
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -384,6 +385,17 @@ func TestBuildCompilesEachProjectOnceAndNeverStale(t *testing.T) {
 	}
 	built("a script gone", "page")
 
+	// A tsc that passes and writes a script short, as tsc -p does with a
+	// build info that says its source is compiled, leaves no record.
+	if err := os.Remove(filepath.Join(root, "gen", "page", "page", "p.js")); err != nil {
+		t.Fatal(err)
+	}
+	write("ts/page/p.ts", "p4")
+	if err := build(func(string) error { return nil }, page, map[string]bool{}); err == nil || Built(c) == nil {
+		t.Errorf("a tsc that wrote no script built: %v", err)
+	}
+	built("the page after the tsc that wrote no script", "page")
+
 	// Fresh and the tests that hold a stamp ask that a build that passed
 	// wrote it: a stamp of these sources with no record of the build, as
 	// one written by hand or after a failed tsc, is not.
@@ -399,5 +411,67 @@ func TestBuildCompilesEachProjectOnceAndNeverStale(t *testing.T) {
 	}
 	if err := Passed(page, stamp); err == nil || !strings.Contains(err.Error(), `run "go generate ./..."`) {
 		t.Errorf("no record of a build: %v", err)
+	}
+}
+
+// With tsc itself, a partial clean of a composite project's scripts, the
+// build info left beside them, builds them again: Build removes the build
+// info, with which tsc -p writes only what changed and passes. BuildInfo is
+// where tsc keeps it, set or by default.
+func TestBuildWithTscRebuildsAPartialClean(t *testing.T) {
+	tsc, err := exec.LookPath("tsc")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("tsc not found; nix develop provides it")
+		}
+		t.Skip("tsc not found; run the test in nix develop")
+	}
+	root := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const opts = `"strict": true, "types": [], "rootDir": "..", "declaration": true`
+	write("ts/common/tsconfig.json", `{"compilerOptions": {`+opts+`, "composite": true, "outDir": "../../gen", "tsBuildInfoFile": "../../gen/common.tsbuildinfo"}, "include": ["**/*.ts"]}`)
+	write("ts/common/a.ts", "export const a = 1;\n")
+	write("ts/common/b.ts", "export const b = 2;\n")
+	write("ts/page/tsconfig.json", `{"compilerOptions": {`+opts+`, "incremental": true, "outDir": "../../gen"}, "include": ["**/*.ts"], "references": [{"path": "../common"}]}`)
+	write("ts/page/p.ts", "import { a } from \"../common/a.js\";\nexport const p = a;\n")
+	page := filepath.Join(root, "ts", "page")
+	if err := Build(tsc, page); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"common", "page"} {
+		c, err := Read(filepath.Join(root, "ts", d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(c.BuildInfo()); err != nil {
+			t.Errorf("%s: tsc kept no build info where BuildInfo says: %v", d, err)
+		}
+	}
+
+	for _, f := range []string{"gen/common/a.js", "gen/common/b.d.ts", "gen/page/p.js"} {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(f))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Build(tsc, page); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"common", "page"} {
+		c, err := Read(filepath.Join(root, "ts", d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Built(c); err != nil {
+			t.Errorf("%s after a partial clean: %v", d, err)
+		}
 	}
 }
